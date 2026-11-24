@@ -180,11 +180,11 @@
       "targetHeight": 1.77,
       "walkClip": "Walk",
       "idleClip": "Idle",
-      "tris": 13359,
+      "tris": 13358,
       "lod1Tris": 1949,
       "bones": 20,
-      "sizeKB": 1087.6,
-      "lod1SizeKB": 229.7,
+      "sizeKB": 1105.3,
+      "lod1SizeKB": 228.4,
       "clothUVRect": [
         0.5,
         0.0,
@@ -318,6 +318,158 @@
       "bones": 20,
       "sizeKB": 940.6,
       "lod1SizeKB": 180.6,
+      "clothUVRect": [
+        0.5,
+        0.0,
+        1.0,
+        0.5
+      ]
+    },
+    "song-boy-toddler": {
+      "url": "./assets/humans/song-boy-toddler.glb",
+      "lod1Url": "./assets/humans/song-boy-toddler-lod1.glb",
+      "kind": "skinned",
+      "targetHeight": 1.08,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "tris": 11400,
+      "lod1Tris": 1880,
+      "bones": 20,
+      "sizeKB": 941.5,
+      "lod1SizeKB": 196.7,
+      "clothUVRect": [
+        0.5,
+        0.0,
+        1.0,
+        0.5
+      ]
+    },
+    "song-scholar-white": {
+      "url": "./assets/humans/song-scholar-white.glb",
+      "lod1Url": "./assets/humans/song-scholar-white-lod1.glb",
+      "kind": "skinned",
+      "targetHeight": 1.74,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "tris": 12399,
+      "lod1Tris": 1949,
+      "bones": 20,
+      "sizeKB": 1124.4,
+      "lod1SizeKB": 247.0,
+      "clothUVRect": [
+        0.5,
+        0.0,
+        1.0,
+        0.5
+      ]
+    },
+    "song-woman-tan": {
+      "url": "./assets/humans/song-woman-tan.glb",
+      "lod1Url": "./assets/humans/song-woman-tan-lod1.glb",
+      "kind": "skinned",
+      "targetHeight": 1.62,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "tris": 11999,
+      "lod1Tris": 1949,
+      "bones": 20,
+      "sizeKB": 896.4,
+      "lod1SizeKB": 198.5,
+      "clothUVRect": [
+        0.5,
+        0.0,
+        1.0,
+        0.5
+      ]
+    },
+    "song-lady-celadon": {
+      "url": "./assets/humans/song-lady-celadon.glb",
+      "lod1Url": "./assets/humans/song-lady-celadon-lod1.glb",
+      "kind": "skinned",
+      "targetHeight": 1.63,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "tris": 12199,
+      "lod1Tris": 1949,
+      "bones": 20,
+      "sizeKB": 1000.2,
+      "lod1SizeKB": 217.0,
+      "clothUVRect": [
+        0.5,
+        0.0,
+        1.0,
+        0.5
+      ]
+    },
+    "song-lady-ivory": {
+      "url": "./assets/humans/song-lady-ivory.glb",
+      "lod1Url": "./assets/humans/song-lady-ivory-lod1.glb",
+      "kind": "skinned",
+      "targetHeight": 1.64,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "tris": 13088,
+      "lod1Tris": 1948,
+      "bones": 20,
+      "sizeKB": 1040.4,
+      "lod1SizeKB": 214.4,
+      "clothUVRect": [
+        0.5,
+        0.0,
+        1.0,
+        0.5
+      ]
+    },
+    "song-lady-plum": {
+      "url": "./assets/humans/song-lady-plum.glb",
+      "lod1Url": "./assets/humans/song-lady-plum-lod1.glb",
+      "kind": "skinned",
+      "targetHeight": 1.64,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "tris": 13000,
+      "lod1Tris": 1950,
+      "bones": 20,
+      "sizeKB": 1079.8,
+      "lod1SizeKB": 232.3,
+      "clothUVRect": [
+        0.5,
+        0.0,
+        1.0,
+        0.5
+      ]
+    },
+    "song-lady-cyan": {
+      "url": "./assets/humans/song-lady-cyan.glb",
+      "lod1Url": "./assets/humans/song-lady-cyan-lod1.glb",
+      "kind": "skinned",
+      "targetHeight": 1.65,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "tris": 13016,
+      "lod1Tris": 1950,
+      "bones": 20,
+      "sizeKB": 1087.2,
+      "lod1SizeKB": 228.8,
+      "clothUVRect": [
+        0.5,
+        0.0,
+        1.0,
+        0.5
+      ]
+    },
+    "song-elder-matron": {
+      "url": "./assets/humans/song-elder-matron.glb",
+      "lod1Url": "./assets/humans/song-elder-matron-lod1.glb",
+      "kind": "skinned",
+      "targetHeight": 1.59,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "tris": 13144,
+      "lod1Tris": 1950,
+      "bones": 20,
+      "sizeKB": 1026.2,
+      "lod1SizeKB": 222.4,
       "clothUVRect": [
         0.5,
         0.0,

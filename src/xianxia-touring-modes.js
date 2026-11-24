@@ -26,6 +26,7 @@ import { createBoat, createBoatMaterials } from './boat.js';
 import { hitsWalkablePlinthWall } from './song-architecture-kit.js';
 import { getGlobalWindState } from './wind-field.js';
 import { tslNoise2 } from './tsl/material-base.js';
+import { loadRealSongCarriagePack, createSongCarriagePBRMaterial } from './instanced-morph-pipeline.js';
 
 // ============================================================================
 // 仙侠三态游览引擎（御剑飞行 / 落地漫步 + 踏水凌波 / 泛舟游江）
@@ -979,7 +980,7 @@ function buildSongRideableCarriage(scene) {
   root.add(horseRig.group);
 
   scene.add(root);
-  return {
+  const asset = {
     root,
     body,
     driverGroup,
@@ -990,7 +991,52 @@ function buildSongRideableCarriage(scene) {
     lanternPivot,
     lanternMat,
     horseRig,
+    sculptedMat: null,
+    sculptedWheelR: 0.72,
   };
+
+  // 浏览器端异步升级主角座驾车厢为 Blender 5.2 精雕「青漆鎏金锦盖敞轩车」(carriage-noble-pavilion)，
+  // 保留主角车内端坐视野、精雕奔跑骏马与 GPU 真实车轮滚转，Node 测试环境自动跳过！
+  if (typeof window !== 'undefined') {
+    loadRealSongCarriagePack().then(cPack => {
+      const cEntry = cPack?.['carriage-noble-pavilion'];
+      if (!cEntry?.geometry) return;
+      const sc = 1.10;
+      const cMat = createSongCarriagePBRMaterial(cEntry.srcMaterial, {
+        isInstanced: false,
+        hasTintZone: false,
+        wheelCenterY: cEntry.wheelCenterY,
+        wheelCenterZ: cEntry.wheelCenterZ,
+        wheelRadius: cEntry.wheelRadius,
+        wheelMinX: cEntry.wheelMinX,
+        carriageKey: 'player-noble-pavilion',
+      });
+      const mesh = new THREE.Mesh(cEntry.geometry.clone(), cMat);
+      mesh.name = 'player-sculpted-song-carriage';
+      mesh.rotation.y = Math.PI; // 局部 +Z 车辕翻转对齐主角座驾 -Z 前进方向！
+      mesh.scale.setScalar(sc);
+      // 对齐轮轴至 z = +0.46，使双辕前端正好夹住 z = -2.56 处奔跑骏马两侧！
+      mesh.position.set(0, 0, 0.46 + (cEntry.wheelCenterZ ?? 0) * sc);
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      root.add(mesh);
+
+      // 隐藏旧程序化方块车厢与程序化车轮，保留精雕骏马、车夫与宫灯！
+      body.visible = false;
+      wheelL.visible = false;
+      wheelR.visible = false;
+      // 把车夫与宫灯微移至 root 以便随精雕敞轩车同行
+      if (driverGroup && driverGroup.parent === body) {
+        body.remove(driverGroup);
+        driverGroup.position.set(0, 0.14, -0.58);
+        root.add(driverGroup);
+      }
+      asset.sculptedMat = cMat;
+      asset.sculptedWheelR = (cEntry.wheelRadius ?? 0.66) * sc;
+    });
+  }
+
+  return asset;
 }
 
 export function createXianxiaTouringController({
@@ -2228,10 +2274,14 @@ export function createXianxiaTouringController({
         // 车厢悬架微颠与侧倾
         carriageAsset.body.position.y = wheelJolt;
         carriageAsset.body.rotation.z = bodyRoll;
-        // 双十六辐大木车轮真实物理滚动（半径 0.715m）
+        // 双十六辐大木车轮真实物理滚动（半径 0.715m；同步驱动精雕车厢 GPU 车轮滚转！）
         const wheelRot = -carriageTravel / 0.715;
         carriageAsset.wheelL.rotation.x = wheelRot;
         carriageAsset.wheelR.rotation.x = wheelRot;
+        if (carriageAsset.sculptedMat?.userData?.uWheelAngle) {
+          carriageAsset.sculptedMat.userData.uWheelAngle.value = carriageTravel / (carriageAsset.sculptedWheelR || 0.72);
+          carriageAsset.sculptedMat.userData.uMoveAmp.value = moveFactor;
+        }
         // 束带锦帷与悬臂宫灯随车速微荡
         const swayBase = Math.sin(elapsed * 2.6 + carriageTravel * 0.75) * (0.03 + 0.045 * moveFactor);
         carriageAsset.curtainL.rotation.z = swayBase - bodyRoll * 0.6;

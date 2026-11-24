@@ -23,8 +23,10 @@ import {
   createNearSkinnedLODPool,
   createSongHumanPBRMaterial,
   createHumanNearSkinnedLODPool,
+  createSongCarriagePBRMaterial,
   loadRealCreatureAssetPack,
   loadRealSongHumanPack,
+  loadRealSongCarriagePack,
   updateSkinnedShowcaseActors,
 } from './instanced-morph-pipeline.js';
 import { computeCitizenParametricDNA } from './song-character-parametric.js';
@@ -1246,6 +1248,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
   };
   const carriageMesh = makeVehicleInst(dynAssets.carriage, carriageMat, carriageList, 'bianliang-sculpted-carriages', 9.6, 0.36);
   const riderMesh = makeVehicleInst(dynAssets.rider, riderMat, riderList, 'bianliang-sculpted-riders', 12.6, 0.42);
+  let sculptedCarriageBuckets = null;
 
   // =========================================================================
   // 3. 320+ 三重城头迎风大纛旌旗、十里御街/马行街/大虹桥招展酒幌与金明池水军战旗！
@@ -1848,67 +1851,166 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
   }
 
   // =========================================================================
-  // 4d. 浏览器异步接入 17 套 100% 雕刻骨骼北宋人物 .glb + 跨角色基础模型复用 + 实时程序化参数微雕！
-  //     - 朝廷文官 (song-official: 展脚幞头 + 紫/绯/绿/青公服)
-  //     - 大宋禁军重甲 (song-guard: 兜鍪顿项红缨 + 鱼鳞札甲 + 护心镜 + 披膊 + 腿裙 + 红缨枪)
-  //     - 开封府巡城兵 (song-patrol: 铁笠轻甲 + 护心镜 + 朴刀/长枪)
-  //     - 文士 (song-scholar) / 高僧 (song-monk) / 商贾 (song-merchant) / 百姓 (song-commoner)
-  //     - 斗笠力夫 (song-laborer) / 挑担货郎 (song-porter) / 仕女 (song-lady) / 披风贵女 (song-lady-cloak)
-  //     - 市井少妇 (song-woman) / 村妇大娘 (song-peasant-woman) / 老夫人 (song-elder-woman)
-  //     - 少年郎 (song-boy) / 小女童 (song-girl) / 草鞋稚童 (song-kid-straw)
-  //     - 近景 <= 36m 真骨骼 SkinnedMesh + 骨骼体型/胡须年龄/发色花白/宋代器物实时参数微雕
-  //     - 中远景 > 36m LOD1 骨骼烘焙 10 帧 GPU Morph InstancedMesh + 非均匀身高体宽变化
+  // =========================================================================
+  // 4c-2. 浏览器异步接入 6 套 Blender 5.2 不同形制北宋精雕马车 GLB（木构卷棚厢车 / 青漆鎏金敞轩车 /
+  //       黑漆鎏金紫帷油壁车 / 朱漆攒尖亭顶敞车 / 双轮木栏商运大车 / 市井卷棚客车），
+  //       按社会阶层混编分配 + GPU TSL 双轮物理滚转 + 匹配真实奔跑 Horse.glb 辕马！
+  // =========================================================================
+  const CARRIAGE_STYLE_ORDER = [
+    'carriage-wood-cabin',
+    'carriage-noble-pavilion',
+    'carriage-lacquer-noble',
+    'carriage-vermilion-canopy',
+    'carriage-freight-cart',
+    'carriage-folk-covered',
+  ];
+  if (useBrowserMorph && carriageList.length > 0) {
+    loadRealSongCarriagePack().then(cPack => {
+      if (!cPack) return;
+      const avail = CARRIAGE_STYLE_ORDER.filter(id => cPack[id]?.geometry);
+      if (!avail.length) return;
+
+      const pickStyleFor = (vc, idx) => {
+        // 确保全城 6 种不同形制宋代马车全部登场，同时兼顾社会阶层匹配！
+        if (idx < avail.length) return avail[idx];
+        const cls = vc.socialClass || 'merchant';
+        if (cls === 'official') {
+          const pool = ['carriage-vermilion-canopy', 'carriage-noble-pavilion', 'carriage-lacquer-noble'].filter(id => cPack[id]);
+          if (pool.length) return pool[idx % pool.length];
+        }
+        if (cls === 'lady') {
+          const pool = ['carriage-lacquer-noble', 'carriage-noble-pavilion', 'carriage-wood-cabin'].filter(id => cPack[id]);
+          if (pool.length) return pool[idx % pool.length];
+        }
+        if (cls === 'porter') {
+          const pool = ['carriage-freight-cart', 'carriage-folk-covered'].filter(id => cPack[id]);
+          if (pool.length) return pool[idx % pool.length];
+        }
+        return avail[idx % avail.length];
+      };
+
+      const styleGroups = new Map(avail.map(id => [id, []]));
+      for (let i = 0; i < carriageList.length; i++) {
+        const sid = pickStyleFor(carriageList[i], i);
+        styleGroups.get(sid).push(carriageList[i]);
+      }
+
+      const buckets = [];
+      for (const [sid, subList] of styleGroups.entries()) {
+        if (!subList.length) continue;
+        const cEntry = cPack[sid];
+        const cap = Math.max(1, subList.length);
+        const geo = cEntry.geometry.clone();
+        const animArr = new Float32Array(cap * 4);
+        for (let i = 0; i < subList.length; i++) {
+          const vc = subList[i];
+          vc._horseOffZ = cEntry.horseOffsetZ ?? 1.85;
+          vc._wheelR = cEntry.wheelRadius ?? 0.62;
+          animArr[i * 4] = vc._a0 ?? vc.phase;
+          animArr[i * 4 + 1] = vc._a1 ?? 9.6;
+          animArr[i * 4 + 2] = vc._a2 ?? 0.36;
+          animArr[i * 4 + 3] = vc.wheelAngle ?? vc.phase;
+        }
+        const animAttr = new THREE.InstancedBufferAttribute(animArr, 4);
+        animAttr.setUsage(THREE.DynamicDrawUsage);
+        geo.setAttribute('aVehAnim', animAttr);
+
+        const cMat = createSongCarriagePBRMaterial(cEntry.srcMaterial, {
+          timeUniform,
+          isInstanced: true,
+          hasTintZone: cEntry.hasTintZone,
+          tintStrength: sid === 'carriage-lacquer-noble' ? 0.82 : 0.72,
+          wheelCenterY: cEntry.wheelCenterY,
+          wheelCenterZ: cEntry.wheelCenterZ,
+          wheelRadius: cEntry.wheelRadius,
+          wheelMinX: cEntry.wheelMinX,
+          carriageKey: sid,
+        });
+        const inst = new THREE.InstancedMesh(geo, cMat, cap);
+        inst.name = `bianliang-blender-${sid}`;
+        inst.frustumCulled = false;
+        inst.receiveShadow = true;
+        inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        for (let i = 0; i < subList.length; i++) {
+          tmpColor.setRGB(subList[i]._r ?? 1, subList[i]._g ?? 1, subList[i]._b ?? 1);
+          inst.setColorAt(i, tmpColor);
+        }
+        if (inst.instanceColor) {
+          inst.instanceColor.setUsage(THREE.DynamicDrawUsage);
+          inst.instanceColor.needsUpdate = true;
+        }
+        inst.userData._animAttr = animAttr;
+        crowdRoot.add(inst);
+        buckets.push({ id: sid, list: subList, mesh: inst, scaleMul: 0.96 });
+      }
+      if (buckets.length > 0) {
+        carriageMesh.visible = false;
+        sculptedCarriageBuckets = buckets;
+      }
+    });
+  }
+
+  // =========================================================================
+  // 4d. 浏览器异步接入 25 套 100% 雕刻骨骼北宋人物 .glb + 跨角色基础模型复用 + 实时程序化参数微雕！
   // =========================================================================
   const ROLE_TO_HUMAN_ARCHETYPE = {
     scholar: {
       split: [
-        { id: 'song-scholar',      scaleMul: 0.78, tintStrength: 0.86 },
-        { id: 'song-scholar',      scaleMul: 0.78, tintStrength: 0.86 },
-        { id: 'song-merchant',     scaleMul: 0.78, tintStrength: 0.82 },
-        { id: 'song-monk',         scaleMul: 0.78, tintStrength: 0.60 },
+        { id: 'song-scholar',       scaleMul: 0.78, tintStrength: 0.86 },
+        { id: 'song-scholar-white', scaleMul: 0.78, tintStrength: 0.86 },
+        { id: 'song-merchant',      scaleMul: 0.78, tintStrength: 0.82 },
+        { id: 'song-monk',          scaleMul: 0.78, tintStrength: 0.60 },
       ],
     },
     merchant: {
       split: [
-        { id: 'song-merchant',     scaleMul: 0.78, tintStrength: 0.76 },
-        { id: 'song-commoner',     scaleMul: 0.78, tintStrength: 0.84 },
-        { id: 'song-scholar',      scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-merchant',      scaleMul: 0.78, tintStrength: 0.76 },
+        { id: 'song-commoner',      scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-scholar',       scaleMul: 0.78, tintStrength: 0.84 },
       ],
     },
     lady: {
       split: [
-        { id: 'song-lady',         scaleMul: 0.78, tintStrength: 0.84 },
-        { id: 'song-woman',        scaleMul: 0.78, tintStrength: 0.84 },
-        { id: 'song-lady-cloak',   scaleMul: 0.78, tintStrength: 0.82 },
+        { id: 'song-lady',          scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-lady-celadon',  scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-lady-plum',     scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-lady-cyan',     scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-lady-ivory',    scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-woman',         scaleMul: 0.78, tintStrength: 0.84 },
       ],
     },
     parasolLady: {
       split: [
-        { id: 'song-lady-cloak',   scaleMul: 0.78, tintStrength: 0.82 },
-        { id: 'song-lady',         scaleMul: 0.78, tintStrength: 0.84 },
-        { id: 'song-woman',        scaleMul: 0.78, tintStrength: 0.82 },
+        { id: 'song-lady-cloak',    scaleMul: 0.78, tintStrength: 0.82 },
+        { id: 'song-lady-plum',     scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-lady-cyan',     scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-lady',          scaleMul: 0.78, tintStrength: 0.84 },
       ],
     },
     palaceAttendant: {
       split: [
-        { id: 'song-lady',         scaleMul: 0.77, tintStrength: 0.86 },
-        { id: 'song-woman',        scaleMul: 0.77, tintStrength: 0.84 },
+        { id: 'song-lady',          scaleMul: 0.77, tintStrength: 0.86 },
+        { id: 'song-lady-ivory',    scaleMul: 0.77, tintStrength: 0.84 },
+        { id: 'song-lady-celadon',  scaleMul: 0.77, tintStrength: 0.84 },
+        { id: 'song-woman',         scaleMul: 0.77, tintStrength: 0.84 },
       ],
     },
     imperialGuard: { id: 'song-guard',    scaleMul: 0.78, tintStrength: 0.88 },
     citySoldier: {
       split: [
-        { id: 'song-patrol',       scaleMul: 0.78, tintStrength: 0.88 },
-        { id: 'song-patrol',       scaleMul: 0.78, tintStrength: 0.88 },
-        { id: 'song-guard',        scaleMul: 0.77, tintStrength: 0.84 },
+        { id: 'song-patrol',        scaleMul: 0.78, tintStrength: 0.88 },
+        { id: 'song-patrol',        scaleMul: 0.78, tintStrength: 0.88 },
+        { id: 'song-guard',         scaleMul: 0.77, tintStrength: 0.84 },
       ],
     },
     courtOfficial: { id: 'song-official', scaleMul: 0.78, tintStrength: 0.90 },
     townsfolk: {
       split: [
         { id: 'song-woman',         scaleMul: 0.78, tintStrength: 0.80 },
+        { id: 'song-woman-tan',     scaleMul: 0.78, tintStrength: 0.80 },
         { id: 'song-peasant-woman', scaleMul: 0.78, tintStrength: 0.80 },
         { id: 'song-elder-woman',   scaleMul: 0.78, tintStrength: 0.74 },
+        { id: 'song-elder-matron',  scaleMul: 0.78, tintStrength: 0.74 },
         { id: 'song-commoner',      scaleMul: 0.78, tintStrength: 0.84 },
         { id: 'song-laborer',       scaleMul: 0.78, tintStrength: 0.80 },
       ],
@@ -1924,12 +2026,14 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
       split: [
         { id: 'song-porter',        scaleMul: 0.78, tintStrength: 0.84 },
         { id: 'song-peasant-woman', scaleMul: 0.78, tintStrength: 0.80 },
+        { id: 'song-woman-tan',     scaleMul: 0.78, tintStrength: 0.80 },
         { id: 'song-merchant',      scaleMul: 0.78, tintStrength: 0.76 },
       ],
     },
     child: {
       split: [
         { id: 'song-boy',           scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-boy-toddler',   scaleMul: 0.78, tintStrength: 0.84 },
         { id: 'song-girl',          scaleMul: 0.78, tintStrength: 0.84 },
         { id: 'song-kid-straw',     scaleMul: 0.78, tintStrength: 0.82 },
       ],
@@ -1940,17 +2044,25 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
     'song-guard':         4,
     'song-patrol':        3,
     'song-scholar':       3,
+    'song-scholar-white': 2,
     'song-monk':          2,
     'song-merchant':      3,
-    'song-commoner':      3,
+    'song-commoner':      2,
     'song-laborer':       2,
     'song-porter':        2,
-    'song-lady':          3,
+    'song-lady':          2,
     'song-lady-cloak':    2,
+    'song-lady-ivory':    2,
+    'song-lady-plum':     2,
+    'song-lady-cyan':     2,
+    'song-lady-celadon':  2,
     'song-woman':         2,
+    'song-woman-tan':     2,
     'song-peasant-woman': 2,
     'song-elder-woman':   2,
+    'song-elder-matron':  2,
     'song-boy':           2,
+    'song-boy-toddler':   2,
     'song-girl':          2,
     'song-kid-straw':     2,
   };
@@ -2779,7 +2891,14 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
       }
     };
     const commitHorseMorph = (updateFrameTick & 1) === 0;
-    writeVehicleMesh(carriageList, carriageMesh, { isCarriage: true });
+    if (sculptedCarriageBuckets) {
+      for (let bi = 0; bi < sculptedCarriageBuckets.length; bi++) {
+        const bk = sculptedCarriageBuckets[bi];
+        writeVehicleMesh(bk.list, bk.mesh, { isCarriage: true, scaleMul: bk.scaleMul });
+      }
+    } else {
+      writeVehicleMesh(carriageList, carriageMesh, { isCarriage: true });
+    }
     writeVehicleMesh(riderList, riderMesh, { riderGallopBob: Boolean(riderHorseMorphMesh), morphRate: 1.22, morphAmp: 0.95 });
     if (donkeyGroup) {
       writeVehicleMesh(donkeyEntries, donkeyGroup.mesh, {
@@ -2808,7 +2927,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
           const dx = vc.curX - camX, dz = vc.curZ - camZ;
           if (dx * dx + dz * dz > VEHICLE_DRAW_R2) continue;
         }
-        const fwdOff = 1.78 * vc.scale;
+        const fwdOff = (vc._horseOffZ ?? 1.78) * vc.scale;
         const hx = vc.curX + vc.ux * fwdOff;
         const hz = vc.curZ + vc.uz * fwdOff;
         const hy = surfaceYAt(hx, hz);

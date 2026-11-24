@@ -1,5 +1,7 @@
 import * as THREE from 'three/webgpu';
 import {
+  Fn,
+  If,
   uv,
   step,
   smoothstep,
@@ -7,7 +9,13 @@ import {
   vec3,
   mix,
   dot,
+  abs,
+  sin,
+  cos,
   clamp,
+  uniform,
+  attribute,
+  positionLocal,
   texture,
   materialReference,
   diffuseColor,
@@ -1121,14 +1129,13 @@ export function createSongHumanPBRMaterial(srcMat, {
       const robeColored = mix(baseRgb, targetTint.mul(clamp(lum.mul(1.26), 0.32, 1.34)), refTintStrength);
 
       // 2) Q0 面部与毛发年龄参数微调：
-      //    - 仅作用于冠帽线以下自然鬓发/胡须区 (uvc.y > 0.73 in flipped glTF V!)，确保黑漆幞头/儒巾/头盔永不发白！
-      //    - 同时避开正面双目窄带 (u ∈ [0.15..0.35], v ∈ [0.70..0.82])，确保眼珠永远乌黑有神！
+      //    - 严格锁定在冠帽线以下 (uvc.y > 0.73) 且彻底避开整个正面脸框 (u ∈ [0.11..0.39])，
+      //      仅对两侧鬓发、耳后与后脑乌发施加霜白老化，100% 杜绝眼眶/鼻梁/眉眼发白及黑漆冠帽泛灰！
       //    - 肤色区 (lum >= 0.24) 按 refSkinShift 微调冷暖白皙/健康小麦日晒肤色！
-      const isDarkHair = float(1.0).sub(smoothstep(0.16, 0.27, lum));
-      const belowHatBrim = smoothstep(0.73, 0.77, uvc.y);
-      const inEyeU = smoothstep(0.13, 0.16, uvc.x).mul(float(1.0).sub(smoothstep(0.34, 0.37, uvc.x)));
-      const inEyeV = smoothstep(0.67, 0.70, uvc.y).mul(float(1.0).sub(smoothstep(0.83, 0.86, uvc.y)));
-      const hairAgeMask = isDarkHair.mul(belowHatBrim).mul(float(1.0).sub(inEyeU.mul(inEyeV)));
+      const isDarkHair = float(1.0).sub(smoothstep(0.16, 0.26, lum));
+      const belowHatBrim = smoothstep(0.72, 0.76, uvc.y);
+      const inFrontFaceU = smoothstep(0.105, 0.135, uvc.x).mul(float(1.0).sub(smoothstep(0.365, 0.395, uvc.x)));
+      const hairAgeMask = isDarkHair.mul(belowHatBrim).mul(float(1.0).sub(inFrontFaceU));
       const silverHair = vec3(0.74, 0.72, 0.69).mul(clamp(lum.mul(2.8).add(0.45), 0.45, 1.05));
       const skinToned = baseRgb.mul(vec3(1.04, 1.01, 0.98)).mul(refSkinShift);
       const headFinal = mix(skinToned, mix(baseRgb, silverHair, refHairGray), hairAgeMask);
@@ -1592,4 +1599,170 @@ export function updateSkinnedShowcaseActors(dt, camPos = null, maxDist = 48) {
       applyParametricDNAFrame(rec.paramKit, rec.dna, false);
     }
   }
+}
+
+// ============================================================================
+// Blender 5.2 六款不同形制北宋雕刻马车 WebGPU 原生 TSL 材质与异步资产加载器
+// - 精确依据 Blender 实测轮轴坐标 (wheelCenterY, wheelCenterZ, wheelRadius, wheelMinX)
+//   在 GPU localPositionNode 中实时驱动双侧木轮真实物理滚转（ω = v / R，驻车稳停！）
+// - 支持 Q1 (uv.x >= 0.5 && uv.y >= 0.5) 选择性车篷/紫帷染色，木构/车轮/鎏金轴毂保持 100% 原生 PBR！
+// ============================================================================
+export function createSongCarriagePBRMaterial(srcMat, {
+  timeUniform = null,
+  isInstanced = true,
+  hasTintZone = false,
+  tintStrength = 0.76,
+  wheelCenterY = 0.58,
+  wheelCenterZ = -0.55,
+  wheelRadius = 0.58,
+  wheelMinX = 0.65,
+  carriageKey = '',
+} = {}) {
+  const srcMap = srcMat?.map || null;
+  if (srcMap) srcMap.colorSpace = THREE.SRGBColorSpace;
+  const uTime = timeUniform?.isNode ? timeUniform : uniform(timeUniform?.value ?? 0.0);
+  const uWheelAngle = uniform(0.0);
+  const uMoveAmp = uniform(0.0);
+  const cacheKey = `song-carriage-${isInstanced ? 'inst' : 'solo'}-${hasTintZone ? 't' : 'n'}-${carriageKey || srcMap?.id || 0}`;
+
+  const mat = new SongStandardNodeMaterial({
+    color: 0xffffff,
+    map: srcMap,
+    normalMap: srcMat?.normalMap || null,
+    normalScale: new THREE.Vector2(0.60, 0.60),
+    roughnessMap: srcMat?.roughnessMap || null,
+    metalnessMap: srcMat?.metalnessMap || null,
+    roughness: srcMat?.roughnessMap ? 1.0 : 0.68,
+    metalness: srcMat?.metalnessMap ? 1.0 : 0.06,
+    vertexColors: false,
+    side: THREE.DoubleSide,
+  });
+  mat.customProgramCacheKey = () => cacheKey;
+  mat.userData.uWheelAngle = uWheelAngle;
+  mat.userData.uMoveAmp = uMoveAmp;
+
+  // GPU 物理车轮滚转 + 行进中柔和车厢悬架微晃！
+  const wY = float(wheelCenterY);
+  const wZ = float(wheelCenterZ);
+  const wMaxY = float(wheelRadius * 2.18);
+  const wMinX = float(wheelMinX);
+  const wMaxDZ = float(wheelRadius * 1.15);
+
+  if (isInstanced) {
+    const aVehAnim = attribute('aVehAnim', 'vec4');
+    mat.localPositionNode = Fn(() => {
+      const p = positionLocal.toVar();
+      const orig = positionLocal;
+      const vPhase = aVehAnim.x;
+      const vRate = aVehAnim.y;
+      const vAmp = aVehAnim.z;
+      const wheelAng = aVehAnim.w;
+      const moveMask = clamp(vAmp.mul(5.0), 0.0, 1.0);
+
+      const isWheel = abs(orig.x).greaterThan(wMinX)
+        .and(orig.y.lessThan(wMaxY))
+        .and(abs(orig.z.sub(wZ)).lessThan(wMaxDZ));
+
+      If(isWheel, () => {
+        const dy = orig.y.sub(wY);
+        const dz = orig.z.sub(wZ);
+        const cw = cos(wheelAng);
+        const sw = sin(wheelAng);
+        p.y.assign(wY.add(dy.mul(cw)).sub(dz.mul(sw)));
+        p.z.assign(wZ.add(dy.mul(sw)).add(dz.mul(cw)));
+      }).ElseIf(orig.y.greaterThan(wY.mul(0.85)), () => {
+        const bounce = sin(uTime.mul(vRate).add(vPhase).mul(2.0)).mul(0.015).mul(moveMask);
+        p.y.addAssign(bounce);
+      });
+      return p;
+    });
+  } else {
+    mat.localPositionNode = Fn(() => {
+      const p = positionLocal.toVar();
+      const orig = positionLocal;
+      const isWheel = abs(orig.x).greaterThan(wMinX)
+        .and(orig.y.lessThan(wMaxY))
+        .and(abs(orig.z.sub(wZ)).lessThan(wMaxDZ));
+
+      If(isWheel, () => {
+        const dy = orig.y.sub(wY);
+        const dz = orig.z.sub(wZ);
+        const cw = cos(uWheelAngle);
+        const sw = sin(uWheelAngle);
+        p.y.assign(wY.add(dy.mul(cw)).sub(dz.mul(sw)));
+        p.z.assign(wZ.add(dy.mul(sw)).add(dz.mul(cw)));
+      }).ElseIf(orig.y.greaterThan(wY.mul(0.85)), () => {
+        p.y.addAssign(sin(uTime.mul(9.5)).mul(0.014).mul(uMoveAmp));
+      });
+      return p;
+    });
+  }
+
+  if (srcMap && hasTintZone && isInstanced) {
+    const tintStr = float(tintStrength);
+    mat.postDiffuseColorNode = (builder) => {
+      const uvc = uv();
+      const rawTex = texture(srcMap, uvc).rgb;
+      const canopyMask = step(0.5, uvc.x).mul(step(0.5, uvc.y));
+      const targetTint = builder.object?.instanceColor ? instanceColor.rgb : vec3(1.0, 1.0, 1.0);
+      const lum = dot(rawTex, vec3(0.299, 0.587, 0.114));
+      const tinted = mix(rawTex, targetTint.mul(clamp(lum.mul(1.28), 0.30, 1.32)), tintStr);
+      return mix(rawTex, tinted, canopyMask);
+    };
+  } else if (srcMap && isInstanced) {
+    // 绕过 super 默认全局 instanceColor 乘色，保持木栏货车等原木/鎏金原色纯净！
+    mat.postDiffuseColorNode = () => texture(srcMap, uv()).rgb;
+  }
+
+  return mat;
+}
+
+let cachedCarriagePackPromise = null;
+
+export function loadRealSongCarriagePack(manifestUrl = './assets/carriages/manifest.json') {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') {
+    return Promise.resolve(null);
+  }
+  if (cachedCarriagePackPromise) return cachedCarriagePackPromise;
+
+  const gltfLoader = new GLTFLoader();
+  cachedCarriagePackPromise = fetch(manifestUrl)
+    .then(res => (res.ok ? res.json() : null))
+    .then(async manifest => {
+      if (!manifest?.carriages) return null;
+      const result = {};
+      const entries = Object.entries(manifest.carriages);
+      await Promise.all(entries.map(async ([key, cfg]) => {
+        try {
+          const gltf = await new Promise((resolve, reject) => {
+            gltfLoader.load(cfg.url, resolve, undefined, reject);
+          });
+          let mesh = null;
+          gltf.scene.traverse(o => { if (o.isMesh && !mesh) mesh = o; });
+          if (!mesh?.geometry) return;
+          const srcMaterial = mesh.material;
+          if (srcMaterial?.map) srcMaterial.map.colorSpace = THREE.SRGBColorSpace;
+          result[key] = {
+            id: key,
+            label: cfg.label || key,
+            role: cfg.role || 'merchant',
+            geometry: mesh.geometry,
+            srcMaterial,
+            hasTintZone: Boolean(cfg.hasTintZone),
+            wheelCenterY: cfg.wheelCenterY ?? 0.58,
+            wheelCenterZ: cfg.wheelCenterZ ?? -0.55,
+            wheelRadius: cfg.wheelRadius ?? 0.58,
+            wheelMinX: cfg.wheelMinX ?? 0.65,
+            horseOffsetZ: cfg.horseOffsetZ ?? 1.78,
+            shaftFrontZ: cfg.shaftFrontZ ?? 2.35,
+          };
+        } catch (err) {
+          console.warn(`[song-carriage-pipeline] 加载 ${key} (${cfg.url}) 失败:`, err?.message || err);
+        }
+      }));
+      return Object.keys(result).length ? result : null;
+    })
+    .catch(() => null);
+
+  return cachedCarriagePackPromise;
 }

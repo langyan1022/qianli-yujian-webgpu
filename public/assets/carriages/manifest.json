@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "description": "Blender 5.2 6-Style Sculpted Northern Song Dynasty Carriages (Axle-Aligned +Z Forward, PBR WebP Atlas, Q1 Selective Canopy Tinting, TSL GPU Wheel-Roll Metadata)",
+  "carriages": {
+    "carriage-wood-cabin": {
+      "url": "./assets/carriages/carriage-wood-cabin.glb",
+      "label": "北宋木构卷棚厢车",
+      "role": "merchant",
+      "tris": 8599,
+      "sizeKB": 743.1,
+      "hasTintZone": true,
+      "wheelCenterY": 0.6214,
+      "wheelCenterZ": 0.029,
+      "wheelRadius": 0.6214,
+      "wheelMinX": 0.9029,
+      "horseOffsetZ": 1.85,
+      "shaftFrontZ": 2.35
+    },
+    "carriage-noble-pavilion": {
+      "url": "./assets/carriages/carriage-noble-pavilion.glb",
+      "label": "北宋青漆鎏金锦盖敞轩车",
+      "role": "noble",
+      "tris": 9199,
+      "sizeKB": 729.4,
+      "hasTintZone": true,
+      "wheelCenterY": 0.6555,
+      "wheelCenterZ": -0.0174,
+      "wheelRadius": 0.6555,
+      "wheelMinX": 0.9398,
+      "horseOffsetZ": 1.85,
+      "shaftFrontZ": 2.35
+    },
+    "carriage-lacquer-noble": {
+      "url": "./assets/carriages/carriage-lacquer-noble.glb",
+      "label": "北宋黑漆鎏金紫帷油壁车",
+      "role": "noble",
+      "tris": 9200,
+      "sizeKB": 790.8,
+      "hasTintZone": true,
+      "wheelCenterY": 0.6423,
+      "wheelCenterZ": -0.4164,
+      "wheelRadius": 0.6423,
+      "wheelMinX": 0.857,
+      "horseOffsetZ": 1.85,
+      "shaftFrontZ": 2.35
+    },
+    "carriage-vermilion-canopy": {
+      "url": "./assets/carriages/carriage-vermilion-canopy.glb",
+      "label": "北宋朱漆攒尖亭顶敞车",
+      "role": "official",
+      "tris": 8800,
+      "sizeKB": 788.2,
+      "hasTintZone": true,
+      "wheelCenterY": 0.7,
+      "wheelCenterZ": -0.336,
+      "wheelRadius": 0.7,
+      "wheelMinX": 0.9215,
+      "horseOffsetZ": 1.85,
+      "shaftFrontZ": 2.35
+    },
+    "carriage-freight-cart": {
+      "url": "./assets/carriages/carriage-freight-cart.glb",
+      "label": "北宋双轮木栏商运大车",
+      "role": "freight",
+      "tris": 8197,
+      "sizeKB": 565.9,
+      "hasTintZone": false,
+      "wheelCenterY": 0.6562,
+      "wheelCenterZ": -0.3665,
+      "wheelRadius": 0.6562,
+      "wheelMinX": 0.8839,
+      "horseOffsetZ": 1.85,
+      "shaftFrontZ": 2.35
+    },
+    "carriage-folk-covered": {
+      "url": "./assets/carriages/carriage-folk-covered.glb",
+      "label": "北宋市井简朴卷棚双轮车",
+      "role": "folk",
+      "tris": 8400,
+      "sizeKB": 581.9,
+      "hasTintZone": true,
+      "wheelCenterY": 0.5474,
+      "wheelCenterZ": 0.4175,
+      "wheelRadius": 0.5474,
+      "wheelMinX": 0.7346,
+      "horseOffsetZ": 1.85,
+      "shaftFrontZ": 2.35
+    }
+  }
+}

@@ -1,16 +1,16 @@
 import * as THREE from 'three';
 
 // ============================================================================
-// 北宋人物「基础 GLB + 实时程序化参数微雕（体型骨骼 / 年龄胡须发色 / 双层宋锦色谱 / 角色器物）」系统
+// 北宋人物「基础 GLB + 实时程序化参数微雕（体型骨骼 / 真实发丝贴片胡须 / 双层宋锦色谱 / 角色器物）」系统
 // ----------------------------------------------------------------------------
 // 设计原则：
-//  - GLB 仅作为高质量雕刻基础底模，绝不让街头出现千篇一律的复制人！
-//  - 同一基础 GLB 通过确定性 DNA 种子在运行期零 GC 实时微雕：
-//      1. 骨骼参数化体型（身高、肩宽、胸厚、腰臀、头型比例、老态含胸前倾、步频）
-//      2. 年龄与毛发演化（青年无须 -> 壮年八字胡短须 -> 中年三绺长髯 -> 霜白长须寿眉 + TSL 实时花白发色！）
+//  - GLB 仅作为 25 套全精雕基础底模，通过确定性 DNA 种子零 GC 实时微雕：
+//      1. 骨骼参数化体型（身高、肩宽、胸厚、腰臀、头型微调、老态含胸前倾、步频）
+//      2. AAA 级多层曲面发丝透明贴片胡须（256×256 逐根发丝 Alpha 羽化贴图 + 下颌弧面贴合，
+//         按 neck 骨骼长度自动反算真实下巴锚点，彻底杜绝尖锥塑料胡与眼鼻错位！）
 //      3. 宋代女性发饰（步摇金钗 / 白玉簪 / 宋代簪花牡丹海棠）
 //      4. 跨角色动态换装与手持器物（禁军红缨枪 / 巡兵朴刀 / 仕女油纸伞与团扇 / 文士折扇书卷 / 文官朝笏）
-//      5. TSL 多通道着色（主衣袍宋代色谱 + 次衣裤裙副色微调 + 肤色冷暖晒黑度 + 织物糙度）
+//      5. TSL 多通道着色（主衣袍宋代色谱 + 次衣裤裙副色微调 + 肤色冷暖晒黑度 + 两鬓发色花白）
 // ============================================================================
 
 function hash32(n) {
@@ -50,11 +50,10 @@ export const SONG_ROLE_PALETTES = {
   hawker: [0x506c82, 0x8c6844, 0x647458, 0x785848, 0x967e56],
   // 顽童：桃粉/天青/鹅黄/嫩绿/米白
   child: [0x5ea29e, 0xd88892, 0xdcb460, 0x74a474, 0x6a8eb0, 0xd89668],
-  // 高僧：禅灰/枯木褐/烟青（袈裟保持原杏橘色不受染）
+  // 高僧：禅灰/枯木褐/烟青
   monk: [0x7c746c, 0x6e6860, 0x867a6a, 0x686e70],
 };
 
-// 次要衣裙/裤装/衬里副色微调色盘（仅作用于 Q2/Q3 非肤非黑非金属织物！）
 const SECONDARY_GARMENT_TINTS = [
   0xc8b8a4, 0x98a4a8, 0xa89284, 0x8e9a88, 0xb89698, 0x8692a2, 0xbca884, 0x9c8e9c,
 ];
@@ -64,33 +63,22 @@ const PARASOL_CANOPY_COLORS = [
 ];
 
 const FEMALE_ARCHETYPES = new Set([
-  'song-lady', 'song-lady-cloak', 'song-woman', 'song-peasant-woman', 'song-elder-woman', 'song-girl',
+  'song-lady', 'song-lady-cloak', 'song-lady-ivory', 'song-lady-plum', 'song-lady-cyan', 'song-lady-celadon',
+  'song-woman', 'song-woman-tan', 'song-peasant-woman', 'song-elder-woman', 'song-elder-matron', 'song-girl',
 ]);
-const YOUNG_FEMALE_ARCHETYPES = new Set(['song-lady', 'song-lady-cloak', 'song-woman']);
-const CHILD_ARCHETYPES = new Set(['song-boy', 'song-girl', 'song-kid-straw']);
+const YOUNG_FEMALE_ARCHETYPES = new Set([
+  'song-lady', 'song-lady-cloak', 'song-lady-ivory', 'song-lady-plum', 'song-lady-cyan', 'song-lady-celadon',
+  'song-woman', 'song-woman-tan',
+]);
+const CHILD_ARCHETYPES = new Set(['song-boy', 'song-boy-toddler', 'song-girl', 'song-kid-straw']);
 const ARMORED_ARCHETYPES = new Set(['song-guard', 'song-patrol']);
 const NO_BEARD_ARCHETYPES = new Set([
-  'song-lady', 'song-lady-cloak', 'song-woman', 'song-peasant-woman', 'song-elder-woman',
-  'song-boy', 'song-girl', 'song-kid-straw', 'song-monk',
+  ...FEMALE_ARCHETYPES,
+  ...CHILD_ARCHETYPES,
+  'song-monk',
 ]);
 const ALREADY_BEARDED_ARCHETYPES = new Set(['song-official', 'song-scholar', 'song-merchant']);
 const HAS_BUILT_IN_PROP_ARCHETYPES = new Set(['song-porter']);
-
-// 精确校准各基础模型 head 骨骼原点到嘴唇/下巴/发髻的局部偏移（由 Blender GLB 实测！）
-const HEAD_FACE_ANCHOR = {
-  'song-official':      { mouthY: -0.038, z: 0.092, pinY: 0.140 },
-  'song-scholar':       { mouthY: -0.038, z: 0.088, pinY: 0.145 },
-  'song-guard':         { mouthY: -0.022, z: 0.086, pinY: 0.130 },
-  'song-patrol':        { mouthY: -0.022, z: 0.086, pinY: 0.130 },
-  'song-merchant':      { mouthY: -0.024, z: 0.082, pinY: 0.130 },
-  'song-commoner':      { mouthY: -0.024, z: 0.088, pinY: 0.135 },
-  'song-laborer':       { mouthY: -0.022, z: 0.086, pinY: 0.130 },
-  'song-lady':          { mouthY: -0.020, z: 0.082, pinY: 0.148 },
-  'song-lady-cloak':    { mouthY: -0.020, z: 0.082, pinY: 0.152 },
-  'song-woman':         { mouthY: -0.020, z: 0.082, pinY: 0.148 },
-  'song-peasant-woman': { mouthY: -0.020, z: 0.082, pinY: 0.142 },
-  'song-elder-woman':   { mouthY: -0.020, z: 0.082, pinY: 0.142 },
-};
 
 function findBoneByName(bones, name) {
   if (bones[name]) return bones[name];
@@ -103,18 +91,16 @@ function findBoneByName(bones, name) {
 
 /**
  * 为任意单个北宋市民/官员/士兵生成确定性「程序化参数微雕 DNA」
- * 保证哪怕数十人共享同一基础 GLB，每人身高体态、脸型比例、胡须年龄、发色花白度、主副衣色与随身器物皆截然不同！
  */
 export function computeCitizenParametricDNA(seed = 1, role = 'townsfolk', archetypeId = 'song-commoner') {
   const rng = makeSeedRng(seed * 7919 + archetypeId.length * 131 + role.length * 53);
   const isChild = CHILD_ARCHETYPES.has(archetypeId);
   const isFemale = FEMALE_ARCHETYPES.has(archetypeId);
   const isArmored = ARMORED_ARCHETYPES.has(archetypeId);
-  const isElderBase = archetypeId === 'song-elder-woman' || archetypeId === 'song-monk';
+  const isElderBase = archetypeId === 'song-elder-woman' || archetypeId === 'song-elder-matron' || archetypeId === 'song-monk';
   const isGuardRole = role === 'imperialGuard' || role === 'citySoldier' || isArmored;
   const isOfficialRole = role === 'courtOfficial' || archetypeId === 'song-official';
 
-  // 1) 年龄层级决定发色花白、胡须款式、含胸体态与步速！
   let ageTier = 'adult';
   const ageRoll = rng();
   if (isChild) {
@@ -126,41 +112,39 @@ export function computeCitizenParametricDNA(seed = 1, role = 'townsfolk', archet
   } else if (isGuardRole) {
     ageTier = ageRoll < 0.55 ? 'youth' : (ageRoll < 0.90 ? 'adult' : 'mature');
   } else if (YOUNG_FEMALE_ARCHETYPES.has(archetypeId)) {
-    ageTier = ageRoll < 0.72 ? 'youth' : 'adult';
+    ageTier = ageRoll < 0.74 ? 'youth' : 'adult';
   } else if (role === 'lady' || role === 'parasolLady' || role === 'palaceAttendant') {
     ageTier = ageRoll < 0.68 ? 'youth' : 'adult';
   } else {
-    ageTier = ageRoll < 0.25 ? 'youth' : (ageRoll < 0.58 ? 'adult' : (ageRoll < 0.82 ? 'mature' : 'elder'));
+    ageTier = ageRoll < 0.26 ? 'youth' : (ageRoll < 0.60 ? 'adult' : (ageRoll < 0.84 ? 'mature' : 'elder'));
   }
 
-  // 2) 骨骼参数化体型微雕
   const heightMin = isGuardRole ? 0.98 : (isChild ? 0.91 : 0.94);
   const heightMax = isGuardRole ? 1.06 : (isChild ? 1.09 : 1.06);
   const heightScale = heightMin + rng() * (heightMax - heightMin) - (ageTier === 'elder' ? 0.025 : 0);
 
-  const buildRoll = rng(); // 0=清瘦 .. 1=魁梧/丰润
+  const buildRoll = rng();
   const shoulderScale = isFemale
-    ? (0.93 + buildRoll * 0.12)
-    : (isGuardRole ? (0.98 + buildRoll * 0.13) : (0.92 + buildRoll * 0.18));
+    ? (0.94 + buildRoll * 0.11)
+    : (isGuardRole ? (0.98 + buildRoll * 0.11) : (0.93 + buildRoll * 0.15));
   const torsoDepth = isFemale
-    ? (0.94 + rng() * 0.10)
-    : (0.92 + buildRoll * 0.18 + (role === 'merchant' || isOfficialRole ? 0.04 : 0));
-  const waistWidth = 0.92 + buildRoll * 0.17;
-  const headScaleX = 0.955 + rng() * 0.090;
-  const headScaleY = 0.960 + rng() * 0.080;
-  const headScaleZ = 0.960 + rng() * 0.080;
+    ? (0.94 + rng() * 0.09)
+    : (0.93 + buildRoll * 0.15 + (role === 'merchant' || isOfficialRole ? 0.03 : 0));
+  const waistWidth = 0.93 + buildRoll * 0.15;
+  const headScaleX = 0.96 + rng() * 0.08;
+  const headScaleY = 0.965 + rng() * 0.07;
+  const headScaleZ = 0.965 + rng() * 0.07;
 
-  // 老翁/老妇轻微含胸前倾，禁军与青年挺拔昂扬
   const postureBendRad = ageTier === 'elder'
-    ? (0.045 + rng() * 0.045)
-    : (ageTier === 'mature' ? (0.010 + rng() * 0.022) : (isGuardRole ? -0.018 : (-0.01 + rng() * 0.02)));
+    ? (0.042 + rng() * 0.040)
+    : (ageTier === 'mature' ? (0.008 + rng() * 0.020) : (isGuardRole ? -0.015 : (-0.008 + rng() * 0.016)));
 
-  // 3) 毛发花白度（TSL 实时作用于发髻/眉须暗区）+ 骨骼挂载胡须款式 / 女性发饰
   const ageGray = ageTier === 'elder'
-    ? (0.58 + rng() * 0.30)
+    ? (0.55 + rng() * 0.30)
     : (ageTier === 'mature' ? (0.16 + rng() * 0.24) : 0.0);
 
-  let beardStyle = 0; // 0=无额外胡须, 1=壮年八字胡短须, 2=中年三绺长髯, 3=老翁霜白长须+寿眉
+  // 0=无附加下颔须, 1=壮年柔密短颔须, 2=中年飘逸文士长髯, 3=老翁霜白飘逸长髯
+  let beardStyle = 0;
   if (!NO_BEARD_ARCHETYPES.has(archetypeId)) {
     const bRoll = rng();
     if (ageTier === 'elder') {
@@ -168,15 +152,14 @@ export function computeCitizenParametricDNA(seed = 1, role = 'townsfolk', archet
     } else if (ageTier === 'mature') {
       beardStyle = bRoll < 0.45 ? 2 : (bRoll < 0.85 ? 1 : 0);
     } else if (ageTier === 'adult') {
-      // 若底模本身已有微须（文官/文士/掌柜），小概率叠加丰满长髯，其余底模给 42% 壮年短须
       beardStyle = ALREADY_BEARDED_ARCHETYPES.has(archetypeId)
-        ? (bRoll < 0.30 ? 2 : 0)
-        : (bRoll < 0.45 ? 1 : 0);
+        ? (bRoll < 0.28 ? 2 : 0)
+        : (bRoll < 0.42 ? 1 : 0);
     }
   }
   const beardColor = ageTier === 'elder'
-    ? (ageGray > 0.72 ? 0xcac6be : 0x8f8b84)
-    : (ageTier === 'mature' ? 0x3b3634 : 0x1b1817);
+    ? (ageGray > 0.72 ? 0xc0bab0 : 0x8e8982)
+    : (ageTier === 'mature' ? 0x5c554e : 0x3f3731);
 
   let hairOrnament = 'none';
   if (isFemale && !isChild) {
@@ -189,11 +172,9 @@ export function computeCitizenParametricDNA(seed = 1, role = 'townsfolk', archet
       hairOrnament = oRoll < 0.40 ? 'jade_pin' : 'none';
     }
   } else if (!isFemale && !isChild && role === 'scholar' && ageTier === 'youth' && rng() < 0.22) {
-    // 北宋男子亦兴「簪花」之风（《东京梦华录》）
     hairOrnament = 'song_flower';
   }
 
-  // 4) 肤色冷暖/日晒微调（仅作用于 Q0 与手部肤色像素！）
   const tan = isGuardRole || role === 'porter' || role === 'hawker' || archetypeId === 'song-laborer'
     ? (0.02 + rng() * 0.08)
     : (isFemale ? (-0.03 + rng() * 0.05) : (-0.02 + rng() * 0.07));
@@ -204,17 +185,15 @@ export function computeCitizenParametricDNA(seed = 1, role = 'townsfolk', archet
     THREE.MathUtils.clamp(1.0 - tan * 0.90 - rosy * 0.25, 0.84, 1.05),
   ];
 
-  // 5) 主衣色（Q1）与副衣/裙裤色（Q2/Q3）微调
   const paletteKey = archetypeId === 'song-monk' ? 'monk' : (SONG_ROLE_PALETTES[role] ? role : 'townsfolk');
   const pal = SONG_ROLE_PALETTES[paletteKey];
   const primaryTint = pal[Math.floor(rng() * pal.length)];
   const secondaryTint = SECONDARY_GARMENT_TINTS[Math.floor(rng() * SECONDARY_GARMENT_TINTS.length)];
   const secondaryStrength = isArmored || archetypeId === 'song-monk'
     ? 0.0
-    : (0.18 + rng() * 0.26);
+    : (0.16 + rng() * 0.24);
   const roughnessBias = -0.07 + rng() * 0.14;
 
-  // 6) 角色随身可切换宋代器物（挂载于 hand.R 骨骼！）
   let propType = 'none';
   const pRoll = rng();
   if (!HAS_BUILT_IN_PROP_ARCHETYPES.has(archetypeId) && !isChild) {
@@ -268,47 +247,178 @@ export function computeCitizenParametricDNA(seed = 1, role = 'townsfolk', archet
 }
 
 // ============================================================================
-// 共享轻量程序化骨骼配件几何体缓存（全场景仅建一次几何体，零内存暴涨！）
+// AAA 级程序化逐根发丝透明贴片卡纹理（256×256 发丝 Color + Alpha + Bump，零外网依赖！）
+// ============================================================================
+let cachedHairCardMaps = null;
+
+function getHairCardTextures() {
+  if (cachedHairCardMaps) return cachedHairCardMaps;
+  const W = 256, H = 256;
+  const colData = new Uint8Array(W * H * 4);
+  const bumpData = new Uint8Array(W * H * 4);
+
+  // 生成 7 缕自然分组、细密分丝、梢端羽化透气的写实北宋「飘逸长髯」发丝卡（绝非实心三角块！）
+  // 每缕由多根极细毛发组成，发根 24% 柔和渐变融入下颌肤色，下段自然分叉露衣襟透气！
+  const strands = [];
+  const rng = makeSeedRng(90427);
+  const lockCenters = [0.16, 0.27, 0.39, 0.50, 0.61, 0.73, 0.84];
+  const lockLengths = [0.54, 0.72, 0.88, 0.98, 0.86, 0.70, 0.52];
+  for (let li = 0; li < lockCenters.length; li++) {
+    const cU = lockCenters[li];
+    const baseLen = lockLengths[li];
+    const nInLock = li === 3 ? 22 : (li === 2 || li === 4 ? 18 : 13);
+    for (let k = 0; k < nInLock; k++) {
+      const spread = (rng() - 0.5) * 0.088;
+      const u0 = Math.max(0.05, Math.min(0.95, cU + spread));
+      const maxLen = Math.max(0.24, baseLen * (0.68 + rng() * 0.34));
+      // 极细发丝（1.2~2.6 像素半宽），保留真实毛发丝缕缝隙与高光对比！
+      const width = 0.0042 + rng() * 0.0052;
+      const waveAmp = (rng() - 0.5) * 0.022;
+      const waveFreq = 1.6 + rng() * 2.0;
+      const phase = rng() * Math.PI * 2;
+      // 发丝间真实明暗起伏 + 极少丝缕受光提亮，杜绝深色胡须糊成纯黑块！
+      const tone = 0.56 + rng() * 0.44;
+      const lockPull = cU + (0.5 - cU) * 0.14;
+      strands.push({ u0, lockPull, maxLen, width, waveAmp, waveFreq, phase, tone });
+    }
+  }
+
+  for (let y = 0; y < H; y++) {
+    // vTop=0 顶部发根(紧贴下唇/下巴), vTop=1 底部羽化发梢
+    const vTop = 1.0 - y / (H - 1);
+    // 顶部发根柔和羽化过渡（前 22% 渐显），彻底消除贴片上沿切痕！
+    const rootFade = vTop < 0.22 ? Math.pow(vTop / 0.22, 0.85) : 1.0;
+    for (let x = 0; x < W; x++) {
+      const u = x / (W - 1);
+      let cov = 0.0;
+      let shadeAcc = 0.0;
+      let wAcc = 0.0;
+      for (let s = 0; s < strands.length; s++) {
+        const st = strands[s];
+        if (vTop > st.maxLen) continue;
+        const along = vTop / st.maxLen;
+        // 每根发丝先朝本缕中心微拢再自然舒展飘落，形成清晰的「三绺长须」透气缝隙！
+        const uCur = st.u0 + (st.lockPull - st.u0) * (along * 0.48)
+          + Math.sin(along * st.waveFreq + st.phase) * st.waveAmp * along;
+        const halfW = st.width * (1.0 - along * 0.62);
+        const d = Math.abs(u - uCur);
+        if (d < halfW) {
+          const tipFade = along > 0.62 ? Math.pow(Math.max(0.0, (1.0 - along) / 0.38), 1.15) : 1.0;
+          const profile = Math.cos((d / halfW) * Math.PI * 0.5);
+          const a = profile * tipFade * rootFade;
+          // 叠加柔软覆盖率（非二值满涂），呈现真发丝层叠透气感！
+          cov = 1.0 - (1.0 - cov) * (1.0 - a * 0.82);
+          const strandL = st.tone * (0.74 + 0.30 * Math.sin(along * Math.PI * 0.85));
+          shadeAcc += strandL * a;
+          wAcc += a;
+        }
+      }
+      // 中下段保留适度透光率（max alpha ~ 0.90），发梢自然轻透不死板
+      const alphaF = Math.min(0.92, cov * 1.18);
+      const alpha = Math.max(0, Math.min(255, Math.round(alphaF * 255)));
+      const lum = wAcc > 1e-4 ? Math.min(1.0, shadeAcc / wAcc) : 0.72;
+      const cVal = Math.max(0, Math.min(255, Math.round(lum * 255)));
+      const idx = (y * W + x) * 4;
+      colData[idx] = cVal;
+      colData[idx + 1] = Math.round(cVal * 0.985);
+      colData[idx + 2] = Math.round(cVal * 0.96);
+      colData[idx + 3] = alpha;
+
+      const bVal = Math.max(0, Math.min(255, Math.round((0.30 + 0.70 * cov) * 255)));
+      bumpData[idx] = bVal;
+      bumpData[idx + 1] = bVal;
+      bumpData[idx + 2] = bVal;
+      bumpData[idx + 3] = 255;
+    }
+  }
+
+  const colorMap = new THREE.DataTexture(colData, W, H, THREE.RGBAFormat);
+  colorMap.colorSpace = THREE.SRGBColorSpace;
+  colorMap.magFilter = THREE.LinearFilter;
+  colorMap.minFilter = THREE.LinearMipmapLinearFilter;
+  colorMap.generateMipmaps = true;
+  colorMap.needsUpdate = true;
+
+  const bumpMap = new THREE.DataTexture(bumpData, W, H, THREE.RGBAFormat);
+  bumpMap.magFilter = THREE.LinearFilter;
+  bumpMap.minFilter = THREE.LinearMipmapLinearFilter;
+  bumpMap.generateMipmaps = true;
+  bumpMap.needsUpdate = true;
+
+  cachedHairCardMaps = { colorMap, bumpMap };
+  return cachedHairCardMaps;
+}
+
+/**
+ * 构建贴合下颌轮廓的弧形曲面毛发贴片网格（绝非硬质锥体！）
+ * 顶部紧裹下唇与下巴弧面，中下段自然柔和垂贴胸襟衣领！
+ */
+function buildCurvedBeardSheet({
+  arcHalf = 0.54,
+  topRadius = 0.038,
+  length = 0.11,
+  zOut = 0.005,
+  zBackEnd = -0.008,
+  bottomTaper = 0.78,
+  segU = 10,
+  segV = 7,
+} = {}) {
+  const pos = [];
+  const uvs = [];
+  const idx = [];
+  for (let iv = 0; iv <= segV; iv++) {
+    const tv = iv / segV; // 0 = 顶部下巴根部 .. 1 = 底部发梢
+    const y = -tv * length;
+    const rad = topRadius * (1.0 - (1.0 - bottomTaper) * tv * tv);
+    // 顶部先贴下巴微弧，向下柔和贴近颈胸衣襟，避免向前翘起像塑料铲！
+    const forwardCurve = Math.sin(tv * Math.PI) * zOut + tv * tv * zBackEnd;
+    for (let iu = 0; iu <= segU; iu++) {
+      const tu = iu / segU;
+      const ang = (tu - 0.5) * 2.0 * arcHalf;
+      const x = Math.sin(ang) * rad;
+      const z = (Math.cos(ang) - 1.0) * rad * 0.85 + forwardCurve;
+      pos.push(x, y, z);
+      // UV: v=1 对应顶部发根, v=0 对应底部羽化发梢
+      uvs.push(tu, 1.0 - tv);
+    }
+  }
+  const row = segU + 1;
+  for (let iv = 0; iv < segV; iv++) {
+    for (let iu = 0; iu < segU; iu++) {
+      const a = iv * row + iu;
+      const b = a + 1;
+      const c = a + row;
+      const d = c + 1;
+      idx.push(a, c, b, b, c, d);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// ============================================================================
+// 共享轻量程序化骨骼配件几何体缓存（全场景仅建一次，零内存暴涨！）
 // ============================================================================
 let sharedAccessoryGeos = null;
 
 function getSharedAccessoryGeos() {
   if (sharedAccessoryGeos) return sharedAccessoryGeos;
 
-  // 1) 胡须几何体（以嘴唇中心为局部原点 (0,0,0)，装配时按 HEAD_FACE_ANCHOR 精准贴合各模型下巴！）
-  const mustacheL = new THREE.ConeGeometry(0.0085, 0.038, 6);
-  mustacheL.rotateZ(Math.PI * 0.60);
-  mustacheL.rotateY(-0.22);
-  mustacheL.translate(0.017, -0.004, 0.004);
+  // 1) 多层半透明羽化发丝贴片胡须（彻底告别塑料锥体与生硬切边！）
+  // 短颔须 (beardStyle=1): 轻薄柔密贴颌短须
+  const beardShortOuter = buildCurvedBeardSheet({ arcHalf: 0.50, topRadius: 0.036, length: 0.048, zOut: 0.005, zBackEnd: -0.004, bottomTaper: 0.74 });
+  const beardShortInner = buildCurvedBeardSheet({ arcHalf: 0.42, topRadius: 0.032, length: 0.042, zOut: -0.002, zBackEnd: -0.008, bottomTaper: 0.68 });
 
-  const mustacheR = new THREE.ConeGeometry(0.0085, 0.038, 6);
-  mustacheR.rotateZ(-Math.PI * 0.60);
-  mustacheR.rotateY(0.22);
-  mustacheR.translate(-0.017, -0.004, 0.004);
+  // 中年/老翁飘逸宋代三绺长髯 (beardStyle=2/3): 三层错落透气发丝贴片，柔和垂拂衣领！
+  const beardLongOuter = buildCurvedBeardSheet({ arcHalf: 0.58, topRadius: 0.039, length: 0.118, zOut: 0.007, zBackEnd: -0.004, bottomTaper: 0.80 });
+  const beardLongMid   = buildCurvedBeardSheet({ arcHalf: 0.50, topRadius: 0.036, length: 0.106, zOut: 0.002, zBackEnd: -0.009, bottomTaper: 0.72 });
+  const beardLongInner = buildCurvedBeardSheet({ arcHalf: 0.42, topRadius: 0.032, length: 0.092, zOut: -0.004, zBackEnd: -0.013, bottomTaper: 0.66 });
 
-  const goateeShort = new THREE.ConeGeometry(0.017, 0.056, 7);
-  goateeShort.rotateX(Math.PI + 0.14);
-  goateeShort.scale(1.0, 1.0, 0.52);
-  goateeShort.translate(0, -0.046, -0.004);
-
-  const beardLongMain = new THREE.ConeGeometry(0.032, 0.175, 8);
-  beardLongMain.rotateX(Math.PI + 0.12);
-  beardLongMain.scale(1.05, 1.0, 0.48);
-  beardLongMain.translate(0, -0.095, -0.004);
-
-  const beardSideL = new THREE.ConeGeometry(0.012, 0.105, 6);
-  beardSideL.rotateX(Math.PI + 0.08);
-  beardSideL.rotateZ(-0.14);
-  beardSideL.scale(0.8, 1.0, 0.55);
-  beardSideL.translate(0.030, -0.068, -0.014);
-
-  const beardSideR = new THREE.ConeGeometry(0.012, 0.105, 6);
-  beardSideR.rotateX(Math.PI + 0.08);
-  beardSideR.rotateZ(0.14);
-  beardSideR.scale(0.8, 1.0, 0.55);
-  beardSideR.translate(-0.030, -0.068, -0.014);
-
-  // 2) 发簪与宋代簪花（以发髻中心为局部原点，装配时按 pinY 贴合！）
+  // 2) 发簪与宋代簪花（以发髻中心为局部原点）
   const pinShaft = new THREE.CylinderGeometry(0.0028, 0.0020, 0.155, 6);
   pinShaft.rotateZ(Math.PI * 0.42);
   pinShaft.translate(0.012, 0.0, -0.018);
@@ -318,7 +428,7 @@ function getSharedAccessoryGeos() {
   flowerBloom.scale(1.15, 0.72, 1.05);
   flowerBloom.translate(0.054, -0.018, 0.016);
 
-  // 3) 禁军/巡兵手持「大宋红缨长枪」（挂载于 hand.R，竖立斜持！）
+  // 3) 禁军/巡兵手持「大宋红缨长枪」
   const spearShaft = new THREE.CylinderGeometry(0.013, 0.014, 2.25, 7);
   const spearTip = new THREE.ConeGeometry(0.024, 0.24, 6);
   spearTip.translate(0, 1.24, 0);
@@ -333,7 +443,7 @@ function getSharedAccessoryGeos() {
   const daoBlade = new THREE.BoxGeometry(0.010, 0.72, 0.064);
   daoBlade.translate(0, 0.75, 0.01);
 
-  // 5) 仕女「宋制油纸伞」（竹骨 + 伞面）
+  // 5) 仕女「宋制油纸伞」
   const paraShaft = new THREE.CylinderGeometry(0.010, 0.011, 1.18, 6);
   paraShaft.translate(0, 0.56, 0);
   const paraCanopy = new THREE.ConeGeometry(0.54, 0.22, 14, 1, true);
@@ -360,7 +470,8 @@ function getSharedAccessoryGeos() {
   tablet.translate(0, 0.15, 0);
 
   sharedAccessoryGeos = {
-    mustacheL, mustacheR, goateeShort, beardLongMain, beardSideL, beardSideR,
+    beardShortOuter, beardShortInner,
+    beardLongOuter, beardLongMid, beardLongInner,
     pinShaft, pinPearl, flowerBloom,
     spearShaft, spearTip, spearTassel,
     daoHandle, daoGuard, daoBlade,
@@ -371,7 +482,7 @@ function getSharedAccessoryGeos() {
 }
 
 /**
- * 扫描并缓存克隆人物的 20 根核心骨骼引用，同时预挂载一套零分配可切换「胡须/发饰/宋代器物」骨架插件！
+ * 扫描并缓存克隆人物的 20 根核心骨骼引用，同时预挂载零分配可切换「发丝贴片胡须/发饰/宋代器物」插件！
  */
 export function attachParametricRigKit(cloneRoot, archetypeId = '') {
   const bones = {};
@@ -380,7 +491,7 @@ export function attachParametricRigKit(cloneRoot, archetypeId = '') {
   });
 
   const geos = getSharedAccessoryGeos();
-  const anchor = HEAD_FACE_ANCHOR[archetypeId] || { mouthY: -0.014, z: 0.086, pinY: 0.145 };
+  const hairMaps = getHairCardTextures();
   const kit = {
     bones,
     restPos: {},
@@ -398,60 +509,91 @@ export function attachParametricRigKit(cloneRoot, archetypeId = '') {
     kit.restPos[bn] = b.position.clone();
   }
 
-  // --- 挂载于 head 骨骼的胡须与发饰池（精准锚定各模型实测嘴唇与发髻坐标！） ---
+  // --- 挂载于 head 骨骼的真实发丝贴片胡须与发饰池 ---
+  // 按 Blender 实测各角色 head 骨骼与真实唇下/下巴顶点坐标精确锚定，彻底消除文官下巴留白或穿模！
+  const CHIN_ANCHORS = {
+    'song-official':      { y: -0.036, z: 0.098 },
+    'song-scholar':       { y: -0.054, z: 0.088 },
+    'song-merchant':      { y: -0.076, z: 0.112 },
+    'song-commoner':      { y: -0.076, z: 0.106 },
+    'song-laborer':       { y: -0.066, z: 0.090 },
+    'song-scholar-white': { y: -0.066, z: 0.098 },
+  };
   const headBone = findBoneByName(bones, 'head');
   if (headBone) {
-    const beardMat = new THREE.MeshStandardMaterial({ color: 0x1e1a18, roughness: 0.78, metalness: 0.02 });
+    const neckSpan = Math.max(0.06, Math.min(0.16, headBone.position.y || 0.095));
+    const anchor = CHIN_ANCHORS[archetypeId];
+    const chinY = anchor ? anchor.y : (-neckSpan + 0.036);
+    const chinZ = anchor ? anchor.z : 0.086;
+    const pinY = 0.145;
+
+    const beardMat = new THREE.MeshStandardMaterial({
+      color: 0x3f3731,
+      map: hairMaps.colorMap,
+      bumpMap: hairMaps.bumpMap,
+      bumpScale: 0.012,
+      alphaTest: 0.02,
+      transparent: true,
+      depthWrite: false,
+      roughness: 0.64,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    });
     const goldMat = new THREE.MeshStandardMaterial({ color: 0xdca83c, roughness: 0.28, metalness: 0.82 });
     const jadeMat = new THREE.MeshStandardMaterial({ color: 0xcfe2d4, roughness: 0.32, metalness: 0.08 });
     const flowerMat = new THREE.MeshStandardMaterial({ color: 0xd44858, roughness: 0.62, metalness: 0.02 });
     kit.beardMat = beardMat;
     kit.flowerMat = flowerMat;
 
-    // 1) 短八字胡+山羊须 (beardStyle=1)
+    // 1) 壮年短颔须 (beardStyle=1)
     const gShort = new THREE.Group();
     gShort.visible = false;
-    gShort.position.set(0, anchor.mouthY, anchor.z);
-    gShort.add(new THREE.Mesh(geos.mustacheL, beardMat), new THREE.Mesh(geos.mustacheR, beardMat), new THREE.Mesh(geos.goateeShort, beardMat));
+    gShort.position.set(0, chinY, chinZ);
+    gShort.add(new THREE.Mesh(geos.beardShortOuter, beardMat), new THREE.Mesh(geos.beardShortInner, beardMat));
+    gShort.traverse(m => { if (m.isMesh) m.renderOrder = 2; });
     headBone.add(gShort);
 
-    // 2) 中年三绺长髯 (beardStyle=2)
+    // 2) 中年飘逸长髯 (beardStyle=2)
     const gLong = new THREE.Group();
     gLong.visible = false;
-    gLong.position.set(0, anchor.mouthY, anchor.z);
+    gLong.position.set(0, chinY, chinZ);
     gLong.add(
-      new THREE.Mesh(geos.mustacheL, beardMat), new THREE.Mesh(geos.mustacheR, beardMat),
-      new THREE.Mesh(geos.beardLongMain, beardMat), new THREE.Mesh(geos.beardSideL, beardMat), new THREE.Mesh(geos.beardSideR, beardMat),
+      new THREE.Mesh(geos.beardLongOuter, beardMat),
+      new THREE.Mesh(geos.beardLongMid, beardMat),
+      new THREE.Mesh(geos.beardLongInner, beardMat),
     );
+    gLong.traverse(m => { if (m.isMesh) m.renderOrder = 2; });
     headBone.add(gLong);
 
-    // 3) 老翁霜白飘逸长须 (beardStyle=3)
+    // 3) 老翁霜白长髯 (beardStyle=3)
     const gElder = new THREE.Group();
     gElder.visible = false;
-    gElder.position.set(0, anchor.mouthY, anchor.z);
-    gElder.scale.set(1.06, 1.15, 1.04);
+    gElder.position.set(0, chinY, chinZ);
+    gElder.scale.set(1.04, 1.22, 1.02);
     gElder.add(
-      new THREE.Mesh(geos.mustacheL, beardMat), new THREE.Mesh(geos.mustacheR, beardMat),
-      new THREE.Mesh(geos.beardLongMain, beardMat), new THREE.Mesh(geos.beardSideL, beardMat), new THREE.Mesh(geos.beardSideR, beardMat),
+      new THREE.Mesh(geos.beardLongOuter, beardMat),
+      new THREE.Mesh(geos.beardLongMid, beardMat),
+      new THREE.Mesh(geos.beardLongInner, beardMat),
     );
+    gElder.traverse(m => { if (m.isMesh) m.renderOrder = 2; });
     headBone.add(gElder);
 
     // 发饰：金钗 / 玉簪 / 宋代簪花
     const gGold = new THREE.Group();
     gGold.visible = false;
-    gGold.position.set(0, anchor.pinY, 0);
+    gGold.position.set(0, pinY, 0);
     gGold.add(new THREE.Mesh(geos.pinShaft, goldMat), new THREE.Mesh(geos.pinPearl, goldMat));
     headBone.add(gGold);
 
     const gJade = new THREE.Group();
     gJade.visible = false;
-    gJade.position.set(0, anchor.pinY, 0);
+    gJade.position.set(0, pinY, 0);
     gJade.add(new THREE.Mesh(geos.pinShaft, jadeMat), new THREE.Mesh(geos.pinPearl, jadeMat));
     headBone.add(gJade);
 
     const gFlower = new THREE.Group();
     gFlower.visible = false;
-    gFlower.position.set(0, anchor.pinY, 0);
+    gFlower.position.set(0, pinY, 0);
     gFlower.add(new THREE.Mesh(geos.flowerBloom, flowerMat));
     headBone.add(gFlower);
 
@@ -465,7 +607,7 @@ export function attachParametricRigKit(cloneRoot, archetypeId = '') {
     };
   }
 
-  // --- 挂载于 hand.R / handR 骨骼的角色器物池（兼容 Three.js GLTFLoader 清洗点号后的 handR！） ---
+  // --- 挂载于 hand.R / handR 骨骼的角色器物池 ---
   const handR = findBoneByName(bones, 'hand.R') || findBoneByName(bones, 'forearm.R');
   if (handR) {
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x4b2c1a, roughness: 0.70, metalness: 0.04 });
@@ -481,8 +623,6 @@ export function attachParametricRigKit(cloneRoot, archetypeId = '') {
     });
     kit.propColorMat = propColorMat;
 
-    // 注意：hand.R 局部 +Y 轴指向地面（沿手指朝下），故旋转 X=PI 后 +Y 笔直朝天！
-    // 长枪（红缨枪）
     const gSpear = new THREE.Group();
     gSpear.visible = false;
     gSpear.position.set(0.0, 0.06, 0.03);
@@ -490,7 +630,6 @@ export function attachParametricRigKit(cloneRoot, archetypeId = '') {
     gSpear.add(new THREE.Mesh(geos.spearShaft, woodMat), new THREE.Mesh(geos.spearTip, steelMat), new THREE.Mesh(geos.spearTassel, crimsonMat));
     handR.add(gSpear);
 
-    // 宋制朴刀
     const gDao = new THREE.Group();
     gDao.visible = false;
     gDao.position.set(0.0, 0.06, 0.03);
@@ -498,7 +637,6 @@ export function attachParametricRigKit(cloneRoot, archetypeId = '') {
     gDao.add(new THREE.Mesh(geos.daoHandle, woodMat), new THREE.Mesh(geos.daoGuard, steelMat), new THREE.Mesh(geos.daoBlade, steelMat));
     handR.add(gDao);
 
-    // 宋制油纸伞
     const gParasol = new THREE.Group();
     gParasol.visible = false;
     gParasol.position.set(0.02, 0.05, 0.02);
@@ -506,7 +644,6 @@ export function attachParametricRigKit(cloneRoot, archetypeId = '') {
     gParasol.add(new THREE.Mesh(geos.paraShaft, bambooMat), new THREE.Mesh(geos.paraCanopy, propColorMat), new THREE.Mesh(geos.paraCap, woodMat));
     handR.add(gParasol);
 
-    // 宋制团扇
     const gRoundFan = new THREE.Group();
     gRoundFan.visible = false;
     gRoundFan.position.set(0.0, 0.06, 0.03);
@@ -514,7 +651,6 @@ export function attachParametricRigKit(cloneRoot, archetypeId = '') {
     gRoundFan.add(new THREE.Mesh(geos.rfanHandle, bambooMat), new THREE.Mesh(geos.rfanDisc, propColorMat));
     handR.add(gRoundFan);
 
-    // 文士折扇
     const gFoldingFan = new THREE.Group();
     gFoldingFan.visible = false;
     gFoldingFan.position.set(0.0, 0.06, 0.03);
@@ -522,7 +658,6 @@ export function attachParametricRigKit(cloneRoot, archetypeId = '') {
     gFoldingFan.add(new THREE.Mesh(geos.ffanLeaf, ivoryMat));
     handR.add(gFoldingFan);
 
-    // 文士书卷
     const gScroll = new THREE.Group();
     gScroll.visible = false;
     gScroll.position.set(0.0, 0.06, 0.03);
@@ -530,7 +665,6 @@ export function attachParametricRigKit(cloneRoot, archetypeId = '') {
     gScroll.add(new THREE.Mesh(geos.scrollBody, ivoryMat));
     handR.add(gScroll);
 
-    // 文官象牙朝笏
     const gTablet = new THREE.Group();
     gTablet.visible = false;
     gTablet.position.set(0.0, 0.04, 0.04);
@@ -566,13 +700,12 @@ const _postureQ = new THREE.Quaternion();
 const _xAxis = new THREE.Vector3(1, 0, 0);
 
 /**
- * 帧末施加骨骼参数化体型微雕 + 开关胡须/发饰/器物（零 GC、不破坏 Walk/Idle 骨骼关键帧！）
+ * 帧末施加骨骼参数化体型微雕 + 开关发丝贴片胡须/发饰/器物（零 GC！）
  */
 export function applyParametricDNAFrame(kit, dna, forceVisibility = false) {
   if (!kit || !dna) return;
   const { bones } = kit;
 
-  // 1) 骨骼参数化体型微调（动画轨仅驱动 rotation & pelvis.pos，scale 100% 独立安全！）
   if (bones.pelvis) {
     bones.pelvis.scale.set(dna.waistWidth, 1.0, dna.torsoDepth);
   }
@@ -592,13 +725,11 @@ export function applyParametricDNAFrame(kit, dna, forceVisibility = false) {
     bones.chest.scale.set(dna.shoulderScale * invS, 1.0, 1.0);
   }
   if (bones.head) {
-    // 反向补偿父级 chest.scale.x，确保头部独立按 headScaleX/Y/Z 微雕脸型，绝不随宽肩拉扁！
     const parentX = Math.max(0.8, dna.shoulderScale);
     const parentZ = Math.max(0.8, dna.torsoDepth);
     bones.head.scale.set(dna.headScaleX / parentX, dna.headScaleY, dna.headScaleZ / parentZ);
   }
 
-  // 2) 仅在槽位新绑定人物或显式刷新时切换胡须/发饰/器物可见性及色泽
   if (forceVisibility || kit.activeBeard !== dna.beardStyle) {
     kit.activeBeard = dna.beardStyle;
     if (kit.headGroups.beard1) kit.headGroups.beard1.visible = (dna.beardStyle === 1);

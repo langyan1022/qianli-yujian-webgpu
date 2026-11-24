@@ -193,7 +193,7 @@ CAST = [
     {
         "id": "song-patrol",
         "name": "SK_SongPatrol",
-        "src": r"d:\Downloads\5b0265a9f5d78f480f44db151ed6af5a.glb",
+        "src": r"d:\Downloads\2654c498999752f73a8b939eb3b35572.glb",
         "height": 1.77,
         "target_tris": 11800,
         "skirt": False,
@@ -326,6 +326,140 @@ CAST = [
         "snip_subear": False,
         "adduct_deg": 2.0,
     },
+    # --- Additional 8 Curated Full-Body Song Humans (Complete 25-Model Sculpted Cast!) ---
+    {
+        "id": "song-boy-toddler",
+        "name": "SK_SongBoyToddler",
+        "src": r"d:\Downloads\87211cd770b6d07e9a8bebdc24292c7c.glb",
+        "height": 1.08,
+        "target_tris": 11400,
+        "skirt": False,
+        "gait": "child",
+        "tint_rule": "cyan_tunic",
+        "skin_rough": 0.48,
+        "cloth_rough": 0.74,
+        "fix_forehead": False,
+        "eye_boost": False,
+        "snip_subear": False,
+        "adduct_deg": 2.0,
+    },
+    {
+        "id": "song-scholar-white",
+        "name": "SK_SongScholarWhite",
+        "src": r"d:\Downloads\82561cb80e36feeff4169cb50a11da29.glb",
+        "height": 1.74,
+        "target_tris": 12400,
+        "skirt": True,
+        "gait": "scholar",
+        "tint_rule": "white_robe",
+        "neutralize_q1": True,
+        "skin_rough": 0.51,
+        "cloth_rough": 0.66,
+        "fix_forehead": False,
+        "eye_boost": True,
+        "snip_subear": False,
+        "adduct_deg": 2.0,
+    },
+    {
+        "id": "song-woman-tan",
+        "name": "SK_SongWomanTan",
+        "src": r"d:\Downloads\585ec24953778d803896b2cd4e759161.glb",
+        "height": 1.62,
+        "target_tris": 12000,
+        "skirt": True,
+        "gait": "lady",
+        "tint_rule": "upper_garment",
+        "skin_rough": 0.52,
+        "cloth_rough": 0.78,
+        "fix_forehead": False,
+        "eye_boost": True,
+        "snip_subear": False,
+        "adduct_deg": 1.8,
+    },
+    {
+        "id": "song-lady-celadon",
+        "name": "SK_SongLadyCeladon",
+        "src": r"d:\Downloads\aa24f7890b1a49ff82691044525ced47.glb",
+        "height": 1.63,
+        "target_tris": 12200,
+        "skirt": True,
+        "gait": "lady",
+        "tint_rule": "cyan_beizi",
+        "skin_rough": 0.50,
+        "cloth_rough": 0.66,
+        "fix_forehead": True,
+        "eye_boost": True,
+        "snip_subear": False,
+        "adduct_deg": 1.5,
+    },
+    {
+        "id": "song-lady-ivory",
+        "name": "SK_SongLadyIvory",
+        "src": r"d:\Downloads\c90e63bf6b6b0782a55911d400507998.glb",
+        "height": 1.64,
+        "target_tris": 12000,
+        "skirt": True,
+        "gait": "lady",
+        "tint_rule": "cyan_beizi",
+        "skin_rough": 0.50,
+        "cloth_rough": 0.66,
+        "fix_forehead": False,
+        "eye_boost": True,
+        "snip_subear": False,
+        "adduct_deg": 1.6,
+        "add_feet": "silk_slippers",
+    },
+    {
+        "id": "song-lady-plum",
+        "name": "SK_SongLadyPlum",
+        "src": r"d:\Downloads\5b4976a65b3ec7fd77485e2188743fb1.glb",
+        "height": 1.64,
+        "target_tris": 12000,
+        "skirt": True,
+        "gait": "lady",
+        "tint_rule": "cyan_beizi",
+        "skin_rough": 0.50,
+        "cloth_rough": 0.64,
+        "fix_forehead": True,
+        "eye_boost": True,
+        "snip_subear": False,
+        "adduct_deg": 2.2,
+        "add_feet": "silk_slippers",
+    },
+    {
+        "id": "song-lady-cyan",
+        "name": "SK_SongLadyCyan",
+        "src": r"d:\Downloads\7dd004e892c03dee4111d38b42fa6034.glb",
+        "height": 1.65,
+        "target_tris": 12000,
+        "skirt": True,
+        "gait": "lady",
+        "tint_rule": "cyan_beizi",
+        "skin_rough": 0.50,
+        "cloth_rough": 0.62,
+        "fix_forehead": True,
+        "eye_boost": True,
+        "snip_subear": False,
+        "adduct_deg": 1.5,
+        "add_feet": "silk_slippers",
+    },
+    {
+        "id": "song-elder-matron",
+        "name": "SK_SongElderMatron",
+        "src": r"d:\Downloads\711137d6e54cbf52468eb9562c86045f.glb",
+        "height": 1.59,
+        "target_tris": 12000,
+        "skirt": True,
+        "gait": "elder",
+        "tint_rule": "green_jacket",
+        "skin_rough": 0.56,
+        "cloth_rough": 0.74,
+        "fix_forehead": False,
+        "eye_boost": False,
+        "snip_subear": False,
+        "adduct_deg": 1.6,
+        "add_feet": "cloth_shoes",
+    },
 ]
 
 
@@ -363,7 +497,7 @@ def import_and_normalize_hp(cfg):
     # Auto-detect exact neck Z (narrowest X width in upper-torso band; children & hats accounted for!)
     is_child = cfg["gait"] == "child"
     has_pole = bool(cfg.get("has_pole_baskets"))
-    if cfg["id"] in ("song-girl", "song-kid-straw"):
+    if cfg["id"] in ("song-girl", "song-kid-straw", "song-boy-toddler"):
         z_lo_f, z_hi_f = 0.65, 0.78
     elif is_child:
         z_lo_f, z_hi_f = 0.72, 0.83
@@ -640,6 +774,11 @@ def classify_and_build_uvs(lp_obj, lm, albedo_1024, cfg):
         elif rule == "kid_tunic":
             if (c.z > H * 0.42) and (lum > 0.28):
                 poly_zone[pi] = 1
+        elif rule == "white_robe":
+            # song-scholar-white: outer white/silver scholar robe (exclude teal waist belt where b > r + 0.04 & lum < 0.55)
+            is_teal_belt = (b > r + 0.035) and (lum < 0.56) and (H * 0.52 < c.z < H * 0.66)
+            if (not is_teal_belt) and (c.z > H * 0.06) and (lum > 0.40):
+                poly_zone[pi] = 1
 
     print(f"[{cfg['id']}] UV zones: Q0_head={(poly_zone==0).sum()}, Q1_tint={(poly_zone==1).sum()}, Q23_body={(poly_zone==2).sum()}")
 
@@ -889,7 +1028,7 @@ def polish_and_pack_atlas(diff_arr, nrm_arr, cfg):
     skin0 = np.clip((lum0 - 0.22) / 0.18, 0.0, 1.0) * (1.0 - is_hair0.astype(np.float32))
     q0_rough = np.where(is_hair0, 0.44, cfg["skin_rough"]).astype(np.float32)
 
-    if cfg["id"] in ("song-lady", "song-lady-cloak", "song-woman"):
+    if cfg["id"] in ("song-lady", "song-lady-cloak", "song-woman", "song-woman-tan", "song-lady-ivory", "song-lady-plum", "song-lady-cyan", "song-lady-celadon"):
         warm0 = np.clip(np.power(np.clip(q0, 0.001, 1.0), 0.96) * np.array([1.045, 0.99, 0.945], dtype=np.float32), 0, 1)
         q0 = q0 * (1.0 - skin0[:, :, None] * 0.65) + warm0 * (skin0[:, :, None] * 0.65)
 

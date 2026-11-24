@@ -11,8 +11,10 @@ import {
   createInstancedMorphDriver,
   createMorphInstancedPBRMaterial,
   createSongHumanPBRMaterial,
+  createSongCarriagePBRMaterial,
   loadRealCreatureAssetPack,
   loadRealSongHumanPack,
+  loadRealSongCarriagePack,
 } from '../src/instanced-morph-pipeline.js';
 import {
   createUrbanCrowdGeometries,
@@ -107,16 +109,17 @@ test('WebGPU InstancedMesh Morph 驱动器、平滑法线焊接与宋代丝绸 P
   assert.equal(await loadRealSongHumanPack(), null);
 });
 
-test('Blender 5.2 全年龄/双性别 17 套雕刻北宋骨骼人物与 LOD1 群演 GLB 资产清单、魔数校验、TSL 多通道染色与参数化微雕验证', () => {
+test('Blender 5.2 全年龄/双性别 25 套全精雕北宋骨骼人物、6 套北宋马车 GLB 清单、TSL 多通道染色与发丝胡须参数微雕验证', async () => {
   const manifestPath = path.join(ROOT, 'public/assets/humans/manifest.json');
   assert.ok(fs.existsSync(manifestPath), 'humans manifest.json must exist');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const required = [
-    'song-official', 'song-scholar', 'song-monk',
+    'song-official', 'song-scholar', 'song-scholar-white', 'song-monk',
     'song-guard', 'song-patrol',
     'song-merchant', 'song-commoner', 'song-laborer', 'song-porter',
-    'song-lady', 'song-lady-cloak', 'song-woman', 'song-peasant-woman', 'song-elder-woman',
-    'song-boy', 'song-girl', 'song-kid-straw',
+    'song-lady', 'song-lady-cloak', 'song-lady-ivory', 'song-lady-plum', 'song-lady-cyan', 'song-lady-celadon',
+    'song-woman', 'song-woman-tan', 'song-peasant-woman', 'song-elder-woman', 'song-elder-matron',
+    'song-boy', 'song-boy-toddler', 'song-girl', 'song-kid-straw',
   ];
   for (const id of required) {
     const cfg = manifest.humans?.[id];
@@ -134,6 +137,30 @@ test('Blender 5.2 全年龄/双性别 17 套雕刻北宋骨骼人物与 LOD1 群
     }
     assert.ok(cfg.lod1Tris < cfg.tris * 0.25, `${id} LOD1 tris must be <= 25% of LOD0`);
   }
+
+  // 验证 6 款不同形制北宋精雕马车 GLB 清单、魔数、轮轴参数与原生 TSL 车轮滚转材质
+  const carManifestPath = path.join(ROOT, 'public/assets/carriages/manifest.json');
+  assert.ok(fs.existsSync(carManifestPath), 'carriages manifest.json must exist');
+  const carManifest = JSON.parse(fs.readFileSync(carManifestPath, 'utf8'));
+  const requiredCarriages = [
+    'carriage-wood-cabin', 'carriage-noble-pavilion', 'carriage-lacquer-noble',
+    'carriage-vermilion-canopy', 'carriage-freight-cart', 'carriage-folk-covered',
+  ];
+  for (const cid of requiredCarriages) {
+    const cfg = carManifest.carriages?.[cid];
+    assert.ok(cfg, `Missing carriage style: ${cid}`);
+    const fp = path.join(ROOT, 'public', cfg.url.replace(/^\.\//, ''));
+    assert.ok(fs.existsSync(fp), `Missing carriage GLB: ${fp}`);
+    const buf = fs.readFileSync(fp);
+    assert.equal(buf.subarray(0, 4).toString('ascii'), 'glTF', `${fp} must be valid binary glTF`);
+    assert.ok(buf.length > 100_000, `${fp} size unexpectedly small: ${buf.length}`);
+    assert.ok(cfg.wheelRadius >= 0.45 && cfg.wheelRadius <= 0.80, `${cid} wheelRadius realistic`);
+    assert.ok(cfg.horseOffsetZ >= 1.50 && cfg.horseOffsetZ <= 2.20, `${cid} horseOffsetZ realistic`);
+  }
+  const fakeTexC = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+  const carMat = createSongCarriagePBRMaterial({ map: fakeTexC }, { isInstanced: true, hasTintZone: true, carriageKey: 'carriage-lacquer-noble' });
+  assert.ok(carMat.isSongStandardNodeMaterial && carMat.localPositionNode && carMat.postDiffuseColorNode);
+  assert.equal(await loadRealSongCarriagePack(), null);
 
   // 验证 TSL 多通道材质构造（主袍染色 + 副衣色 + 肤色冷暖 + 发色花白度）
   const fakeTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);

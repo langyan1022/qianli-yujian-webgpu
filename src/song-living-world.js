@@ -21,8 +21,10 @@ import {
   createNearSkinnedLODPool,
   createSongHumanPBRMaterial,
   createHumanNearSkinnedLODPool,
+  createSongCarriagePBRMaterial,
   loadRealCreatureAssetPack,
   loadRealSongHumanPack,
+  loadRealSongCarriagePack,
 } from './instanced-morph-pipeline.js';
 import { computeCitizenParametricDNA } from './song-character-parametric.js';
 
@@ -623,6 +625,7 @@ export function createSongLivingWorld({
   }
 
   let carriageMesh = null;
+  let mwCarriageBuckets = null;
   if (carriageList.length > 0) {
     const cGeo = dynAssets.carriage.clone();
     const animArr = new Float32Array(carriageList.length * 4);
@@ -1520,38 +1523,113 @@ export function createSongLivingWorld({
     });
   }
 
-  // 主世界城池与集镇同步接入 17 套全年龄/双性别雕刻骨骼北宋人物 + 跨角色基础复用 + 实时参数微雕！
+  // 主世界城池与驿道同步接入 6 套 Blender 5.2 不同形制北宋精雕马车 GLB（匹配真实 Horse.glb + GPU 车轮滚动！）
+  if (useBrowserMorph && carriageList.length > 0) {
+    loadRealSongCarriagePack().then(cPack => {
+      if (!cPack) return;
+      const styles = [
+        'carriage-wood-cabin',
+        'carriage-noble-pavilion',
+        'carriage-lacquer-noble',
+        'carriage-vermilion-canopy',
+        'carriage-freight-cart',
+        'carriage-folk-covered',
+      ].filter(id => cPack[id]?.geometry);
+      if (!styles.length) return;
+
+      const buckets = [];
+      const groups = new Map(styles.map(id => [id, []]));
+      for (let i = 0; i < carriageList.length; i++) {
+        groups.get(styles[i % styles.length]).push(i);
+      }
+      for (const [sid, idxs] of groups.entries()) {
+        if (!idxs.length) continue;
+        const cEntry = cPack[sid];
+        const geo = cEntry.geometry.clone();
+        const animArr = new Float32Array(idxs.length * 4);
+        for (let j = 0; j < idxs.length; j++) {
+          const item = carriageList[idxs[j]];
+          item._horseOffZ = cEntry.horseOffsetZ ?? 1.85;
+          animArr[j * 4] = item.phase;
+          animArr[j * 4 + 1] = 8.4;
+          animArr[j * 4 + 2] = 0.28;
+          animArr[j * 4 + 3] = item.wheelAngle ?? item.phase;
+        }
+        const animAttr = new THREE.InstancedBufferAttribute(animArr, 4);
+        animAttr.setUsage(THREE.DynamicDrawUsage);
+        geo.setAttribute('aVehAnim', animAttr);
+
+        const cMat = createSongCarriagePBRMaterial(cEntry.srcMaterial, {
+          timeUniform,
+          isInstanced: true,
+          hasTintZone: cEntry.hasTintZone,
+          tintStrength: 0.74,
+          wheelCenterY: cEntry.wheelCenterY,
+          wheelCenterZ: cEntry.wheelCenterZ,
+          wheelRadius: cEntry.wheelRadius,
+          wheelMinX: cEntry.wheelMinX,
+          carriageKey: `mw-${sid}`,
+        });
+        const inst = new THREE.InstancedMesh(geo, cMat, idxs.length);
+        inst.name = `song-living-blender-${sid}`;
+        inst.frustumCulled = false;
+        inst.receiveShadow = true;
+        inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        for (let j = 0; j < idxs.length; j++) {
+          const item = carriageList[idxs[j]];
+          tmpColor.setHex(item.tint ?? 0xc94838);
+          inst.setColorAt(j, tmpColor);
+        }
+        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+        root.add(inst);
+        buckets.push({ id: sid, idxs, mesh: inst, animAttr, wheelRadius: cEntry.wheelRadius ?? 0.62 });
+      }
+      if (buckets.length > 0) {
+        if (carriageMesh) carriageMesh.visible = false;
+        mwCarriageBuckets = buckets;
+        needsFullMorphSync = true;
+      }
+    });
+  }
+
+  // 主世界城池与集镇同步接入 25 套全年龄/双性别雕刻骨骼北宋人物 + 跨角色基础复用 + 实时参数微雕！
   const MW_ROLE_TO_ARCHETYPE = {
     scholar: {
       split: [
-        { id: 'song-scholar',      scaleMul: 0.78, tintStrength: 0.86 },
-        { id: 'song-scholar',      scaleMul: 0.78, tintStrength: 0.86 },
-        { id: 'song-monk',         scaleMul: 0.78, tintStrength: 0.60 },
+        { id: 'song-scholar',       scaleMul: 0.78, tintStrength: 0.86 },
+        { id: 'song-scholar-white', scaleMul: 0.78, tintStrength: 0.86 },
+        { id: 'song-monk',          scaleMul: 0.78, tintStrength: 0.60 },
       ],
     },
     merchant: {
       split: [
-        { id: 'song-merchant',     scaleMul: 0.78, tintStrength: 0.76 },
-        { id: 'song-commoner',     scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-merchant',      scaleMul: 0.78, tintStrength: 0.76 },
+        { id: 'song-commoner',      scaleMul: 0.78, tintStrength: 0.84 },
       ],
     },
     lady: {
       split: [
-        { id: 'song-lady',         scaleMul: 0.78, tintStrength: 0.84 },
-        { id: 'song-woman',        scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-lady',          scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-lady-celadon',  scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-lady-plum',     scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-lady-ivory',    scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-woman',         scaleMul: 0.78, tintStrength: 0.84 },
       ],
     },
     parasolLady: {
       split: [
-        { id: 'song-lady-cloak',   scaleMul: 0.78, tintStrength: 0.82 },
-        { id: 'song-lady',         scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-lady-cloak',    scaleMul: 0.78, tintStrength: 0.82 },
+        { id: 'song-lady-cyan',     scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-lady',          scaleMul: 0.78, tintStrength: 0.84 },
       ],
     },
     townsfolk: {
       split: [
         { id: 'song-woman',         scaleMul: 0.78, tintStrength: 0.80 },
+        { id: 'song-woman-tan',     scaleMul: 0.78, tintStrength: 0.80 },
         { id: 'song-peasant-woman', scaleMul: 0.78, tintStrength: 0.80 },
         { id: 'song-elder-woman',   scaleMul: 0.78, tintStrength: 0.74 },
+        { id: 'song-elder-matron',  scaleMul: 0.78, tintStrength: 0.74 },
         { id: 'song-commoner',      scaleMul: 0.78, tintStrength: 0.84 },
       ],
     },
@@ -1572,24 +1650,33 @@ export function createSongLivingWorld({
     child: {
       split: [
         { id: 'song-boy',           scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-boy-toddler',   scaleMul: 0.78, tintStrength: 0.84 },
         { id: 'song-girl',          scaleMul: 0.78, tintStrength: 0.84 },
         { id: 'song-kid-straw',     scaleMul: 0.78, tintStrength: 0.82 },
       ],
     },
   };
   const MW_NEAR_BUDGET = {
-    'song-scholar':       3,
+    'song-scholar':       2,
+    'song-scholar-white': 2,
     'song-monk':          2,
-    'song-merchant':      3,
-    'song-lady':          3,
+    'song-merchant':      2,
+    'song-lady':          2,
     'song-lady-cloak':    2,
+    'song-lady-ivory':    2,
+    'song-lady-plum':     2,
+    'song-lady-cyan':     2,
+    'song-lady-celadon':  2,
     'song-woman':         2,
+    'song-woman-tan':     2,
     'song-peasant-woman': 2,
     'song-elder-woman':   2,
-    'song-commoner':      3,
+    'song-elder-matron':  2,
+    'song-commoner':      2,
     'song-laborer':       2,
     'song-porter':        2,
     'song-boy':           2,
+    'song-boy-toddler':   2,
     'song-girl':          2,
     'song-kid-straw':     2,
   };
@@ -1980,8 +2067,55 @@ export function createSongLivingWorld({
       }
     }
 
-    // 2. 更新城池彩棚马车与执缰骑士矩阵（带前后轮轴/马身桥拱俯仰角贴合 + 同步写实 Horse.glb Morph 奔马！）
-    if (carriageMesh) {
+    // 2. 更新城池彩棚马车（支持 6 款不同形制 Blender 精雕北宋马车分批实例 + 写实 Horse.glb 奔马！）
+    if (mwCarriageBuckets) {
+      let horseDirty = false;
+      for (let bi = 0; bi < mwCarriageBuckets.length; bi++) {
+        const bk = mwCarriageBuckets[bi];
+        let bkDirty = false;
+        const cArr = bk.animAttr?.array;
+        for (let j = 0; j < bk.idxs.length; j++) {
+          const i = bk.idxs[j];
+          const item = carriageList[i];
+          item.wheelAngle = (item.wheelAngle ?? item.phase) + (item.speed * dt) / (bk.wheelRadius * item.scale);
+          if (hasViewer && !forceSyncAll) {
+            const dx = item._cx - vx, dz = item._cz - vz;
+            const lim = CROWD_CULL_R + item._r;
+            if (dx * dx + dz * dz > lim * lim) continue;
+          }
+          bkDirty = true;
+          horseDirty = true;
+          item.halfWheelbase = 1.15;
+          const { wx, wy, wz, yaw, pitch } = sampleRoutePose(item, elapsed);
+          dummy.position.set(wx, wy, wz);
+          dummy.rotation.set(pitch, yaw, 0);
+          dummy.scale.setScalar(item.scale * 0.96);
+          dummy.updateMatrix();
+          bk.mesh.setMatrixAt(j, dummy.matrix);
+          if (cArr) cArr[j * 4 + 3] = item.wheelAngle;
+          if (carriageHorseMorphMesh && carriageHorseMorphDriver) {
+            const fwdOff = (item._horseOffZ ?? 1.85) * item.scale;
+            const hx = wx + Math.sin(yaw) * fwdOff;
+            const hz = wz + Math.cos(yaw) * fwdOff;
+            const hy = item.heightFn(hx, hz) + 0.02;
+            dummy.position.set(hx, hy, hz);
+            dummy.rotation.set(pitch, yaw, 0);
+            dummy.scale.setScalar(item.scale * 1.00);
+            dummy.updateMatrix();
+            carriageHorseMorphMesh.setMatrixAt(i, dummy.matrix);
+            carriageHorseMorphDriver.setPhase(i, elapsed * 0.92 + item.phase * 0.35, 0.85);
+          }
+        }
+        if (bkDirty) {
+          bk.mesh.instanceMatrix.needsUpdate = true;
+          if (bk.animAttr) bk.animAttr.needsUpdate = true;
+        }
+      }
+      if (horseDirty && carriageHorseMorphMesh && carriageHorseMorphDriver) {
+        carriageHorseMorphMesh.instanceMatrix.needsUpdate = true;
+        if ((morphCommitTick & 1) === 0 || morphCommitTick < 3 || forceSyncAll) carriageHorseMorphDriver.commit();
+      }
+    } else if (carriageMesh) {
       let dirty = false;
       const cAnimAttr = carriageMesh.userData?._animAttr;
       const cAnimArr = cAnimAttr?.array;

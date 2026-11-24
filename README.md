@@ -26,19 +26,19 @@
   2. **樊楼正殿大堂**（汴梁东华门外）：《千里江山》三折巨屏、丝竹乐台、东西敞开式博古百酒柜（24 坛红绸泥封酒坛）、四席汝瓷八仙酒宴、活态真骨骼歌伎与文士；
   3. **灵岩古刹大雄宝殿**（主世界灵岩山）：双层 16 瓣仰覆莲台、精雕鎏金释迦牟尼结跏趺坐佛与舟形火焰大背光、博山铜炉红烛供案、蒲团锦幡与禅僧。
 
-### 3. Blender 5.2 全年龄/双性别 17 套 100% 雕刻骨骼北宋人物 + 实时参数化微雕引擎
-- **17 套全精雕北宋骨骼人物（零旧版木偶模型、全员完整接地鞋履）**（[public/assets/humans/manifest.json](public/assets/humans/manifest.json)）：
-  - **官宦、文士与高僧（3 套）**：北宋展脚幞头文官（`song-official`，长翅幞头+玉带皂靴，严格支持北宋**紫/绯/绿/青**公服染色）、广袖儒巾文士（`song-scholar`）、大相国寺/灵岩寺高僧（`song-monk`，袈裟玉环）。
-  - **大宋禁军与巡城兵（2 套）**：北宋禁军重甲卫士（`song-guard`，Blender 精雕贴体铁兜鍪+顿项护颈+冲天红缨+鱼鳞札甲+鎏金护心镜+披膊+蹀躞带+四片札甲腿裙+绛红战袍）、开封府巡城兵（`song-patrol`，宋制铁笠漆笠兜鍪+轻甲护心镜+厢军号衣）。
-  - **商贾、百姓与百工（4 套）**：商贾掌柜（`song-merchant`）、市井布衣脚夫（`song-commoner`）、斗笠船夫/力夫（`song-laborer`）、挑担货郎（`song-porter`，竹扁担与双编筐刚性随胸晃动）。
-  - **女性角色（5 套）**：青年仕女（`song-lady`）、白毛领披风贵女（`song-lady-cloak`，精雕云头绣履+千层底）、市井少妇（`song-woman`，精雕宋制方口布履+千层底）、包巾村妇大娘（`song-peasant-woman`）、慈祥老夫人（`song-elder-woman`）。
-  - **童稚（3 套）**：红带少年郎（`song-boy`）、双髻小女童（`song-girl`）、草鞋稚童（`song-kid-straw`）。
-  - 统一经 Blender 5.2 减面、1024×1024 Cycles PBR 烘焙与 20 骨人形骨架绑定，内置 30fps `Walk` / `Idle` 无缝动画（17 套全员通过 GLB 往返质检：0 NaN、0 坏权重、首尾跳变 `0.0°`）。
+### 3. Blender 5.2 全年龄/双性别 25 套全精雕北宋人物 + 6 款不同形制北宋马车 + 实时参数化微雕引擎
+- **25 套全精雕北宋骨骼人物（零旧版木偶、全员独立底模零重复、全员完整接地鞋履）**（[public/assets/humans/manifest.json](public/assets/humans/manifest.json)）：
+  - **官宦、文士与高僧（4 套）**：北宋展脚幞头文官（`song-official`，支持宋制**紫/绯/绿/青**公服染色）、儒巾广袖文士（`song-scholar`）、白袍青年书生（`song-scholar-white`）、大相国寺/灵岩寺高僧（`song-monk`）。
+  - **大宋禁军与巡城兵（2 套，独立面容零撞脸）**：北宋禁军重甲卫士（`song-guard`，铁兜鍪+顿项护颈+冲天红缨+鱼鳞札甲+鎏金护心镜+披膊+蹀躞带+四片札甲腿裙+绛红战袍）、开封府巡城兵（`song-patrol`，宋制铁笠漆笠兜鍪+轻甲护心镜+厢军号衣）。
+  - **商贾、百姓与百工（4 套）**：商贾掌柜（`song-merchant`）、市井布衣脚夫（`song-commoner`）、斗笠船夫/力夫（`song-laborer`）、挑担货郎（`song-porter`，竹扁担双编筐刚性随胸晃动）。
+  - **女性角色（11 套）**：青碧褙子仕女（`song-lady`）、披风贵女（`song-lady-cloak`，补雕云头绣履）、素青褙子仕女（`song-lady-celadon`）、象牙白裙仕女（`song-lady-ivory`，补雕云头绣履）、梅粉褶裙贵女（`song-lady-plum`，补雕云头绣履）、黛青长褙贵女（`song-lady-cyan`，补雕云头绣履）、市井少妇（`song-woman`，补雕方口布履）、素褐麻裙妇人（`song-woman-tan`）、包巾村妇大娘（`song-peasant-woman`）、慈祥老夫人（`song-elder-woman`）、长袍老妇（`song-elder-matron`，补雕方口布履）。
+  - **童稚（4 套）**：红带少年郎（`song-boy`）、束带小男童（`song-boy-toddler`）、双丫髻小女童（`song-girl`）、草鞋稚童（`song-kid-straw`）。
+- **6 款不同形制精雕北宋马车（按社会阶层混编 + GPU 真实木轮滚转 + 写实 `Horse.glb` 套马）**（[public/assets/carriages/manifest.json](public/assets/carriages/manifest.json)）：
+  - 木构卷棚厢车（`carriage-wood-cabin`）、青漆鎏金锦盖敞轩车（`carriage-noble-pavilion`，同步升级为主角 `C` 键可驾驶座驾）、黑漆鎏金紫帷油壁车（`carriage-lacquer-noble`）、朱漆攒尖亭顶敞车（`carriage-vermilion-canopy`）、《清明上河图》双轮木栏商运大车（`carriage-freight-cart`）、市井简朴卷棚双轮车（`carriage-folk-covered`）。
 - **「GLB 基础模型 + 跨角色复用 + 实时程序化参数微雕」系统**（[src/song-character-parametric.js](src/song-character-parametric.js) & [src/instanced-morph-pipeline.js](src/instanced-morph-pipeline.js)）：
-  - **跨角色基础模型互换**：文士/商贾/百姓/仕女/巡兵/挑夫/童稚均支持跨底模混编，仅换宋代服饰色谱与角色随身器物；
-  - **骨骼级参数化体态与年龄演化**：每个市民持独立 DNA 种子，实时微雕身高（`0.91–1.09×`）、肩宽胸厚腰臀比例、头型比例、老态含胸前倾与步频，并可在 `head` 骨骼动态挂载**壮年八字胡短须 / 中年三绺长髯 / 老翁霜白长须寿眉**以及**金钗 / 白玉簪 / 宋代簪花**，配合 TSL 实时发色花白度将同一基础模型演化出青年至白发老翁的完整年龄跨度；
-  - **TSL 多通道原生着色与手持器物**：Q1 主衣袍宋代色谱 + Q2/Q3 次衣裙裤副色微调 + Q0 肤色冷暖晒黑度与乌发花白（严格保护乌黑眼瞳与金属甲胄），并在 `hand.R` 动态装配**红缨长枪 / 宋制朴刀 / 象牙朝笏 / 彩绘油纸伞 / 团扇 / 折扇 / 书卷**；
-  - **WebGPU 双级渲染管线**：近景 `<= 36m` 使用 ~12k–14k 面真骨骼 `SkinnedMesh` 池，远景 `> 36m` 自动无缝切换 ~1.9k 面 LOD1 GPU Morph `InstancedMesh`（带非均匀身高/体宽矩阵）。
+  - **跨角色基础模型互换**：文士/商贾/仕女/撑伞仕女/宫娥/巡兵/百姓/挑夫/货郎/顽童均支持多套基础 GLB 混编，仅换宋代服饰色谱与角色器物；
+  - **骨骼级参数化体态与发丝贴片胡须年龄演化**：每名市民持独立 DNA 种子，实时微雕身高（`0.91–1.09×`）、肩宽胸厚腰臀比例、头型微调、老态含胸前倾与步频；成年男性在按 `neck` 骨骼长度精确反算的下巴锚点挂载 **256×256 多层曲面逐根发丝透明贴片胡须（短颔须 / 中年长髯 / 霜白长髯）**，配合严格保护正脸双目与黑漆冠帽的 TSL 两鬓花白，实现自然跨年龄演化；
+  - **TSL 多通道着色与可切换器物**：Q1 主衣袍宋代色谱 + Q2/Q3 次衣裙裤副色微调 + Q0 肤色冷暖晒黑度，并在 `handR` 动态挂载**红缨枪 / 宋制朴刀 / 象牙朝笏 / 油纸伞 / 团扇 / 折扇 / 书卷**；近景 `<= 36m` 真骨骼 `SkinnedMesh`，远景 `> 36m` 7× 减面 LOD1 GPU Morph `InstancedMesh`（带非均匀身高/体宽矩阵）。
 
 ---
 
@@ -107,10 +107,13 @@ node --test tests/instanced-morph-pipeline.test.js tests/bianliang-city.test.js 
 仓库内置可复现 Blender 5.2+ 脚本（详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)）：
 
 ```powershell
-# 1. 批量构建全部 17 套全精雕北宋人物（含宋制鞋履/禁军甲胄补件）LOD0 + LOD1 GLB
+# 1. 批量构建全部 25 套全精雕北宋人物（含宋制鞋履/禁军甲胄补件）LOD0 + LOD1 GLB
 & "D:\Blender 5.2\blender.exe" --background --factory-startup --python tools/build_user_cast_blender.py
 
-# 2. 执行全部 17 套 GLB 往返导入质检（权重/法线/贴图/接地/Walk&Idle循环跳变）
+# 2. 批量构建 6 款不同形制北宋精雕马车（自动双轮轴对齐 + GPU 轮轴元数据）
+& "D:\Blender 5.2\blender.exe" --background --factory-startup --python tools/build_song_carriages_blender.py
+
+# 3. 执行全部 25 套人物 GLB 往返导入质检（权重/法线/贴图/接地/Walk&Idle循环跳变）
 & "D:\Blender 5.2\blender.exe" --background --factory-startup --python tools/qa_verify_song_humans.py
 ```
 
