@@ -1074,7 +1074,10 @@ export function createSongHumanPBRMaterial(srcMat, {
 } = {}) {
   const srcMap = srcMat?.map || null;
   if (srcMap) srcMap.colorSpace = THREE.SRGBColorSpace;
-  const cacheKey = `song-human-p2-${isInstancedMorph ? 'inst' : 'skin'}-${archetypeKey || srcMap?.id || 0}`;
+  // 骨骼版仅依赖 diffuseColor 与 materialReference，25 套角色跨全场景共享 1 条 WGSL 管线（彻底杜绝 60× 重复编译卡顿！）
+  const cacheKey = isInstancedMorph
+    ? `song-human-p2-inst-${srcMap?.id || archetypeKey || 0}`
+    : 'song-human-p2-skin';
 
   const mat = new SongStandardNodeMaterial({
     color: 0xffffff,
@@ -1193,6 +1196,7 @@ export function createHumanNearSkinnedLODPool({
   poolGroup.name = name;
   parent.add(poolGroup);
 
+  const archTag = name.replace(/^.*?(song-[a-z-]+)$/, '$1');
   const slots = [];
   for (let i = 0; i < maxSlots; i++) {
     const clone = SkeletonUtils.clone(sourceScene);
@@ -1200,7 +1204,7 @@ export function createHumanNearSkinnedLODPool({
       isInstancedMorph: false,
       clothTintColor: 0xffffff,
       tintStrength,
-      archetypeKey: name,
+      archetypeKey: archTag,
     });
     clone.traverse(o => {
       if (o.isMesh) {
@@ -1229,7 +1233,6 @@ export function createHumanNearSkinnedLODPool({
       idleAct.play();
       idleAct.setEffectiveWeight(1);
     }
-    const archTag = name.replace(/^.*?(song-[a-z-]+)$/, '$1');
     const paramKit = attachParametricRigKit(clone, archTag);
     slots.push({
       holder,
@@ -1467,6 +1470,329 @@ export function loadRealSongHumanPack(manifestUrl = './assets/humans/manifest.js
 const showcaseActorRegistry = [];
 let showcasePackRequested = false;
 
+// ============================================================================
+// 全局 25 套北宋人物池化 LOD 管理器（覆盖主世界 18 个城镇/乡野/寺观/边塞/舟楫/小品模块！）
+// - 凡浏览器端 buildSongFigure / buildAnimatedSongWalker 非坐姿人物自动登记，
+//   彻底告别主世界残留的程序化木偶，全量升级为 Blender 5.2 全精雕骨骼人物 + 发丝胡须微雕！
+// - 远/中景 (40m..240m): 按原型合批至 25 组轻量 LOD1 GPU Morph InstancedMesh（零内存暴涨！）
+// - 近景 (<= 40m): 自动提升为真骨骼 SkinnedMesh + AnimationMixer + 完整参数化 DNA 微雕！
+// ============================================================================
+const pooledWorldHumans = [];
+let pooledPackRequested = false;
+let pooledHumanPack = null;
+let pooledSceneMounted = false;
+let pooledGroupRoot = null;
+const pooledArchBuckets = new Map();
+const _pWorldPos = new THREE.Vector3();
+const _pDummy = new THREE.Object3D();
+const _pColor = new THREE.Color();
+let pooledTick = 0;
+let pooledElapsed = 0;
+
+function pickPooledHumanArchetype(role = 'villager', seed = 1, carrying = false) {
+  const s = Math.abs(Math.floor(seed * 97 + (role ? role.length * 13 : 0)));
+  const r = String(role || 'villager').toLowerCase();
+  let pool = null;
+  let dnaRole = 'townsfolk';
+  if (r === 'soldier' || r === 'guard' || r === 'general' || r === 'warrior' || r === 'swordsman') {
+    pool = ['song-guard', 'song-patrol'];
+    dnaRole = s % 2 === 0 ? 'imperialGuard' : 'citySoldier';
+  } else if (r === 'bailiff' || r === 'official' || r === 'magistrate' || r === 'minister') {
+    pool = r === 'bailiff' ? ['song-patrol', 'song-official'] : ['song-official'];
+    dnaRole = r === 'bailiff' && s % 2 === 0 ? 'citySoldier' : 'courtOfficial';
+  } else if (r === 'monk' || r === 'abbot' || r === 'daoist' || r === 'priest') {
+    pool = ['song-monk'];
+    dnaRole = 'scholar';
+  } else if (r === 'scholar' || r === 'poet' || r === 'elder' || r === 'traveler') {
+    pool = ['song-scholar', 'song-scholar-white'];
+    dnaRole = 'scholar';
+  } else if (r === 'lady' || r === 'dancer' || r === 'noblewoman' || r === 'maid') {
+    pool = ['song-lady', 'song-lady-cloak', 'song-lady-ivory', 'song-lady-plum', 'song-lady-cyan', 'song-lady-celadon'];
+    dnaRole = 'lady';
+  } else if (r === 'merchant' || r === 'vendor' || r === 'host' || r === 'shopkeeper' || r === 'innkeeper') {
+    pool = ['song-merchant', 'song-commoner'];
+    dnaRole = 'merchant';
+  } else if (r === 'washer' || r === 'woman' || r === 'wife') {
+    pool = ['song-woman', 'song-woman-tan', 'song-peasant-woman', 'song-elder-woman', 'song-elder-matron'];
+    dnaRole = 'townsfolk';
+  } else if (r === 'farmer' || r === 'fisherman' || r === 'rafter' || r === 'porter' || r === 'laborer' || r === 'groom' || r === 'sailor' || r === 'boatman') {
+    pool = carrying ? ['song-porter', 'song-laborer'] : ['song-laborer', 'song-porter', 'song-commoner'];
+    dnaRole = 'porter';
+  } else if (r === 'child' || r === 'boy' || r === 'girl') {
+    pool = ['song-boy', 'song-boy-toddler', 'song-girl', 'song-kid-straw'];
+    dnaRole = 'child';
+  } else {
+    pool = [
+      'song-commoner', 'song-woman', 'song-woman-tan', 'song-peasant-woman',
+      'song-elder-woman', 'song-elder-matron', 'song-laborer', 'song-porter',
+      'song-scholar', 'song-merchant', 'song-boy', 'song-girl',
+    ];
+    dnaRole = 'townsfolk';
+  }
+  const archId = pool[s % pool.length];
+  return { archId, dnaRole };
+}
+
+function hidePlaceholderProceduralMeshes(placeholder) {
+  placeholder.traverse(o => {
+    if (o.isMesh) {
+      o.visible = false;
+      o.userData.noConsolidate = true;
+    }
+  });
+}
+
+function findSceneRoot(obj) {
+  let cur = obj;
+  while (cur && cur.parent) cur = cur.parent;
+  return cur && cur.isScene ? cur : null;
+}
+
+function isBranchVisible(obj) {
+  let cur = obj;
+  while (cur) {
+    if (!cur.visible) return false;
+    cur = cur.parent;
+  }
+  return true;
+}
+
+function ensurePooledBucket(archId, pack) {
+  if (pooledArchBuckets.has(archId)) return pooledArchBuckets.get(archId);
+  const hEntry = pack[archId];
+  if (!hEntry?.geometry || !hEntry?.sourceScene || !pooledGroupRoot) return null;
+
+  const isArmor = archId === 'song-guard' || archId === 'song-patrol';
+  const tintStrength = archId === 'song-monk' ? 0.56 : (isArmor ? 0.88 : 0.82);
+  const cap = 256;
+  const mat = createSongHumanPBRMaterial(hEntry.srcMaterial, {
+    isInstancedMorph: true,
+    tintStrength,
+    archetypeKey: archId,
+  });
+  const inst = new THREE.InstancedMesh(hEntry.geometry.clone(), mat, cap);
+  inst.name = `pooled-world-human-morph-${archId}`;
+  inst.frustumCulled = false;
+  inst.receiveShadow = true;
+  inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const tmpC = new THREE.Color(0xffffff);
+  for (let i = 0; i < cap; i++) inst.setColorAt(i, tmpC);
+  if (inst.instanceColor) {
+    inst.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    inst.instanceColor.needsUpdate = true;
+  }
+  pooledGroupRoot.add(inst);
+  // 必须在 inst.count === cap 时初始化 morphTexture，随后再归零隐藏！
+  const driver = createInstancedMorphDriver(inst);
+  inst.count = 0;
+  inst.visible = false;
+
+  const nearPool = createHumanNearSkinnedLODPool({
+    parent: pooledGroupRoot,
+    sourceScene: hEntry.sourceScene,
+    srcMaterial: hEntry.srcMaterial,
+    walkClip: hEntry.walkClip,
+    idleClip: hEntry.idleClip,
+    maxSlots: 2,
+    baseScale: 1.0,
+    yOffset: hEntry.yOffset ?? 0,
+    rotY: 0,
+    maxDist: 40,
+    tintStrength,
+    name: `pooled-world-human-skinned-${archId}`,
+  });
+
+  const bk = {
+    archId,
+    inst,
+    cap,
+    driver,
+    nearPool,
+    tintStrength,
+    records: [],
+    nearCands: [],
+    occupied: new Set(),
+  };
+  pooledArchBuckets.set(archId, bk);
+  return bk;
+}
+
+export function registerPooledWorldHuman(placeholderGroup, {
+  role = 'villager',
+  seed = 1,
+  carrying = false,
+  isWalker = false,
+  robeColor = null,
+} = {}) {
+  if (typeof window === 'undefined' || !placeholderGroup) return;
+  placeholderGroup.traverse(o => {
+    if (o.isMesh) o.userData.noConsolidate = true;
+  });
+  const { archId, dnaRole } = pickPooledHumanArchetype(role, seed, carrying);
+  const dna = computeCitizenParametricDNA(Math.abs(Math.floor(seed * 31 + 17)), dnaRole, archId);
+  if (robeColor != null) dna.primaryTint = robeColor;
+  const rec = {
+    placeholder: placeholderGroup,
+    archId,
+    dnaRole,
+    dna,
+    isWalker: Boolean(isWalker),
+    phase: ((Math.abs(seed * 1.37) % 1) * Math.PI * 2),
+    hiddenProc: false,
+    registeredInBucket: false,
+    cachedStatic: false,
+    wx: 0,
+    wy: 0,
+    wz: 0,
+    yaw: 0,
+    sc: 1.0,
+  };
+  pooledWorldHumans.push(rec);
+
+  if (!pooledPackRequested) {
+    pooledPackRequested = true;
+    loadRealSongHumanPack().then(pack => {
+      if (pack) pooledHumanPack = pack;
+    });
+  }
+}
+
+function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
+  if (!pooledHumanPack || !pooledWorldHumans.length) return;
+
+  if (!pooledSceneMounted) {
+    for (let i = 0; i < pooledWorldHumans.length; i++) {
+      const sc = findSceneRoot(pooledWorldHumans[i].placeholder);
+      if (sc) {
+        pooledGroupRoot = new THREE.Group();
+        pooledGroupRoot.name = 'pooled-world-humans-lod';
+        sc.add(pooledGroupRoot);
+        pooledSceneMounted = true;
+        break;
+      }
+    }
+    if (!pooledSceneMounted) return;
+  }
+
+  // Register any newly added placeholders into their archetype buckets and hide old procedural meshes
+  for (let i = 0; i < pooledWorldHumans.length; i++) {
+    const rec = pooledWorldHumans[i];
+    if (rec.registeredInBucket) continue;
+    const bk = ensurePooledBucket(rec.archId, pooledHumanPack);
+    if (!bk) continue;
+    bk.records.push(rec);
+    rec.registeredInBucket = true;
+    if (!rec.hiddenProc) {
+      hidePlaceholderProceduralMeshes(rec.placeholder);
+      rec.hiddenProc = true;
+    }
+  }
+
+  pooledTick++;
+  pooledElapsed += dt;
+  const hasCam = Boolean(camPos && Number.isFinite(camPos.x) && Number.isFinite(camPos.z));
+  const cx = hasCam ? camPos.x : 0;
+  const cz = hasCam ? camPos.z : 0;
+  const NEAR_R = Math.min(40, Math.max(32, maxDist * 0.78));
+  const NEAR_R2 = NEAR_R * NEAR_R;
+  const FAR_R2 = 240 * 240;
+
+  let bIdx = 0;
+  for (const bk of pooledArchBuckets.values()) {
+    bIdx++;
+    const recs = bk.records;
+    if (!recs.length) continue;
+    bk.nearCands.length = 0;
+    const colArr = bk.inst.instanceColor?.array;
+    let active = 0;
+
+    for (let i = 0; i < recs.length; i++) {
+      const rec = recs[i];
+      const ph = rec.placeholder;
+      if (!ph.parent) continue;
+
+      if (!rec.cachedStatic || rec.isWalker) {
+        if (!rec.cachedStatic) ph.updateWorldMatrix(true, false);
+        const e = ph.matrixWorld.elements;
+        rec.wx = e[12];
+        rec.wy = e[13];
+        rec.wz = e[14];
+        rec.yaw = Math.atan2(e[8], e[10]);
+        const sy = Math.hypot(e[4], e[5], e[6]);
+        rec.sc = (Number.isFinite(sy) && sy > 0.25 && sy < 4.0) ? sy : 1.0;
+        if (!rec.isWalker && (rec.wx !== 0 || rec.wy !== 0 || rec.wz !== 0)) {
+          rec.cachedStatic = true;
+        }
+      }
+
+      const dx = rec.wx - cx;
+      const dz = rec.wz - cz;
+      const d2 = dx * dx + dz * dz;
+      if (hasCam && d2 > FAR_R2) continue;
+      if (!isBranchVisible(ph)) continue;
+
+      // For close-up static actors on possibly moving ships/platforms, re-sample world position live!
+      if (d2 <= NEAR_R2) {
+        const e = ph.matrixWorld.elements;
+        rec.wx = e[12];
+        rec.wy = e[13];
+        rec.wz = e[14];
+        rec.yaw = Math.atan2(e[8], e[10]);
+        bk.nearCands.push({
+          ref: rec,
+          x: rec.wx,
+          y: rec.wy,
+          z: rec.wz,
+          yaw: rec.yaw,
+          scale: rec.sc,
+          tint: rec.dna.primaryTint,
+          tintStrength: bk.tintStrength,
+          dna: rec.dna,
+          isMoving: rec.isWalker,
+          phase: rec.phase,
+          animSpeed: rec.isWalker ? 0.96 : 0.84,
+          d2,
+        });
+      }
+
+      if (bk.occupied.has(rec)) continue;
+      if (active >= bk.cap) continue;
+
+      _pDummy.position.set(rec.wx, rec.wy, rec.wz);
+      _pDummy.rotation.set(0, rec.yaw, 0);
+      _pDummy.scale.set(
+        rec.sc * rec.dna.shoulderScale,
+        rec.sc * rec.dna.heightScale,
+        rec.sc * rec.dna.torsoDepth,
+      );
+      _pDummy.updateMatrix();
+      bk.inst.setMatrixAt(active, _pDummy.matrix);
+      if (colArr) {
+        _pColor.setHex(rec.dna.primaryTint);
+        colArr[active * 3] = _pColor.r;
+        colArr[active * 3 + 1] = _pColor.g;
+        colArr[active * 3 + 2] = _pColor.b;
+      }
+      if (bk.driver) {
+        bk.driver.setPhase(active, rec.isWalker ? (pooledElapsed * 0.95 + rec.phase * 0.35) : 0, rec.isWalker ? 1.0 : 0.0);
+      }
+      active++;
+    }
+
+    bk.inst.count = active;
+    bk.inst.visible = active > 0;
+    if (active > 0) {
+      bk.inst.instanceMatrix.needsUpdate = true;
+      if (bk.inst.instanceColor) bk.inst.instanceColor.needsUpdate = true;
+      if (bk.driver && ((bIdx % 3) === (pooledTick % 3) || pooledTick < 4)) {
+        bk.driver.commit();
+      }
+    }
+
+    bk.occupied = bk.nearPool.update(dt, bk.nearCands);
+  }
+}
+
 function mountShowcaseActor(rec, pack) {
   if (rec.mounted || !pack) return;
   const entry = pack[rec.archetype];
@@ -1582,9 +1908,12 @@ export function registerSkinnedShowcaseActor(placeholderGroup, {
 }
 
 export function updateSkinnedShowcaseActors(dt, camPos = null, maxDist = 48) {
+  const safeDt = Math.min(Math.max(dt, 0), 0.1);
+  if (pooledWorldHumans.length) {
+    updatePooledWorldHumans(safeDt, camPos, maxDist);
+  }
   if (!showcaseActorRegistry.length) return;
   const maxR2 = maxDist * maxDist;
-  const safeDt = Math.min(Math.max(dt, 0), 0.1);
   for (let i = 0; i < showcaseActorRegistry.length; i++) {
     const rec = showcaseActorRegistry[i];
     if (!rec.mounted || !rec.mixer || !rec.placeholder?.parent) continue;

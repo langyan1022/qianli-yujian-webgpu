@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { bakeProceduralHumanWalkMorphs, createSongCrowdPBRTextures } from './instanced-morph-pipeline.js';
+import {
+  bakeProceduralHumanWalkMorphs,
+  createSongCrowdPBRTextures,
+  registerPooledWorldHuman,
+} from './instanced-morph-pipeline.js';
 import {
   normalizeSongHumanParams,
   buildParametricSongFigure,
@@ -1115,12 +1119,33 @@ const SONG_CORMORANT_GEO_CACHE = new Map();
 // 精雕宋画点景人物构建器（统一接入参数化 3A 写实宋代人体与服饰系统，支持 height/build/face/outfit/armorStyle/headgear！）
 export function buildSongFigure(arg1 = {}, arg2 = null) {
   const opts = (arg2 && typeof arg2 === 'object') ? arg2 : (arg1 || {});
-  return buildParametricSongFigure(opts);
+  const group = buildParametricSongFigure(opts);
+  const roleStr = String(opts.role || group?.userData?.role || 'villager').toLowerCase();
+  if (typeof window !== 'undefined' && !opts.seated && !opts.riding && roleStr !== 'emperor' && roleStr !== 'empress') {
+    registerPooledWorldHuman(group, {
+      role: roleStr,
+      seed: opts.seed ?? 1,
+      carrying: Boolean(opts.carrying),
+      isWalker: false,
+      robeColor: opts.robeColor ?? null,
+    });
+  }
+  return group;
 }
 
-// 动态阔步行走宋代行旅/巡城兵丁/巡街衙役/僧道（统一接入参数化 3A 写实人体与山文铁甲，独立髋肩关节动画！）
+// 动态阔步行走宋代行旅/巡城兵丁/巡街衙役/僧道（浏览器端自动池化升级为 Blender 5.2 全精雕骨骼北宋人物！）
 export function buildAnimatedSongWalker(opts = {}) {
-  return buildParametricSongWalker(opts);
+  const res = buildParametricSongWalker(opts);
+  if (typeof window !== 'undefined' && res?.group) {
+    registerPooledWorldHuman(res.group, {
+      role: String(opts.role || res.role || 'villager').toLowerCase(),
+      seed: opts.seed ?? 1,
+      carrying: Boolean(opts.carrying),
+      isWalker: true,
+      robeColor: opts.robeColor ?? null,
+    });
+  }
+  return res;
 }
 
 // 江南水牛精细建模（浑圆肋腹、高耸肩峰、垂颈、弯月双角、关节四肢与牛尾）

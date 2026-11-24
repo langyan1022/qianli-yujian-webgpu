@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { worldToScrollX } from './scroll-world.js';
 import { buildSongFigure, buildAnimatedSongWalker, buildSongWaterBuffalo } from './song-creatures.js';
+import { loadRealSongCarriagePack, createSongCarriagePBRMaterial } from './instanced-morph-pipeline.js';
 import { addSongBambooClump, createRiceSeedlingInstancedMesh } from './plains-and-basins.js';
 import {
   getWaterfrontPropMaterials,
@@ -1220,6 +1221,28 @@ export function createSongNorthernFrontier({
       }
       box(cart, [1.18, 0.72, 1.12], [0, 1.05, -0.22], northMats.rawHullCedar);
       addMesh(cart, new THREE.CylinderGeometry(0.32, 0.36, 0.86, 8), northMats.bannerHemp, [0, 0.96, 0.62], [0, 0, Math.PI * 0.46]);
+      if (typeof window !== 'undefined') {
+        cart.traverse(o => { if (o.isMesh) o.userData.noConsolidate = true; });
+        loadRealSongCarriagePack().then(cPack => {
+          const cEntry = cPack?.['carriage-freight-cart'];
+          if (!cEntry?.geometry) return;
+          for (const ch of [...cart.children]) ch.visible = false;
+          const cMat = createSongCarriagePBRMaterial(cEntry.srcMaterial, {
+            isInstanced: false,
+            hasTintZone: false,
+            wheelCenterY: cEntry.wheelCenterY,
+            wheelCenterZ: cEntry.wheelCenterZ,
+            wheelRadius: cEntry.wheelRadius,
+            wheelMinX: cEntry.wheelMinX,
+            carriageKey: 'frontier-wharf-freight',
+          });
+          const m = new THREE.Mesh(cEntry.geometry.clone(), cMat);
+          m.scale.setScalar(0.95);
+          m.receiveShadow = true;
+          m.userData.noConsolidate = true;
+          cart.add(m);
+        });
+      }
       groundAt.collisionGuard?.registerObstacle({ x: wxCart, z: wzCart, width: 2.2, depth: 3.4, yaw: 0, kind: 'wharf-cart' });
 
       const porter = buildSongFigure({ role: wIdx === 0 ? 'villager' : 'merchant', carrying: false, hat: wIdx === 0, scale: 0.99, seed: 2890 + wIdx * 23 });

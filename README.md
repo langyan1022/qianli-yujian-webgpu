@@ -35,10 +35,11 @@
   - **童稚（4 套）**：红带少年郎（`song-boy`）、束带小男童（`song-boy-toddler`）、双丫髻小女童（`song-girl`）、草鞋稚童（`song-kid-straw`）。
 - **6 款不同形制精雕北宋马车（按社会阶层混编 + GPU 真实木轮滚转 + 写实 `Horse.glb` 套马）**（[public/assets/carriages/manifest.json](public/assets/carriages/manifest.json)）：
   - 木构卷棚厢车（`carriage-wood-cabin`）、青漆鎏金锦盖敞轩车（`carriage-noble-pavilion`，同步升级为主角 `C` 键可驾驶座驾）、黑漆鎏金紫帷油壁车（`carriage-lacquer-noble`）、朱漆攒尖亭顶敞车（`carriage-vermilion-canopy`）、《清明上河图》双轮木栏商运大车（`carriage-freight-cart`）、市井简朴卷棚双轮车（`carriage-folk-covered`）。
-- **「GLB 基础模型 + 跨角色复用 + 实时程序化参数微雕」系统**（[src/song-character-parametric.js](src/song-character-parametric.js) & [src/instanced-morph-pipeline.js](src/instanced-morph-pipeline.js)）：
+- **「GLB 基础模型 + 跨角色复用 + 实时程序化参数微雕」全双界覆盖**（[src/song-character-parametric.js](src/song-character-parametric.js)、[src/instanced-morph-pipeline.js](src/instanced-morph-pipeline.js)、[src/song-living-world.js](src/song-living-world.js)、[src/village-life.js](src/village-life.js)）：
+  - **汴梁 + 主世界全场景统一升级**：不仅覆盖京都汴梁街市，主世界（`index.html`）的城郭街市人群（25/25 原型 + 6/6 精雕马车）、乡野村落行走与劳作村民（`village-life.js`，12 套乡野原型）、以及全卷 18 个城镇/县衙/边塞/寺观/渡口/小品地标模块（通过 `registerPooledWorldHuman` 全局池化 LOD）全部升级为 Blender 5.2 骨骼人物，彻底告别旧版程序化木偶；
   - **跨角色基础模型互换**：文士/商贾/仕女/撑伞仕女/宫娥/巡兵/百姓/挑夫/货郎/顽童均支持多套基础 GLB 混编，仅换宋代服饰色谱与角色器物；
-  - **骨骼级参数化体态与发丝贴片胡须年龄演化**：每名市民持独立 DNA 种子，实时微雕身高（`0.91–1.09×`）、肩宽胸厚腰臀比例、头型微调、老态含胸前倾与步频；成年男性在按 `neck` 骨骼长度精确反算的下巴锚点挂载 **256×256 多层曲面逐根发丝透明贴片胡须（短颔须 / 中年长髯 / 霜白长髯）**，配合严格保护正脸双目与黑漆冠帽的 TSL 两鬓花白，实现自然跨年龄演化；
-  - **TSL 多通道着色与可切换器物**：Q1 主衣袍宋代色谱 + Q2/Q3 次衣裙裤副色微调 + Q0 肤色冷暖晒黑度，并在 `handR` 动态挂载**红缨枪 / 宋制朴刀 / 象牙朝笏 / 油纸伞 / 团扇 / 折扇 / 书卷**；近景 `<= 36m` 真骨骼 `SkinnedMesh`，远景 `> 36m` 7× 减面 LOD1 GPU Morph `InstancedMesh`（带非均匀身高/体宽矩阵）。
+  - **骨骼级参数化体态与发丝贴片胡须年龄演化**：每名市民持独立 DNA 种子，实时微雕身高（`0.91–1.09×`）、肩宽胸厚腰臀比例、头型微调、老态含胸前倾与步频；成年男性按 Blender 实测下巴顶点精确挂载 **256×256 多层曲面逐根发丝半透明羽化贴片胡须（短颔须 / 中年长髯 / 霜白长髯）**，配合严格保护正脸双目与黑漆冠帽的 TSL 两鬓花白，实现自然跨年龄演化；
+  - **TSL 多通道着色与可切换器物**：Q1 主衣袍宋代色谱 + Q2/Q3 次衣裙裤副色微调 + Q0 肤色冷暖晒黑度，并在 `handR` 动态挂载**红缨枪 / 宋制朴刀 / 象牙朝笏 / 油纸伞 / 团扇 / 折扇 / 书卷**；近景 `<= 38m` 真骨骼 `SkinnedMesh`，远景 `> 38m` 7× 减面 LOD1 GPU Morph `InstancedMesh`（带非均匀身高/体宽矩阵）。
 
 ---
 

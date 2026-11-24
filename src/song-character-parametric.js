@@ -481,6 +481,21 @@ function getSharedAccessoryGeos() {
   return sharedAccessoryGeos;
 }
 
+let sharedStaticAccMats = null;
+function getSharedStaticAccessoryMats() {
+  if (sharedStaticAccMats) return sharedStaticAccMats;
+  sharedStaticAccMats = {
+    goldMat:    new THREE.MeshStandardMaterial({ color: 0xdca83c, roughness: 0.28, metalness: 0.82 }),
+    jadeMat:    new THREE.MeshStandardMaterial({ color: 0xcfe2d4, roughness: 0.32, metalness: 0.08 }),
+    woodMat:    new THREE.MeshStandardMaterial({ color: 0x4b2c1a, roughness: 0.70, metalness: 0.04 }),
+    steelMat:   new THREE.MeshStandardMaterial({ color: 0xbcc4ce, roughness: 0.28, metalness: 0.86 }),
+    crimsonMat: new THREE.MeshStandardMaterial({ color: 0xb82420, roughness: 0.65, metalness: 0.02 }),
+    ivoryMat:   new THREE.MeshStandardMaterial({ color: 0xebe2cc, roughness: 0.44, metalness: 0.04 }),
+    bambooMat:  new THREE.MeshStandardMaterial({ color: 0x9c7b46, roughness: 0.66, metalness: 0.04 }),
+  };
+  return sharedStaticAccMats;
+}
+
 /**
  * 扫描并缓存克隆人物的 20 根核心骨骼引用，同时预挂载零分配可切换「发丝贴片胡须/发饰/宋代器物」插件！
  */
@@ -491,6 +506,7 @@ export function attachParametricRigKit(cloneRoot, archetypeId = '') {
   });
 
   const geos = getSharedAccessoryGeos();
+  const sMats = getSharedStaticAccessoryMats();
   const hairMaps = getHairCardTextures();
   const kit = {
     bones,
@@ -527,7 +543,9 @@ export function attachParametricRigKit(cloneRoot, archetypeId = '') {
     const chinZ = anchor ? anchor.z : 0.086;
     const pinY = 0.145;
 
-    const beardMat = new THREE.MeshStandardMaterial({
+    const { goldMat, jadeMat } = sMats;
+    const canBeard = !NO_BEARD_ARCHETYPES.has(archetypeId);
+    const beardMat = canBeard ? new THREE.MeshStandardMaterial({
       color: 0x3f3731,
       map: hairMaps.colorMap,
       bumpMap: hairMaps.bumpMap,
@@ -538,83 +556,80 @@ export function attachParametricRigKit(cloneRoot, archetypeId = '') {
       roughness: 0.64,
       metalness: 0.02,
       side: THREE.DoubleSide,
-    });
-    const goldMat = new THREE.MeshStandardMaterial({ color: 0xdca83c, roughness: 0.28, metalness: 0.82 });
-    const jadeMat = new THREE.MeshStandardMaterial({ color: 0xcfe2d4, roughness: 0.32, metalness: 0.08 });
+    }) : null;
     const flowerMat = new THREE.MeshStandardMaterial({ color: 0xd44858, roughness: 0.62, metalness: 0.02 });
     kit.beardMat = beardMat;
     kit.flowerMat = flowerMat;
 
-    // 1) 壮年短颔须 (beardStyle=1)
-    const gShort = new THREE.Group();
-    gShort.visible = false;
-    gShort.position.set(0, chinY, chinZ);
-    gShort.add(new THREE.Mesh(geos.beardShortOuter, beardMat), new THREE.Mesh(geos.beardShortInner, beardMat));
-    gShort.traverse(m => { if (m.isMesh) m.renderOrder = 2; });
-    headBone.add(gShort);
+    if (canBeard && beardMat) {
+      // 1) 壮年短颔须 (beardStyle=1)
+      const gShort = new THREE.Group();
+      gShort.visible = false;
+      gShort.position.set(0, chinY, chinZ);
+      gShort.add(new THREE.Mesh(geos.beardShortOuter, beardMat), new THREE.Mesh(geos.beardShortInner, beardMat));
+      gShort.traverse(m => { if (m.isMesh) m.renderOrder = 2; });
+      headBone.add(gShort);
 
-    // 2) 中年飘逸长髯 (beardStyle=2)
-    const gLong = new THREE.Group();
-    gLong.visible = false;
-    gLong.position.set(0, chinY, chinZ);
-    gLong.add(
-      new THREE.Mesh(geos.beardLongOuter, beardMat),
-      new THREE.Mesh(geos.beardLongMid, beardMat),
-      new THREE.Mesh(geos.beardLongInner, beardMat),
-    );
-    gLong.traverse(m => { if (m.isMesh) m.renderOrder = 2; });
-    headBone.add(gLong);
+      // 2) 中年飘逸长髯 (beardStyle=2)
+      const gLong = new THREE.Group();
+      gLong.visible = false;
+      gLong.position.set(0, chinY, chinZ);
+      gLong.add(
+        new THREE.Mesh(geos.beardLongOuter, beardMat),
+        new THREE.Mesh(geos.beardLongMid, beardMat),
+        new THREE.Mesh(geos.beardLongInner, beardMat),
+      );
+      gLong.traverse(m => { if (m.isMesh) m.renderOrder = 2; });
+      headBone.add(gLong);
 
-    // 3) 老翁霜白长髯 (beardStyle=3)
-    const gElder = new THREE.Group();
-    gElder.visible = false;
-    gElder.position.set(0, chinY, chinZ);
-    gElder.scale.set(1.04, 1.22, 1.02);
-    gElder.add(
-      new THREE.Mesh(geos.beardLongOuter, beardMat),
-      new THREE.Mesh(geos.beardLongMid, beardMat),
-      new THREE.Mesh(geos.beardLongInner, beardMat),
-    );
-    gElder.traverse(m => { if (m.isMesh) m.renderOrder = 2; });
-    headBone.add(gElder);
+      // 3) 老翁霜白长髯 (beardStyle=3)
+      const gElder = new THREE.Group();
+      gElder.visible = false;
+      gElder.position.set(0, chinY, chinZ);
+      gElder.scale.set(1.04, 1.22, 1.02);
+      gElder.add(
+        new THREE.Mesh(geos.beardLongOuter, beardMat),
+        new THREE.Mesh(geos.beardLongMid, beardMat),
+        new THREE.Mesh(geos.beardLongInner, beardMat),
+      );
+      gElder.traverse(m => { if (m.isMesh) m.renderOrder = 2; });
+      headBone.add(gElder);
+
+      kit.headGroups.beard1 = gShort;
+      kit.headGroups.beard2 = gLong;
+      kit.headGroups.beard3 = gElder;
+    }
 
     // 发饰：金钗 / 玉簪 / 宋代簪花
-    const gGold = new THREE.Group();
-    gGold.visible = false;
-    gGold.position.set(0, pinY, 0);
-    gGold.add(new THREE.Mesh(geos.pinShaft, goldMat), new THREE.Mesh(geos.pinPearl, goldMat));
-    headBone.add(gGold);
+    if (FEMALE_ARCHETYPES.has(archetypeId) || !archetypeId || archetypeId === 'song-scholar' || archetypeId === 'song-scholar-white') {
+      const gGold = new THREE.Group();
+      gGold.visible = false;
+      gGold.position.set(0, pinY, 0);
+      gGold.add(new THREE.Mesh(geos.pinShaft, goldMat), new THREE.Mesh(geos.pinPearl, goldMat));
+      headBone.add(gGold);
 
-    const gJade = new THREE.Group();
-    gJade.visible = false;
-    gJade.position.set(0, pinY, 0);
-    gJade.add(new THREE.Mesh(geos.pinShaft, jadeMat), new THREE.Mesh(geos.pinPearl, jadeMat));
-    headBone.add(gJade);
+      const gJade = new THREE.Group();
+      gJade.visible = false;
+      gJade.position.set(0, pinY, 0);
+      gJade.add(new THREE.Mesh(geos.pinShaft, jadeMat), new THREE.Mesh(geos.pinPearl, jadeMat));
+      headBone.add(gJade);
 
-    const gFlower = new THREE.Group();
-    gFlower.visible = false;
-    gFlower.position.set(0, pinY, 0);
-    gFlower.add(new THREE.Mesh(geos.flowerBloom, flowerMat));
-    headBone.add(gFlower);
+      const gFlower = new THREE.Group();
+      gFlower.visible = false;
+      gFlower.position.set(0, pinY, 0);
+      gFlower.add(new THREE.Mesh(geos.flowerBloom, flowerMat));
+      headBone.add(gFlower);
 
-    kit.headGroups = {
-      beard1: gShort,
-      beard2: gLong,
-      beard3: gElder,
-      gold_hairpin: gGold,
-      jade_pin: gJade,
-      song_flower: gFlower,
-    };
+      kit.headGroups.gold_hairpin = gGold;
+      kit.headGroups.jade_pin = gJade;
+      kit.headGroups.song_flower = gFlower;
+    }
   }
 
   // --- 挂载于 hand.R / handR 骨骼的角色器物池 ---
   const handR = findBoneByName(bones, 'hand.R') || findBoneByName(bones, 'forearm.R');
   if (handR) {
-    const woodMat = new THREE.MeshStandardMaterial({ color: 0x4b2c1a, roughness: 0.70, metalness: 0.04 });
-    const steelMat = new THREE.MeshStandardMaterial({ color: 0xbcc4ce, roughness: 0.28, metalness: 0.86 });
-    const crimsonMat = new THREE.MeshStandardMaterial({ color: 0xb82420, roughness: 0.65, metalness: 0.02 });
-    const ivoryMat = new THREE.MeshStandardMaterial({ color: 0xebe2cc, roughness: 0.44, metalness: 0.04 });
-    const bambooMat = new THREE.MeshStandardMaterial({ color: 0x9c7b46, roughness: 0.66, metalness: 0.04 });
+    const { woodMat, steelMat, crimsonMat, ivoryMat, bambooMat } = sMats;
     const propColorMat = new THREE.MeshStandardMaterial({
       color: 0xd86268,
       roughness: 0.56,

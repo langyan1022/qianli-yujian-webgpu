@@ -15,6 +15,8 @@ import {
   loadRealCreatureAssetPack,
   loadRealSongHumanPack,
   loadRealSongCarriagePack,
+  registerPooledWorldHuman,
+  updateSkinnedShowcaseActors,
 } from '../src/instanced-morph-pipeline.js';
 import {
   createUrbanCrowdGeometries,
@@ -221,4 +223,8 @@ test('Blender 5.2 全年龄/双性别 25 套全精雕北宋骨骼人物、6 套�
   assert.equal(kit.headGroups.beard1.visible, false);
   assert.equal(kit.handGroups.folding_fan.visible, true);
   assert.equal(kit.handGroups.spear.visible, false);
+
+  // 验证主世界 18 模块池化 LOD 登记器在 Node 环境安全无报错
+  registerPooledWorldHuman(dummyRoot, { role: 'soldier', seed: 11, isWalker: true });
+  updateSkinnedShowcaseActors(0.016, new THREE.Vector3(0, 0, 0), 48);
 });

@@ -1582,6 +1582,8 @@ export function createSongLivingWorld({
         }
         if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
         root.add(inst);
+        inst.count = 0;
+        inst.visible = false;
         buckets.push({ id: sid, idxs, mesh: inst, animAttr, wheelRadius: cEntry.wheelRadius ?? 0.62 });
       }
       if (buckets.length > 0) {
@@ -1592,19 +1594,21 @@ export function createSongLivingWorld({
     });
   }
 
-  // 主世界城池与集镇同步接入 25 套全年龄/双性别雕刻骨骼北宋人物 + 跨角色基础复用 + 实时参数微雕！
+  // 主世界城池与集镇同步接入全部 25 套全年龄/双性别雕刻骨骼北宋人物（含州府文官、城防禁军与巡城厢兵！）+ 实时参数微雕！
   const MW_ROLE_TO_ARCHETYPE = {
     scholar: {
       split: [
-        { id: 'song-scholar',       scaleMul: 0.78, tintStrength: 0.86 },
-        { id: 'song-scholar-white', scaleMul: 0.78, tintStrength: 0.86 },
-        { id: 'song-monk',          scaleMul: 0.78, tintStrength: 0.60 },
+        { id: 'song-scholar',       scaleMul: 0.78, tintStrength: 0.86, dnaRole: 'scholar' },
+        { id: 'song-scholar-white', scaleMul: 0.78, tintStrength: 0.86, dnaRole: 'scholar' },
+        { id: 'song-official',      scaleMul: 0.78, tintStrength: 0.88, dnaRole: 'courtOfficial' },
+        { id: 'song-monk',          scaleMul: 0.78, tintStrength: 0.60, dnaRole: 'scholar' },
       ],
     },
     merchant: {
       split: [
-        { id: 'song-merchant',      scaleMul: 0.78, tintStrength: 0.76 },
-        { id: 'song-commoner',      scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-merchant',      scaleMul: 0.78, tintStrength: 0.76, dnaRole: 'merchant' },
+        { id: 'song-commoner',      scaleMul: 0.78, tintStrength: 0.84, dnaRole: 'merchant' },
+        { id: 'song-patrol',        scaleMul: 0.78, tintStrength: 0.88, dnaRole: 'citySoldier' },
       ],
     },
     lady: {
@@ -1635,9 +1639,9 @@ export function createSongLivingWorld({
     },
     porter: {
       split: [
-        { id: 'song-porter',        scaleMul: 0.78, tintStrength: 0.84 },
-        { id: 'song-laborer',       scaleMul: 0.78, tintStrength: 0.80 },
-        { id: 'song-commoner',      scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-porter',        scaleMul: 0.78, tintStrength: 0.84, dnaRole: 'porter' },
+        { id: 'song-laborer',       scaleMul: 0.78, tintStrength: 0.80, dnaRole: 'porter' },
+        { id: 'song-guard',         scaleMul: 0.78, tintStrength: 0.88, dnaRole: 'imperialGuard' },
       ],
     },
     hawker: {
@@ -1659,6 +1663,9 @@ export function createSongLivingWorld({
   const MW_NEAR_BUDGET = {
     'song-scholar':       2,
     'song-scholar-white': 2,
+    'song-official':      2,
+    'song-guard':         2,
+    'song-patrol':        2,
     'song-monk':          2,
     'song-merchant':      2,
     'song-lady':          2,
@@ -1711,8 +1718,10 @@ export function createSongLivingWorld({
         const splits = (cfg.split ? cfg.split : [cfg]).filter(s => humanPack[s.id]?.geometry);
         if (!splits.length) continue;
 
+        const origList = entry.list;
+        const origBaseMat = entry.baseMat;
         const subIdxBuckets = splits.map(() => []);
-        for (let i = 0; i < entry.list.length; i++) {
+        for (let i = 0; i < origList.length; i++) {
           subIdxBuckets[i % splits.length].push(i);
         }
         entry.mesh.visible = false;
@@ -1736,8 +1745,8 @@ export function createSongLivingWorld({
           const sm = spec.scaleMul;
           for (let j = 0; j < n; j++) {
             const origI = idxs[j];
-            const item = entry.list[origI];
-            const dna = computeCitizenParametricDNA(origI + 1 + si * 313 + key.length * 97, key, spec.id);
+            const item = origList[origI];
+            const dna = computeCitizenParametricDNA(origI + 1 + si * 313 + key.length * 97, spec.dnaRole || key, spec.id);
             item._dna = dna;
             item.tint = dna.primaryTint;
             subList[j] = item;
@@ -1753,21 +1762,21 @@ export function createSongLivingWorld({
             const sx = sm * dna.shoulderScale;
             const sy = sm * dna.heightScale;
             const sz = sm * dna.torsoDepth;
-            subMat[doff]     = entry.baseMat[so]     * sx;
-            subMat[doff + 1] = entry.baseMat[so + 1] * sx;
-            subMat[doff + 2] = entry.baseMat[so + 2] * sx;
+            subMat[doff]     = origBaseMat[so]     * sx;
+            subMat[doff + 1] = origBaseMat[so + 1] * sx;
+            subMat[doff + 2] = origBaseMat[so + 2] * sx;
             subMat[doff + 3] = 0;
-            subMat[doff + 4] = entry.baseMat[so + 4] * sy;
-            subMat[doff + 5] = entry.baseMat[so + 5] * sy;
-            subMat[doff + 6] = entry.baseMat[so + 6] * sy;
+            subMat[doff + 4] = origBaseMat[so + 4] * sy;
+            subMat[doff + 5] = origBaseMat[so + 5] * sy;
+            subMat[doff + 6] = origBaseMat[so + 6] * sy;
             subMat[doff + 7] = 0;
-            subMat[doff + 8] = entry.baseMat[so + 8] * sz;
-            subMat[doff + 9] = entry.baseMat[so + 9] * sz;
-            subMat[doff + 10] = entry.baseMat[so + 10] * sz;
+            subMat[doff + 8] = origBaseMat[so + 8] * sz;
+            subMat[doff + 9] = origBaseMat[so + 9] * sz;
+            subMat[doff + 10] = origBaseMat[so + 10] * sz;
             subMat[doff + 11] = 0;
-            subMat[doff + 12] = entry.baseMat[so + 12];
-            subMat[doff + 13] = entry.baseMat[so + 13];
-            subMat[doff + 14] = entry.baseMat[so + 14];
+            subMat[doff + 12] = origBaseMat[so + 12];
+            subMat[doff + 13] = origBaseMat[so + 13];
+            subMat[doff + 14] = origBaseMat[so + 14];
             subMat[doff + 15] = 1;
           }
           if (hInst.instanceColor) {
@@ -1779,6 +1788,8 @@ export function createSongLivingWorld({
           root.add(hInst);
 
           const driver = createInstancedMorphDriver(hInst);
+          hInst.count = 0;
+          hInst.visible = false;
           if (si === 0) {
             entry.mesh = hInst;
             entry.list = subList;
@@ -2067,33 +2078,50 @@ export function createSongLivingWorld({
       }
     }
 
-    // 2. 更新城池彩棚马车（支持 6 款不同形制 Blender 精雕北宋马车分批实例 + 写实 Horse.glb 奔马！）
+    // 2. 更新城池彩棚马车（支持 6 款不同形制 Blender 精雕北宋马车视距紧凑剔除 + 写实 Horse.glb 奔马！）
     if (mwCarriageBuckets) {
       let horseDirty = false;
+      const CAR_CULL_R2 = 320 * 320;
       for (let bi = 0; bi < mwCarriageBuckets.length; bi++) {
         const bk = mwCarriageBuckets[bi];
-        let bkDirty = false;
         const cArr = bk.animAttr?.array;
+        const cColArr = bk.mesh.instanceColor?.array;
+        let activeCar = 0;
         for (let j = 0; j < bk.idxs.length; j++) {
           const i = bk.idxs[j];
           const item = carriageList[i];
           item.wheelAngle = (item.wheelAngle ?? item.phase) + (item.speed * dt) / (bk.wheelRadius * item.scale);
           if (hasViewer && !forceSyncAll) {
             const dx = item._cx - vx, dz = item._cz - vz;
-            const lim = CROWD_CULL_R + item._r;
+            const lim = 320 + item._r;
             if (dx * dx + dz * dz > lim * lim) continue;
           }
-          bkDirty = true;
-          horseDirty = true;
           item.halfWheelbase = 1.15;
           const { wx, wy, wz, yaw, pitch } = sampleRoutePose(item, elapsed);
+          if (hasViewer && !forceSyncAll) {
+            const rdx = wx - vx, rdz = wz - vz;
+            if (rdx * rdx + rdz * rdz > CAR_CULL_R2) continue;
+          }
           dummy.position.set(wx, wy, wz);
           dummy.rotation.set(pitch, yaw, 0);
           dummy.scale.setScalar(item.scale * 0.96);
           dummy.updateMatrix();
-          bk.mesh.setMatrixAt(j, dummy.matrix);
-          if (cArr) cArr[j * 4 + 3] = item.wheelAngle;
+          bk.mesh.setMatrixAt(activeCar, dummy.matrix);
+          if (cColArr) {
+            tmpColor.setHex(item.tint ?? 0xc94838);
+            cColArr[activeCar * 3] = tmpColor.r;
+            cColArr[activeCar * 3 + 1] = tmpColor.g;
+            cColArr[activeCar * 3 + 2] = tmpColor.b;
+          }
+          if (cArr) {
+            cArr[activeCar * 4] = item.phase;
+            cArr[activeCar * 4 + 1] = 8.4;
+            cArr[activeCar * 4 + 2] = 0.28;
+            cArr[activeCar * 4 + 3] = item.wheelAngle;
+          }
+          activeCar++;
           if (carriageHorseMorphMesh && carriageHorseMorphDriver) {
+            horseDirty = true;
             const fwdOff = (item._horseOffZ ?? 1.85) * item.scale;
             const hx = wx + Math.sin(yaw) * fwdOff;
             const hz = wz + Math.cos(yaw) * fwdOff;
@@ -2106,8 +2134,11 @@ export function createSongLivingWorld({
             carriageHorseMorphDriver.setPhase(i, elapsed * 0.92 + item.phase * 0.35, 0.85);
           }
         }
-        if (bkDirty) {
+        bk.mesh.count = activeCar;
+        bk.mesh.visible = activeCar > 0;
+        if (activeCar > 0) {
           bk.mesh.instanceMatrix.needsUpdate = true;
+          if (bk.mesh.instanceColor) bk.mesh.instanceColor.needsUpdate = true;
           if (bk.animAttr) bk.animAttr.needsUpdate = true;
         }
       }

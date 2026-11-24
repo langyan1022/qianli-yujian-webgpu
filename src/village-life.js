@@ -4,6 +4,13 @@ import { createVillagerClothTSLMaterial } from './tsl/crowd-fauna-node.js';
 import { createChimneySmokeSprite } from './tsl/vfx-world-node.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {createVillagerGeometries} from './song-creatures.js';
+import {
+  loadRealSongHumanPack,
+  createSongHumanPBRMaterial,
+  createInstancedMorphDriver,
+  createHumanNearSkinnedLODPool,
+} from './instanced-morph-pipeline.js';
+import { computeCitizenParametricDNA } from './song-character-parametric.js';
 
 const TAU=Math.PI*2;
 const tint=(geometry,color)=>{
@@ -371,6 +378,96 @@ export function createVillageLife(parent,{groundAt,buildings,roads,surfaces,coll
   let actorsCompacted=false;
   actorMeshes.forEach(mesh=>mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage));
 
+  // 浏览器端将乡村行走村民与庭院劳作村妇全量升级为 Blender 5.2 全精雕骨骼北宋乡野人物（12 套原型 + 发丝胡须/体型微雕 + 近景真骨骼 LOD！）
+  const VILLAGE_ARCHETYPES=[
+    {id:'song-commoner',role:'townsfolk',ts:0.84},
+    {id:'song-laborer',role:'porter',ts:0.80},
+    {id:'song-porter',role:'porter',ts:0.84},
+    {id:'song-woman',role:'townsfolk',ts:0.82},
+    {id:'song-woman-tan',role:'townsfolk',ts:0.80},
+    {id:'song-peasant-woman',role:'townsfolk',ts:0.80},
+    {id:'song-elder-woman',role:'townsfolk',ts:0.76},
+    {id:'song-elder-matron',role:'townsfolk',ts:0.76},
+    {id:'song-boy',role:'child',ts:0.84},
+    {id:'song-boy-toddler',role:'child',ts:0.84},
+    {id:'song-girl',role:'child',ts:0.84},
+    {id:'song-kid-straw',role:'child',ts:0.82},
+  ];
+  let sculptedVillagerBuckets=null;
+  const vDummy=new THREE.Object3D(),vColor=new THREE.Color();
+  let vMorphTick=0;
+  if(typeof window!=='undefined'&&villagers.length>0){
+    loadRealSongHumanPack().then(humanPack=>{
+      if(!humanPack)return;
+      const avail=VILLAGE_ARCHETYPES.filter(s=>humanPack[s.id]?.geometry&&humanPack[s.id]?.sourceScene);
+      if(!avail.length)return;
+      const grouped=new Map(avail.map(s=>[s.id,{spec:s,items:[]}]));
+      for(let i=0;i<villagers.length;i++){
+        const actor=villagers[i],data=actor.userData;
+        let pickSpec;
+        if(data.carrying){
+          const pPool=avail.filter(s=>s.id==='song-porter'||s.id==='song-laborer');
+          pickSpec=(pPool.length?pPool:avail)[i%(pPool.length||avail.length)];
+        }else if(data.working){
+          const wPool=avail.filter(s=>s.id==='song-woman'||s.id==='song-woman-tan'||s.id==='song-peasant-woman'||s.id==='song-elder-woman'||s.id==='song-elder-matron'||s.id==='song-commoner');
+          pickSpec=(wPool.length?wPool:avail)[i%(wPool.length||avail.length)];
+        }else{
+          pickSpec=avail[i%avail.length];
+        }
+        const dna=computeCitizenParametricDNA(i+701,pickSpec.role,pickSpec.id);
+        data._dna=dna;
+        data._archId=pickSpec.id;
+        grouped.get(pickSpec.id).items.push({index:i,actor,data,dna});
+      }
+      const buckets=[];
+      for(const {spec,items} of grouped.values()){
+        if(!items.length)continue;
+        const hEntry=humanPack[spec.id];
+        const mat=createSongHumanPBRMaterial(hEntry.srcMaterial,{
+          isInstancedMorph:true,
+          tintStrength:spec.ts,
+          archetypeKey:spec.id,
+        });
+        const inst=new THREE.InstancedMesh(hEntry.geometry.clone(),mat,items.length);
+        inst.name=`village-blender-human-${spec.id}`;
+        inst.frustumCulled=false;
+        inst.receiveShadow=true;
+        inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        for(let j=0;j<items.length;j++){
+          vColor.setHex(items[j].dna.primaryTint);
+          inst.setColorAt(j,vColor);
+        }
+        if(inst.instanceColor){
+          inst.instanceColor.setUsage(THREE.DynamicDrawUsage);
+          inst.instanceColor.needsUpdate=true;
+        }
+        root.add(inst);
+        const driver=createInstancedMorphDriver(inst);
+        inst.count=0;
+        inst.visible=false;
+        const nearPool=createHumanNearSkinnedLODPool({
+          parent:root,
+          sourceScene:hEntry.sourceScene,
+          srcMaterial:hEntry.srcMaterial,
+          walkClip:hEntry.walkClip,
+          idleClip:hEntry.idleClip,
+          maxSlots:2,
+          baseScale:0.98,
+          yOffset:hEntry.yOffset??0,
+          rotY:0,
+          maxDist:38,
+          tintStrength:spec.ts,
+          name:`village-human-skinned-${spec.id}`,
+        });
+        buckets.push({id:spec.id,ts:spec.ts,items,inst,driver,nearPool,nearCands:[],occupied:new Set()});
+      }
+      if(buckets.length){
+        actorMeshes.forEach(mesh=>{mesh.visible=false;});
+        sculptedVillagerBuckets=buckets;
+      }
+    });
+  }
+
   const chimneys=[],smokeSources=[];
   for(let index=0;index<buildings.length;index+=3){
     const building=buildings[index],scale=building.group.scale.x,angle=building.group.rotation.y,lift=building.stiltLift??0;
@@ -398,7 +495,68 @@ export function createVillageLife(parent,{groundAt,buildings,roads,surfaces,coll
   function render(dt,viewerPos=null){
     const hasViewer=Boolean(viewerPos&&Number.isFinite(viewerPos.x)&&Number.isFinite(viewerPos.z));
     const vx=hasViewer?viewerPos.x:0,vz=hasViewer?viewerPos.z:0;
-    const VILLAGER_R2=520*520,SMOKE_R2=700*700;
+    const VILLAGER_R2=260*260,SMOKE_R2=700*700;
+    if(sculptedVillagerBuckets){
+      vMorphTick++;
+      const NEAR_R2=38*38;
+      for(let bi=0;bi<sculptedVillagerBuckets.length;bi++){
+        const bk=sculptedVillagerBuckets[bi];
+        bk.nearCands.length=0;
+        const colArr=bk.inst.instanceColor?.array;
+        let act=0;
+        for(let j=0;j<bk.items.length;j++){
+          const {index,actor,data,dna}=bk.items[j];
+          const px=actor.position.x,pz=actor.position.z;
+          const dx=px-vx,dz=pz-vz,d2=dx*dx+dz*dz;
+          if(hasViewer&&d2>VILLAGER_R2)continue;
+          let walking=0;
+          if(!data.working){
+            const travel=data.path.length/data.speed,cycle=travel*2+3,t=(elapsed+data.phase*cycle)%cycle;
+            const distance=t<travel?t*data.speed:t<travel+1.5?data.path.length:t<travel*2+1.5?(travel*2+1.5-t)*data.speed:0;
+            const forward=t<travel||t>=travel*2+1.5;walking=t<travel||t>travel+1.5&&t<travel*2+1.5?1:0;
+            let segment=1;while(segment<data.path.distances.length-1&&data.path.distances[segment]<distance)segment++;
+            const a=data.path.points[segment-1],b=data.path.points[segment],span=data.path.distances[segment]-data.path.distances[segment-1],mix=span>0?(distance-data.path.distances[segment-1])/span:0;
+            const x=THREE.MathUtils.lerp(a[0],b[0],mix),z=THREE.MathUtils.lerp(a[2],b[2],mix),direction=forward?1:-1,target=Math.atan2((b[0]-a[0])*direction,(b[2]-a[2])*direction);
+            const roadHeight=data.path.heightAt?data.path.heightAt(x,z):-16;
+            actor.position.set(x,Math.max(groundAt(x,z),roadHeight,THREE.MathUtils.lerp(a[1],b[1],mix))+.015,z);
+            data.heading+=Math.atan2(Math.sin(target-data.heading),Math.cos(target-data.heading))*(dt>0?1-Math.exp(-dt*4):1);
+          }
+          actor.rotation.y=data.heading;
+          const ax=actor.position.x,ay=actor.position.y,az=actor.position.z;
+          const nd2=(ax-vx)*(ax-vx)+(az-vz)*(az-vz);
+          if(hasViewer&&nd2<=NEAR_R2){
+            bk.nearCands.push({
+              ref:actor,x:ax,y:ay,z:az,yaw:data.heading,scale:0.98,
+              tint:dna.primaryTint,tintStrength:bk.ts,dna,
+              isMoving:walking>0.5,phase:data.phase*TAU,animSpeed:walking>0.5?0.92:0.84,d2:nd2,
+            });
+          }
+          if(bk.occupied.has(actor))continue;
+          vDummy.position.set(ax,ay,az);
+          vDummy.rotation.set(0,data.heading,0);
+          vDummy.scale.set(0.98*dna.shoulderScale,0.98*dna.heightScale,0.98*dna.torsoDepth);
+          vDummy.updateMatrix();
+          bk.inst.setMatrixAt(act,vDummy.matrix);
+          if(colArr){
+            vColor.setHex(dna.primaryTint);
+            colArr[act*3]=vColor.r;colArr[act*3+1]=vColor.g;colArr[act*3+2]=vColor.b;
+          }
+          if(bk.driver){
+            bk.driver.setPhase(act,walking>0.5?(elapsed*0.92+index*0.37):0,walking>0.5?1.0:0.0);
+          }
+          act++;
+        }
+        bk.inst.count=act;
+        bk.inst.visible=act>0;
+        if(act>0){
+          bk.inst.instanceMatrix.needsUpdate=true;
+          if(bk.inst.instanceColor)bk.inst.instanceColor.needsUpdate=true;
+          if(bk.driver&&((bi%3)===(vMorphTick%3)||vMorphTick<4))bk.driver.commit();
+        }
+        bk.occupied=hasViewer?bk.nearPool.update(dt,bk.nearCands):new Set();
+      }
+      actorMeshes.forEach(mesh=>{mesh.visible=false;});
+    }else{
     if(!hasViewer&&actorsCompacted){
       actorsCompacted=false;
       body.count=head.count=hats.count=poles.count=villagers.length;
@@ -466,6 +624,7 @@ export function createVillageLife(parent,{groundAt,buildings,roads,surfaces,coll
       }
     }else if(actorsDirty){
       actorMeshes.forEach(mesh=>{mesh.instanceMatrix.needsUpdate=true;});
+    }
     }
     const positions=smokeGeometry.attributes.position,opacity=smokeGeometry.attributes.aOpacity,sizes=smokeGeometry.attributes.aSize;
     let smokeDirty=false;
