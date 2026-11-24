@@ -1,0 +1,34 @@
+# 开源许可声明 / Non-Commercial Open-Source License
+
+Copyright (c) 2026 千里江山 · 御剑行 (qianli-yujian-webgpu) Authors
+
+## 1. 本项目原创内容许可（非商业自由使用）
+
+本项目原创代码、着色器（TSL/WGSL）、场景构建脚本、Blender 自动化管线及衍生创作内容，在遵循 **知识共享 署名-非商业性使用-相同方式共享 4.0 国际许可协议 (CC BY-NC-SA 4.0)** 原则下开放：
+
+- **非商业用途完全自由使用**：在**非商业（Non-Commercial）**前提下，您可自由地运行、学习、研究、复制、修改、改编、二次创作、部署展示与分发本项目内容，无需事先征得许可。
+- **署名要求（Attribution）**：在再分发或基于本项目的二次创作中，请保留原作者署名与本许可声明链接。
+- **商业用途限制（No Commercial Use Without Permission）**：未经项目作者事先书面授权，不得将本项目及其原创资产用于任何直接或间接以商业利益或货币报酬为主要目的的用途（包括但不限于商业游戏发行、付费产品集成、商业展览收费等）。如需商业授权，请联系仓库维护者。
+- **免责声明（AS-IS）**：本软件按“现状”提供，不附带任何明示或暗示的担保（包括适销性、特定用途适用性及非侵权担保）。
+
+完整 CC BY-NC-SA 4.0 法律文本参见：https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans
+
+---
+
+## 2. 第三方开源依赖、资产与独立模块许可说明
+
+本项目集成或参考的第三方组件各自受其原有版权与许可条款约束，不受上述统一声明覆盖，使用者须同时遵守各自原许可：
+
+1. **Three.js (`vendor/three-r188-dev/` & `public/assets/THREE-LICENSE.txt`)**
+   - License: **MIT License** (Copyright © 2010–2026 Three.js Authors)
+2. **赤龙秘境独立模块 (`public/crimson-loong-realm.html`)**
+   - 改编自开源社区作品 **[ChetasLua/crimson-loong](https://github.com/ChetasLua/crimson-loong)**（《赤龍 Crimson Loong》纯 Three.js 程序化 3D 影像）。
+   - 其中内嵌 Three.js 核心遵循 **MIT License**；原仓库根目录未单独指定宽泛开源协议，原始代码与创意版权归原作者 **ChetasLua** 所有。本项目仅作**非商业学习、赏析与交互集成**之用；若您需要任何商业用途或独立再分发，请先联系原作者获取授权或移除该独立模块。
+3. **3D 基础角色与北宋马车底模（特别鸣谢 腾讯混元 3D）**
+   - 25 套北宋人物与 6 款北宋马车基础 3D 网格借助 **[腾讯混元 3D (Tencent Hunyuan 3D)](https://3d.hunyuan.tencent.com/)** 辅助生成，并经本项目 Blender 5.2 自动化重拓扑、骨骼蒙皮、宋制鞋履/甲胄补雕与 PBR 烘焙管线二次加工。使用该类资产须同时遵守腾讯混元 3D 平台服务协议与使用规范。
+4. **《千里江山图》全卷扫描参考图 (`public/assets/painting-*.jpg/webp`)**
+   - 原作为北宋王希孟藏故宫博物院二维古画，采用 Wikimedia Commons 标注为 **Public Domain / PD-Art / CC0** 的既有扫描文件（详尽溯源见 `public/assets/素材来源.json`）。不声称获得故宫博物院高清影像商业授权。
+5. **字体 Ma Shan Zheng (`public/assets/OFL.txt`)**
+   - License: **SIL Open Font License 1.1**
+6. **写实动物 GLB 与基础解剖参考**
+   - 动物 GLB (`public/assets/creatures/`) 源自 Three.js 官方示例开源资产（**MIT / CC0**）；人物头/手基础解剖参考源自 **MakeHuman (CC0)**。
