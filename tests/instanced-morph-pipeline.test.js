@@ -43,6 +43,18 @@ test('开源写实动物 GLB 资产清单与文件完整性校验', () => {
     assert.ok(fs.existsSync(filePath), `${key} asset file must exist: ${filePath}`);
     assert.ok(fs.statSync(filePath).size > 10_000, `${key} asset must be non-empty GLB/FBX`);
   }
+  for (const requiredCanine of ['wolf', 'dog']) {
+    const cfg = manifest.creatures[requiredCanine];
+    assert.ok(cfg, `manifest.creatures must register ${requiredCanine}`);
+    const filePath = path.join(ROOT, 'public', cfg.url.replace(/^\.\//, ''));
+    const buf = fs.readFileSync(filePath);
+    assert.equal(buf.subarray(0, 4).toString('ascii'), 'glTF', `${requiredCanine} must be valid GLB`);
+    const jsonLen = buf.readUInt32LE(12);
+    const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8'));
+    const animNames = (gltf.animations || []).map(a => a.name);
+    assert.ok(animNames.includes('Walk') && animNames.includes('Run'), `${requiredCanine} must include Walk and Run clips`);
+    assert.ok((gltf.skins?.[0]?.joints?.length || 0) >= 24, `${requiredCanine} must carry clean quadruped skeleton`);
+  }
 });
 
 test('WebGPU InstancedMesh Morph 驱动器、平滑法线焊接与宋代丝绸 PBR 材质全链路验证', async () => {

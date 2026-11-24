@@ -45,6 +45,28 @@
       "alignMinYToZero": true,
       "nearLODSlots": 10,
       "nearLODDist": 38
+    },
+    "wolf": {
+      "url": "./assets/creatures/gray-wolf.glb",
+      "kind": "skinned",
+      "clipName": "Walk",
+      "runClipName": "Run",
+      "numFrames": 12,
+      "targetHeight": 0.82,
+      "alignMinYToZero": true,
+      "nearLODSlots": 8,
+      "nearLODDist": 46
+    },
+    "dog": {
+      "url": "./assets/creatures/song-dog-dahuang.glb",
+      "kind": "skinned",
+      "clipName": "Walk",
+      "runClipName": "Run",
+      "numFrames": 12,
+      "targetHeight": 0.78,
+      "alignMinYToZero": true,
+      "nearLODSlots": 10,
+      "nearLODDist": 40
     }
   }
 }

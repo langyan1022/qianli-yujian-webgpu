@@ -806,6 +806,8 @@ export function createInstancedMorphDriver(instancedMesh) {
 export function createMorphInstancedPBRMaterial({
   clothTint = false,
   textureMap = null,
+  normalMap = null,
+  normalScale = 0.65,
   bumpMap = null,
   roughnessMap = null,
   bumpScale = 0.020,
@@ -814,18 +816,24 @@ export function createMorphInstancedPBRMaterial({
   vertexColors = true,
   doubleSide = false,
 } = {}) {
-  const mat = new SongStandardNodeMaterial({
+  const opts = {
     color: 0xffffff,
     map: textureMap || null,
     vertexColors: vertexColors && !textureMap,
     roughness,
     metalness,
-    bumpMap,
-    bumpScale,
     roughnessMap,
     side: doubleSide ? THREE.DoubleSide : THREE.FrontSide,
     postDiffuseColorNode: clothTint ? makeClothMaskDiffuseResolver([0.75, 0.42, 0.32]) : null,
-  });
+  };
+  if (normalMap) {
+    opts.normalMap = normalMap;
+    opts.normalScale = new THREE.Vector2(normalScale, normalScale);
+  } else if (bumpMap) {
+    opts.bumpMap = bumpMap;
+    opts.bumpScale = bumpScale;
+  }
+  const mat = new SongStandardNodeMaterial(opts);
   return mat;
 }
 
@@ -853,6 +861,7 @@ export function createNearSkinnedLODPool({
   const slots = [];
   for (let i = 0; i < maxSlots; i++) {
     const clone = SkeletonUtils.clone(sourceScene);
+    const slotMats = [];
     clone.traverse(o => {
       if (o.isMesh) {
         o.castShadow = false;
@@ -861,7 +870,8 @@ export function createNearSkinnedLODPool({
         if (o.material) {
           o.material = o.material.clone();
           if (o.material.map) o.material.map.colorSpace = THREE.SRGBColorSpace;
-          o.material.roughness = Math.min(0.76, o.material.roughness ?? 0.68);
+          o.material.roughness = Math.min(0.84, o.material.roughness ?? 0.72);
+          slotMats.push(o.material);
         }
       }
     });
@@ -879,7 +889,7 @@ export function createNearSkinnedLODPool({
       act.play();
       act.time = (i / Math.max(1, maxSlots)) * (clip.duration || 1.0);
     }
-    slots.push({ holder, mixer, act, entryIdx: -1 });
+    slots.push({ holder, mixer, act, slotMats, lastTint: 0xffffff, entryIdx: -1 });
   }
 
   const occupiedIndices = new Set();
@@ -917,6 +927,13 @@ export function createNearSkinnedLODPool({
         slot.holder.position.set(pose.x, pose.y, pose.z);
         slot.holder.rotation.set(0, pose.yaw, 0);
         slot.holder.scale.setScalar(pose.scale ?? 1.0);
+        const wantTint = pose.tint ?? 0xffffff;
+        if (slot.lastTint !== wantTint) {
+          slot.lastTint = wantTint;
+          for (let m = 0; m < slot.slotMats.length; m++) {
+            if (slot.slotMats[m].color) slot.slotMats[m].color.setHex(wantTint);
+          }
+        }
         if (slot.act) slot.act.timeScale = pose.animSpeed ?? 1.0;
         slot.mixer.update(dt);
       } else {
@@ -981,11 +998,15 @@ export function loadRealCreatureAssetPack(manifestUrl = './assets/creatures/mani
                 alignMinYToZero: cfg.alignMinYToZero !== false,
               });
               const srcMap = skinnedMesh.material?.map || null;
+              const srcNormalMap = skinnedMesh.material?.normalMap || null;
+              const srcRoughnessMap = skinnedMesh.material?.roughnessMap || null;
               if (srcMap) srcMap.colorSpace = THREE.SRGBColorSpace;
               result[key] = {
                 kind: 'skinned',
                 geometry: baked.geometry,
                 textureMap: srcMap,
+                normalMap: srcNormalMap,
+                roughnessMap: srcRoughnessMap,
                 sourceScene: loaded.scene,
                 clip,
                 runClip,

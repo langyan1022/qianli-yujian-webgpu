@@ -68,7 +68,8 @@ const BANNER_SILK_PALETTE = [
 ];
 
 const COAT_TINTS = {
-  dog: [0xffffff, 0xe8d8b8, 0xb89264, 0x6e6258],
+  dog: [0xffffff, 0xffffff, 0xffffff, 0xfff0d4, 0xd8a272, 0x9c8e80],
+  wolf: [0xffffff, 0xeee8dc, 0xd6cfc2, 0xc4bca8],
   cat: [0xffffff, 0xf2e4cc, 0xc8bdb0],
   horse: [0xffffff, 0xd8c2a8, 0x8e6448, 0xf2eee6, 0x68564b],
   donkey: [0xffffff, 0xe4dcd0, 0xc8bfb2],
@@ -887,6 +888,7 @@ export function createSongLivingWorld({
     deer: { legTopY: 0.68, neckZ: 0.24, tailZ: 0.34, scale: [0.92, 1.16] },
     hare: { legTopY: 0.16, neckZ: 0.14, tailZ: 0.16, scale: [0.95, 1.22] },
     fox: { legTopY: 0.28, neckZ: 0.18, tailZ: 0.22, scale: [0.96, 1.16] },
+    wolf: { legTopY: 0.42, neckZ: 0.28, tailZ: 0.30, scale: [0.96, 1.14] },
     boar: { legTopY: 0.32, neckZ: 0.24, tailZ: 0.28, scale: [0.88, 1.16] },
     pheasant: { legTopY: 0.18, neckZ: 0.09, tailZ: 0.14, isBiped: true, scale: [0.98, 1.22] },
     monkey: { legTopY: 0.22, neckZ: 0.06, tailZ: 0.12, scale: [0.92, 1.15] },
@@ -1188,6 +1190,12 @@ export function createSongLivingWorld({
         for (let m = 0; m < 4; m++) {
           tryPlaceOrbitOrStaticAnimal('goat', hx, hz, { minR: 1.5, maxR: 13, roamRadius: 4.5, speed: 0.62, minY: 0.90, maxY: 65, isWilderness: true });
         }
+        // 深山旷野偶遇北宋山林灰狼小群（严禁靠近城镇村落）
+        if (h % 12 === 5) {
+          for (let m = 0; m < 3; m++) {
+            tryPlaceOrbitOrStaticAnimal('wolf', hx, hz, { minR: 2.0, maxR: 16, roamRadius: 8.5, speed: 1.12, minY: 2.0, maxY: 65, isWilderness: true });
+          }
+        }
       }
     }
   }
@@ -1277,6 +1285,19 @@ export function createSongLivingWorld({
         isWilderness: true,
       });
     }
+    // 深山松岭巡游大灰狼小群（2 只成对巡山）
+    for (let w = 0; w < 2; w++) {
+      tryPlaceOrbitOrStaticAnimal('wolf', surf.x, surf.z, {
+        minR: surf.rx * 0.34,
+        maxR: surf.rx * 0.78,
+        roamRadius: 7.2,
+        speed: 1.08,
+        minY: 4.0,
+        maxY: 52.0,
+        maxSlope: 2.0,
+        isWilderness: true,
+      });
+    }
   }
 
   for (const [hx, hz] of [[-468, -96], [-332, -88], [362, 825], [645, 215]]) {
@@ -1287,6 +1308,12 @@ export function createSongLivingWorld({
       tryPlaceOrbitOrStaticAnimal('hare', hx, hz, { minR: 2.0, maxR: 10, roamRadius: 3.6, speed: 1.05, minY: 0.8, maxY: 42, isWilderness: true });
     }
   }
+  // 幽谷松林与北境山野固定野狼栖息点（方便玩家御剑低掠或漫步邂逅大灰狼群！）
+  for (const [wx, wz] of [[-485, -135], [685, 255], [-2480, -1420], [-2760, -1620]]) {
+    for (let k = 0; k < 3; k++) {
+      tryPlaceOrbitOrStaticAnimal('wolf', wx, wz, { minR: 2.5, maxR: 14, roamRadius: 7.5, speed: 1.10, minY: 1.2, maxY: 58, isWilderness: true });
+    }
+  }
 
   const animalMeshes = {};
   const speciesCounts = {};
@@ -1295,7 +1322,7 @@ export function createSongLivingWorld({
     speciesCounts[sp] = list.length;
     if (!list.length) continue;
     const def = speciesDefs[sp];
-    const geo = animalGeos[sp].clone();
+    const geo = (animalGeos[sp] || animalGeos.dog).clone();
     const animArr = new Float32Array(list.length * 4);
     const mat = createAnimatedAnimalMaterial(timeUniform, def);
     const inst = new THREE.InstancedMesh(geo, mat, list.length);
@@ -1358,11 +1385,17 @@ export function createSongLivingWorld({
   let riderHorseMorphDriver = null;
   let foxNearLOD = null;
   let foxNearOccupied = null;
+  let dogNearLOD = null;
+  let dogNearOccupied = null;
+  let wolfNearLOD = null;
+  let wolfNearOccupied = null;
+  let creaturePackRef = null;
   let needsFullMorphSync = false;
 
   if (useBrowserMorph && crowdPBR) {
     loadRealCreatureAssetPack().then(pack => {
       if (!pack) return;
+      creaturePackRef = pack;
 
       // 1) 绕城白鸽群 -> Parrot.glb 12 帧扇翅 Morph（宋画素雪灵鸽配色！）
       if (pack.pigeon?.geometry && pigeonList.length > 0) {
@@ -1468,56 +1501,52 @@ export function createSongLivingWorld({
         }
       }
 
-      // 3) 真实骨骼动画 Fox.glb -> 远中景 12 帧自动烘焙 Morph InstancedMesh + 近景 42m 实时 SkinnedMesh LOD！
-      if (pack.fox?.geometry && animalMeshes.fox && animalMeshes.fox.list.length > 0) {
-        const foxEntry = animalMeshes.fox;
-        const fMat = createMorphInstancedPBRMaterial({
-          textureMap: pack.fox.textureMap || null,
-          bumpMap: crowdPBR.furBump,
+      // 3) 真实骨骼动画 Fox / 中华田园犬·大黄 / 大灰狼 -> 远中景 12 帧 Morph InstancedMesh + 近景按需懒建实时 SkinnedMesh LOD！
+      const upgradeSkinnedSpecies = (spKey, packItem, { morphSpeedMul = 1.15, roughness = 0.78, keepTint = true } = {}) => {
+        const spEntry = animalMeshes[spKey];
+        if (!packItem?.geometry || !spEntry || spEntry.list.length === 0) return;
+        const sMat = createMorphInstancedPBRMaterial({
+          textureMap: packItem.textureMap || null,
+          normalMap: packItem.normalMap || null,
+          normalScale: 0.65,
+          roughnessMap: packItem.roughnessMap || null,
+          bumpMap: packItem.normalMap ? null : crowdPBR.furBump,
           bumpScale: 0.012,
-          roughness: 0.68,
-          metalness: 0.03,
-          vertexColors: !pack.fox.textureMap,
+          roughness,
+          metalness: 0.02,
+          vertexColors: !packItem.textureMap,
         });
-        const fInst = new THREE.InstancedMesh(pack.fox.geometry.clone(), fMat, foxEntry.list.length);
-        fInst.name = 'song-living-animal-fox-morph';
-        fInst.frustumCulled = false;
-        fInst.receiveShadow = true;
-        fInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        const newBaseCol = new Float32Array(foxEntry.list.length * 3);
-        for (let i = 0; i < foxEntry.list.length; i++) {
-          tmpColor.setRGB(1, 1, 1);
-          fInst.setColorAt(i, tmpColor);
-          newBaseCol[i * 3] = 1; newBaseCol[i * 3 + 1] = 1; newBaseCol[i * 3 + 2] = 1;
+        const sInst = new THREE.InstancedMesh(packItem.geometry.clone(), sMat, spEntry.list.length);
+        sInst.name = `song-living-animal-${spKey}-morph`;
+        sInst.frustumCulled = false;
+        sInst.receiveShadow = true;
+        sInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        const newBaseCol = new Float32Array(spEntry.list.length * 3);
+        for (let i = 0; i < spEntry.list.length; i++) {
+          const hex = keepTint ? (spEntry.list[i].tint ?? 0xffffff) : 0xffffff;
+          tmpColor.setHex(hex);
+          sInst.setColorAt(i, tmpColor);
+          newBaseCol[i * 3] = tmpColor.r;
+          newBaseCol[i * 3 + 1] = tmpColor.g;
+          newBaseCol[i * 3 + 2] = tmpColor.b;
         }
-        if (fInst.instanceColor) fInst.instanceColor.needsUpdate = true;
-        fInst.instanceMatrix.array.set(foxEntry.baseMat);
-        fInst.instanceMatrix.needsUpdate = true;
-        foxEntry.mesh.visible = false;
-        foxEntry.mesh = fInst;
-        foxEntry.baseCol = newBaseCol;
-        foxEntry.animAttr = null;
-        foxEntry.morphDriver = createInstancedMorphDriver(fInst);
-        foxEntry.morphSpeedMul = 1.20;
-        foxEntry.lastVx = Infinity;
-        foxEntry.lastVz = Infinity;
-        root.add(fInst);
+        if (sInst.instanceColor) sInst.instanceColor.needsUpdate = true;
+        sInst.instanceMatrix.array.set(spEntry.baseMat);
+        sInst.instanceMatrix.needsUpdate = true;
+        spEntry.mesh.visible = false;
+        spEntry.mesh = sInst;
+        spEntry.baseCol = newBaseCol;
+        spEntry.animAttr = null;
+        spEntry.morphDriver = createInstancedMorphDriver(sInst);
+        spEntry.morphSpeedMul = morphSpeedMul;
+        spEntry.lastVx = Infinity;
+        spEntry.lastVz = Infinity;
+        root.add(sInst);
+      };
 
-        if (pack.fox.sourceScene && pack.fox.clip) {
-          foxNearLOD = createNearSkinnedLODPool({
-            parent: root,
-            sourceScene: pack.fox.sourceScene,
-            clip: pack.fox.clip,
-            runClip: pack.fox.runClip,
-            maxSlots: 8,
-            baseScale: pack.fox.baseScale,
-            yOffset: pack.fox.yOffset,
-            rotY: pack.fox.rotY ?? 0,
-            maxDist: 42,
-            name: 'song-living-fox-skinned-lod',
-          });
-        }
-      }
+      upgradeSkinnedSpecies('fox', pack.fox, { morphSpeedMul: 1.20, roughness: 0.68, keepTint: false });
+      upgradeSkinnedSpecies('dog', pack.dog, { morphSpeedMul: 1.12, roughness: 0.80, keepTint: true });
+      upgradeSkinnedSpecies('wolf', pack.wolf, { morphSpeedMul: 1.05, roughness: 0.80, keepTint: true });
 
       needsFullMorphSync = true;
     });
@@ -2291,31 +2320,75 @@ export function createSongLivingWorld({
       if (dirty) sAttr.needsUpdate = true;
     }
 
-    // 4b. 近景 42m 旷野赤狐切换为真实骨骼 SkinnedMesh + AnimationMixer！
-    if (foxNearLOD && animalMeshes.fox && hasViewer) {
-      foxNearOccupied = foxNearLOD.update(dt, animalMeshes.fox.list, viewerPos, (item) => {
-        if (item.mode === 'orbit') {
-          const angRate = item.speed / Math.max(1.8, (item.rx + item.rz) * 0.5);
-          const th = item.phase + elapsed * angRate;
-          const wx = item.cx + Math.cos(th) * item.rx;
-          const wz = item.cz + Math.sin(th) * item.rz;
-          const vxA = -Math.sin(th) * item.rx;
-          const vzA = Math.cos(th) * item.rz;
-          return { x: wx, y: walkHeightAt(wx, wz), z: wz, yaw: Math.atan2(vxA, vzA), scale: item.scale, animSpeed: 1.15 };
-        }
-        return { x: item.x, y: item.y, z: item.z, yaw: item.yaw, scale: item.scale, animSpeed: 0.2 };
+    // 4b. 近景 42m~46m 赤狐 / 中华田园犬·大黄 / 深山大灰狼按需懒建真实骨骼 SkinnedMesh + AnimationMixer！
+    const sampleAnimalNearPose = (item, animSpd = 1.12, keepTint = true) => {
+      if (item.mode === 'orbit') {
+        const angRate = item.speed / Math.max(1.8, (item.rx + item.rz) * 0.5);
+        const th = item.phase + elapsed * angRate;
+        const wx = item.cx + Math.cos(th) * item.rx;
+        const wz = item.cz + Math.sin(th) * item.rz;
+        const vxA = -Math.sin(th) * item.rx;
+        const vzA = Math.cos(th) * item.rz;
+        return { x: wx, y: walkHeightAt(wx, wz), z: wz, yaw: Math.atan2(vxA, vzA), scale: item.scale, tint: keepTint ? (item.tint ?? 0xffffff) : 0xffffff, animSpeed: animSpd };
+      }
+      return { x: item.x, y: item.y, z: item.z, yaw: item.yaw, scale: item.scale, tint: keepTint ? (item.tint ?? 0xffffff) : 0xffffff, animSpeed: 0.15 };
+    };
+    const hasAnyWithinR = (list, maxDist) => {
+      const r2 = (maxDist + 14) * (maxDist + 14);
+      for (let i = 0; i < list.length; i++) {
+        const it = list[i];
+        const px = it.mode === 'orbit' ? it.cx : it.x;
+        const pz = it.mode === 'orbit' ? it.cz : it.z;
+        const dx = px - vx, dz = pz - vz;
+        if (dx * dx + dz * dz <= r2) return true;
+      }
+      return false;
+    };
+    const ensureNearCreaturePool = (existing, packKey, maxDist, maxSlots, poolName, list) => {
+      if (existing) return existing;
+      const itemPack = creaturePackRef?.[packKey];
+      if (!itemPack?.sourceScene || !itemPack?.clip || !hasAnyWithinR(list, maxDist)) return null;
+      return createNearSkinnedLODPool({
+        parent: root,
+        sourceScene: itemPack.sourceScene,
+        clip: itemPack.clip,
+        runClip: itemPack.runClip,
+        maxSlots,
+        baseScale: itemPack.baseScale,
+        yOffset: itemPack.yOffset,
+        rotY: itemPack.rotY ?? 0,
+        maxDist,
+        name: poolName,
       });
+    };
+
+    if (hasViewer && animalMeshes.fox) {
+      foxNearLOD = ensureNearCreaturePool(foxNearLOD, 'fox', 42, 8, 'song-living-fox-skinned-lod', animalMeshes.fox.list);
+      foxNearOccupied = foxNearLOD ? foxNearLOD.update(dt, animalMeshes.fox.list, viewerPos, it => sampleAnimalNearPose(it, 1.15, false)) : null;
     } else {
       foxNearOccupied = null;
+    }
+    if (hasViewer && animalMeshes.dog) {
+      dogNearLOD = ensureNearCreaturePool(dogNearLOD, 'dog', 40, 10, 'song-living-dog-skinned-lod', animalMeshes.dog.list);
+      dogNearOccupied = dogNearLOD ? dogNearLOD.update(dt, animalMeshes.dog.list, viewerPos, it => sampleAnimalNearPose(it, 1.10, true)) : null;
+    } else {
+      dogNearOccupied = null;
+    }
+    if (hasViewer && animalMeshes.wolf) {
+      wolfNearLOD = ensureNearCreaturePool(wolfNearLOD, 'wolf', 46, 8, 'song-living-wolf-skinned-lod', animalMeshes.wolf.list);
+      wolfNearOccupied = wolfNearLOD ? wolfNearLOD.update(dt, animalMeshes.wolf.list, viewerPos, it => sampleAnimalNearPose(it, 1.05, true)) : null;
+    } else {
+      wolfNearOccupied = null;
     }
 
     // 5. 更新巡游家畜与旷野兽群矩阵（按视距动态紧凑实例缓冲 + 写实 Morph 动画！）
     for (const [sp, entry] of Object.entries(animalMeshes)) {
       const { mesh: inst, list, hasDynamic, baseMat, baseCol, baseAnim, animAttr, morphDriver } = entry;
       const mSpeed = entry.morphSpeedMul ?? 1.0;
-      const isFox = sp === 'fox';
+      const nearOcc = sp === 'fox' ? foxNearOccupied : (sp === 'dog' ? dogNearOccupied : (sp === 'wolf' ? wolfNearOccupied : null));
+      const hasNear = Boolean(nearOcc);
       if (hasViewer) {
-        if (!hasDynamic && !morphDriver && !isFox && entry.compacted) {
+        if (!hasDynamic && !morphDriver && !hasNear && entry.compacted) {
           const mdx = vx - entry.lastVx, mdz = vz - entry.lastVz;
           if (mdx * mdx + mdz * mdz <= 625) continue;
         }
@@ -2326,7 +2399,7 @@ export function createSongLivingWorld({
         const dstAnim = animAttr ? animAttr.array : null;
         let active = 0;
         for (let i = 0; i < list.length; i++) {
-          if (isFox && foxNearOccupied && foxNearOccupied.has(i)) continue;
+          if (nearOcc && nearOcc.has(i)) continue;
           const item = list[i];
           const moving = item.mode === 'orbit' || item.mode === 'water-drift';
           if (moving) {

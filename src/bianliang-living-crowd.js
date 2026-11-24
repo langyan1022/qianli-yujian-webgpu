@@ -1795,27 +1795,39 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
         }
       }
 
-      // 3) 真实骨骼动画 Fox.glb -> 远中景 12 帧自动烘焙 Morph InstancedMesh + 近景 38m 实时 SkinnedMesh LOD！
-      if (pack.fox?.geometry) {
+      // 3) 真实骨骼动画 中华田园犬·大黄 (song-dog-dahuang.glb，兜底 Fox.glb) -> 远中景 12 帧 Morph InstancedMesh + 近景 40m 实时 SkinnedMesh LOD！
+      const dogAsset = pack.dog?.geometry ? pack.dog : pack.fox;
+      const isRealDahuang = Boolean(pack.dog?.geometry);
+      if (dogAsset?.geometry) {
         const dogGrp = dynamicAnimalGroups.find(g => g.key === 'dog');
         if (dogGrp) {
+          const DOG_COAT_TINTS = isRealDahuang
+            ? [0xffffff, 0xffffff, 0xffffff, 0xfff0d4, 0xd8a272, 0x9c8e80]
+            : [0xffffff];
           const fMat = createMorphInstancedPBRMaterial({
-            textureMap: pack.fox.textureMap || null,
-            bumpMap: crowdPBR.furBump,
+            textureMap: dogAsset.textureMap || null,
+            normalMap: dogAsset.normalMap || null,
+            normalScale: 0.65,
+            roughnessMap: dogAsset.roughnessMap || null,
+            bumpMap: dogAsset.normalMap ? null : crowdPBR.furBump,
             bumpScale: 0.012,
-            roughness: 0.68,
-            metalness: 0.03,
-            vertexColors: !pack.fox.textureMap,
+            roughness: isRealDahuang ? 0.80 : 0.68,
+            metalness: 0.02,
+            vertexColors: !dogAsset.textureMap,
           });
           const dogCap = Math.min(dogGrp.entries.length, 48);
-          const fInst = new THREE.InstancedMesh(pack.fox.geometry.clone(), fMat, dogCap);
+          const fInst = new THREE.InstancedMesh(dogAsset.geometry.clone(), fMat, dogCap);
           fInst.name = 'bianliang-fauna-dog-morph';
           fInst.frustumCulled = false;
           fInst.receiveShadow = true;
           fInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
           for (let i = 0; i < dogGrp.entries.length; i++) {
-            dogGrp.entries[i]._r = 1; dogGrp.entries[i]._g = 1; dogGrp.entries[i]._b = 1;
-            tmpColor.setRGB(1, 1, 1);
+            const hex = DOG_COAT_TINTS[i % DOG_COAT_TINTS.length];
+            dogGrp.entries[i]._tintHex = hex;
+            tmpColor.setHex(hex);
+            dogGrp.entries[i]._r = tmpColor.r;
+            dogGrp.entries[i]._g = tmpColor.g;
+            dogGrp.entries[i]._b = tmpColor.b;
             if (i < dogCap) fInst.setColorAt(i, tmpColor);
           }
           if (fInst.instanceColor) {
@@ -1827,21 +1839,21 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
           dogGrp.mesh = fInst;
           dogGrp.animAttr = null;
           dogGrp.morphDriver = fDriver;
-          dogGrp.morphSpeedMul = 1.25;
-          dogGrp.scaleMul = 0.85;
+          dogGrp.morphSpeedMul = isRealDahuang ? 1.12 : 1.25;
+          dogGrp.scaleMul = isRealDahuang ? 0.68 : 0.85;
           crowdRoot.add(fInst);
 
-          if (pack.fox.sourceScene && pack.fox.clip) {
+          if (dogAsset.sourceScene && dogAsset.clip) {
             foxNearLOD = createNearSkinnedLODPool({
               parent: crowdRoot,
-              sourceScene: pack.fox.sourceScene,
-              clip: pack.fox.clip,
-              runClip: pack.fox.runClip,
-              maxSlots: pack.fox.nearLODSlots ?? 10,
-              baseScale: pack.fox.baseScale,
-              yOffset: pack.fox.yOffset,
-              rotY: pack.fox.rotY ?? 0,
-              maxDist: pack.fox.nearLODDist ?? 38,
+              sourceScene: dogAsset.sourceScene,
+              clip: dogAsset.clip,
+              runClip: dogAsset.runClip,
+              maxSlots: dogAsset.nearLODSlots ?? 10,
+              baseScale: dogAsset.baseScale,
+              yOffset: dogAsset.yOffset,
+              rotY: dogAsset.rotY ?? 0,
+              maxDist: dogAsset.nearLODDist ?? 40,
               name: 'bianliang-dog-skinned-lod',
             });
           }
@@ -3387,20 +3399,21 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
       if (morphCraneDriver && ((updateFrameTick & 1) === 1 || updateFrameTick < 3)) morphCraneDriver.commit();
     }
 
-    // 近景 38m 坊巷犬狐自动切换为真实骨骼 SkinnedMesh + AnimationMixer（webgl_loader_fbx 范式！）
+    // 近景 40m 坊巷中华田园犬自动切换为真实骨骼 SkinnedMesh + AnimationMixer！
     const dogGroupForLOD = dynamicAnimalGroups.find(g => g.key === 'dog');
     if (foxNearLOD && dogGroupForLOD && hasCam) {
+      const dogLodScaleMul = dogGroupForLOD.scaleMul ?? 0.68;
       foxNearOccupied = foxNearLOD.update(safeDt, dogGroupForLOD.entries, camPos, (e) => {
         if (e._hiddenFar) return null;
         if (e.motion === 'graph') {
-          return { x: e.curX, y: surfaceYAt(e.curX, e.curZ), z: e.curZ, yaw: e.curYaw, scale: (e.scale ?? 1.4) * 0.85, animSpeed: e.dwellTimer > 0 ? 0.0 : 1.15 };
+          return { x: e.curX, y: surfaceYAt(e.curX, e.curZ), z: e.curZ, yaw: e.curYaw, scale: (e.scale ?? 1.5) * dogLodScaleMul, tint: e._tintHex ?? 0xffffff, animSpeed: e.dwellTimer > 0 ? 0.0 : 1.10 };
         }
         if (e.motion === 'orbit') {
           const ox = e.cx + Math.cos(e.angle) * e.rx;
           const oz = e.cz + Math.sin(e.angle) * e.rz;
           const oy = e.useSurfaceY ? surfaceYAt(ox, oz) : Math.max(2.1, sampleMeshY(ox, oz) - 0.04);
           const oyaw = Math.atan2(-Math.sin(e.angle) * e.rx * e.angSpeed, Math.cos(e.angle) * e.rz * e.angSpeed);
-          return { x: ox, y: oy, z: oz, yaw: oyaw, scale: (e.scale ?? 1.4) * 0.85, animSpeed: 1.15 };
+          return { x: ox, y: oy, z: oz, yaw: oyaw, scale: (e.scale ?? 1.5) * dogLodScaleMul, tint: e._tintHex ?? 0xffffff, animSpeed: 1.10 };
         }
         return null;
       });
