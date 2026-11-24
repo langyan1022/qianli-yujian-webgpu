@@ -1,0 +1,157 @@
+# 千里江山 · 御剑行 (WebGPU Edition)
+
+基于 **Three.js r188dev 原生 WebGPU + TSL (Three Shading Language)** 构建的北宋青绿山水与东京汴梁双界开放世界游览作品。融合《千里江山图》18 公里青绿长卷、孟凡人考古版三重城郭《东京梦华录 / 清明上河图》北宋东京开封府，以及 Blender 5.2 骨骼蒙皮北宋人物与实时交通生态。
+
+---
+
+## 核心特性
+
+### 1. 双界无缝开放世界
+- **主世界 · 《千里江山图》青绿长卷 (`index.html`)**
+  - 横跨 18 公里（`x ∈ [-9600, 9600]`），按故宫原画 46 区段山脊轮廓与 20 切片场景清册程序化还原远山叠嶂、江南水城、清溪县城、北境边城、灵岩古刹、水田渡口与 21 艘真实撑篙/摇橹渔舟。
+  - 支持 134 秒双轴展卷开场、原画 1–24 倍鉴赏、3 条逐鹤光门挑战路线、24 枚画卷残印、39 处山水图鉴与六重修为境界。
+- **京都汴梁 · 东京开封府 (`bianliang-realm.html`)**
+  - 严格依据孟凡人北宋东京城考古复原三重城郭：外城（2.80km × 3.04km）、内城（1.64km × 1.48km）、宫城（570m × 690m）、十里御街与莲荷双御沟、汴河 47 座名桥、大虹桥倒桅过桥漕船、宣德门、大相国寺、樊楼、开封府署、宣徽院教坊司、金明池演武水军。
+  - **《天际线》式路网节点图与十二时辰生态**：1,400+ 干道与坊巷市民、148 辆马车、100 名骑手、72 匹驮粮毛驴按社会阶层与十二时辰动态出行，路口四相位绿波防死锁、人车礼让防穿模、城门昼启夜闭、圣驾出巡每日至多一次并带御道跸路清道与自动礼让机制。
+- **赤龙秘境 (`public/crimson-loong-realm.html`)**：独立玄幻秘境副本入口，从主世界传送阵直达。
+
+### 2. 四态仙侠游览与三大可步入精装建筑
+- **四态无缝切换**：
+  - **御剑飞行**（默认 / 再次按 `F`）：巡航、疾飞、悬停与独立升降；
+  - **落地漫步 (`F`)**：真实阶梯踏面行走、台基防穿模、自动踏水凌波；
+  - **乘宋式马车 (`C`)**：支持前进、倒车避让与沿御道自动巡航；
+  - **泛舟游江 (`B`)**：写实阻力与稳态慢航流体动力学（约 `3.1 m/s`），限航水域零搁浅穿岸。
+- **三大可步入博物馆级室内精装建筑**（敞开雕花木门，玩家可步入近距离观赏）：
+  1. **开封府署正堂**（汴梁州桥西）：明镜高悬匾、海水朝日暖阁屏风、丹漆公案与文房令签、虎皮太师椅、龙头/虎头/狗头三口铜铡、活态真骨骼包公与值堂卫士；
+  2. **樊楼正殿大堂**（汴梁东华门外）：《千里江山》三折巨屏、丝竹乐台、东西敞开式博古百酒柜（24 坛红绸泥封酒坛）、四席汝瓷八仙酒宴、活态真骨骼歌伎与文士；
+  3. **灵岩古刹大雄宝殿**（主世界灵岩山）：双层 16 瓣仰覆莲台、精雕鎏金释迦牟尼结跏趺坐佛与舟形火焰大背光、博山铜炉红烛供案、蒲团锦幡与禅僧。
+
+### 3. Blender 5.2 高精度骨骼北宋人物与双级 WebGPU LOD
+- **5 套北宋写实骨骼人物**（[public/assets/humans/manifest.json](public/assets/humans/manifest.json)）：文士 (`song-scholar`)、仕女 (`song-lady`)、禁军 (`song-guard`)、官吏 (`song-official`)、百姓 (`song-commoner`)。
+  - MakeHuman 解剖人头 + 照相级皮肤贴图 + 眼眶内嵌 3D 亮泽眼珠 + MakeHuman UV 朝向中式眉形 + 贴颅乌发 + 双侧写实五指手 + Blender Cloth 模拟宋装垂褶。
+  - 20 骨人形骨架，内置 30fps 无缝循环 `Walk` 与 `Idle` 动画（GLB 往返质检 0 NaN、0 坏权重、首尾跳变 `0.0°`）。
+- **WebGPU 双级渲染管线**（[src/instanced-morph-pipeline.js](src/instanced-morph-pipeline.js)）：
+  - **近景 `<= 36m`**：真实骨骼 `SkinnedMesh + AnimationMixer` 池（汴梁 24 槽、主世界 16 槽 + 室内精装直装），完整 15k 面细节，支持槽位稳定亲和与行止间 `Walk <-> Idle` 权重平滑过渡；
+  - **远景 `> 36m`**：7× 减面的 ~2.1k 面 LOD1 骨骼烘焙 10 帧 GPU Morph `InstancedMesh`（单 Draw Call 绘制上百人）；
+  - **TSL 四象限选择性染色**：基于 `materialReference` 仅对 Q1 丝绸外袍动态赋色，面容、眼珠、乌发、铁甲、鎏金与中单白领保持 100% 原生 PBR。
+
+---
+
+## 快速启动
+
+需要 **Node.js 20+** 以及支持 **WebGPU** 的现代浏览器（推荐 Chrome / Edge 最新版）。
+
+```powershell
+# 1. 安装依赖（内置 Three.js r188dev 本地 vendor 包，离线亦可还原）
+npm install
+
+# 2. 启动本地开发服务器（默认端口 4174）
+npm run dev
+```
+
+启动后访问：
+- 主世界（千里江山长卷）：`http://127.0.0.1:4174/`
+- 京都汴梁（东京开封府）：`http://127.0.0.1:4174/bianliang-realm.html`
+
+构建与预览：
+
+```powershell
+npm run build
+npm run preview
+```
+
+---
+
+## 基础操作
+
+| 按键 | 功能 |
+| --- | --- |
+| `W / A / S / D` | 前进、转向、减速 / 倒车（马车） |
+| `Shift` | 疾飞 / 疾步 |
+| `Space` / `Q` | 上升、跳跃、马车巡航 / 下降 |
+| `F` | 切换「御剑飞行 ↔ 落地漫步」 |
+| `C` | 乘 / 离宋式马车 |
+| `B` | 乘 / 离青篷仙舟（临水） |
+| `V` | 切换机位（跟随 / 第一人称 / 侧跟 / 航拍） |
+| `Tab` | 打开舆图与传送点 |
+| `N` | 汴梁昼夜切换（白昼 / 夜市） |
+| `Esc` / `P` | 暂停菜单 |
+
+---
+
+## 自动化测试与质量门禁
+
+```powershell
+# 运行全量自动化测试套件
+npm test
+
+# 按模块运行核心验证
+node --test tests/instanced-morph-pipeline.test.js tests/bianliang-city.test.js tests/anti-clipping-guard.test.js tests/webgpu-migration.test.js
+```
+
+测试覆盖：
+- **WebGPU & WGSL 安全门禁** (`tests/webgpu-migration.test.js`)：零遗留 `WebGLRenderer` / `ShaderMaterial` / `onBeforeCompile`，零 WGSL 倒序 `smoothstep(high, low)`。
+- **零穿模与物理边界门禁** (`tests/anti-clipping-guard.test.js`, `tests/wall-bridge-collision.test.js`, `tests/world-integrity-linter.test.js`)：主世界与汴梁桥梁、台基、阶梯、130m/s 城墙防穿墙、零浮空与零路侵占。
+- **汴梁城郭与长时交通零死锁** (`tests/bianliang-city.test.js`)：三重城郭合批预算 `mergedMeshes <= 280`、双御沟/河道零涉水、长时绿波零路口死锁、圣驾出巡清道与闭门拦截。
+- **Blender 骨骼人物与生物 Morph 管线** (`tests/instanced-morph-pipeline.test.js`)：5 套北宋骨骼人物 LOD0/LOD1 GLB 魔数、体积、骨骼与 TSL 材质完整性校验 + 开源写实动物 GLB 校验。
+
+---
+
+## Blender 人物资产重建与自定义替换
+
+仓库内置可复现 Blender 5.2+ 脚本（详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)）：
+
+```powershell
+# 重新生成 5 套北宋人物 LOD0 + LOD1 GLB 与 manifest.json
+& "D:\Blender 5.2\blender.exe" --background --factory-startup --python tools/build_song_humans_blender.py
+
+# 执行 GLB 往返导入质检（权重/法线/贴图/接地/Walk&Idle循环跳变）
+& "D:\Blender 5.2\blender.exe" --background --factory-startup --python tools/qa_verify_song_humans.py
+```
+
+- 附带标准东亚女性 2D 正面参考图：[tools/references/asian-female-face-2d-front.jpg](tools/references/asian-female-face-2d-front.jpg)，可用于外部图生 3D 工具生成专属女性头部或全身 `.glb` 后替换 `public/assets/humans/song-lady.glb`。
+
+---
+
+## 目录结构
+
+```text
+qianli-yujian-webgpu/
+├── index.html                      # 主世界《千里江山图》入口
+├── bianliang-realm.html            # 京都汴梁·东京开封府入口
+├── vite.config.js                  # Vite 多页构建配置
+├── public/
+│   ├── crimson-loong-realm.html    # 赤龙秘境独立入口
+│   └── assets/
+│       ├── humans/                 # 5 套 Blender 5.2 北宋骨骼人物 LOD0/LOD1 GLB
+│       ├── creatures/              # 写实动物 GLB（Horse / Stork / Fox / Parrot / Flamingo）
+│       ├── hero-lixiaoyao.glb      # 主角 3A PBR 角色模型
+│       └── painting-*.jpg/webp     # 《千里江山图》公有领域全卷扫描与许可记录
+├── src/
+│   ├── main.js / bianliang-realm.js # 双界主循环与入口
+│   ├── tsl/                        # 原生 WebGPU + TSL 材质、天空、水体、粒子管线
+│   ├── instanced-morph-pipeline.js # SkinnedMesh 近景 LOD 池 + GPU Morph 烘焙与驱动
+│   ├── song-imperial-bianliang.js  # 孟凡人考古版北宋东京城池、桥梁与圣驾出巡
+│   ├── bianliang-living-crowd.js   # 汴梁众生、城防卫兵与路网交通仿真
+│   ├── bianliang-traffic-graph.js  # 节点路网 Dijkstra 与路口圆弧轨迹
+│   ├── song-interiors.js           # 开封府正堂 / 樊楼大堂 / 灵岩大雄宝殿室内精装
+│   ├── xianxia-touring-modes.js    # 御剑 / 漫步 / 马车 / 泛舟四态游览控制器
+│   └── hero-assets/                # MakeHuman CC0 头部/肤质与手部雕刻底模数据
+├── tools/
+│   ├── build_song_humans_blender.py # Blender 5.2 北宋人物自动建 rigged GLB 流水线
+│   ├── qa_verify_song_humans.py     # GLB 往返质检脚本
+│   └── references/                  # 2D 东亚女性面部标准参考图
+├── docs/
+│   └── ARCHITECTURE.md             # 渲染架构、人物管线与资产替换指南
+├── tests/                          # 25 套 Node.js 自动化测试与完整性审计
+└── vendor/three-r188-dev/          # 本地锁定的 Three.js r188dev WebGPU/TSL 源码包
+```
+
+---
+
+## 素材与许可
+
+- 《千里江山图》全卷扫描来源：故宫博物院藏王希孟原作，公有领域（详见 [public/assets/素材来源.json](public/assets/素材来源.json)）。
+- 标题字体 Ma Shan Zheng：SIL Open Font License（[public/assets/OFL.txt](public/assets/OFL.txt)）。
+- Three.js r188dev：MIT License（[public/assets/THREE-LICENSE.txt](public/assets/THREE-LICENSE.txt)）。
+- 人物基础解剖头/手底模：MakeHuman CC0；写实动物 GLB：Three.js 官方开源示例资产（MIT / CC0）。

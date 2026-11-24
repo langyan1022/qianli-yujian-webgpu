@@ -1,0 +1,24 @@
+{
+  "name": "three",
+  "version": "0.188.0-dev",
+  "description": "JavaScript 3D library (r188dev from mrdoob/three.js#dev)",
+  "type": "module",
+  "main": "./build/three.cjs",
+  "module": "./build/three.module.js",
+  "exports": {
+    ".": {
+      "import": "./build/three.module.js",
+      "require": "./build/three.cjs"
+    },
+    "./examples/fonts/*": "./examples/fonts/*",
+    "./examples/jsm/*": "./examples/jsm/*",
+    "./addons": "./examples/jsm/Addons.js",
+    "./addons/*": "./examples/jsm/*",
+    "./src/*": "./src/*",
+    "./webgpu": "./build/three.webgpu.js",
+    "./tsl": "./build/three.tsl.js"
+  },
+  "sideEffects": [
+    "./src/nodes/**/*"
+  ]
+}

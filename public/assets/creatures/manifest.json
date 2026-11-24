@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "description": "WebGPU InstancedMesh Morph + FBX/GLB Skinned LOD 资产清单（可将自定义宋代人物或动物的 .glb/.fbx 放入此目录并登记于此，自动启用骨骼烘焙 Morph 实例化与近景真骨骼 LOD！）",
+  "creatures": {
+    "horse": {
+      "url": "./assets/creatures/Horse.glb",
+      "kind": "morph",
+      "targetHeight": 1.62,
+      "alignMinYToZero": true,
+      "smoothNormals": true,
+      "coatNormalize": true,
+      "synthesizeStandingBase": true
+    },
+    "crane": {
+      "url": "./assets/creatures/Stork.glb",
+      "kind": "morph",
+      "targetSpan": 1.05,
+      "alignMinYToZero": false,
+      "smoothNormals": true,
+      "palette": "songCrane"
+    },
+    "gull": {
+      "url": "./assets/creatures/Flamingo.glb",
+      "kind": "morph",
+      "targetSpan": 0.92,
+      "alignMinYToZero": false,
+      "smoothNormals": true,
+      "palette": "songGull"
+    },
+    "pigeon": {
+      "url": "./assets/creatures/Parrot.glb",
+      "kind": "morph",
+      "targetSpan": 0.56,
+      "alignMinYToZero": false,
+      "smoothNormals": true,
+      "palette": "songPigeon"
+    },
+    "fox": {
+      "url": "./assets/creatures/Fox.glb",
+      "kind": "skinned",
+      "clipName": "Walk",
+      "runClipName": "Run",
+      "numFrames": 12,
+      "targetHeight": 0.58,
+      "alignMinYToZero": true,
+      "nearLODSlots": 10,
+      "nearLODDist": 38
+    }
+  }
+}

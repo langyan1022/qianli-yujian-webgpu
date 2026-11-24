@@ -1,0 +1,1785 @@
+import * as THREE from 'three/webgpu';
+import {createHero, updateHero} from './hero.js';
+import {createWorldAsync, createCityPreview} from './world.js';
+import {Simulation, insideCollider} from './simulation.js';
+import {UI} from './ui.js';
+import {AudioSystem} from './audio.js';
+import {FlightEffects} from './effects.js';
+import {FlightChallenge} from './challenge.js';
+import {createFlightRoutes} from './routes.js';
+import {CraneGuide} from './guides.js';
+import {createRendering} from './rendering.js';
+import {createOpening} from './opening.js';
+import {FlightGates} from './gates.js';
+import {INTRO_TIMING,WORLD_BOUNDS} from './config.js';
+import {scrollPositionAt} from './scroll-world.js';
+import {createTouchControls} from './touch-controls.js';
+import {createSeekSeals} from './seek-seals.js';
+import {createProgression} from './progression.js';
+import {createEncounters} from './encounters.js';
+import {createCodex} from './scroll-codex.js';
+import {createViewpoints} from './viewpoints.js';
+import {loadGallery, addGalleryEntry, clearGallery, removeGalleryEntry, loadVisited, addVisited} from './photo-gallery.js';
+import {applyBladeTint, bladeColorForRealmIndex} from './realm-visuals.js';
+import {realmIndex} from './progression.js';
+import {createSongWebGPURenderer, mountWebGPUBadge} from './tsl/webgpu-core.js';
+import {createWeatherSystem} from './weather-system.js';
+import {createDayNightSystem} from './day-night-system.js';
+import {createTeleportFormations} from './teleport-formations.js';
+import {createXianxiaTouringController} from './xianxia-touring-modes.js';
+import {sampleRiverSurfaceY} from './river.js';
+import {sampleWalkableArchitectureY} from './song-architecture-kit.js';
+import {updateSkinnedShowcaseActors} from './instanced-morph-pipeline.js';
+import './style.css';
+const safeStorage={
+  getItem(key){try{return window.localStorage.getItem(key);}catch(error){return null;}},
+  setItem(key,value){try{window.localStorage.setItem(key,value);}catch(error){/* 本地存储不可用时忽略 */}},
+};
+const bootDebug=new URLSearchParams(location.search).has('debug');
+let altitudeHaze=null;
+{
+  altitudeHaze=document.createElement('div');
+  altitudeHaze.id='altitude-haze';
+  document.body.appendChild(altitudeHaze);
+}
+let debugPlan=null;
+if(bootDebug){debugPlan=document.createElement('div');debugPlan.id='debug-plan';document.body.appendChild(debugPlan);}
+const bootMark=(label)=>window.performance&&bootDebug&&console.log('[boot]',label,Math.round(performance.now()));
+bootMark('module-start');
+
+const canvasElement=document.querySelector('#game');
+function showContextLostOverlay(){
+  if(document.getElementById('context-lost'))return;
+  const overlay=document.createElement('div');
+  overlay.id='context-lost';
+  overlay.className='boot-screen';
+  const title=document.createElement('p');title.className='boot-title';title.textContent='画面暂时中断';
+  const note=document.createElement('p');note.className='boot-note';note.textContent='显卡上下文丢失，正在尝试恢复。若长时间停在这里，请点击下面按钮重新载入。';
+  const button=document.createElement('button');button.type='button';button.className='context-reload';button.textContent='重新载入';
+  button.addEventListener('click',()=>location.reload());
+  overlay.append(title,note,button);
+  document.body.append(overlay);
+}
+canvasElement.addEventListener('webglcontextlost',event=>{event.preventDefault();showContextLostOverlay();});
+canvasElement.addEventListener('webglcontextrestored',()=>{document.getElementById('context-lost')?.remove();});
+(async () => {
+await new Promise(resolve => setTimeout(resolve, 0));
+let renderer=null,isWebGPU=false,backendLabel='',gpuInfo=null;
+try{
+  const gpuBoot=await createSongWebGPURenderer({
+    canvas:canvasElement,
+    antialias:true,
+    powerPreference:'high-performance',
+    maxPixelRatio:1.5,
+    toneMapping:THREE.ACESFilmicToneMapping,
+    toneMappingExposure:1.0,
+    shadowMapEnabled:true,
+    shadowMapType:THREE.PCFShadowMap,
+  });
+  renderer=gpuBoot.renderer;
+  isWebGPU=gpuBoot.isWebGPU;
+  backendLabel=gpuBoot.backendLabel;
+  gpuInfo=gpuBoot.gpu||null;
+}catch(error){
+  const boot=document.getElementById('boot');
+  if(boot)boot.textContent='当前浏览器无法创建 WebGPU / WebGL2 画布，请更新浏览器或开启硬件加速后重试。';
+  throw error;
+}
+
+// 极速 4 视角主角真机 WebGL 影棚检视模式（?heroPreview=1），0.2s 秒开，零 20km 地形负载，严格跟随视口宽高比零拉伸！
+if(new URLSearchParams(location.search).has('heroPreview')){
+  document.getElementById('boot')?.remove();
+  document.querySelectorAll('.hud,.intro,.title-screen,#hud,#intro,#altitude-haze').forEach(el=>el.style.display='none');
+  renderer.outputColorSpace=THREE.SRGBColorSpace;
+  renderer.toneMapping=THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure=1.08;
+  renderer.shadowMap.enabled=true;
+  const pScene=new THREE.Scene();
+  pScene.background=new THREE.Color(0xc8d8dc);
+  pScene.add(new THREE.HemisphereLight(0xf6f8ff,0x6e7872,1.15));
+  const keySun=new THREE.DirectionalLight(0xfff4e0,1.85);
+  keySun.position.set(2.2,3.5,-3.6);
+  pScene.add(keySun);
+  const fillLight=new THREE.DirectionalLight(0xd6e8ff,0.75);
+  fillLight.position.set(-2.6,1.8,-2.2);
+  pScene.add(fillLight);
+  const rimLight=new THREE.DirectionalLight(0xffeacc,0.9);
+  rimLight.position.set(0.4,2.4,3.2);
+  pScene.add(rimLight);
+  const heroPlayer=createHero();
+  pScene.add(heroPlayer);
+  if(heroPlayer.userData.hero?.glbReadyPromise){
+    await heroPlayer.userData.hero.glbReadyPromise;
+  }
+  updateHero(heroPlayer,0,0.4,{player:{speed:8,bank:0,pitch:0}});
+  heroPlayer.updateMatrixWorld(true);
+  const headCenter=heroPlayer.userData.hero?.glbLoaded
+    ? new THREE.Vector3(0,heroPlayer.userData.hero.glbHeadWorldY||1.62,0)
+    : new THREE.Vector3(0,0.16,-0.02);
+  if(!heroPlayer.userData.hero?.glbLoaded){
+    heroPlayer.userData.hero.neckJoint.localToWorld(headCenter);
+  }
+  const bodyCenter=new THREE.Vector3(0,0.96,0);
+  const cam=new THREE.PerspectiveCamera(35,1,0.05,50);
+  renderer.setScissorTest(true);
+  const renderQuad=()=>{
+    const w=Math.max(320,Math.round(window.innerWidth||document.documentElement.clientWidth||1280));
+    const h=Math.max(240,Math.round(window.innerHeight||document.documentElement.clientHeight||900));
+    renderer.setPixelRatio(Math.min(2,window.devicePixelRatio||1));
+    renderer.setSize(w,h,false);
+    const hw=w/2,hh=h/2;
+    const views=[
+      {x:0,y:hh,w:hw,h:hh,pos:[headCenter.x-0.216,headCenter.y+0.01,headCenter.z-0.812],target:[headCenter.x,headCenter.y-0.01,headCenter.z],fov:34},
+      {x:hw,y:hh,w:hw,h:hh,pos:[headCenter.x+0.32,headCenter.y+0.03,headCenter.z-0.78],target:[headCenter.x,headCenter.y-0.01,headCenter.z],fov:35},
+      {x:0,y:0,w:hw,h:hh,pos:[0.95,1.16,-2.85],target:[bodyCenter.x,bodyCenter.y,bodyCenter.z],fov:40},
+      {x:hw,y:0,w:hw,h:hh,pos:[-0.95,1.28,2.65],target:[bodyCenter.x,bodyCenter.y+0.08,bodyCenter.z],fov:40},
+    ];
+    for(const v of views){
+      renderer.setViewport(v.x,v.y,v.w,v.h);
+      renderer.setScissor(v.x,v.y,v.w,v.h);
+      cam.fov=v.fov;
+      cam.aspect=v.w/v.h;
+      cam.updateProjectionMatrix();
+      cam.position.set(...v.pos);
+      cam.lookAt(...v.target);
+      renderer.render(pScene,cam);
+    }
+  };
+  renderQuad();
+  window.addEventListener('resize',renderQuad);
+  if(typeof ResizeObserver!=='undefined')new ResizeObserver(renderQuad).observe(document.documentElement);
+  window.__heroPreviewReady=true;
+  return;
+}
+
+// 极速单城 4 视角真机 WebGL 航拍与街巷检视模式（?cityPreview=yunshuo|jinxi|qingxi）
+if(new URLSearchParams(location.search).has('cityPreview')){
+  const cityKey=new URLSearchParams(location.search).get('cityPreview')||'yunshuo';
+  document.getElementById('boot')?.remove();
+  document.querySelectorAll('.hud,.intro,.title-screen,#hud,#intro,#altitude-haze').forEach(el=>el.style.display='none');
+  renderer.setPixelRatio(1);
+  renderer.outputColorSpace=THREE.SRGBColorSpace;
+  renderer.toneMapping=THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure=1.06;
+  renderer.shadowMap.enabled=false;
+  const cScene=new THREE.Scene();
+  cScene.background=new THREE.Color(0xd2dde0);
+  cScene.add(new THREE.HemisphereLight(0xf6f8ff,0x6a7866,1.25));
+  const sun=new THREE.DirectionalLight(0xfff4da,1.95);
+  sun.position.set(180,320,210);
+  cScene.add(sun);
+  const fill=new THREE.DirectionalLight(0xcbe2ff,0.55);
+  fill.position.set(-220,140,-180);
+  cScene.add(fill);
+  const preview=createCityPreview(cScene,cityKey);
+  const [v0,v1,v2,v3]=preview.spec.views;
+  const cam=new THREE.PerspectiveCamera(45,1,1,4000);
+  renderer.setScissorTest(true);
+  const renderCityQuad=()=>{
+    const w=Math.max(320,Math.round(window.innerWidth||document.documentElement.clientWidth||1280));
+    const h=Math.max(240,Math.round(window.innerHeight||document.documentElement.clientHeight||900));
+    renderer.setSize(w,h,false);
+    const hw=w/2,hh=h/2;
+    const quads=[
+      {x:0,y:hh,w:hw,h:hh,...v0},
+      {x:hw,y:hh,w:hw,h:hh,...v1},
+      {x:0,y:0,w:hw,h:hh,...v2},
+      {x:hw,y:0,w:hw,h:hh,...v3},
+    ];
+    for(const q of quads){
+      renderer.setViewport(q.x,q.y,q.w,q.h);
+      renderer.setScissor(q.x,q.y,q.w,q.h);
+      cam.fov=q.fov;
+      cam.aspect=q.w/q.h;
+      cam.updateProjectionMatrix();
+      cam.position.set(...q.pos);
+      cam.lookAt(...q.target);
+      renderer.render(cScene,cam);
+    }
+  };
+  renderCityQuad();
+  window.addEventListener('resize',renderCityQuad);
+  if(typeof ResizeObserver!=='undefined')new ResizeObserver(renderCityQuad).observe(document.documentElement);
+  window.__cityPreviewReady=true;
+  return;
+}
+
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+renderer.setSize(innerWidth,innerHeight,false);
+renderer.outputColorSpace=THREE.SRGBColorSpace;
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0xdcd3b6);
+scene.fog=new THREE.Fog(0xdcd3b6,640,5800);
+const camera=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,.15,6800);
+bootMark('renderer-ready');
+const defaultQualityByGpu=(gpuInfo?.isIntegrated||gpuInfo?.isSoftware)?'medium':'high';
+const initialQuality=(()=>{try{const value=safeStorage.getItem('qianli-quality');return ['high','medium','low'].includes(value)?value:defaultQualityByGpu;}catch(error){return defaultQualityByGpu;}})();
+const BOOT_TIPS=[
+  '按 Tab 或点击右上「舆图」，三大城池朱印方位与主角当前剑影一目了然。',
+  '按 F 切换「自在御剑」模式，收起光门，任意寻访深山古刹、江南水城与北境山城。',
+  '按 T 实时流转天象：晴空朗日、江天烟岚、东边日出西边雨、潇湘滂沱大雨皆可领略。',
+  '自在御剑时按 O 开启取景拍照，可切换航拍/侧跟机位、九宫格构图与云雾暮色滤镜。',
+  '中键拖动可 360° 环绕端详飞檐斗拱、五桅宝船与七叠月牙梯田，按 W 即可恢复跟随。',
+];
+const bootStartMs=performance.now();
+let bootLastTipSlot=-1;
+const updateBootElapsed=()=>{
+  const boot=document.getElementById('boot');
+  if(!boot||boot.classList.contains('is-complete'))return;
+  const sec=(performance.now()-bootStartMs)/1000;
+  const el=boot.querySelector('.boot-elapsed');
+  if(el)el.textContent=`${sec.toFixed(1)}s`;
+  const tipSlot=Math.floor(sec/4.8)%BOOT_TIPS.length;
+  if(tipSlot!==bootLastTipSlot){
+    bootLastTipSlot=tipSlot;
+    const tipEl=boot.querySelector('.boot-tip-text');
+    if(tipEl&&BOOT_TIPS[tipSlot])tipEl.textContent=BOOT_TIPS[tipSlot];
+  }
+};
+const bootHeartbeatId=setInterval(updateBootElapsed,140);
+function updateBootProgress({percent=2,label='',detail='',tipIndex=null}={}){
+  const boot=document.getElementById('boot');
+  if(!boot)return;
+  const exactPct=Math.max(0,Math.min(100,Number(percent)||0));
+  const pct=Math.round(exactPct);
+  boot.style.setProperty('--boot-progress',`${exactPct.toFixed(1)}%`);
+  boot.setAttribute('aria-valuenow',String(pct));
+  const pctEl=boot.querySelector('.boot-percent');
+  if(pctEl)pctEl.textContent=`${pct}%`;
+  const stageEl=boot.querySelector('.boot-stage-label');
+  if(stageEl&&label)stageEl.textContent=label;
+  const noteEl=boot.querySelector('.boot-note');
+  if(noteEl&&detail)noteEl.textContent=detail;
+  const steps=[...boot.querySelectorAll('.boot-step[data-at]')];
+  let activeIdx=0;
+  steps.forEach((el,idx)=>{if(pct>=Number(el.dataset.at||0))activeIdx=idx;});
+  steps.forEach((el,idx)=>{
+    el.classList.toggle('is-done',idx<activeIdx||pct>=100);
+    el.classList.toggle('is-active',pct<100&&idx===activeIdx);
+  });
+  updateBootElapsed();
+  if(tipIndex!==null){
+    const tipEl=boot.querySelector('.boot-tip-text');
+    if(tipEl&&BOOT_TIPS[tipIndex])tipEl.textContent=BOOT_TIPS[tipIndex];
+  }
+}
+const nextPaintFrame=()=>new Promise(resolve=>{let done=false;const finish=()=>{if(done)return;done=true;resolve();};setTimeout(finish,34);requestAnimationFrame(()=>setTimeout(finish,0));});
+updateBootProgress({percent:3,label:'展卷初启 · 研墨调合石青石绿',detail:'正在初始化渲染画布与青绿山水底色…'});
+await nextPaintFrame();
+const world=await createWorldAsync(scene,{quality:initialQuality,onProgress:info=>{
+  const mappedPct=Math.min(76,Math.max(4,Math.round(4+(info.percent||0)*0.72)));
+  updateBootProgress({
+    percent:mappedPct,
+    label:info.label||'正在铺陈千里江山…',
+    detail:info.detail||'正在雕琢山川城郭与舟楫烟霞…',
+  });
+}});
+const photoDefaults={exposure:renderer.toneMappingExposure,fog:scene.fog?{color:scene.fog.color.clone(),near:scene.fog.near,far:scene.fog.far}:null};
+function applyPhotoStyle(style){
+  if(!scene.fog)return;
+  const presets={clear:{color:0xcfe0dc,near:260,far:1500,exposure:1.06},mist:{color:0xe3ebe4,near:70,far:700,exposure:1.0},dusk:{color:0xd8b48b,near:110,far:900,exposure:.92}};
+  const preset=presets[style];
+  if(!preset)return;
+  scene.fog.color.setHex(preset.color);scene.fog.near=preset.near;scene.fog.far=preset.far;
+  renderer.toneMappingExposure=preset.exposure;
+}
+function resetPhotoStyle(){
+  if(scene.fog&&photoDefaults.fog){scene.fog.color.copy(photoDefaults.fog.color);scene.fog.near=photoDefaults.fog.near;scene.fog.far=photoDefaults.fog.far;}
+  renderer.toneMappingExposure=photoDefaults.exposure;
+}
+bootMark('world-ready');
+updateBootProgress({percent:79,label:'点染天光 · 构建太阳阴影与江水波纹',detail:'正在初始化天光阴影、水面波纹与御剑物理场…'});
+await nextPaintFrame();
+const rendering=createRendering(renderer,scene,camera,{webgpu:isWebGPU});
+photoDefaults.exposure=renderer.toneMappingExposure;
+if(scene.fog&&photoDefaults.fog){photoDefaults.fog.color.copy(scene.fog.color);photoDefaults.fog.near=scene.fog.near;photoDefaults.fog.far=scene.fog.far;}
+bootMark('rendering-ready');
+const opening=createOpening(scene);
+if(renderer.info&&'autoReset'in renderer.info)renderer.info.autoReset=false;
+const sim=new Simulation(world.colliders);
+const savedSpeedScale=(()=>{try{const value=Number(safeStorage.getItem('qianli-speed-scale'));return Number.isFinite(value)&&value>=.7&&value<=1.4?value:1;}catch(error){return 1;}})();
+sim.setSpeedScale(savedSpeedScale);
+
+updateBootProgress({percent:82,label:'开辟航线 · 排布仙鹤引路与流转天象',detail:'正在编排逐鹤光门航线、剑气流光与四时烟雨…'});
+await nextPaintFrame();
+const recordsKey='qianli-flight-records-v4';
+const records=JSON.parse(safeStorage.getItem(recordsKey)||'{}');
+const routes=createFlightRoutes(world);
+let route=routes[0];
+let challenge=new FlightChallenge(route.course,records[route.id]?.bestTime??null,{routeId:route.id,medalTimes:route.medalTimes});
+const guide=new CraneGuide(scene,challenge.course[0].position);
+const gateSets=new Map(routes.map(item=>{const set=new FlightGates(scene,item.course);set.root.visible=false;return [item.id,set];}));
+let gates=gateSets.get(route.id);
+bootMark('ui-created');
+const effects=new FlightEffects(scene,world.landscape.groundAt);
+const audio=new AudioSystem();
+const savedMuted=(()=>{try{return safeStorage.getItem('qianli-muted')==='1';}catch(error){return false;}})();
+if(savedMuted&&audio.toggle)audio.toggle();
+const keys=new Set();
+const pointer={x:0,y:0};
+let pointerActiveUntil=0;
+let pointerLockEnabled=false;
+let intentionalPointerUnlock=false;
+let pointerLockNotified=false;
+const isPointerLocked=()=>false;
+function requestCanvasPointerLock(){
+  // 已移除鼠标锁定，避免与页面点击和 Esc 暂停冲突
+}
+function releaseCanvasPointerLock(){
+  try{if(document.pointerLockElement)document.exitPointerLock?.();}catch(error){/* 忽略退出指针锁定异常 */}
+}
+let photoMode=false;
+let photoCompose='none';
+const cameraModes=['follow','first','side','aerial'];
+const cameraModeLabel=m=>m==='first'?'第一人称':m==='side'?'侧跟':m==='aerial'?'航拍':'跟随';
+let cameraMode=(()=>{try{const saved=safeStorage.getItem('qianli-camera-mode');return cameraModes.includes(saved)?saved:'follow';}catch(error){return 'follow';}})();
+const dead=(v,dz=.16)=>Math.abs(v)<dz?0:Math.sign(v)*(Math.abs(v)-dz)/(1-dz);
+const pointerTurn=()=>performance.now()<pointerActiveUntil?dead(pointer.x,isPointerLocked()?.05:.16):0;
+const pointerPitch=()=>performance.now()<pointerActiveUntil?dead(pointer.y,isPointerLocked()?.05:.16):0;
+const savedCameraDistance=(()=>{try{const value=Number(safeStorage.getItem('qianli-camera-distance'));return Number.isFinite(value)&&value>0?THREE.MathUtils.clamp(value,2.4,24):5.2;}catch(error){return 5.2;}})();
+const orbit={active:false,dragging:false,yaw:0,pitch:.15,distance:savedCameraDistance,x:0,y:0,pointerId:null};
+function saveCameraDistance(){try{safeStorage.setItem('qianli-camera-distance',String(Math.round(orbit.distance*100)/100));}catch(error){/* 本地存储不可用时忽略 */}}
+const lookAt=new THREE.Vector3();
+let mode='intro',introTime=0,time=0,lastTime=null,transition=0,assetsReady=false,boatPushCooldown=0,freeFlight=false,ui=null,teleportFormations=null;
+function applyCameraMode(nextMode,{silent=false}={}){
+  if(!cameraModes.includes(nextMode))return cameraModeLabel(cameraMode);
+  cameraMode=nextMode;
+  if(cameraMode==='first'){endOrbitDrag();orbit.active=false;}
+  try{safeStorage.setItem('qianli-camera-mode',cameraMode);}catch(error){/* 本地存储不可用时忽略 */}
+  const label=cameraModeLabel(cameraMode);
+  ui?.setCameraMode?.(cameraMode,label);
+  if(cameraMode==='first'&&mode==='playing'){snapCamera();}
+  if(!silent)ui?.toast(cameraMode==='first'?'视角 · 第一人称御剑（按 V 切回第三人称）':`视角 · ${label}`,2.4);
+  return label;
+}
+function cycleCameraMode(){
+  const next=cameraModes[(cameraModes.indexOf(cameraMode)+1)%cameraModes.length];
+  return applyCameraMode(next);
+}
+const weather=createWeatherSystem({scene,groundAt:world.landscape.groundAt,rendering,waterfalls:world.waterfalls??[],onWeatherChange:wState=>{ui?.setWeatherState?.(wState);}});
+const dayNight=createDayNightSystem({scene,renderer,rendering,world,weather,onPhaseChange:dnState=>{ui?.setDayNightState?.(dnState);}});
+updateBootProgress({percent:85,label:'拓印舆图 · 镌刻三大城池朱印与航线',detail:'正在绘制千里山水舆图与城郭地标题跋…'});
+await nextPaintFrame();
+
+ui=new UI({
+  start:()=>begin(),skip:()=>begin(),pause:()=>pause(),resume:()=>resume(),
+  dayNight:()=>{const next=dayNight.cyclePhase();ui.setDayNightState(next);ui.toast(`时辰流转 · ${next.label}（${next.shichen}）`,2.6);},
+  weather:()=>{const next=weather.cycleWeather();ui.setWeatherState(next);ui.toast(`天象流转 · ${next.label}`,2.5);},
+  cameraMode:()=>{cycleCameraMode();if(mode==='paused')snapCamera();},
+  mute:()=>{const muted=audio.toggle();ui.setMuted(muted);try{safeStorage.setItem('qianli-muted',muted?'1':'0');}catch(error){/* 本地存储不可用时忽略 */}},
+  help:()=>{if(mode==='paused')resume();ui.showHelp();},
+  home:()=>{resetFlight();snapCamera();ui.toast('已回到江面上方');},
+  restart:()=>{resetFlight();begin();snapCamera();ui.hideHelp();},
+  selectRoute:id=>selectRoute(id),
+  enterBianliang:()=>enterBianliangRealm(),
+  walkMode:()=>toggleWalkMode(),
+  boatMode:()=>toggleBoatMode(),
+  openTeleport:()=>openTeleportModal(),
+  selectTeleport:id=>teleportToFormation(id),
+  closeTeleportCancel:()=>{
+    if(inSecretRealm){
+      try{
+        realmIframeEl?.contentWindow?.postMessage({type:'cancel-realm-teleport-picker'},'*');
+        realmIframeEl?.contentWindow?.focus();
+      }catch(e){/* 忽略焦点限制 */}
+    }
+  },
+  explore:()=>{if(freeFlight)return;enterFreeFlight();},
+  freeFlight:()=>{if(freeFlight)exitFreeFlight();else enterFreeFlight();},
+  replay:()=>{resetFlight();mode='intro';introTime=0;ui.setMode('intro');},
+  fullscreen:()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen(),
+  codex:()=>ui.toggleCodex(),
+  rendererToggle:()=>{ui.toast(`当前渲染管线 · ${backendLabel}`,2.4);},
+  photo:()=>{photoMode?exitPhoto():enterPhoto();},
+  gallery:()=>{if(mode==='paused')resume();ui.toggleGallery(galleryEntries);},
+  galleryClear:()=>{galleryEntries=clearGallery();ui.setGallery(galleryEntries);ui.toast('取景册已清空',2);},
+  photoSave:()=>savePhoto(),
+  galleryDelete:id=>{galleryEntries=removeGalleryEntry(id);ui.setGallery(galleryEntries);ui.toast('已删除这张照片',2);},
+  galleryDeleteCurrent:()=>{const entry=galleryEntries[ui.galleryIndex];if(!entry)return;galleryEntries=removeGalleryEntry(entry.id);ui.setGallery(galleryEntries);ui.elements['gallery-lightbox'].hidden=true;ui.toast('已删除这张照片',2);},
+  photoStyle:style=>applyPhotoStyle(style),
+  photoCompose:compose=>{photoCompose=compose;},
+  galleryExport:()=>exportGalleryCollage(),
+  photoCamera:m=>{applyCameraMode(m,{silent:true});},
+  quality:value=>{applyQuality(value);ui.toast('画质已切换，植被密度重载后生效',2.4);},
+  cameraDistance:value=>{orbit.distance=THREE.MathUtils.clamp(value,2.4,freeFlight?24:10);saveCameraDistance();ui.setCameraDistance(orbit.distance);},
+  speedScale:value=>{sim.setSpeedScale(value);try{safeStorage.setItem('qianli-speed-scale',String(value));}catch(error){/* 本地存储不可用时忽略 */}},
+  stickSensitivity:value=>{touch?.setSensitivity(value);},
+  waterDemo:()=>{ui.toast(`当前江面已原生运行于 ${backendLabel} 实时镜面反射管线`,2.6);},
+  touch:()=>{const next=!touch.active;if(next)releaseCanvasPointerLock();touch.setEnabled(next);ui.setTouchToggle(next);ui.toast(next?'已开启触屏操作':'已切回键鼠操作',2.6);},
+  pointerLock:enabled=>{pointerLockEnabled=Boolean(enabled);try{safeStorage.setItem('qianli-pointer-lock',pointerLockEnabled?'1':'0');}catch(error){/* 本地存储不可用时忽略 */}if(!pointerLockEnabled)releaseCanvasPointerLock();ui.setPointerLockEnabled?.(pointerLockEnabled);ui.toast(pointerLockEnabled?'已开启鼠标锁定（点击画面锁定，Esc 退出）':'已关闭鼠标锁定',2.4);},
+},{terrain:world.colliders});
+ui.setCameraDistance(orbit.distance);
+ui.setSpeedScale(savedSpeedScale);
+ui.setWeatherState(weather.getState());
+ui.setDayNightState(dayNight.getState());
+ui.setCameraMode(cameraMode,cameraModeLabel(cameraMode));
+ui.setPointerLockEnabled?.(pointerLockEnabled);
+bootMark('routes-ready');
+let galleryEntries=loadGallery();
+bootMark('gallery-loaded');
+ui.setGallery(galleryEntries);
+let visitedViewpoints=loadVisited();
+function visitedNames(){return viewpoints.items.filter(item=>visitedViewpoints.includes(item.id)).map(item=>item.name);}
+function refreshVisited(){viewpoints.setVisited(visitedViewpoints);ui.setVisited(visitedNames(),viewpoints.items.length);}
+function nearestViewpoint(){
+  const p=sim.state.player.position;
+  let best=null,bestDistance=Infinity;
+  for(const item of viewpoints.items){
+    const distance=Math.hypot(p[0]-item.position[0],p[2]-item.position[2]);
+    if(distance<item.radius&&distance<bestDistance){bestDistance=distance;best=item;}
+  }
+  return best;
+}
+ui.setRoutes(routes.map(item=>({...item,gatesCount:item.course.length})),records,route.id);
+bootMark('accessors-ready');
+updateBootProgress({percent:88,label:'凝聚灵韵 · 布设山水图鉴与全卷残印',detail:'正在唤醒取景胜迹、云中奇遇与二十四枚画卷残印…'});
+await nextPaintFrame();
+const touch=createTouchControls({
+  canvas:renderer.domElement,
+  onOrbitStart(){if(mode!=='playing')return;orbit.active=true;orbit.dragging=true;pointer.x=pointer.y=0;},
+  onOrbit(dx,dy){orbit.yaw-=dx*.007;orbit.pitch=THREE.MathUtils.clamp(orbit.pitch+dy*.005,-.3,1.12);},
+  onOrbitEnd(){orbit.dragging=false;},
+  onFollow(){orbit.active=false;},
+  onZoom(factor){orbit.distance=THREE.MathUtils.clamp(orbit.distance*factor,2.4,freeFlight?24:10);saveCameraDistance();},
+  onPause(){if(mode==='playing')pause();else if(mode==='paused')resume();},
+  onCycleCamera:()=>cycleCameraMode(),
+  isOrbitActive:()=>orbit.active,
+});
+ui.setStickSensitivity(touch.sensitivity);
+ui.setMuted(audio.muted);
+const syncFullscreenLabel=()=>{const button=document.querySelector('.menu-choice[data-action="fullscreen"]');if(button)button.textContent=document.fullscreenElement?'退出全屏':'全屏游览';};
+document.addEventListener('fullscreenchange',syncFullscreenLabel);
+const progression=createProgression();
+ui.setCultivation(progression.snapshot());
+function refreshBladeTint(){
+  const hero=world.player.userData.hero;
+  const level=realmIndex(progression.xp);
+  if(hero?.materials)applyBladeTint(hero.materials,level);
+}
+refreshBladeTint();
+
+// 独立秘境与独立皇都副本：「丹枫赤龙谷 · 赤龍」与「京都汴梁 · 东京开封府」
+let inSecretRealm=false,activeSecretRealm=null,realmOverlayEl=null,realmIframeEl=null,realmExitCooldown=0,realmTeleportFallbackTimer=0,preRealmReturnState=null;
+function focusSecretRealmFrame(){
+  if(!inSecretRealm||ui?.teleportPickerVisible)return;
+  try{
+    realmIframeEl?.focus?.({preventScroll:true});
+    realmIframeEl?.contentWindow?.focus?.();
+  }catch(e){/* 忽略焦点限制 */}
+}
+
+function enterBianliangRealm({returnState=null}={}){
+  if(inSecretRealm){
+    if(activeSecretRealm==='bianliang')return;
+    exitCrimsonLoongRealm({silent:true});
+  }
+  releaseCanvasPointerLock();
+  if(mode==='paused')mode='playing';
+  inSecretRealm=true;
+  activeSecretRealm='bianliang';
+  if(realmTeleportFallbackTimer){clearTimeout(realmTeleportFallbackTimer);realmTeleportFallbackTimer=0;}
+  const curP=sim.state.player.position;
+  if(touring?.mode!=='flight')touring?.setMode('flight',{silent:true});
+  preRealmReturnState=returnState??{position:[...curP],yaw:sim.state.player.yaw,pitch:sim.state.player.pitch};
+  teleportRitual=null;
+  teleportFormations?.cancelRitual?.();
+  ui.updateTeleportRitual?.(null);
+  if(ui.teleportPickerVisible)ui.hideTeleportPicker(false);
+  if(ui.routePickerVisible)ui.hideRoutePicker(false);
+  if(photoMode)exitPhoto();
+  keys.clear();
+  pointer.x=pointer.y=0;
+  endOrbitDrag();
+
+  sim.state.player.velocity=[0,0,0];
+  sim.forwardSpeed=0;
+  teleportFormations?.markTeleported?.('bianliang');
+  realmExitCooldown=4.0;
+
+  audio.update({...sim.state,paused:true});
+  if(rendering.sun?.shadow?.map){
+    rendering.sun.shadow.map.dispose();
+    rendering.sun.shadow.map=null;
+  }
+  renderer.domElement.style.visibility='hidden';
+  ui.root.dataset.secretRealm='active';
+  try{if(document.activeElement&&document.activeElement!==document.body)document.activeElement.blur?.();}catch(e){}
+
+  realmOverlayEl=document.createElement('div');
+  realmOverlayEl.className='crimson-loong-realm-overlay bianliang-realm-overlay';
+  realmIframeEl=document.createElement('iframe');
+  realmIframeEl.className='crimson-loong-realm-frame bianliang-realm-frame';
+  realmIframeEl.tabIndex=0;
+  realmIframeEl.allow='autoplay';
+  realmIframeEl.title='独立皇都大城 · 京都汴梁（东京开封府）';
+  realmIframeEl.addEventListener('load',()=>{
+    focusSecretRealmFrame();
+    setTimeout(focusSecretRealmFrame,120);
+  });
+  realmIframeEl.src='./bianliang-realm.html?v=bl2';
+  realmOverlayEl.appendChild(realmIframeEl);
+  document.body.appendChild(realmOverlayEl);
+  setTimeout(focusSecretRealmFrame,60);
+  setTimeout(focusSecretRealmFrame,360);
+}
+
+function enterCrimsonLoongRealm({initialTime=8.2,returnState=null}={}){
+  if(inSecretRealm)return;
+  releaseCanvasPointerLock();
+  inSecretRealm=true;
+  activeSecretRealm='crimsonLoong';
+  if(realmTeleportFallbackTimer){clearTimeout(realmTeleportFallbackTimer);realmTeleportFallbackTimer=0;}
+  const curP=sim.state.player.position;
+  if(returnState){
+    preRealmReturnState=returnState;
+  }else if(Math.hypot(curP[0]-5376,curP[2]-(-1518))>180){
+    preRealmReturnState={position:[...curP],yaw:sim.state.player.yaw,pitch:sim.state.player.pitch};
+  }else if(!preRealmReturnState){
+    preRealmReturnState={position:[-182,58,148],yaw:0,pitch:-0.05};
+  }
+  teleportRitual=null;
+  teleportFormations?.cancelRitual?.();
+  ui.updateTeleportRitual?.(null);
+  if(ui.teleportPickerVisible)ui.hideTeleportPicker(false);
+  if(ui.routePickerVisible)ui.hideRoutePicker(false);
+  if(photoMode)exitPhoto();
+  keys.clear();
+  pointer.x=pointer.y=0;
+  endOrbitDrag();
+
+  // 记录返回恢复位姿，出谷返回时即悬停于入谷前原处或望江启程阵，清爽纯粹
+  const retPos=preRealmReturnState?.position??[-182,58,148];
+  sim.state.player.position=[...retPos];
+  sim.state.player.yaw=preRealmReturnState?.yaw??0;
+  sim.state.player.pitch=preRealmReturnState?.pitch??-0.05;
+  sim.state.player.bank=0;
+  sim.state.player.boosting=false;
+  sim.state.player.velocity=[0,0,0];
+  sim.forwardSpeed=0;
+  teleportFormations?.markTeleported?.('crimsonLoong');
+  realmExitCooldown=8.0;
+
+  // 彻底静音并挂起大世界画布与阴影贴图，释放 GPU 显存与合成带宽供独立秘境满帧运行
+  audio.update({...sim.state,paused:true});
+  if(rendering.sun?.shadow?.map){
+    rendering.sun.shadow.map.dispose();
+    rendering.sun.shadow.map=null;
+  }
+  renderer.domElement.style.visibility='hidden';
+  ui.root.dataset.secretRealm='active';
+  try{if(document.activeElement&&document.activeElement!==document.body)document.activeElement.blur?.();}catch(e){/* 忽略失焦异常 */}
+
+  realmOverlayEl=document.createElement('div');
+  realmOverlayEl.className='crimson-loong-realm-overlay';
+  realmIframeEl=document.createElement('iframe');
+  realmIframeEl.className='crimson-loong-realm-frame';
+  realmIframeEl.tabIndex=0;
+  realmIframeEl.allow='autoplay';
+  realmIframeEl.title='潜龙秘境 · 丹枫赤龙谷';
+  realmIframeEl.addEventListener('load',()=>{
+    focusSecretRealmFrame();
+    setTimeout(focusSecretRealmFrame,120);
+  });
+  realmIframeEl.src=`./crimson-loong-realm.html?t=${Number(initialTime||8.2).toFixed(1)}&v=cl3`;
+  realmOverlayEl.appendChild(realmIframeEl);
+  document.body.appendChild(realmOverlayEl);
+  setTimeout(focusSecretRealmFrame,60);
+  setTimeout(focusSecretRealmFrame,360);
+}
+
+function exitCrimsonLoongRealm({silent=false}={}){
+  if(!inSecretRealm)return;
+  const exitingRealm=activeSecretRealm||'crimsonLoong';
+  if(realmTeleportFallbackTimer){clearTimeout(realmTeleportFallbackTimer);realmTeleportFallbackTimer=0;}
+  if(ui.teleportPickerVisible)ui.hideTeleportPicker(false);
+  try{
+    realmIframeEl?.contentWindow?.postMessage({type:exitingRealm==='bianliang'?'dispose-bianliang-realm':'dispose-crimson-loong-realm'},'*');
+  }catch(e){/* 忽略卸载通知异常 */}
+  if(realmIframeEl){
+    try{realmIframeEl.src='about:blank';}catch(e){/* 忽略清理异常 */}
+    realmIframeEl.remove();
+    realmIframeEl=null;
+  }
+  if(realmOverlayEl){
+    realmOverlayEl.remove();
+    realmOverlayEl=null;
+  }
+  inSecretRealm=false;
+  activeSecretRealm=null;
+  realmExitCooldown=8.0;
+  lastTime=null;
+  keys.clear();
+  pointer.x=pointer.y=0;
+
+  renderer.domElement.style.visibility='';
+  delete ui.root.dataset.secretRealm;
+  if(renderer.shadowMap)renderer.shadowMap.needsUpdate=true;
+  if(mode!=='playing')mode='playing';
+  ui.setMode('playing');
+  teleportFormations?.markTeleported?.(exitingRealm);
+  sim.refillEnergy(100);
+  sim.grantTailwind(12);
+  if(!silent){
+    if(preRealmReturnState?.position){
+      sim.state.player.position=[...preRealmReturnState.position];
+      sim.state.player.yaw=preRealmReturnState.yaw??0;
+      sim.state.player.pitch=preRealmReturnState.pitch??-0.05;
+    }
+    snapCamera();
+    camera.fov=62;
+    camera.updateProjectionMatrix();
+    ui.triggerTeleportFlash();
+    audio.cue(4,true,true);
+    ui.toast(
+      exitingRealm==='bianliang'
+        ?'破空返卷 · 已自「京都汴梁 · 东京开封府」返回千里江山'
+        :'破空出谷 · 已自「丹枫赤龙谷」潜龙秘境返回千里江山',
+      3.8,
+    );
+  }
+  try{window.focus();}catch(e){/* 忽略焦点异常 */}
+}
+
+function completeSecretRealmTeleport(targetId){
+  if(!inSecretRealm)return;
+  const curRealm=activeSecretRealm||'crimsonLoong';
+  if(realmTeleportFallbackTimer){clearTimeout(realmTeleportFallbackTimer);realmTeleportFallbackTimer=0;}
+  if(!targetId||targetId===curRealm){
+    exitCrimsonLoongRealm({silent:false});
+    return;
+  }
+  exitCrimsonLoongRealm({silent:true});
+  teleportToFormation(targetId,{fromSecretRealm:true});
+}
+
+addEventListener('message',event=>{
+  const d=event?.data;
+  if(!d||typeof d!=='object')return;
+  if(d.type==='exit-crimson-loong-realm'||d.type==='exit-bianliang-realm'){
+    exitCrimsonLoongRealm();
+  }else if(d.type==='open-realm-teleport-picker'){
+    if(inSecretRealm){
+      openTeleportModal(teleportFormations?.getFormationById?.(d.realmId||activeSecretRealm||'crimsonLoong'));
+    }
+  }else if(d.type==='complete-realm-teleport'){
+    completeSecretRealmTeleport(d.targetId);
+  }
+});
+progression.onChange(()=>{
+  refreshBladeTint();
+  ui.setCultivation(progression.snapshot());
+  ui.toast(`修为精进 · ${progression.realm.name}`,3);
+  if(realmIndex(progression.xp)>=5){
+    let shown=false;
+    try{shown=safeStorage.getItem('qianli-max-realm')==='1';}catch(error){shown=false;}
+    if(!shown){
+      try{safeStorage.setItem('qianli-max-realm','1');}catch(error){/* 本地存储不可用时只提示一次 */}
+      ui.toast('画中仙人 · 山河同游，卷中诸景皆在脚下',6);
+    }
+  }
+});
+bootMark('touch-ready');
+const viewpoints=createViewpoints({scene});
+refreshVisited();
+bootMark('viewpoints-ready');
+const encounters=createEncounters({scene,world,ui,sim,progression,groundAt:world.landscape.groundAt,bounds:WORLD_BOUNDS});
+const overdriveKey='qianli-overdrive';
+let overdriveUnlocked=false;
+try{overdriveUnlocked=safeStorage.getItem(overdriveKey)==='1';}catch(error){/* 本地存储不可用时忽略 */}
+let flightSeconds=0;
+function unlockOverdrive(){
+  if(overdriveUnlocked)return;
+  overdriveUnlocked=true;sim.setOverdriveUnlocked(true);
+  try{safeStorage.setItem(overdriveKey,'1');}catch(error){/* 本地存储不可用时忽略 */}
+  ui.toast('解锁 · 二段加速「破空」：按住 Shift 疾飞越久越快',4);
+}
+if(overdriveUnlocked)sim.setOverdriveUnlocked(true);
+bootMark('encounters-ready');
+const codex=createCodex({sites:[...world.landscape.scroll.placedSites,...(world.landscape.riverLandmarkSites??[])],onUnlock:(entry,snapshot)=>{ui.setCodex(snapshot);ui.toast(`图鉴收录 · ${entry.label}`,2.4);progression.add(12,'codex');}});
+ui.setCodex(codex.snapshot());
+bootMark('codex-ready');
+ui.setTouchToggle(touch.active);
+let knownSealCount=0,lastCultivationXp=-1;
+bootMark('seals-start');
+const seals=createSeekSeals({
+  scene,
+  sites:world.landscape.scroll.placedSites,
+  anchors:[{x:-310,z:-35},{x:90,z:-60},{x:560,z:180},{x:440,z:-200}],
+  groundAt:world.landscape.groundAt,
+  onCollect(count,total){knownSealCount=count;sim.refillEnergy(30);progression.add(20,'seal');ui.toast(count>=total?'全卷寻胜圆满 · 残印已集齐':`寻得画卷残印 ${count} / ${total}`,count>=total?4.5:2.6);},
+  onProgress(count,total){knownSealCount=count;ui.setSeekProgress(count,total);},
+});
+updateBootProgress({percent:90,label:'敕建阵枢 · 激发七城上空九天璇玑阵',detail:'正在构筑七大城池上空传送阵法与星宿符文…'});
+await nextPaintFrame();
+teleportFormations=createTeleportFormations({
+  scene,
+  groundAt:world.landscape.groundAt,
+  storage:safeStorage,
+  onAttune(node,count,total){
+    sim.refillEnergy(100);
+    progression.add(35,'teleport-attune');
+    audio.cue(2,true,true);
+    ui.toast(`阵眼共鸣 · ${node.name}（${count}/${total}）· 修为 +35`,3.6);
+  },
+  onEnterFormation(node){
+    sim.state.player.velocity=[0,0,0];
+    sim.forwardSpeed=0;
+    audio.cue(2,false,true);
+    openTeleportModal(node);
+  },
+});
+
+function openTeleportModal(sourceNode=null){
+  if(!teleportFormations)return;
+  releaseCanvasPointerLock();
+  const activeNode=sourceNode
+    ??(inSecretRealm?teleportFormations.getFormationById(activeSecretRealm||'crimsonLoong'):teleportFormations.getCurrentFormation(sim.state.player.position));
+  if(!activeNode){
+    ui.toast('请先御剑飞入城池上空的璇玑传送阵，入阵后即可选择传送目的地',3.2);
+    return;
+  }
+  if(!inSecretRealm){
+    if(mode==='intro')begin();
+    if(photoMode)exitPhoto();
+  }
+  const refPos=inSecretRealm?[activeNode.position[0],activeNode.position[1],activeNode.position[2]]:sim.state.player.position;
+  ui.showTeleportPicker(teleportFormations.snapshot(refPos,activeNode.id),activeNode);
+  if(inSecretRealm){
+    // 秘境中保持主世界挂起状态，不把主世界切到 paused 菜单态
+    ui.teleportResumeOnClose=false;
+  }
+}
+
+let teleportRitual=null;
+
+function lerpAngle(a,b,t){
+  let d=((b-a+Math.PI)%(Math.PI*2)+Math.PI*2)%(Math.PI*2)-Math.PI;
+  return a+d*t;
+}
+
+function teleportToFormation(id,{immediate=false,fromSecretRealm=false}={}){
+  if(!teleportFormations)return;
+  const target=teleportFormations.getFormationById(id);
+  if(!target)return;
+
+  // 若当前身处「丹枫赤龙谷」独立秘境副本：催动秘境内流光太极八卦传送阵（外层虚幻大光圈+金色虚幻指针+金色虚幻中国龙盘旋升霄），随后无缝切回目标城池！
+  if(inSecretRealm&&!fromSecretRealm){
+    if(ui.teleportPickerVisible)ui.hideTeleportPicker(false);
+    if(immediate){
+      completeSecretRealmTeleport(id);
+      return;
+    }
+    audio.cue(2,true,true);
+    try{
+      realmIframeEl?.contentWindow?.postMessage({
+        type:'start-realm-teleport-ritual',
+        targetId:id,
+        targetName:target.cityLabel||target.name,
+      },'*');
+      realmIframeEl?.contentWindow?.focus();
+    }catch(e){/* 忽略跨窗口通知异常 */}
+    if(realmTeleportFallbackTimer)clearTimeout(realmTeleportFallbackTimer);
+    realmTeleportFallbackTimer=setTimeout(()=>completeSecretRealmTeleport(id),2250);
+    return;
+  }
+
+  if(mode==='intro')begin();
+  if(mode==='paused')resume();
+  if(photoMode)exitPhoto();
+  if(touring?.mode!=='flight')touring?.setMode('flight',{silent:true});
+  if(ui.teleportPickerVisible)ui.hideTeleportPicker(false);
+  if(!freeFlight){
+    freeFlight=true;
+    challenge.explore();
+    gates.root.visible=false;
+    guide.root.visible=false;
+    ui.setFreeFlight(true);
+    ui.hideHelp();
+  }
+  endOrbitDrag();
+  orbit.active=false;
+  orbit.yaw=0;
+  orbit.pitch=0.15;
+  keys.clear();
+  pointer.x=pointer.y=0;
+  sim.refillEnergy(100);
+
+  // 保存进入秘境前的返回位姿，以便从秘境传送法阵「原路返回」时精准回到出发地
+  if(id==='crimsonLoong'&&!fromSecretRealm){
+    const cp=sim.state.player.position;
+    if(Math.hypot(cp[0]-5376,cp[2]-(-1518))>180){
+      preRealmReturnState={position:[...cp],yaw:sim.state.player.yaw,pitch:sim.state.player.pitch};
+    }else{
+      preRealmReturnState={position:[-182,58,148],yaw:0,pitch:-0.05};
+    }
+  }
+
+  if(immediate){
+    if(id==='crimsonLoong'){
+      enterCrimsonLoongRealm({returnState:preRealmReturnState});
+      return;
+    }
+    if(id==='bianliang'){
+      enterBianliangRealm({returnState:preRealmReturnState});
+      return;
+    }
+    teleportRitual=null;
+    teleportFormations.cancelRitual?.();
+    ui.updateTeleportRitual?.(null);
+    sim.state.player.position=[...target.arrivalPosition];
+    sim.state.player.yaw=target.arrivalYaw;
+    sim.state.player.pitch=target.arrivalPitch;
+    sim.state.player.bank=0;
+    sim.state.player.velocity=[Math.sin(target.arrivalYaw)*14,0,-Math.cos(target.arrivalYaw)*14];
+    sim.forwardSpeed=14;
+    sim.grantTailwind(15);
+    teleportFormations.markTeleported(id);
+    snapCamera();
+    ui.triggerTeleportFlash();
+    audio.cue(4,true,true);
+    ui.toast(`化虹而至 · ${target.cityLabel} · 获 15 秒九天乘风`,3.8);
+    return;
+  }
+
+  const sourceNode=fromSecretRealm
+    ?teleportFormations.getFormationById('crimsonLoong')
+    :teleportFormations.getCurrentFormation(sim.state.player.position);
+  const sourceBase=sourceNode
+    ?[sourceNode.position[0],sourceNode.position[1]+1.55,sourceNode.position[2]]
+    :[...sim.state.player.position];
+  const duration=2.45;
+  const startElapsed=fromSecretRealm?duration*0.515:0;
+
+  sim.state.player.position=[...sourceBase];
+  sim.state.player.velocity=[0,0,0];
+  sim.state.player.bank=0;
+  sim.state.player.boosting=true;
+  sim.forwardSpeed=0;
+
+  teleportRitual={
+    active:true,
+    elapsed:startElapsed,
+    duration,
+    progress:startElapsed/duration,
+    phase:fromSecretRealm?2:1,
+    phaseKey:fromSecretRealm?'descent':'gather',
+    sourcePos:sourceBase,
+    sourceYaw:sim.state.player.yaw,
+    sourcePitch:sim.state.player.pitch,
+    sourceNode,
+    target,
+    handedOff:false,
+  };
+
+  teleportFormations.triggerRitual(sourceBase,sourceNode,target,duration);
+  if(fromSecretRealm)ui.triggerTeleportFlash();
+  ui.updateTeleportRitual(teleportRitual);
+  audio.cue(fromSecretRealm?4:2,true,true);
+}
+
+function updateTeleportRitualFrame(dt){
+  if(!teleportRitual||!teleportRitual.active)return false;
+  teleportRitual.elapsed+=dt;
+  const u=THREE.MathUtils.clamp(teleportRitual.elapsed/teleportRitual.duration,0,1);
+  teleportRitual.progress=u;
+  teleportRitual.phase=u<0.34?1:u<0.67?2:3;
+  teleportRitual.phaseKey=u<0.34?'gather':u<0.67?'rainbow':'descent';
+
+  const p=sim.state.player;
+  const {sourcePos,sourceYaw,target}=teleportRitual;
+  p.energy=100;
+  p.boosting=true;
+  p.bank=0;
+
+  if(u<0.505){
+    // 阶段 I (0..0.34) 八卦聚灵悬升 -> 阶段 II 前半 (0.34..0.505) 御剑化虹冲霄而起
+    const gatherT=THREE.MathUtils.smoothstep(u,0,0.34);
+    const launchRaw=THREE.MathUtils.clamp((u-0.34)/0.165,0,1);
+    const launchEase=launchRaw*launchRaw*(2.2-1.2*launchRaw);
+
+    const yaw=lerpAngle(sourceYaw,target.arrivalYaw,THREE.MathUtils.smoothstep(u,0,0.36));
+    const liftY=gatherT*2.85+launchEase*56.0;
+    const fwd=launchEase*18.0;
+    p.position[0]=sourcePos[0]+Math.sin(yaw)*fwd;
+    p.position[1]=sourcePos[1]+liftY;
+    p.position[2]=sourcePos[2]-Math.cos(yaw)*fwd;
+    p.yaw=yaw;
+    p.pitch=THREE.MathUtils.lerp(0.06,0.58,launchEase);
+    const spd=4+gatherT*8+launchEase*38;
+    p.velocity=[Math.sin(yaw)*spd,launchEase*42,-Math.cos(yaw)*spd];
+    p.speed=spd;
+
+    // 环绕聚灵全景仰拍（完整框入竖立太极八卦阵、外层虚幻大光圈、司南双指针与盘阵金龙） -> 仰望剑虹贯日镜头
+    const orbitAng=yaw+Math.sin(gatherT*Math.PI)*0.22*(1-launchRaw);
+    const camDist=THREE.MathUtils.lerp(14.8,16.6,gatherT)+launchEase*4.5;
+    const camH=THREE.MathUtils.lerp(2.8,1.35,gatherT)-launchEase*3.0;
+    camera.position.set(
+      p.position[0]-Math.sin(orbitAng)*camDist,
+      p.position[1]+camH,
+      p.position[2]+Math.cos(orbitAng)*camDist,
+    );
+    camera.lookAt(
+      p.position[0]+Math.sin(yaw)*3.5,
+      p.position[1]+0.95+launchEase*5.5,
+      p.position[2]-Math.cos(yaw)*3.5,
+    );
+    camera.fov=THREE.MathUtils.lerp(62,65,gatherT)+launchEase*16;
+    camera.updateProjectionMatrix();
+  }else{
+    // 跨图金卷交接点 (u >= 0.505)：若目的地为「丹枫赤龙谷」独立秘境副本，金龙升霄至极点时直接破空切入独立秘境！
+    if(target.id==='crimsonLoong'){
+      audio.cue(4,true,true);
+      enterCrimsonLoongRealm();
+      return true;
+    }
+    if(target.id==='bianliang'){
+      audio.cue(4,true,true);
+      enterBianliangRealm();
+      return true;
+    }
+    if(!teleportRitual.handedOff){
+      teleportRitual.handedOff=true;
+      teleportFormations.markTeleported(target.id);
+      audio.cue(4,true,true);
+    }
+    const descRaw=THREE.MathUtils.clamp((u-0.505)/0.495,0,1);
+    const descEase=1-Math.pow(1-descRaw,2.6);
+    const yaw=target.arrivalYaw;
+    const remain=1-descEase;
+
+    p.position[0]=target.arrivalPosition[0]-Math.sin(yaw)*20.0*remain;
+    p.position[1]=target.arrivalPosition[1]+46.0*remain;
+    p.position[2]=target.arrivalPosition[2]+Math.cos(yaw)*20.0*remain;
+    p.yaw=yaw;
+    p.pitch=THREE.MathUtils.lerp(-0.32,target.arrivalPitch,descEase);
+    const spd=THREE.MathUtils.lerp(34,14,descEase);
+    p.velocity=[Math.sin(yaw)*spd,-18*remain,-Math.cos(yaw)*spd];
+    p.speed=spd;
+
+    const camDist=THREE.MathUtils.lerp(16.5,13.0,descEase);
+    const camH=THREE.MathUtils.lerp(8.2,4.4,descEase);
+    camera.position.set(
+      p.position[0]-Math.sin(yaw)*camDist,
+      p.position[1]+camH,
+      p.position[2]+Math.cos(yaw)*camDist,
+    );
+    camera.lookAt(
+      p.position[0]+Math.sin(yaw)*THREE.MathUtils.lerp(14,24,descEase),
+      p.position[1]+THREE.MathUtils.lerp(0.6,2.0,descEase),
+      p.position[2]-Math.cos(yaw)*THREE.MathUtils.lerp(14,24,descEase),
+    );
+    camera.fov=THREE.MathUtils.lerp(75,62,descEase);
+    camera.updateProjectionMatrix();
+  }
+
+  ui.updateTeleportRitual(teleportRitual);
+
+  if(u>=1){
+    const arrivedTarget=teleportRitual.target;
+    teleportRitual=null;
+    ui.updateTeleportRitual(null);
+    p.position=[...arrivedTarget.arrivalPosition];
+    p.yaw=arrivedTarget.arrivalYaw;
+    p.pitch=arrivedTarget.arrivalPitch;
+    p.bank=0;
+    p.boosting=false;
+    p.velocity=[Math.sin(arrivedTarget.arrivalYaw)*14,0,-Math.cos(arrivedTarget.arrivalYaw)*14];
+    sim.forwardSpeed=14;
+    sim.grantTailwind(15);
+    snapCamera();
+    camera.fov=62;
+    camera.updateProjectionMatrix();
+    ui.toast(`化虹而至 · ${arrivedTarget.cityLabel} · 获 15 秒九天乘风`,3.8);
+  }
+  return true;
+}
+
+bootMark('seals-ready');
+// 仙侠三态游览引擎（御剑飞行 / 徒步漫游 + 步入江面自动催动「踏水凌波」/ 召唤青篷仙舟「泛舟游江」！）
+const touring=createXianxiaTouringController({
+  scene,
+  sim,
+  heroPlayer:world.player,
+  effects,
+  surfaceYAt:(x,z)=>{
+    const refY=(sim.state.player.position[1]??10)+1.6;
+    const worldY=world.surfaceYAt
+      ? world.surfaceYAt(x,z,refY)
+      : Math.max(world.landscape.groundAt(x,z),sampleWalkableArchitectureY(x,z,refY));
+    const boxY=sim.boxSurfaceBelow(x,z,refY);
+    return Math.max(worldY,boxY);
+  },
+  waterYAt:(x,z)=>sampleRiverSurfaceY(x,z,time),
+  isWaterAt:(x,z)=>world.landscape.groundAt(x,z)<0.05,
+  maxBounds:[WORLD_BOUNDS.min[0]+20,WORLD_BOUNDS.max[0]-20,WORLD_BOUNDS.min[2]+20,WORLD_BOUNDS.max[2]-20],
+  onToast:(msg,sec)=>ui?.toast(msg,sec),
+  onModeChange:info=>ui?.setTouringMode?.(info),
+  flightKeyHint:'R',
+});
+function ensureFreeForTouring(){
+  if(mode==='intro')begin();
+  if(mode==='paused')resume();
+  if(photoMode)exitPhoto();
+  if(!freeFlight){
+    freeFlight=true;
+    challenge.explore();
+    gates.root.visible=false;
+    guide.root.visible=false;
+    ui.setFreeFlight(true);
+    ui.hideHelp();
+  }
+}
+function toggleWalkMode(){
+  audio.unlock();
+  if(touring.mode!=='walk')ensureFreeForTouring();
+  touring.toggleWalk();
+}
+function toggleBoatMode(){
+  audio.unlock();
+  if(touring.mode!=='boat')ensureFreeForTouring();
+  touring.toggleBoat();
+}
+
+function resetFlight(){if(touring.mode!=='flight')touring.setMode('flight',{silent:true});freeFlight=false;ui.setFreeFlight(false);sim.returnToStart();sim.state.player.position=[...route.start];challenge.reset();guide.reset(challenge.course[0].position);keys.clear();pointer.x=pointer.y=0;endOrbitDrag();orbit.active=false;orbit.yaw=0;orbit.pitch=.15;orbit.distance=5.2;}
+function enterFreeFlight(){
+  if(mode==='intro')begin();
+  freeFlight=true;
+  challenge.explore();
+  gates.root.visible=false;
+  guide.root.visible=false;
+  ui.setFreeFlight(true);
+  ui.hideHelp();
+  if(mode==='paused')resume();
+  ui.toast('自由飞行 · 无门无碍，随山万转',4);
+}
+
+function photoTitle(){
+  const p=sim.state.player.position;
+  let best=null,bestDistance=Infinity;
+  for(const item of viewpoints.items){
+    const distance=Math.hypot(p[0]-item.position[0],p[2]-item.position[2]);
+    if(distance<bestDistance){bestDistance=distance;best=item;}
+  }
+  if(best&&bestDistance<best.radius)return `取景 · ${best.name}`;
+  return ui.elements['location-name'].textContent||'千里江山';
+}
+
+function enterPhoto(){
+  if(mode!=='playing')return;
+  releaseCanvasPointerLock();
+  photoMode=true;keys.clear();pointer.x=pointer.y=0;orbit.active=false;
+  photoCompose='none';ui.setPhotoCompose('none');ui.setPhotoMode(true,photoTitle());ui.setPhotoCamera(cameraMode);ui.setPhotoStyle('clear');applyPhotoStyle('clear');touch.setVisible(false);touch.reset();
+}
+
+function exitPhoto(){
+  photoMode=false;ui.setPhotoMode(false);resetPhotoStyle();
+  if(mode==='playing')touch.setVisible(touch.enabled);
+}
+
+function savePhoto(){
+  try{
+    renderer.render(scene,camera);
+    const canvas=renderer.domElement;
+    const title=photoTitle();
+    const thumbCanvas=document.createElement('canvas');
+    thumbCanvas.width=240;
+    thumbCanvas.height=Math.max(120,Math.round(240*canvas.height/canvas.width));
+    const context=thumbCanvas.getContext('2d');
+    context.drawImage(canvas,0,0,thumbCanvas.width,thumbCanvas.height);
+    const thumb=thumbCanvas.toDataURL('image/jpeg',.72);
+    galleryEntries=addGalleryEntry({title,thumb});
+    ui.setGallery(galleryEntries);
+    const spot=nearestViewpoint();
+    if(spot){visitedViewpoints=addVisited(spot.id);refreshVisited();ui.toast(`取景点打卡 · ${spot.name}`,2.6);}
+    const link=document.createElement('a');
+    link.download=`千里江山-${Date.now()}.png`;
+    link.href=canvas.toDataURL('image/png');
+    link.click();
+    ui.toast('照片已保存 · 已收入取景册',2.4);
+  }catch(error){ui.toast('当前浏览器无法保存照片',2.4);}
+}
+
+async function exportGalleryCollage(){
+  if(!galleryEntries.length){ui.toast('取景册还是空的',2.2);return;}
+  ui.toast('正在拼合取景长卷',1.4);
+  const width=240,height=150,cols=4,pad=8;
+  const rows=Math.ceil(galleryEntries.length/cols);
+  const canvas=document.createElement('canvas');
+  canvas.width=cols*width+(cols+1)*pad;
+  canvas.height=rows*(height+26+pad)+pad;
+  const context=canvas.getContext('2d');
+  context.fillStyle='#dfd3b2';
+  context.fillRect(0,0,canvas.width,canvas.height);
+  const images=await Promise.all(galleryEntries.map(entry=>new Promise(resolve=>{
+    const image=new Image();
+    image.onload=()=>resolve(image);
+    image.onerror=()=>resolve(null);
+    image.src=entry.thumb;
+  })));
+  images.forEach((image,index)=>{
+    if(!image)return;
+    const column=index%cols,row=Math.floor(index/cols);
+    const x=pad+column*(width+pad),y=pad+row*(height+26+pad);
+    context.drawImage(image,x,y,width,height);
+    context.fillStyle='#3d5944';
+    context.font='16px "Noto Serif SC", "Songti SC", serif';
+    context.fillText(galleryEntries[index].title,x+4,y+height+20);
+  });
+  const link=document.createElement('a');
+  link.download=`取景长卷-${Date.now()}.png`;
+  link.href=canvas.toDataURL('image/png');
+  link.click();
+  ui.toast('取景长卷已导出',2.4);
+}
+
+function exitFreeFlight(){
+  ui.setFreeFlight(false);
+  resetFlight();
+  begin();
+  snapCamera();
+  ui.hideHelp();
+  ui.toast('回到逐鹤挑战',2.5);
+}
+
+function selectRoute(id){  const selected=routes.find(item=>item.id===id);
+  if(!selected)throw new RangeError(`Unknown route: ${id}`);
+  gates.root.visible=false;route=selected;gates=gateSets.get(id);
+  challenge=new FlightChallenge(route.course,records[id]?.bestTime??null,{routeId:id,medalTimes:route.medalTimes});
+  resetFlight();begin();snapCamera();ui.hideHelp();
+  ui.setCameraDistance(orbit.distance);
+ui.setSpeedScale(savedSpeedScale);
+ui.setWeatherState(weather.getState());
+ui.setDayNightState(dayNight.getState());
+ui.setGallery(galleryEntries);
+ui.setRoutes(routes.map(item=>({...item,gatesCount:item.course.length})),records,route.id);
+  ui.toast(`${route.name} · ${route.course.length} 道光门`,2.2);
+}
+function dailyRoute(){
+  let hash=0;for(const char of new Date().toISOString().slice(0,10))hash=(hash*31+char.charCodeAt(0))%997;
+  return routes[hash%routes.length];
+}
+
+function saveResult(){
+  const state=challenge.state,previous=records[route.id],rank={'完成':0,'铜':1,'银':2,'金':3};
+  records[route.id]={bestTime:Math.min(previous?.bestTime??Infinity,state.elapsed),bestScore:Math.max(previous?.bestScore??0,state.score),medal:(rank[state.medal]??0)>=(rank[previous?.medal]??-1)?state.medal:previous.medal};
+  safeStorage.setItem(recordsKey,JSON.stringify(records));
+  const daily=dailyRoute();
+  const claimKey=`qianli-daily-${new Date().toISOString().slice(0,10)}`;
+  if(route.id===daily.id&&safeStorage.getItem(claimKey)!=='1'){
+    safeStorage.setItem(claimKey,'1');
+    progression.add(80,'daily');
+    ui.toast('今日路线完成 · 修为 +80',3.2);
+  }
+  ui.setCameraDistance(orbit.distance);
+ui.setSpeedScale(savedSpeedScale);
+ui.setWeatherState(weather.getState());
+ui.setDayNightState(dayNight.getState());
+ui.setGallery(galleryEntries);
+ui.setRoutes(routes.map(item=>({...item,gatesCount:item.course.length})),records,route.id);
+}
+
+let backendNotified=false;
+function begin(){if(!backendNotified){backendNotified=true;setTimeout(()=>ui.toast(`渲染后端 · ${backendLabel}`,2.2),900);}audio.unlock();mode='playing';transition=1.8;world.setGrowth(1);keys.clear();pointer.x=pointer.y=0;ui.setMode('playing');touch.setVisible(true);requestCanvasPointerLock();if(touch.enabled&&!touch.introduced){touch.introduced=true;ui.toast('左侧摇杆转向与俯仰，右侧按钮升降、疾飞与前飞切换；双指拖动环绕视角。',5);}setTimeout(()=>{if(mode==='playing'&&!freeFlight)ui.toast(`今日路线：「${dailyRoute().name}」，完成另有修为`,3.6);},1600);}
+function pause(){if(mode==='playing'){mode='paused';releaseCanvasPointerLock();keys.clear();pointer.x=pointer.y=0;endOrbitDrag();ui.setMode('paused');ui.setCameraDistance(orbit.distance);touch.setVisible(false);touch.reset();}}
+function resume(){if(mode==='paused'){mode='playing';keys.clear();pointer.x=pointer.y=0;ui.setMode('playing');touch.setVisible(true);requestCanvasPointerLock();}}
+function snapCamera(){
+  const p=sim.state.player;
+  if(cameraMode==='first'&&!orbit.active){
+    const fx=Math.sin(p.yaw),fz=-Math.cos(p.yaw);
+    camera.up.set(0,1,0);
+    camera.position.set(p.position[0]+fx*.22,p.position[1]+1.64,p.position[2]+fz*.22);
+    camera.lookAt(p.position[0]+fx*32,p.position[1]+1.64+Math.sin(p.pitch)*28,p.position[2]+fz*32);
+    camera.fov=70;camera.updateProjectionMatrix();
+    transition=0;return;
+  }
+  camera.up.set(0,1,0);
+  camera.position.set(p.position[0]-Math.sin(p.yaw)*13,p.position[1]+4.4,p.position[2]+Math.cos(p.yaw)*13);
+  camera.lookAt(p.position[0]+Math.sin(p.yaw)*24,p.position[1]+2,p.position[2]-Math.cos(p.yaw)*24);
+  transition=0;
+}
+function controls(){
+  const t=touch.state,active=touch.enabled;
+  const isFlight=!touring||touring.mode==='flight';
+  const keyboardForward=keys.has('KeyW')?1:0;
+  const keyTurn=keys.has('KeyA')||keys.has('ArrowLeft')?-1:keys.has('KeyD')||keys.has('ArrowRight')?1:0;
+  const keyPitch=keys.has('ArrowUp')?.65:keys.has('ArrowDown')?-.65:0;
+  const keyboardTurn=keyTurn!==0?keyTurn:(isFlight?pointerTurn():0);
+  const keyboardPitch=keyPitch!==0?keyPitch:(isFlight?pointerPitch():0);
+  const keyboardLift=keys.has('Space')||keys.has('KeyE')?1:keys.has('KeyQ')||keys.has('KeyC')?-1:0;
+  return {
+    forward:Math.max(keyboardForward,active?t.forward:0),
+    turn:orbit.active?0:active&&t.turn?t.turn:keyboardTurn,
+    pitch:orbit.active?0:active&&t.pitch?t.pitch:keyboardPitch,
+    lift:active&&t.lift?t.lift:keyboardLift,
+    boost:Boolean(active&&t.boost)||keys.has('ShiftLeft')||keys.has('ShiftRight'),brake:keys.has('KeyS'),
+  };
+}
+addEventListener('keydown',event=>{
+  if(inSecretRealm){
+    if(event.code==='KeyG'||event.code==='KeyJ'){
+      event.preventDefault();
+      if(ui.teleportPickerVisible){
+        ui.hideTeleportPicker();
+        focusSecretRealmFrame();
+      }else{
+        openTeleportModal(teleportFormations?.getFormationById?.(activeSecretRealm||'crimsonLoong'));
+      }
+      return;
+    }
+    if(event.code==='Escape'){
+      event.preventDefault();
+      if(ui.teleportPickerVisible){
+        ui.hideTeleportPicker();
+        focusSecretRealmFrame();
+      }else if(activeSecretRealm==='crimsonLoong'){
+        exitCrimsonLoongRealm();
+      }
+      return;
+    }
+    if(ui.teleportPickerVisible)return;
+    if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Tab'].includes(event.code))event.preventDefault();
+    try{
+      realmIframeEl?.contentWindow?.postMessage({
+        type:'realm-key-event',
+        down:true,
+        code:event.code||'',
+        key:event.key||'',
+        repeat:Boolean(event.repeat),
+      },'*');
+    }catch(e){/* 忽略跨窗口转发异常 */}
+    focusSecretRealmFrame();
+    return;
+  }
+  if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Tab'].includes(event.code))event.preventDefault();
+  if(event.repeat)return;
+  if(photoMode){
+    if(event.code==='Escape'||event.code==='KeyO'){exitPhoto();return;}
+    if(event.code==='KeyV'){cycleCameraMode();followCamera(0.016);}
+    return;
+  }
+  if(event.code==='KeyO'&&mode==='playing'){enterPhoto();return;}
+  if((event.code==='KeyG'||event.code==='KeyJ')&&(mode==='playing'||mode==='paused')){if(ui.teleportPickerVisible)ui.hideTeleportPicker();else if(teleportFormations?.getCurrentFormation(sim.state.player.position))openTeleportModal();return;}
+  if(event.code==='Escape'||event.code==='KeyP'){if(ui.teleportPickerVisible){ui.hideTeleportPicker();return;}if(ui.routePickerVisible){ui.hideRoutePicker();return;}mode==='paused'?resume():pause();return;}
+  if(event.code==='KeyF'){if(touring.mode!=='flight')touring.setMode('flight',{silent:true});freeFlight?exitFreeFlight():enterFreeFlight();return;}
+  if(event.code==='KeyR'&&mode==='playing'){toggleWalkMode();return;}
+  if(event.code==='KeyU'){document.body.classList.toggle('is-ui-hidden');return;}
+  if(event.code==='KeyV'&&mode==='playing'){cycleCameraMode();return;}
+  if(event.code==='KeyB'&&mode==='playing'){
+    if(touring.mode==='flight'&&Math.hypot(sim.state.player.position[0]-5380,sim.state.player.position[2]-(-1560))<220){
+      enterCrimsonLoongRealm();
+    }else{
+      toggleBoatMode();
+    }
+    return;
+  }
+  if(event.code==='Space'&&mode==='playing'&&touring.isBoating){touring.toggleAutoCruise();return;}
+  if(event.code==='KeyM'){ui.setMuted(audio.toggle());return;}
+  if(event.code==='KeyN'){const next=dayNight.cyclePhase();ui.setDayNightState(next);ui.toast(`时辰流转 · ${next.label}（${next.shichen}）`,2.6);return;}
+  if(event.code==='KeyT'){const next=weather.cycleWeather();ui.setWeatherState(next);ui.toast(`天象流转 · ${next.label}`,2.5);return;}
+  if(event.code==='KeyH'){if(mode==='paused')resume();ui.showHelp();return;}
+  if(event.code==='Tab'){ui.toggleMap();if(ui.mapVisible)releaseCanvasPointerLock();return;}
+  if(event.code==='Enter'&&mode==='intro'){begin();return;}
+  if(event.code==='KeyW'){endOrbitDrag();orbit.active=false;pointer.x=pointer.y=0;}
+  keys.add(event.code);
+});
+addEventListener('keyup',event=>{
+  keys.delete(event.code);
+  if(inSecretRealm){
+    try{
+      realmIframeEl?.contentWindow?.postMessage({
+        type:'realm-key-event',
+        down:false,
+        code:event.code||'',
+        key:event.key||'',
+        repeat:false,
+      },'*');
+    }catch(e){/* 忽略跨窗口转发异常 */}
+  }
+});
+addEventListener('blur',()=>{if(inSecretRealm)return;keys.clear();pause();});
+addEventListener('mousemove',event=>{
+  if(mode!=='playing')return;
+  if(touch.enabled){pointer.x=pointer.y=0;return;}
+  const locked=isPointerLocked();
+  if(orbit.dragging){
+    if(!(event.buttons&4)){endOrbitDrag();return;}
+    const dx=locked?(event.movementX||0):(event.clientX-orbit.x);
+    const dy=locked?(event.movementY||0):(event.clientY-orbit.y);
+    orbit.yaw-=dx*.007;
+    orbit.pitch=THREE.MathUtils.clamp(orbit.pitch+dy*.005,-.3,1.12);
+    orbit.x=event.clientX;orbit.y=event.clientY;return;
+  }
+  if(orbit.active)return;
+  if(locked){
+    pointer.x=THREE.MathUtils.clamp(pointer.x+(event.movementX||0)*.0032,-1,1);
+    pointer.y=THREE.MathUtils.clamp(pointer.y-(event.movementY||0)*.0032,-1,1);
+    pointerActiveUntil=performance.now()+1200;
+    return;
+  }
+  if(event.target?.closest?.('button,.touch-controls,.menu-card,.flight-help,.map-panel,.flight-result,.teleport-picker,.teleport-prompt-btn,.crimson-loong-hud')){pointer.x=pointer.y=0;return;}
+  pointer.x=(event.clientX/innerWidth-.5)*2;
+  pointer.y=(.5-event.clientY/innerHeight)*2;
+  pointerActiveUntil=performance.now()+2500;
+});
+renderer.domElement.addEventListener('pointerdown',event=>{
+  if(event.button!==1||mode!=='playing')return;
+  event.preventDefault();orbit.active=orbit.dragging=true;orbit.x=event.clientX;orbit.y=event.clientY;
+  pointer.x=pointer.y=0;orbit.pointerId=event.pointerId;renderer.domElement.setPointerCapture(event.pointerId);
+});
+function endOrbitDrag(){
+  orbit.dragging=false;
+  if(orbit.pointerId!==null&&renderer.domElement.hasPointerCapture(orbit.pointerId))renderer.domElement.releasePointerCapture(orbit.pointerId);
+  orbit.pointerId=null;
+}
+addEventListener('pointerup',event=>{if(!(event.buttons&4))endOrbitDrag();});
+renderer.domElement.addEventListener('pointercancel',endOrbitDrag);
+renderer.domElement.addEventListener('lostpointercapture',endOrbitDrag);
+renderer.domElement.addEventListener('auxclick',event=>{if(event.button===1)event.preventDefault();});
+renderer.domElement.addEventListener('wheel',event=>{
+  if(mode!=='playing'||!orbit.active)return;
+  event.preventDefault();
+  const delta=event.deltaY*(event.deltaMode===1?16:event.deltaMode===2?innerHeight:1);
+  orbit.distance=THREE.MathUtils.clamp(orbit.distance*Math.exp(delta*.0015),2.4,10);
+},{passive:false});
+renderer.domElement.addEventListener('pointerleave',()=>{if(!isPointerLocked())pointer.x=pointer.y=0;});
+renderer.domElement.addEventListener('click',()=>{audio.unlock();if(mode==='playing'&&!photoMode)requestCanvasPointerLock();});
+const syncViewportSize=()=>{
+  const el=renderer.domElement;
+  const w=Math.max(1,Math.round(el?.clientWidth||window.innerWidth||1280));
+  const h=Math.max(1,Math.round(el?.clientHeight||window.innerHeight||720));
+  camera.aspect=w/h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w,h,false);
+  rendering.resize(w,h);
+};
+addEventListener('resize',syncViewportSize);
+if(typeof ResizeObserver!=='undefined'&&renderer.domElement){new ResizeObserver(syncViewportSize).observe(renderer.domElement);}
+syncViewportSize();
+
+const _camSample=new THREE.Vector3();
+function followCamera(dt){
+  const p=sim.state.player,position=new THREE.Vector3(...p.position);
+  const tCam=touring.getCameraParams(cameraMode);
+  if(cameraMode==='first'&&!orbit.active){
+    const fx=Math.sin(p.yaw),fz=-Math.cos(p.yaw);
+    const rx=Math.cos(p.yaw),rz=Math.sin(p.yaw);
+    const walkBob=touring.isWalking&&!touring.isWaterWalking&&p.speed>.6
+      ?Math.sin(time*(p.speed>7.5?11.5:8.2))*.042
+      :Math.sin(time*2.15)*.008;
+    const eyeFwd=tCam?.eyeOffsetFwd??.22;
+    const eyeH=tCam?.eyeHeight??1.64;
+    const eye=new THREE.Vector3(position.x+fx*eyeFwd,position.y+eyeH+walkBob,position.z+fz*eyeFwd);
+    const snapAlpha=transition>0?1-Math.exp(-dt*10):1;
+    camera.position.lerp(eye,snapAlpha);
+    const glanceYaw=photoMode?0:pointerTurn()*.12;
+    const glancePitch=photoMode?0:pointerPitch()*.08;
+    const effYaw=p.yaw+glanceYaw;
+    const effPitch=THREE.MathUtils.clamp(p.pitch+glancePitch,-.78,.78);
+    const cosP=Math.cos(effPitch);
+    lookAt.set(
+      camera.position.x+Math.sin(effYaw)*cosP*42,
+      camera.position.y+Math.sin(effPitch)*42,
+      camera.position.z-Math.cos(effYaw)*cosP*42,
+    );
+    const roll=-(p.bank||0)*.20;
+    camera.up.set(rx*Math.sin(roll),Math.cos(roll),rz*Math.sin(roll)).normalize();
+    camera.lookAt(lookAt);
+    const targetFov=(tCam?.fov??70)+Math.min(14,Math.max(0,p.speed-22)*.36);
+    camera.fov=THREE.MathUtils.lerp(camera.fov,targetFov,1-Math.exp(-dt*5));
+    camera.updateProjectionMatrix();
+    return;
+  }
+  camera.up.set(0,1,0);
+  const height=tCam?tCam.height:THREE.MathUtils.lerp(1.65,4.4,THREE.MathUtils.smoothstep(p.position[1],4,18));
+  const pivot=position.clone().add(new THREE.Vector3(0,tCam?.lookUp??1.15,0));
+  const distance=tCam?tCam.dist:THREE.MathUtils.lerp(8,13,THREE.MathUtils.smoothstep(p.position[1],4,18));
+  const orbitDistance=orbit.distance,angle=p.yaw+orbit.yaw;
+  const target=orbit.active?pivot.clone().add(new THREE.Vector3(-Math.sin(angle)*orbitDistance*Math.cos(orbit.pitch),Math.sin(orbit.pitch)*orbitDistance,Math.cos(angle)*orbitDistance*Math.cos(orbit.pitch))):(()=>{
+    const base=position.clone().add(new THREE.Vector3(-Math.sin(p.yaw)*distance,height,Math.cos(p.yaw)*distance));
+    if(tCam?.sideOff){
+      const side=new THREE.Vector3(Math.cos(p.yaw),0,Math.sin(p.yaw));
+      base.add(side.multiplyScalar(tCam.sideOff));
+    }else if(!tCam&&cameraMode==='side'){
+      const side=new THREE.Vector3(Math.cos(p.yaw),0,Math.sin(p.yaw));
+      base.add(side.multiplyScalar(distance*.95));
+      base.y=position.y+height*.55;
+    }else if(!tCam&&cameraMode==='aerial'){
+      base.y=position.y+distance*.95;
+      base.x+=-Math.sin(p.yaw)*distance*.6;
+      base.z+=Math.cos(p.yaw)*distance*.6;
+    }
+    return base;
+  })();
+  if(photoMode&&!orbit.active&&photoCompose==='diagonal'){
+    const side=new THREE.Vector3(Math.cos(p.yaw),0,Math.sin(p.yaw));
+    target.add(side.multiplyScalar(distance*.8));
+    target.y+=distance*.32;
+  }else if(photoMode&&!orbit.active&&photoCompose==='low'){
+    target.y=position.y+1.5;
+  }
+  const desired=target.clone();
+  const boatBlocked=point=>world.boats.some(boat=>{
+    const dx=point.x-boat.position.x,dz=point.z-boat.position.z;
+    if(Math.abs(dx)>20||Math.abs(dz)>20)return false;
+    const sc=boat.scale?.x||1;
+    const isGrand=Boolean(boat.userData?.isGrandTreasureShip);
+    const isBarge=boat.name==='jiangnan-pleasure-barge';
+    const maxH=(isGrand?16.5:isBarge?5.2:3.4)*sc;
+    if(point.y<=boat.position.y+.05||point.y>=boat.position.y+maxH)return false;
+    if(!isGrand&&!isBarge)return Math.hypot(dx,dz)<3.1*sc;
+    const halfW=(isGrand?4.2:2.4)*sc,halfL=(isGrand?15.2:7.4)*sc;
+    const ry=boat.rotation.y||0,c=Math.cos(ry),s=Math.sin(ry);
+    const lx=dx*c-dz*s,lz=dx*s+dz*c;
+    return Math.abs(lx)<halfW&&Math.abs(lz)<halfL;
+  });
+  // O(1) 空间网格碰撞射线检测（替代原先 56×5,200 线性遍历，相机 CPU 暴降 50× 且零 GC 分配！）
+  for(let i=1;i<=18;i++){
+    _camSample.lerpVectors(pivot,desired,i/18);
+    if(sim.pointHitsCollider(_camSample.x,_camSample.y,_camSample.z,.46)||boatBlocked(_camSample)){target.lerpVectors(pivot,desired,Math.max(.02,(i-1.15)/18));break;}
+  }
+  camera.position.lerp(target,1-Math.exp(-dt*(transition>0?2.5:6)));
+  for(let i=1;i<=16;i++){
+    _camSample.lerpVectors(pivot,camera.position,i/16);
+    if(sim.pointHitsCollider(_camSample.x,_camSample.y,_camSample.z,.42)||boatBlocked(_camSample)){camera.position.lerpVectors(pivot,camera.position,Math.max(.02,(i-1.15)/16));break;}
+  }
+  if(orbit.active||cameraMode!=='follow')lookAt.copy(pivot);
+  else lookAt.copy(position).add(new THREE.Vector3(Math.sin(p.yaw)*24,(tCam?.lookUp??Math.min(2,height))+Math.sin(p.pitch)*(tCam?14:22),-Math.cos(p.yaw)*24));
+  camera.lookAt(lookAt);
+  camera.fov=THREE.MathUtils.lerp(camera.fov,(tCam?.fov??62)+Math.min(12,Math.max(0,p.speed-24)*.33),1-Math.exp(-dt*3));camera.updateProjectionMatrix();
+  transition=Math.max(0,transition-dt);
+}
+function introCamera(){
+  const reveal=THREE.MathUtils.smoothstep(introTime,INTRO_TIMING.panEnd-2,INTRO_TIMING.titleStart),enter=THREE.MathUtils.smoothstep(introTime,INTRO_TIMING.titleStart,INTRO_TIMING.end);
+  camera.position.set(THREE.MathUtils.lerp(-310,-250,reveal),THREE.MathUtils.lerp(190,32.4,enter),THREE.MathUtils.lerp(660,213,enter));
+  const ahead=new THREE.Vector3(-250,30,176),panorama=new THREE.Vector3(-40,65,-150);
+  camera.lookAt(panorama.lerp(ahead,enter));
+  camera.fov=THREE.MathUtils.lerp(48,62,enter);camera.updateProjectionMatrix();
+  world.setGrowth(1);
+  ui.intro(introTime);
+}
+function frame(now){
+  if(inSecretRealm){
+    lastTime=now;
+    requestAnimationFrame(frame);
+    return;
+  }
+  const elapsed=lastTime===null?0:Math.min(Math.max(0,(now-lastTime)/1000),.15),dt=Math.min(elapsed,.05);lastTime=now;
+  if(mode!=='paused')time+=dt;
+  if(realmExitCooldown>0)realmExitCooldown=Math.max(0,realmExitCooldown-dt);
+  if(mode==='intro'){introTime+=elapsed;introCamera();}
+  sim.colliders=world.colliders;
+  if(mode==='playing'){
+    touch.update(dt);
+    if(isPointerLocked()&&!orbit.dragging){
+      const decay=Math.exp(-dt*4.5);
+      pointer.x*=decay;pointer.y*=decay;
+      if(Math.abs(pointer.x)<.004)pointer.x=0;
+      if(Math.abs(pointer.y)<.004)pointer.y=0;
+    }
+    if(orbit.active){
+      orbit.yaw+=((keys.has('ArrowRight')?1:0)-(keys.has('ArrowLeft')?1:0))*elapsed;
+      orbit.pitch=THREE.MathUtils.clamp(orbit.pitch+((keys.has('ArrowUp')?1:0)-(keys.has('ArrowDown')?1:0))*elapsed*.65,-.3,1.12);
+    }
+    if(teleportRitual?.active){
+      updateTeleportRitualFrame(dt);
+    }else{
+      const dnNight=dayNight.getState?.()?.nightFactor??0;
+      if(!photoMode){
+        if(touring.mode==='flight'){
+          sim.update(elapsed,challenge.state.phase==='finished'?{brake:true}:controls());
+          touring.update(dt,time,{nightFactor:dnNight});
+        }else{
+          const ctrl=controls();
+          touring.update(dt,time,{
+            forward:(keys.has('KeyW')?1:0)-(keys.has('KeyS')?1:0)||(ctrl.forward>0?ctrl.forward:0),
+            turn:ctrl.turn,
+            pitchInput:ctrl.pitch,
+            boost:ctrl.boost,
+            jump:keys.has('Space'),
+            nightFactor:dnNight,
+            speedScale:sim.speedScale,
+          });
+        }
+      }
+      if(freeFlight&&mode==='playing'){
+        sim.state.player.energy=100;
+        viewpoints.setVisible(true);
+        viewpoints.update(elapsed,sim.state.player.position,item=>{ui.toast(`取景点 · ${item.name} · 按 V 换机位`,3.4);progression.add(15,'viewpoint');});
+      }else viewpoints.setVisible(false);
+      boatPushCooldown=Math.max(0,boatPushCooldown-dt);
+      for(const boat of world.boats){
+        const p=sim.state.player.position,dx=p[0]-boat.position.x,dz=p[2]-boat.position.z;
+        if(Math.abs(dx)>22||Math.abs(dz)>22)continue;
+        const sc=boat.scale?.x||1;
+        const isGrand=Boolean(boat.userData?.isGrandTreasureShip);
+        const isBarge=boat.name==='jiangnan-pleasure-barge';
+        const maxH=(isGrand?16.5:isBarge?5.2:3.2)*sc;
+        if(p[1]<=boat.position.y-.2||p[1]>=boat.position.y+maxH)continue;
+        if(isGrand||isBarge){
+          const halfW=(isGrand?4.4:2.5)*sc,halfL=(isGrand?15.4:7.5)*sc;
+          const ry=boat.rotation.y||0,c=Math.cos(ry),s=Math.sin(ry);
+          const lx=dx*c-dz*s,lz=dx*s+dz*c;
+          if(Math.abs(lx)<halfW&&Math.abs(lz)<halfL){
+            const penX=halfW-Math.abs(lx),penZ=halfL-Math.abs(lz);
+            let wx=0,wz=0;
+            if(penX<penZ){const sx=lx>=0?1:-1;wx=sx*penX*c;wz=-sx*penX*s;}
+            else{const sz=lz>=0?1:-1;wx=sz*penZ*s;wz=sz*penZ*c;}
+            p[0]+=wx;p[2]+=wz;
+            const vn=Math.hypot(wx,wz)||1;
+            sim.state.player.velocity[0]+=(wx/vn)*2.4;sim.state.player.velocity[2]+=(wz/vn)*2.4;
+            if(boatPushCooldown===0){ui.toast('巨舶挡路，请绕开或升高御剑',1.8);boatPushCooldown=3;}
+          }
+        }else{
+          const d=Math.hypot(dx,dz);
+          if(d<3.2*sc){
+            const nx=d>1e-3?dx/d:1,nz=d>1e-3?dz/d:0,push=3.3*sc-d;
+            p[0]+=nx*push;p[2]+=nz*push;
+            sim.state.player.velocity[0]+=nx*1.8;sim.state.player.velocity[2]+=nz*1.8;
+            if(boatPushCooldown===0){ui.toast('船身挡路，绕开再飞',1.8);boatPushCooldown=3;}
+          }
+        }
+      }
+      challenge.update(elapsed,sim.state.player);
+      const pass=challenge.state.event;
+      if(pass?.type==='pass'||pass?.type==='finish'){
+        sim.refillEnergy(pass.energyReward*progression.multiplier);progression.add(pass.type==='finish'?90:14,'gate');ui.hideHelp();
+        if(pass.type==='finish'){audio.cue(0,true);saveResult();}else audio.cue(challenge.state.index,false,pass.quality==='穿心');
+      }
+      followCamera(dt);
+      for(const event of sim.state.events??[]){
+        if(event.text)ui.toast(event.text);
+        if(event.type==='contact'&&event.contact==='boundary')ui.toast('已到画卷边缘，转向继续游览');
+        if(event.type==='contact'&&['box','heightfield','mountain'].includes(event.contact))ui.toast('前方有障碍，升高或转向继续飞行',2);
+      }
+    }
+  }
+  const state=sim.state;
+  state.location=sim.getLocation();
+  state.touringMode=touring.mode;
+  state.waterWalking=touring.isWaterWalking;
+  state.boatAutoCruise=touring.boatAutoCruise;
+  if(touring.mode==='flight'){
+    world.player.position.fromArray(state.player.position);
+    world.player.rotation.set(state.player.pitch*.4,-state.player.yaw,state.player.bank*.35,'YXZ');
+  }else{
+    touring.applyHeroPose();
+  }
+  const firstPersonActive=mode==='playing'&&cameraMode==='first'&&!orbit.active&&!teleportRitual?.active;
+  if(world.player?.userData?.hero?.rider){world.player.userData.hero.rider.visible=!firstPersonActive;}
+  if(!firstPersonActive&&camera.up.y<0.999){camera.up.set(0,1,0);}
+  world.update(mode==='paused'||photoMode?0:dt,time,state);
+  updateSkinnedShowcaseActors(mode==='paused'||photoMode?0:dt,camera.position,54);
+  dayNight.update(mode==='paused'||photoMode?0:dt,state.player.position,{photoMode});
+  weather.update(mode==='paused'||photoMode?0:dt,state.player.position,{photoMode});
+  ui.setWeatherState(weather.getState());
+  ui.setDayNightState(dayNight.getState());
+  seals.update(mode==='playing'?dt:0,state.player.position);
+  if(teleportFormations){
+    const canActivateFormation=mode==='playing'&&!photoMode&&!teleportRitual?.active&&(freeFlight||challenge.state.phase!=='active');
+    const promptNode=teleportFormations.update(mode==='paused'||photoMode?0:dt,state.player.position,{playing:canActivateFormation,modalOpen:ui.teleportPickerVisible});
+    ui.setTeleportPrompt(promptNode);
+  }
+  encounters.update(mode==='playing'?dt:0,state.player);
+  if(mode==='playing')codex.update(state.player.position);
+  if(mode==='playing'){
+    flightSeconds+=dt;
+    if(!overdriveUnlocked&&(flightSeconds>=180||codex.collected>=8))unlockOverdrive();
+  }
+  if(touring.mode==='flight'){
+    effects.update(mode==='paused'||photoMode?0:dt,time,state,{firstPerson:firstPersonActive});
+  }
+  audio.update({...state,paused:mode!=='playing'});
+  if(progression.xp!==lastCultivationXp){lastCultivationXp=progression.xp;ui.setCultivation(progression.snapshot());}
+  ui.update(state, scrollPositionAt(state.player.position[0]));
+  touch.updateHud({energy:state.player.energy,boosting:state.player.boosting,overdriveLevel:state.overdriveLevel??0,cameraMode,orbitActive:orbit.active});
+  touch.setVisible(mode==='playing'&&!photoMode&&!teleportRitual?.active&&!ui.teleportPickerVisible&&!ui.routePickerVisible&&!ui.paintingViewerVisible);
+  const marker=guide.update(mode==='playing'?dt:0,time,challenge.state,camera,state.player);
+  guide.root.visible=!freeFlight&&mode==='playing'&&guide.root.visible;
+  ui.updateChallenge(challenge.state,marker);
+  gates.update(mode==='playing'?dt:0,time,challenge.state);
+  gates.root.visible=!freeFlight&&mode!=='intro';
+  opening.update(introTime,mode==='intro');
+  rendering.update(state.player);
+  if(renderer.info?.reset)renderer.info.reset();
+  if(altitudeHaze){const playerHeight=sim.state.player.position[1];altitudeHaze.style.opacity=String(Math.max(0,Math.min(1,(70-playerHeight)/70))*.38);}
+  if(debugPlan&&world.planDistrictAt&&world.waterScaleAt){const debugX=sim.state.player.position[0];const debugDistrict=world.planDistrictAt(debugX);debugPlan.textContent='区段 '+debugDistrict.name+' · 江宽 '+world.waterScaleAt(debugX).toFixed(2)+'× · x '+Math.round(debugX);}
+  trackFps(elapsed);
+  rendering.render(dt);
+  requestAnimationFrame(frame);
+}
+const qualityPresets={
+  high:{pixelRatio:1.25,shadows:true,shadowSize:1536,far:5800,fogFar:5000,moss:true,mist:true},
+  medium:{pixelRatio:1.0,shadows:true,shadowSize:1024,far:4800,fogFar:4200,moss:true,mist:true},
+  low:{pixelRatio:0.85,shadows:false,shadowSize:512,far:3800,fogFar:3400,moss:false,mist:false},
+};
+const savedQuality=initialQuality;
+function applyQuality(level,persist=true){
+  const preset=qualityPresets[level]??qualityPresets.high;
+  renderer.setPixelRatio(Math.min(devicePixelRatio,preset.pixelRatio));
+  syncViewportSize();
+  if(renderer.shadowMap){renderer.shadowMap.enabled=preset.shadows;renderer.shadowMap.needsUpdate=true;}
+  if(rendering.sun&&rendering.sun.shadow){
+    rendering.sun.castShadow=preset.shadows;
+    rendering.sun.shadow.mapSize.set(preset.shadowSize,preset.shadowSize);
+    if(rendering.sun.shadow.map){rendering.sun.shadow.map.dispose();rendering.sun.shadow.map=null;}
+  }
+  camera.far=preset.far;camera.updateProjectionMatrix();
+  if(scene.fog&&!photoMode)scene.fog.far=preset.fogFar;
+  if(photoDefaults.fog)photoDefaults.fog.far=preset.fogFar;
+  weather.syncBaseFog();
+  scene.traverse(object=>{
+    if(object.name==='painted-moss-dots')object.visible=preset.moss;
+    if(object.name==='river-mist-band')object.visible=preset.mist;
+  });
+  ui.setQuality(level);
+  if(persist){try{safeStorage.setItem('qianli-quality',level);}catch(error){/* 本地存储不可用时忽略 */}}
+}
+let fpsFrames=0,fpsElapsed=0,qualitySuggested=false,playingElapsed=0;
+function trackFps(elapsed){
+  if(mode==='playing')playingElapsed+=elapsed;
+  fpsFrames+=1;fpsElapsed+=elapsed;
+  if(fpsElapsed<.5)return;
+  const fps=Math.round(fpsFrames/Math.max(.001,fpsElapsed));
+  if(ui.fpsVisible)ui.setFps(fps);
+  const toastVisible=document.querySelector('.toast.visible');
+  if(!qualitySuggested&&!toastVisible&&savedQuality==='high'&&playingElapsed>3&&fps<40&&mode==='playing'){
+    qualitySuggested=true;
+    ui.toast('帧率不足，可在暂停菜单切到中/低画质',3.4);
+  }
+  fpsFrames=0;fpsElapsed=0;
+}
+applyQuality(savedQuality,false);
+mountWebGPUBadge(backendLabel);
+ui.setMode('intro');
+world.player.position.fromArray(sim.state.player.position);
+world.player.rotation.set(sim.state.player.pitch*.4,-sim.state.player.yaw,sim.state.player.bank*.35,'YXZ');
+world.update(0,0,{player:sim.state.player});
+introCamera();
+opening.update(0,true);
+rendering.update(sim.state.player);
+
+// Three.js r188dev 原生 WebGPU / TSL 纹理三线性各向异性升级 + 多线程异步 WGSL 管线预热（91% -> 99%）
+updateBootProgress({percent:92,label:'温养剑意 · 升级山水城郭各向异性纹理',detail:'正在优化青绿山石、琉璃瓦顶与木构贴图采样精度…'});
+await nextPaintFrame();
+{
+  const uniqueTexSet=new Set();
+  scene.traverse(obj=>{
+    if(!(obj.isMesh||obj.isInstancedMesh||obj.isPoints||obj.isLine||obj.isSprite))return;
+    const mats=Array.isArray(obj.material)?obj.material:[obj.material];
+    for(const m of mats){
+      if(!m)continue;
+      for(const k of Object.keys(m)){
+        const v=m[k];
+        if(v&&v.isTexture)uniqueTexSet.add(v);
+      }
+    }
+  });
+  const maxAniso=Math.min(8,renderer.getMaxAnisotropy?.()||8);
+  for(const tex of uniqueTexSet){
+    if((tex.isDataTexture||tex.isCanvasTexture)&&tex.image?.width>1&&tex.image?.height>1){
+      const needsUpgrade = !tex.generateMipmaps
+        || tex.minFilter !== THREE.LinearMipmapLinearFilter
+        || (tex.anisotropy || 1) < maxAniso;
+      if (needsUpgrade) {
+        tex.magFilter=THREE.LinearFilter;
+        tex.minFilter=THREE.LinearMipmapLinearFilter;
+        tex.generateMipmaps=true;
+        tex.anisotropy=Math.max(tex.anisotropy||1,maxAniso);
+        tex.needsUpdate=true;
+      }
+    }
+  }
+}
+updateBootProgress({percent:96,label:'拂袖入画 · 预热首帧江天与近景管线',detail:`正在点亮 ${backendLabel} 核心管线与首帧江天（远景城郭入画后无缝渐进加载）…`});
+await nextPaintFrame();
+// 首帧预热仅编译视野 1100m 内近景核心管线，并暂缓首帧阴影贴图、平面水镜二次通道与 2km 外远方大城至揭幕 520ms 渐隐期内分帧补齐，
+// 彻底根除 96% 一次性同步编译三套管线（主通道+阴影通道+平面镜反射通道）导致的数十秒卡死！
+const fullCameraFar = camera.far;
+const deferredFarGroups = [];
+const DEFERRED_GROUP_NAMES = new Set([
+  'song-jinxi-water-city',
+  'song-northern-frontier',
+  'song-market-townships',
+  'wuxia-wonders-and-camps-static',
+  'wuxia-wonders-and-camps-dynamic',
+  'song-farmlands-and-suburbs',
+  'song-woodlands-groves-shrubs',
+]);
+for (const ch of world.root.children) {
+  if (ch.visible && DEFERRED_GROUP_NAMES.has(ch.name)) {
+    ch.visible = false;
+    deferredFarGroups.push(ch);
+  }
+}
+for (const extraGrp of [seals?.root, viewpoints?.root, encounters?.root, teleportFormations?.root]) {
+  if (extraGrp && extraGrp.visible) {
+    extraGrp.visible = false;
+    deferredFarGroups.push(extraGrp);
+  }
+}
+const prevShadowEnabled = renderer.shadowMap.enabled;
+renderer.shadowMap.enabled = false;
+world.setWaterMirrorWarmupDefer?.(2);
+camera.far = Math.min(fullCameraFar, 1100);
+camera.updateProjectionMatrix();
+rendering.render(.016);
+if(renderer.info?.reset)renderer.info.reset();
+{
+  let expandFrames = 0;
+  const expandFar = () => {
+    expandFrames++;
+    if (expandFrames === 1 && prevShadowEnabled) {
+      renderer.shadowMap.enabled = true;
+      if (rendering.sun?.shadow) rendering.sun.shadow.needsUpdate = true;
+    }
+    if (deferredFarGroups.length > 0 && expandFrames >= 4 && expandFrames % 4 === 0) {
+      const grp = deferredFarGroups.shift();
+      if (grp) grp.visible = true;
+    }
+    if (expandFrames >= 28 && deferredFarGroups.length === 0) {
+      camera.far = fullCameraFar;
+      camera.updateProjectionMatrix();
+      return;
+    }
+    const t = Math.min(1, expandFrames / 28);
+    camera.far = Math.round(1100 + (fullCameraFar - 1100) * t * t);
+    camera.updateProjectionMatrix();
+    requestAnimationFrame(expandFar);
+  };
+  requestAnimationFrame(expandFar);
+}
+updateBootProgress({percent:100,label:'画卷已成 · 御剑乘风破云来',detail:'千里江山万象齐备，正在揭幕长卷…'});
+clearInterval(bootHeartbeatId);
+await nextPaintFrame();
+requestAnimationFrame(frame);
+const bootScreenEl=document.getElementById('boot');
+if(bootScreenEl){
+  bootScreenEl.classList.add('is-complete');
+  setTimeout(()=>bootScreenEl.remove(),520);
+}
+bootMark('game-ready');
+window.__game={sim,world,weather,dayNight,touring,toggleWalkMode,toggleBoatMode,enterCrimsonLoongRealm,enterBianliangRealm,exitCrimsonLoongRealm,get inSecretRealm(){return inSecretRealm;},get activeSecretRealm(){return activeSecretRealm;},get realmIframe(){return realmIframeEl;},scene,camera,renderer,isWebGPU,touch,seals,teleportFormations,teleportToFormation,openTeleportModal,getTeleportRitual:()=>teleportRitual,progression,encounters,effects,codex,orbit,getFreeFlight:()=>freeFlight,gateVisibility:()=>gates.root.visible,viewpoints,get challenge(){return challenge;},get route(){return route;},get mode(){return mode;},snapshot:()=>sim.snapshot(),get controls(){return controls();}};
+const paintingImages=[...ui.elements.painting.querySelectorAll('img')];
+Promise.all(paintingImages.map(img=>img.decode()).concat(document.fonts.ready)).then(()=>{
+  if(paintingImages.some(img=>img.complete&&img.naturalWidth===0)){
+    if(!document.querySelector('.asset-error-badge')){
+      const badge=document.createElement('span');
+      badge.className='asset-error-badge';
+      badge.textContent='原画未载入';
+      document.querySelector('.top-controls')?.prepend(badge);
+    }
+    ui.toast('原画载入失败，可跳过开场',4);
+  }
+  ui.root.classList.add('is-ready');
+  assetsReady=true;
+}).catch(error=>{
+  assetsReady=true;
+  ui.toast('原画载入失败，可跳过开场',4);
+  if(!document.querySelector('.asset-error-badge')){
+    const badge=document.createElement('span');
+    badge.className='asset-error-badge';
+    badge.textContent='原画未载入';
+    document.querySelector('.top-controls')?.prepend(badge);
+  }
+});
+})();

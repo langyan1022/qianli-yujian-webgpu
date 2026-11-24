@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "description": "Blender 5.2 3A Northern Song Dynasty Rigged Human Archetypes (MakeHuman sculpted head + 3D eyeballs + 5-finger hands + Cloth-Sim Song garments + 20-bone humanoid armature + Walk/Idle clips)",
+  "humans": {
+    "song-scholar": {
+      "url": "./assets/humans/song-scholar.glb",
+      "lod1Url": "./assets/humans/song-scholar-lod1.glb",
+      "kind": "skinned",
+      "targetHeight": 1.76,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "tris": 15092,
+      "lod1Tris": 2185,
+      "bones": 20,
+      "sizeKB": 710.0,
+      "lod1SizeKB": 143.0,
+      "clothUVRect": [
+        0.5,
+        0.0,
+        1.0,
+        0.5
+      ]
+    },
+    "song-lady": {
+      "url": "./assets/humans/song-lady.glb",
+      "lod1Url": "./assets/humans/song-lady-lod1.glb",
+      "kind": "skinned",
+      "targetHeight": 1.64,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "tris": 16028,
+      "lod1Tris": 2323,
+      "bones": 20,
+      "sizeKB": 747.4,
+      "lod1SizeKB": 148.1,
+      "clothUVRect": [
+        0.5,
+        0.0,
+        1.0,
+        0.5
+      ]
+    },
+    "song-guard": {
+      "url": "./assets/humans/song-guard.glb",
+      "lod1Url": "./assets/humans/song-guard-lod1.glb",
+      "kind": "skinned",
+      "targetHeight": 1.82,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "tris": 15330,
+      "lod1Tris": 2222,
+      "bones": 20,
+      "sizeKB": 772.5,
+      "lod1SizeKB": 146.1,
+      "clothUVRect": [
+        0.5,
+        0.0,
+        1.0,
+        0.5
+      ]
+    },
+    "song-official": {
+      "url": "./assets/humans/song-official.glb",
+      "lod1Url": "./assets/humans/song-official-lod1.glb",
+      "kind": "skinned",
+      "targetHeight": 1.75,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "tris": 15268,
+      "lod1Tris": 2201,
+      "bones": 20,
+      "sizeKB": 717.1,
+      "lod1SizeKB": 145.1,
+      "clothUVRect": [
+        0.5,
+        0.0,
+        1.0,
+        0.5
+      ]
+    },
+    "song-commoner": {
+      "url": "./assets/humans/song-commoner.glb",
+      "lod1Url": "./assets/humans/song-commoner-lod1.glb",
+      "kind": "skinned",
+      "targetHeight": 1.7,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "tris": 14158,
+      "lod1Tris": 2051,
+      "bones": 20,
+      "sizeKB": 696.7,
+      "lod1SizeKB": 137.9,
+      "clothUVRect": [
+        0.5,
+        0.0,
+        1.0,
+        0.5
+      ]
+    }
+  }
+}

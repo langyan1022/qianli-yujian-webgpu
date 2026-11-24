@@ -1,0 +1,77 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body, #bianliang-app {
+  width: 100%; height: 100%; overflow: hidden;
+  background: radial-gradient(circle at 50% 36%, #f2e5c6, #d9c398 68%, #b99e6e);
+  font-family: "STKaiti", "KaiTi", "Songti SC", "Noto Serif SC", "Microsoft YaHei", serif;
+  user-select: none;
+}
+#bl-boot {
+  position: fixed; inset: 0; z-index: 80;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 34%, #f6ebd1 0%, #e4d1a8 62%, #c9af7d 100%);
+  color: #2b1d14; text-align: center; padding: 24px;
+  transition: opacity 0.45s ease, visibility 0.45s ease;
+}
+#bl-boot.is-done { opacity: 0; visibility: hidden; pointer-events: none; }
+#bl-boot .bl-boot-bg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#bl-boot .bl-boot-mist {
+  position: absolute; inset: auto -12% 10% -12%; height: 220px; pointer-events: none;
+  background: radial-gradient(ellipse at 50% 50%, rgba(252, 245, 224, 0.78), rgba(245, 232, 198, 0.28) 58%, transparent 80%);
+  animation: blMistDrift 5.5s ease-in-out infinite alternate;
+}
+@keyframes blMistDrift {
+  0% { transform: translateX(-2.5%) scaleY(0.95); opacity: 0.75; }
+  100% { transform: translateX(2.5%) scaleY(1.06); opacity: 0.96; }
+}
+#bl-boot .bl-boot-card {
+  position: relative; z-index: 2; width: min(640px, calc(100vw - 36px));
+  padding: 32px 36px 26px;
+  background: linear-gradient(180deg, rgba(250, 242, 220, 0.92), rgba(240, 226, 194, 0.90));
+  border-top: 2px solid #9d2e23; border-bottom: 2px solid #9d2e23;
+  box-shadow: 0 22px 58px rgba(48, 24, 14, 0.24), inset 0 0 0 1px rgba(176, 134, 62, 0.35);
+  backdrop-filter: blur(6px);
+  animation: blCardReveal 0.65s ease-out;
+}
+@keyframes blCardReveal {
+  from { opacity: 0; transform: translateY(14px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+#bl-boot .bl-boot-kicker {
+  font-size: 12px; letter-spacing: 0.28em; color: #7c5630; margin-bottom: 10px;
+}
+#bl-boot .bl-boot-brand {
+  display: flex; align-items: baseline; justify-content: center; flex-wrap: wrap; gap: 14px;
+  margin-bottom: 18px;
+}
+#bl-boot .bl-boot-title {
+  font-size: clamp(42px, 6vw, 62px); font-weight: 700; letter-spacing: 0.16em;
+  color: #7c1f17; text-shadow: 0 2px 12px rgba(255, 248, 226, 0.85); line-height: 1.08;
+}
+#bl-boot .bl-boot-sub {
+  font-size: clamp(20px, 2.8vw, 28px); letter-spacing: 0.22em; color: #36574c; font-weight: 600;
+}
+#bl-boot .bl-boot-seal {
+  display: inline-block; align-self: center; padding: 3px 7px;
+  border: 1.5px solid #a22a20; border-radius: 2px;
+  background: rgba(162, 42, 32, 0.92); color: #fdf3dc;
+  font-size: 11px; letter-spacing: 0.16em; line-height: 1.25;
+  transform: translateY(-4px); box-shadow: 0 2px 8px rgba(128, 28, 20, 0.26);
+}
+#bl-boot .bl-boot-verse {
+  font-size: 13px; letter-spacing: 0.18em; color: #5b432c; margin-bottom: 18px;
+}
+#bl-boot .bl-boot-bar {
+  width: 100%; height: 6px; border-radius: 999px; overflow: hidden;
+  background: rgba(124, 92, 48, 0.18); border: 1px solid rgba(154, 118, 56, 0.28);
+  margin-bottom: 10px;
+}
+#bl-boot .bl-boot-fill {
+  width: 10%; height: 100%; border-radius: 999px;
+  background: linear-gradient(90deg, #9d2e23, #d49a34, #f1cf74);
+  transition: width 0.28s ease-out;
+}
+#bl-boot .bl-boot-status {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 12.5px; letter-spacing: 0.10em; color: #543e29;
+}

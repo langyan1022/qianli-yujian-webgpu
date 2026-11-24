@@ -1,0 +1,22 @@
+{
+  "font": "Ma Shan Zheng",
+  "designer": "Ma ShanZheng",
+  "license": "SIL Open Font License 1.1",
+  "files": [
+    {
+      "name": "MaShanZheng-Regular.ttf",
+      "bytes": 5857936,
+      "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/mashanzheng/MaShanZheng-Regular.ttf"
+    },
+    {
+      "name": "OFL.txt",
+      "bytes": 4397,
+      "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/mashanzheng/OFL.txt"
+    },
+    {
+      "name": "METADATA.pb",
+      "bytes": 844,
+      "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/mashanzheng/METADATA.pb"
+    }
+  ]
+}

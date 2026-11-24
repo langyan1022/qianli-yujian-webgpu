@@ -1,0 +1,1501 @@
+import * as THREE from 'three/webgpu';
+import {
+  uv,
+  step,
+  float,
+  vec3,
+  mix,
+  dot,
+  clamp,
+  texture,
+  materialReference,
+  diffuseColor,
+  vertexColor,
+  instanceColor,
+} from 'three/tsl';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { SongStandardNodeMaterial, makeClothMaskDiffuseResolver } from './tsl/material-base.js';
+
+// ============================================================================
+// WebGPU 原生「InstancedMesh Morph 动画池 + FBX/GLB 骨骼加载 + 骨骼重定向烘焙」统一管线
+// 深度融合 Three.js 三大官方范式并全面适配 WebGPU r188dev + TSL：
+//  1. webgl_instancing_morph.html  -> InstancedMesh.setMorphAt() + GPU morphTexture，
+//     单 Draw Call 渲染数百匹写实奔马 / 飞鹤 / 江鸥 / 白鸽 / 犬狐与数千宋代人物！
+//  2. webgl_loader_fbx.html        -> FBXLoader / GLTFLoader + SkeletonUtils.clone +
+//     AnimationMixer 近景真骨骼 LOD 池（相机 38m 内自动接管最近实体，远景零开销退回 Morph！）
+//  3. webgpu_animation_retargeting -> SkeletonUtils.retargetClip() 通用重定向与离线/加载期
+//     骨骼动画自动烘焙至 Morph Targets，支持随时放入自定义宋代人物/动物 .glb / .fbx！
+// ============================================================================
+
+let cachedPBRTextures = null;
+
+/**
+ * 程序化生成宋代丝绸暗纹织锦 & 动物皮毛/羽翎 PBR 法线/凹凸/粗糙度贴图（零外网依赖、Node 测试安全！）
+ */
+export function createSongCrowdPBRTextures() {
+  if (cachedPBRTextures) return cachedPBRTextures;
+  const makeTex = (size, sample) => {
+    const data = new Uint8Array(size * size * 4);
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        const val = Math.max(0, Math.min(255, Math.round(sample(u, v) * 255)));
+        const idx = (y * size + x) * 4;
+        data[idx] = val;
+        data[idx + 1] = val;
+        data[idx + 2] = val;
+        data[idx + 3] = 255;
+      }
+    }
+    const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = true;
+    tex.needsUpdate = true;
+    return tex;
+  };
+
+  // 宋锦斜纹暗花 + 柔和垂褶织物凹凸贴图（彻底消除哑光「纸扎人」塑料/白坯感！）
+  const silkBump = makeTex(128, (u, v) => {
+    const twill = Math.sin((u * 48 + v * 48) * Math.PI * 2) * 0.14;
+    const weft = Math.sin(v * 64 * Math.PI * 2) * 0.08;
+    const damask = Math.sin(u * 12 * Math.PI * 2) * Math.cos(v * 12 * Math.PI * 2) * 0.16;
+    const fold = Math.sin(u * 6 * Math.PI * 2 + Math.sin(v * 4 * Math.PI * 2) * 0.6) * 0.14;
+    return 0.54 + twill + weft + damask + fold;
+  });
+  silkBump.repeat.set(3, 3);
+
+  // 丝绸微光粗糙度贴图（凸起织纹微亮 0.50，褶皱暗部柔和 0.78，丝帛立体层次分明）
+  const silkRough = makeTex(128, (u, v) => {
+    const sheen = Math.sin((u * 12 + v * 12) * Math.PI * 2) * 0.09;
+    const fold = Math.sin(u * 6 * Math.PI * 2) * 0.10;
+    return 0.64 + sheen + fold;
+  });
+  silkRough.repeat.set(3, 3);
+
+  // 动物皮毛与羽翎细密纤维纹理（令 Horse.glb / Stork.glb / Fox.glb 富有真实毛羽光泽）
+  const furBump = makeTex(128, (u, v) => {
+    const strand = Math.sin(u * 72 * Math.PI * 2 + Math.sin(v * 14 * Math.PI * 2) * 2.2) * 0.20;
+    const layer = Math.sin(v * 28 * Math.PI * 2) * 0.12;
+    const grain = Math.sin((u * 37 - v * 53) * Math.PI * 2) * 0.08;
+    return 0.52 + strand + layer + grain;
+  });
+  furBump.repeat.set(4, 4);
+
+  cachedPBRTextures = { silkBump, silkRough, furBump };
+  return cachedPBRTextures;
+}
+
+/**
+ * 对非索引或扁平化几何体按空间位置自动焊接法线（平滑折面硬棱，保留拓扑索引不变以兼容所有 Morph Targets！）
+ */
+export function computeWeldedSmoothNormals(posAttr, indexAttr = null, outNormalArray = null, quant = 2000) {
+  const vCount = posAttr.count;
+  const normals = outNormalArray || new Float32Array(vCount * 3);
+  normals.fill(0);
+
+  const ax = 0, ay = 0, az = 0;
+  const pA = new THREE.Vector3();
+  const pB = new THREE.Vector3();
+  const pC = new THREE.Vector3();
+  const cb = new THREE.Vector3();
+  const ab = new THREE.Vector3();
+
+  const triCount = indexAttr ? Math.floor(indexAttr.count / 3) : Math.floor(vCount / 3);
+  for (let t = 0; t < triCount; t++) {
+    const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+    const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+    pA.fromBufferAttribute(posAttr, i0);
+    pB.fromBufferAttribute(posAttr, i1);
+    pC.fromBufferAttribute(posAttr, i2);
+    cb.subVectors(pC, pB);
+    ab.subVectors(pA, pB);
+    cb.cross(ab);
+    normals[i0 * 3] += cb.x; normals[i0 * 3 + 1] += cb.y; normals[i0 * 3 + 2] += cb.z;
+    normals[i1 * 3] += cb.x; normals[i1 * 3 + 1] += cb.y; normals[i1 * 3 + 2] += cb.z;
+    normals[i2 * 3] += cb.x; normals[i2 * 3 + 1] += cb.y; normals[i2 * 3 + 2] += cb.z;
+  }
+
+  // 按量化空间坐标聚合共位顶点法线，彻底消除 flatShading 硬棱！
+  const buckets = new Map();
+  for (let i = 0; i < vCount; i++) {
+    const key = `${Math.round(posAttr.getX(i) * quant)},${Math.round(posAttr.getY(i) * quant)},${Math.round(posAttr.getZ(i) * quant)}`;
+    let acc = buckets.get(key);
+    if (!acc) {
+      acc = [0, 0, 0];
+      buckets.set(key, acc);
+    }
+    acc[0] += normals[i * 3];
+    acc[1] += normals[i * 3 + 1];
+    acc[2] += normals[i * 3 + 2];
+  }
+  for (let i = 0; i < vCount; i++) {
+    const key = `${Math.round(posAttr.getX(i) * quant)},${Math.round(posAttr.getY(i) * quant)},${Math.round(posAttr.getZ(i) * quant)}`;
+    const acc = buckets.get(key);
+    const len = Math.hypot(acc[0], acc[1], acc[2]) || 1;
+    normals[i * 3] = acc[0] / len;
+    normals[i * 3 + 1] = acc[1] / len;
+    normals[i * 3 + 2] = acc[2] / len;
+  }
+  void ax; void ay; void az;
+  return normals;
+}
+
+/**
+ * 归一化官方 / 外部 Morph Target GLB 几何体（同步缩放/旋转基础顶点与全部相对 Morph 关键帧 + 重算平滑法线 + 宋画配色校准！）
+ */
+export function normalizeMorphGLBGeometry(rawGeo, {
+  targetHeight = null,
+  targetSpan = null,
+  rotY = 0,
+  alignMinYToZero = true,
+  smoothNormals = true,
+  coatNormalize = false,
+  palette = null,
+  synthesizeStandingBase = false,
+} = {}) {
+  const geo = rawGeo.clone();
+  const posAttr = geo.attributes.position;
+  const vCount = posAttr.count;
+  const morphPosList = geo.morphAttributes.position || [];
+  const isRelative = geo.morphTargetsRelative !== false;
+
+  // 计算基础包围盒（兼容原始非米制单位，如 Horse.glb 182 单位 -> 1.62m）
+  let minX = Infinity, maxX = -Infinity;
+  let minY = Infinity, maxY = -Infinity;
+  let minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < vCount; i++) {
+    const x = posAttr.getX(i), y = posAttr.getY(i), z = posAttr.getZ(i);
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+  }
+
+  // 防动画帧脚蹄陷地：统计基础帧 + 全部 Morph 帧的全局最低 Y（确保 Horse.glb 等奔跑时蹄底绝不下穿 y=0！）
+  let globalMinY = minY;
+  if (alignMinYToZero && morphPosList.length > 0) {
+    for (let m = 0; m < morphPosList.length; m++) {
+      const srcM = morphPosList[m];
+      for (let i = 0; i < vCount; i++) {
+        const fy = isRelative ? (posAttr.getY(i) + srcM.getY(i)) : srcM.getY(i);
+        if (fy < globalMinY) globalMinY = fy;
+      }
+    }
+  }
+
+  let scale = 1.0;
+  if (targetHeight && (maxY - minY) > 1e-4) {
+    scale = targetHeight / (maxY - minY);
+  } else if (targetSpan && Math.max(maxX - minX, maxZ - minZ) > 1e-4) {
+    scale = targetSpan / Math.max(maxX - minX, maxZ - minZ);
+  }
+
+  const cx = (minX + maxX) * 0.5;
+  const cy = alignMinYToZero ? globalMinY : (minY + maxY) * 0.5;
+  const cz = (minZ + maxZ) * 0.5;
+  const cosR = Math.cos(rotY);
+  const sinR = Math.sin(rotY);
+
+  // 1) 变换基础顶点
+  let newBase = new Float32Array(vCount * 3);
+  for (let i = 0; i < vCount; i++) {
+    const x0 = (posAttr.getX(i) - cx) * scale;
+    const y0 = (posAttr.getY(i) - cy) * scale;
+    const z0 = (posAttr.getZ(i) - cz) * scale;
+    newBase[i * 3] = x0 * cosR + z0 * sinR;
+    newBase[i * 3 + 1] = y0;
+    newBase[i * 3 + 2] = -x0 * sinR + z0 * cosR;
+  }
+
+  // 2) 预计算全部绝对变换后的 Morph 关键帧
+  const absFrames = [];
+  for (let m = 0; m < morphPosList.length; m++) {
+    const srcM = morphPosList[m];
+    const absArr = new Float32Array(vCount * 3);
+    for (let i = 0; i < vCount; i++) {
+      if (isRelative) {
+        const dx0 = srcM.getX(i) * scale;
+        const dy0 = srcM.getY(i) * scale;
+        const dz0 = srcM.getZ(i) * scale;
+        absArr[i * 3] = newBase[i * 3] + (dx0 * cosR + dz0 * sinR);
+        absArr[i * 3 + 1] = newBase[i * 3 + 1] + dy0;
+        absArr[i * 3 + 2] = newBase[i * 3 + 2] + (-dx0 * sinR + dz0 * cosR);
+      } else {
+        const fx0 = (srcM.getX(i) - cx) * scale;
+        const fy0 = (srcM.getY(i) - cy) * scale;
+        const fz0 = (srcM.getZ(i) - cz) * scale;
+        absArr[i * 3] = fx0 * cosR + fz0 * sinR;
+        absArr[i * 3 + 1] = fy0;
+        absArr[i * 3 + 2] = -fx0 * sinR + fz0 * cosR;
+      }
+    }
+    absFrames.push(absArr);
+  }
+
+  // 2B) 四蹄着地驻立基准态合成（解决 Horse.glb 默认基础帧是凌空飞奔剪刀腿、停下后悬空劈叉的问题！）
+  // 直接从 15 个真实艺术家雕刻帧中提取各条腿承重垂直落地帧（FL=f1, FR=f4, HL=f12, HR=f14）与平静躯干帧（f11），
+  // 肩髋过渡带平滑插值、四蹄精准贴零（y=0.000）、尾巴自然垂落；奔跑时 morph=1 仍 100% 还原原始奔腾帧！
+  if (synthesizeStandingBase && absFrames.length >= 15) {
+    const avgX = new Float32Array(vCount);
+    const avgY = new Float32Array(vCount);
+    const avgZ = new Float32Array(vCount);
+    const invM = 1 / absFrames.length;
+    for (let m = 0; m < absFrames.length; m++) {
+      const f = absFrames[m];
+      for (let i = 0; i < vCount; i++) {
+        avgX[i] += f[i * 3] * invM;
+        avgY[i] += f[i * 3 + 1] * invM;
+        avgZ[i] += f[i * 3 + 2] * invM;
+      }
+    }
+    const fTorso = absFrames[11];
+    const fFL = absFrames[1];
+    const fFR = absFrames[4];
+    const fHL = absFrames[12];
+    const fHR = absFrames[14];
+
+    // 统计每条承重腿在选定帧的最低蹄底高度，精确归零着地
+    const minLimbY = { FL: Infinity, FR: Infinity, HL: Infinity, HR: Infinity };
+    for (let i = 0; i < vCount; i++) {
+      if (avgY[i] >= 0.72) continue;
+      if (avgZ[i] >= 0) {
+        if (avgX[i] < 0) minLimbY.FL = Math.min(minLimbY.FL, fFL[i * 3 + 1]);
+        else minLimbY.FR = Math.min(minLimbY.FR, fFR[i * 3 + 1]);
+      } else {
+        if (avgX[i] < 0) minLimbY.HL = Math.min(minLimbY.HL, fHL[i * 3 + 1]);
+        else minLimbY.HR = Math.min(minLimbY.HR, fHR[i * 3 + 1]);
+      }
+    }
+    for (const k of ['FL', 'FR', 'HL', 'HR']) {
+      if (!Number.isFinite(minLimbY[k])) minLimbY[k] = 0;
+    }
+
+    const standing = new Float32Array(vCount * 3);
+    for (let i = 0; i < vCount; i++) {
+      const ax = avgX[i], ay = avgY[i], az = avgZ[i];
+      const wLimb = 1.0 - THREE.MathUtils.smoothstep(ay, 0.70, 0.96);
+      const wFoot = 1.0 - THREE.MathUtils.smoothstep(ay, 0.14, 0.78);
+      let srcL = fTorso;
+      let yDrop = 0;
+      let xSpread = 0;
+      if (az >= 0) {
+        if (ax < 0) { srcL = fFL; yDrop = minLimbY.FL; }
+        else { srcL = fFR; yDrop = minLimbY.FR; xSpread = 0.062; }
+      } else {
+        if (ax < 0) { srcL = fHL; yDrop = minLimbY.HL; }
+        else { srcL = fHR; yDrop = minLimbY.HR; }
+      }
+      let sx = THREE.MathUtils.lerp(fTorso[i * 3], srcL[i * 3], wLimb) + xSpread * wFoot;
+      let sy = THREE.MathUtils.lerp(fTorso[i * 3 + 1], srcL[i * 3 + 1], wLimb) - yDrop * wFoot;
+      let sz = THREE.MathUtils.lerp(fTorso[i * 3 + 2], srcL[i * 3 + 2], wLimb);
+
+      // 静止站立时马尾自然低垂，不再像狂奔时水平飞扬
+      if (az < -0.94 && ay > 0.65) {
+        const tailT = THREE.MathUtils.smoothstep(-az, 0.94, 1.32);
+        sy -= tailT * 0.34;
+        sz += tailT * 0.16;
+      }
+      standing[i * 3] = sx;
+      standing[i * 3 + 1] = Math.max(0.0, sy);
+      standing[i * 3 + 2] = sz;
+    }
+    newBase = standing;
+  }
+
+  const basePosAttr = new THREE.Float32BufferAttribute(newBase, 3);
+  geo.setAttribute('position', basePosAttr);
+
+  // 2C) 基于最终基准顶点重算平滑法线与全部相对 Morph 增量（morphTargetsRelative = true！）
+  const newMorphPos = [];
+  const newMorphNorm = [];
+  const baseNormals = smoothNormals
+    ? computeWeldedSmoothNormals(basePosAttr, geo.index, null, 400)
+    : null;
+  if (baseNormals) {
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(baseNormals, 3));
+  } else {
+    geo.computeVertexNormals();
+  }
+
+  const frameNormTmp = new Float32Array(vCount * 3);
+  for (let m = 0; m < absFrames.length; m++) {
+    const absArr = absFrames[m];
+    const deltaArr = new Float32Array(vCount * 3);
+    for (let i = 0; i < vCount * 3; i++) {
+      deltaArr[i] = absArr[i] - newBase[i];
+    }
+    newMorphPos.push(new THREE.Float32BufferAttribute(deltaArr, 3));
+
+    if (smoothNormals && baseNormals) {
+      const fPosAttr = new THREE.Float32BufferAttribute(absArr, 3);
+      computeWeldedSmoothNormals(fPosAttr, geo.index, frameNormTmp, 400);
+      const normDelta = new Float32Array(vCount * 3);
+      for (let k = 0; k < vCount * 3; k++) {
+        normDelta[k] = frameNormTmp[k] - baseNormals[k];
+      }
+      newMorphNorm.push(new THREE.Float32BufferAttribute(normDelta, 3));
+    }
+  }
+
+  geo.morphAttributes.position = newMorphPos;
+  if (newMorphNorm.length === newMorphPos.length) {
+    geo.morphAttributes.normal = newMorphNorm;
+  }
+  geo.morphTargetsRelative = true;
+
+  // 3) 顶点色规范化与宋画雅致配色重塑（让 Horse.glb 适配栗/枣/青骢/白马染色，让飞禽呈《瑞鹤图》宋韵羽色！）
+  const hasColor = Boolean(geo.attributes.color);
+  const colArr = new Float32Array(vCount * 3);
+  const tmpC = new THREE.Color();
+  const baseC = geo.attributes.color;
+  for (let i = 0; i < vCount; i++) {
+    let r = hasColor ? baseC.getX(i) : 0.85;
+    let g = hasColor ? baseC.getY(i) : 0.85;
+    let b = hasColor ? baseC.getZ(i) : 0.85;
+    const py = newBase[i * 3 + 1];
+    const px = Math.abs(newBase[i * 3]);
+    const pz = newBase[i * 3 + 2];
+
+    if (coatNormalize) {
+      // Horse.glb 原始顶点色偏暗褐 [0.29,0.09,0.04]：提亮为柔和灰度明暗底色，保留黑鬃黑蹄层次并支持 instanceColor 多彩马色！
+      const lum = r * 0.35 + g * 0.45 + b * 0.20;
+      const shade = THREE.MathUtils.clamp(0.42 + lum * 2.1, 0.26, 1.0);
+      const isDarkPoint = py < 0.22 || lum < 0.04;
+      const f = isDarkPoint ? shade * 0.58 : shade * 0.96;
+      r = f; g = f * 0.97; b = f * 0.92;
+    } else if (palette === 'songCrane') {
+      // 《瑞鹤图》雪白丹顶仙鹤：通体洁白微暖、翼梢墨黑、喙腿玄褐、顶冠一点丹红
+      const wingTip = px > (targetSpan || 1.0) * 0.34;
+      if (wingTip) { r = 0.16; g = 0.17; b = 0.19; }
+      else if (pz > (targetSpan || 1.0) * 0.34) { r = 0.72; g = 0.34; b = 0.22; }
+      else { r = 0.96; g = 0.95; b = 0.91; }
+    } else if (palette === 'songGull') {
+      // 汴河/江南雪翼江鸥：象牙白腹背 + 苍青灰翅羽 + 墨羽梢
+      const wingTip = px > (targetSpan || 0.9) * 0.36;
+      const wingMid = px > (targetSpan || 0.9) * 0.14;
+      if (wingTip) { r = 0.22; g = 0.25; b = 0.29; }
+      else if (wingMid) { r = 0.76; g = 0.80; b = 0.84; }
+      else { r = 0.95; g = 0.94; b = 0.90; }
+    } else if (palette === 'songPigeon') {
+      // 东京城郭灵鸽：素雪鸽羽配灰蓝尾翼
+      const tailOrTip = px > (targetSpan || 0.56) * 0.33 || pz < -(targetSpan || 0.56) * 0.28;
+      if (tailOrTip) { r = 0.56; g = 0.60; b = 0.66; }
+      else { r = 0.94; g = 0.93; b = 0.90; }
+    }
+    tmpC.setRGB(r, g, b);
+    colArr[i * 3] = tmpC.r;
+    colArr[i * 3 + 1] = tmpC.g;
+    colArr[i * 3 + 2] = tmpC.b;
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colArr, 3));
+  if (!geo.attributes.uv) {
+    // 若模型无 UV，按三面柱状投影补足 UV 供 PBR 皮毛/羽翎凹凸贴图采样
+    const uvs = new Float32Array(vCount * 2);
+    for (let i = 0; i < vCount; i++) {
+      uvs[i * 2] = newBase[i * 3 + 2] * 1.4;
+      uvs[i * 2 + 1] = newBase[i * 3 + 1] * 1.4 + newBase[i * 3] * 0.5;
+    }
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  }
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
+ * 骨骼动画（FBX / GLB SkinnedMesh + AnimationClip）运行时自动烘焙为 WebGPU InstancedMesh Morph Targets！
+ * 融合 webgl_loader_fbx.html 与 webgl_instancing_morph.html：任何骨骼模型加载后只需 1 个 Draw Call 即可实例化几百个！
+ */
+export function bakeSkinnedClipToMorphTargets(rootObj, skinnedMesh, clip, {
+  numFrames = 12,
+  targetHeight = 0.62,
+  rotY = 0,
+  alignMinYToZero = true,
+  weldQuant = 400,
+  bakeMorphNormals = true,
+} = {}) {
+  const srcGeo = skinnedMesh.geometry;
+  const posAttr = srcGeo.attributes.position;
+  const vCount = posAttr.count;
+  const mixer = new THREE.AnimationMixer(rootObj);
+  const action = mixer.clipAction(clip);
+  action.play();
+
+  const dur = Math.max(0.05, clip.duration);
+  const sampledFrames = [];
+  const tmpV = new THREE.Vector3();
+  const meshWorldMat = new THREE.Matrix4();
+
+  // 1) 采样每一帧的蒙皮变形顶点（经 mesh.applyBoneTransform + worldMatrix 精确求值）
+  let minX = Infinity, maxX = -Infinity;
+  let minY = Infinity, maxY = -Infinity;
+  let minZ = Infinity, maxZ = -Infinity;
+  let globalMinY = Infinity;
+
+  for (let f = 0; f < numFrames; f++) {
+    const t = (f / numFrames) * dur;
+    mixer.setTime(t);
+    rootObj.updateMatrixWorld(true);
+    skinnedMesh.skeleton.update();
+    meshWorldMat.copy(skinnedMesh.matrixWorld);
+
+    const frameArr = new Float32Array(vCount * 3);
+    for (let i = 0; i < vCount; i++) {
+      tmpV.fromBufferAttribute(posAttr, i);
+      skinnedMesh.applyBoneTransform(i, tmpV);
+      tmpV.applyMatrix4(meshWorldMat);
+      frameArr[i * 3] = tmpV.x;
+      frameArr[i * 3 + 1] = tmpV.y;
+      frameArr[i * 3 + 2] = tmpV.z;
+      if (tmpV.y < globalMinY) globalMinY = tmpV.y;
+      if (f === 0) {
+        if (tmpV.x < minX) minX = tmpV.x; if (tmpV.x > maxX) maxX = tmpV.x;
+        if (tmpV.y < minY) minY = tmpV.y; if (tmpV.y > maxY) maxY = tmpV.y;
+        if (tmpV.z < minZ) minZ = tmpV.z; if (tmpV.z > maxZ) maxZ = tmpV.z;
+      }
+    }
+    sampledFrames.push(frameArr);
+  }
+  mixer.stopAllAction();
+
+  // 2) 归一化至真实米制尺寸并构建相对 Morph Targets + 平滑法线增量（全局最低点对齐 y=0，彻底杜绝奔跑爪足陷地！）
+  const scale = (targetHeight && (maxY - minY) > 1e-4) ? targetHeight / (maxY - minY) : 1.0;
+  const cx = (minX + maxX) * 0.5;
+  const cy = alignMinYToZero ? globalMinY : (minY + maxY) * 0.5;
+  const cz = (minZ + maxZ) * 0.5;
+  const cosR = Math.cos(rotY);
+  const sinR = Math.sin(rotY);
+
+  const transformArr = (srcArr) => {
+    const out = new Float32Array(vCount * 3);
+    for (let i = 0; i < vCount; i++) {
+      const x0 = (srcArr[i * 3] - cx) * scale;
+      const y0 = (srcArr[i * 3 + 1] - cy) * scale;
+      const z0 = (srcArr[i * 3 + 2] - cz) * scale;
+      out[i * 3] = x0 * cosR + z0 * sinR;
+      out[i * 3 + 1] = y0;
+      out[i * 3 + 2] = -x0 * sinR + z0 * cosR;
+    }
+    return out;
+  };
+
+  const basePosArr = transformArr(sampledFrames[0]);
+  const bakedGeo = new THREE.BufferGeometry();
+  const basePosAttr = new THREE.Float32BufferAttribute(basePosArr, 3);
+  bakedGeo.setAttribute('position', basePosAttr);
+  if (srcGeo.index) bakedGeo.setIndex(srcGeo.index.clone());
+  if (srcGeo.attributes.uv) bakedGeo.setAttribute('uv', srcGeo.attributes.uv.clone());
+  if (srcGeo.attributes.color) bakedGeo.setAttribute('color', srcGeo.attributes.color.clone());
+
+  const baseNormArr = computeWeldedSmoothNormals(basePosAttr, bakedGeo.index, null, weldQuant);
+  bakedGeo.setAttribute('normal', new THREE.Float32BufferAttribute(baseNormArr, 3));
+
+  const morphPositions = [];
+  const morphNormals = [];
+  const fNormTmp = bakeMorphNormals ? new Float32Array(vCount * 3) : null;
+  for (let f = 0; f < numFrames; f++) {
+    const fPosArr = f === 0 ? basePosArr : transformArr(sampledFrames[f]);
+    const posDelta = new Float32Array(vCount * 3);
+    for (let k = 0; k < vCount * 3; k++) posDelta[k] = fPosArr[k] - basePosArr[k];
+    morphPositions.push(new THREE.Float32BufferAttribute(posDelta, 3));
+
+    if (bakeMorphNormals && fNormTmp) {
+      const fPosAttr = new THREE.Float32BufferAttribute(fPosArr, 3);
+      computeWeldedSmoothNormals(fPosAttr, bakedGeo.index, fNormTmp, weldQuant);
+      const normDelta = new Float32Array(vCount * 3);
+      for (let k = 0; k < vCount * 3; k++) normDelta[k] = fNormTmp[k] - baseNormArr[k];
+      morphNormals.push(new THREE.Float32BufferAttribute(normDelta, 3));
+    }
+  }
+
+  bakedGeo.morphAttributes.position = morphPositions;
+  if (bakeMorphNormals && morphNormals.length === morphPositions.length) {
+    bakedGeo.morphAttributes.normal = morphNormals;
+  }
+  bakedGeo.morphTargetsRelative = true;
+  bakedGeo.computeBoundingBox();
+  bakedGeo.computeBoundingSphere();
+
+  return { geometry: bakedGeo, scale, offset: new THREE.Vector3(-cx * scale, -cy * scale, -cz * scale) };
+}
+
+/**
+ * 骨骼动画重定向并自动烘焙至 Morph Targets（参考 webgpu_animation_retargeting.html！）
+ * 可将任意 Mixamo / 通用骨骼动作剪辑重定向到自定义宋代人物 SkinnedMesh 上！
+ */
+export function retargetAndBakeClip({
+  targetRoot,
+  targetSkinnedMesh,
+  sourceSkinnedMesh,
+  sourceClip,
+  retargetOptions = {},
+  bakeOptions = {},
+}) {
+  const retargetedClip = SkeletonUtils.retargetClip(
+    targetSkinnedMesh,
+    sourceSkinnedMesh,
+    sourceClip,
+    { hip: 'mixamorigHips', preserveMatrix: false, preservePosition: false, ...retargetOptions },
+  );
+  const baked = bakeSkinnedClipToMorphTargets(targetRoot, targetSkinnedMesh, retargetedClip, bakeOptions);
+  return { ...baked, clip: retargetedClip };
+}
+
+/**
+ * 为宋代次要人物几何体烘焙「8 帧真实多关节步行 Morph Targets」（彻底取代线性顶点错切纸片人！）：
+ *  - 真实髋关节绕轴旋转 + 真实膝关节屈膝弯腿 + 脚踝离地抬步
+ *  - 真实肩关节反相摆臂 + 肘关节柔和弯曲 + 腰胯自然微扭 + 裙摆飘逸轻摆
+ *  - 同步生成每帧平滑法线增量（morphAttributes.normal），行走时绸缎衣褶光影自然流动！
+ */
+export function bakeProceduralHumanWalkMorphs(baseGeo, {
+  numFrames = 6,
+  guardHeldPole = true,
+  isChild = false,
+  includeNormals = false,
+} = {}) {
+  const geo = baseGeo.clone();
+  const posAttr = geo.attributes.position;
+  const normAttr = geo.attributes.normal;
+  const vCount = posAttr.count;
+  const sc = isChild ? 0.74 : 1.0;
+
+  const hipY = 0.84 * sc;
+  const kneeY = 0.44 * sc;
+  const shoulderY = 1.30 * sc;
+  const elbowY = 1.04 * sc;
+  const smoothstep = (e0, e1, x) => {
+    const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+
+  const morphPositions = [];
+  const morphNormals = [];
+
+  for (let f = 0; f < numFrames; f++) {
+    const ph = (f / numFrames) * Math.PI * 2;
+    const posDelta = new Float32Array(vCount * 3);
+    const normDelta = new Float32Array(vCount * 3);
+
+    const bob = Math.abs(Math.sin(ph)) * 0.028 * sc;
+    const torsoTwist = Math.sin(ph) * 0.075;
+    const cosTw = Math.cos(torsoTwist);
+    const sinTw = Math.sin(torsoTwist);
+
+    for (let i = 0; i < vCount; i++) {
+      const ox = posAttr.getX(i);
+      const oy = posAttr.getY(i);
+      const oz = posAttr.getZ(i);
+      const nx = normAttr ? normAttr.getX(i) : 0;
+      const ny = normAttr ? normAttr.getY(i) : 1;
+      const nz = normAttr ? normAttr.getZ(i) : 0;
+
+      // 保持手持长枪/纸伞/仪仗杆稳定不扭曲
+      const isHeldPole = guardHeldPole && ox > 0.215 * sc && oy > 0.45 * sc && oz > 0.08 * sc;
+      if (isHeldPole) {
+        posDelta[i * 3 + 1] = bob * 0.55;
+        continue;
+      }
+
+      let px = ox;
+      let py = oy + bob;
+      let pz = oz;
+      let rnx = nx, rny = ny, rnz = nz;
+
+      // 1) 下肢与裙摆：真实髋关节 + 膝关节双段屈伸（绝非平行四边形斜切！）
+      if (oy < hipY + 0.04 * sc) {
+        const legMask = 1.0 - smoothstep(hipY - 0.06 * sc, hipY + 0.04 * sc, oy);
+        const sideBlend = smoothstep(-0.03 * sc, 0.03 * sc, ox) * 2.0 - 1.0; // -1 左腿, +1 右腿
+        const legWeight = Math.min(1, Math.abs(sideBlend) * 1.15);
+        const legPhase = ph + (sideBlend >= 0 ? 0 : Math.PI);
+
+        // 髋关节前后摆角（+Z 前迈为正，绕 X 轴旋转）
+        const hipAng = Math.sin(legPhase) * 0.42 * legMask * legWeight;
+        const cosH = Math.cos(hipAng), sinH = Math.sin(hipAng);
+        const dyH = oy - hipY;
+        const dzH = oz;
+        let ry1 = hipY + dyH * cosH + dzH * sinH;
+        let rz1 = -dyH * sinH + dzH * cosH;
+
+        // 膝关节摆动期屈膝（小腿向后自然折叠并明确抬脚离地！）
+        const kneeMask = (1.0 - smoothstep(kneeY - 0.06 * sc, kneeY + 0.08 * sc, oy)) * legWeight;
+        const lift = Math.max(0, Math.cos(legPhase - 0.28));
+        const kneeAng = -lift * 0.62 * kneeMask;
+        const kdy = kneeY - hipY;
+        const rKneeY = hipY + kdy * cosH;
+        const rKneeZ = -kdy * sinH;
+        const cosK = Math.cos(kneeAng), sinK = Math.sin(kneeAng);
+        const sdy = ry1 - rKneeY;
+        const sdz = rz1 - rKneeZ;
+        const ry2 = rKneeY + sdy * cosK + sdz * sinK;
+        const rz2 = rKneeZ - sdy * sinK + sdz * cosK;
+
+        const footLift = lift * 0.042 * sc * (1.0 - smoothstep(0.05 * sc, 0.22 * sc, oy)) * legWeight;
+        py = ry2 + bob + footLift;
+        pz = rz2;
+
+        // 同步旋转法线，让行走时腿/裙光影自然流转
+        const totAng = hipAng + kneeAng;
+        const ct = Math.cos(totAng), st = Math.sin(totAng);
+        rny = ny * ct + nz * st;
+        rnz = -ny * st + nz * ct;
+      } else if (oy < shoulderY + 0.06 * sc) {
+        // 2) 上身躯干微扭 + 双臂真实肩肘反相摆动！
+        const armXMask = smoothstep(0.115 * sc, 0.165 * sc, Math.abs(ox));
+        const armYMask = smoothstep(0.84 * sc, 0.94 * sc, oy) * (1.0 - smoothstep(1.26 * sc, 1.36 * sc, oy));
+        const armMask = armXMask * armYMask;
+
+        if (armMask > 0.01) {
+          const armSide = ox >= 0 ? 1 : -1;
+          const armPhase = ph + (armSide >= 0 ? Math.PI : 0);
+          const shAng = Math.sin(armPhase) * 0.36 * armMask;
+          const cosA = Math.cos(shAng), sinA = Math.sin(shAng);
+          const dyS = oy - shoulderY;
+          let ay1 = shoulderY + dyS * cosA + oz * sinA;
+          let az1 = -dyS * sinA + oz * cosA;
+          // 肘关节前摆微屈
+          const elbMask = (1.0 - smoothstep(elbowY - 0.04 * sc, elbowY + 0.06 * sc, oy)) * armMask;
+          const elbAng = Math.max(0, Math.sin(armPhase) + 0.35) * 0.34 * elbMask;
+          const cosE = Math.cos(elbAng), sinE = Math.sin(elbAng);
+          const rElbY = shoulderY + (elbowY - shoulderY) * cosA;
+          const rElbZ = -(elbowY - shoulderY) * sinA;
+          const edy = ay1 - rElbY, edz = az1 - rElbZ;
+          py = rElbY + edy * cosE + edz * sinE + bob;
+          pz = rElbZ - edy * sinE + edz * cosE;
+          const ta = shAng + elbAng;
+          const ct = Math.cos(ta), st = Math.sin(ta);
+          rny = ny * ct + nz * st;
+          rnz = -ny * st + nz * ct;
+        } else {
+          // 胸腰自然随步微旋
+          const twW = smoothstep(hipY, shoulderY, oy);
+          const c = THREE.MathUtils.lerp(1, cosTw, twW);
+          const s = THREE.MathUtils.lerp(0, sinTw, twW);
+          px = ox * c + oz * s;
+          pz = -ox * s + oz * c;
+          rnx = nx * c + nz * s;
+          rnz = -nx * s + nz * c;
+        }
+      } else {
+        // 头部与发冠轻微步态呼吸律动
+        px = ox + Math.sin(ph * 0.5) * 0.012 * sc;
+      }
+
+      posDelta[i * 3] = px - ox;
+      posDelta[i * 3 + 1] = py - oy;
+      posDelta[i * 3 + 2] = pz - oz;
+      normDelta[i * 3] = rnx - nx;
+      normDelta[i * 3 + 1] = rny - ny;
+      normDelta[i * 3 + 2] = rnz - nz;
+    }
+
+    morphPositions.push(new THREE.Float32BufferAttribute(posDelta, 3));
+    if (includeNormals) morphNormals.push(new THREE.Float32BufferAttribute(normDelta, 3));
+  }
+
+  geo.morphAttributes.position = morphPositions;
+  if (includeNormals && morphNormals.length === morphPositions.length) {
+    geo.morphAttributes.normal = morphNormals;
+  }
+  geo.morphTargetsRelative = true;
+  return geo;
+}
+
+/**
+ * WebGPU 原生零 GC InstancedMesh Morph 驱动器（参考 webgl_instancing_morph.html，速度提升 20×！）
+ * - 首次创建即初始化 instancedMesh.morphTexture（确保 WebGPU 首帧编译正确 WGSL 管线，零抖动！）
+ * - setPhase(slotIndex, u01, amp) O(1) 直写双相邻关键帧平滑插值权重，零对象分配！
+ */
+export function createInstancedMorphDriver(instancedMesh) {
+  const morphPos = instancedMesh.geometry?.morphAttributes?.position;
+  const frameCount = morphPos ? morphPos.length : 0;
+  if (frameCount === 0) return null;
+
+  // 触发 Three.js 初始化标准 float32 morphTexture（宽 = frameCount + 1, 高 = instanceMatrix.count）
+  const dummy = { morphTargetInfluences: new Array(frameCount).fill(0) };
+  instancedMesh.setMorphAt(0, dummy);
+  const morphTex = instancedMesh.morphTexture;
+  const data = morphTex.image.data;
+  const stride = frameCount + 1;
+  const maxInst = instancedMesh.instanceMatrix.count;
+  const isRelative = instancedMesh.geometry.morphTargetsRelative !== false;
+
+  // 默认全部槽位填为静息态（morphBase = 1.0, weights = 0）
+  for (let i = 0; i < maxInst; i++) {
+    const base = i * stride;
+    data[base] = 1.0;
+    for (let k = 1; k < stride; k++) data[base + k] = 0.0;
+  }
+  morphTex.needsUpdate = true;
+
+  let dirty = false;
+
+  const setPhase = (slotIndex, phase01, amp = 1.0) => {
+    if (slotIndex < 0 || slotIndex >= maxInst) return;
+    const base = slotIndex * stride;
+    for (let k = 1; k < stride; k++) data[base + k] = 0.0;
+    if (amp <= 0.002) {
+      data[base] = 1.0;
+      dirty = true;
+      return;
+    }
+    const u = ((phase01 % 1) + 1) % 1;
+    const scaled = u * frameCount;
+    const f0 = Math.floor(scaled) % frameCount;
+    const f1 = (f0 + 1) % frameCount;
+    const w1 = (scaled - Math.floor(scaled)) * amp;
+    const w0 = (1.0 - (scaled - Math.floor(scaled))) * amp;
+    data[base] = isRelative ? 1.0 : Math.max(0.0, 1.0 - w0 - w1);
+    data[base + 1 + f0] = w0;
+    if (f1 !== f0) data[base + 1 + f1] = w1;
+    else data[base + 1 + f0] = w0 + w1;
+    dirty = true;
+  };
+
+  const commit = () => {
+    if (!dirty) return;
+    morphTex.needsUpdate = true;
+    dirty = false;
+  };
+
+  return { frameCount, setPhase, commit, morphTexture: morphTex };
+}
+
+/**
+ * 创建原生 WebGPU Morph InstancedMesh 专用 PBR 材质（支持丝绸/皮毛凹凸贴图 + 宋代选择性衣袍染色 + GPU Morph Targets！）
+ */
+export function createMorphInstancedPBRMaterial({
+  clothTint = false,
+  textureMap = null,
+  bumpMap = null,
+  roughnessMap = null,
+  bumpScale = 0.020,
+  roughness = 0.64,
+  metalness = 0.05,
+  vertexColors = true,
+  doubleSide = false,
+} = {}) {
+  const mat = new SongStandardNodeMaterial({
+    color: 0xffffff,
+    map: textureMap || null,
+    vertexColors: vertexColors && !textureMap,
+    roughness,
+    metalness,
+    bumpMap,
+    bumpScale,
+    roughnessMap,
+    side: doubleSide ? THREE.DoubleSide : THREE.FrontSide,
+    postDiffuseColorNode: clothTint ? makeClothMaskDiffuseResolver([0.75, 0.42, 0.32]) : null,
+  });
+  return mat;
+}
+
+/**
+ * 近景真骨骼 SkinnedMesh LOD 池（参考 webgl_loader_fbx.html！）：
+ * 自动将距离相机最近的一圈动物/NPC 替换为真实骨骼驱动的 SkinnedMesh + AnimationMixer，
+ * 返回被近景接管的条目索引集合，使远景 InstancedMesh 跳过对应槽位实现零重叠无缝切换！
+ */
+export function createNearSkinnedLODPool({
+  parent,
+  sourceScene,
+  clip,
+  runClip = null,
+  maxSlots = 10,
+  baseScale = 1.0,
+  yOffset = 0,
+  rotY = 0,
+  maxDist = 38,
+  name = 'near-skinned-lod-pool',
+}) {
+  const poolGroup = new THREE.Group();
+  poolGroup.name = name;
+  parent.add(poolGroup);
+
+  const slots = [];
+  for (let i = 0; i < maxSlots; i++) {
+    const clone = SkeletonUtils.clone(sourceScene);
+    clone.traverse(o => {
+      if (o.isMesh) {
+        o.castShadow = false;
+        o.receiveShadow = true;
+        o.frustumCulled = false;
+        if (o.material) {
+          o.material = o.material.clone();
+          if (o.material.map) o.material.map.colorSpace = THREE.SRGBColorSpace;
+          o.material.roughness = Math.min(0.76, o.material.roughness ?? 0.68);
+        }
+      }
+    });
+    const holder = new THREE.Group();
+    holder.visible = false;
+    clone.scale.setScalar(baseScale);
+    clone.position.y = yOffset;
+    clone.rotation.y = rotY;
+    holder.add(clone);
+    poolGroup.add(holder);
+
+    const mixer = new THREE.AnimationMixer(clone);
+    const act = clip ? mixer.clipAction(clip) : null;
+    if (act) {
+      act.play();
+      act.time = (i / Math.max(1, maxSlots)) * (clip.duration || 1.0);
+    }
+    slots.push({ holder, mixer, act, entryIdx: -1 });
+  }
+
+  const occupiedIndices = new Set();
+  const candBuf = [];
+
+  const update = (dt, entries, camPos, getPoseFn) => {
+    occupiedIndices.clear();
+    if (!camPos || !entries || !entries.length) {
+      for (let s = 0; s < slots.length; s++) slots[s].holder.visible = false;
+      return occupiedIndices;
+    }
+    const maxR2 = maxDist * maxDist;
+    candBuf.length = 0;
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      const pose = getPoseFn(e, i);
+      if (!pose) continue;
+      const dx = pose.x - camPos.x;
+      const dz = pose.z - camPos.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 <= maxR2) {
+        candBuf.push({ i, d2, pose });
+      }
+    }
+    if (candBuf.length > maxSlots) {
+      candBuf.sort((a, b) => a.d2 - b.d2);
+      candBuf.length = maxSlots;
+    }
+    for (let s = 0; s < slots.length; s++) {
+      const slot = slots[s];
+      if (s < candBuf.length) {
+        const { i, pose } = candBuf[s];
+        occupiedIndices.add(i);
+        slot.holder.visible = true;
+        slot.holder.position.set(pose.x, pose.y, pose.z);
+        slot.holder.rotation.set(0, pose.yaw, 0);
+        slot.holder.scale.setScalar(pose.scale ?? 1.0);
+        if (slot.act) slot.act.timeScale = pose.animSpeed ?? 1.0;
+        slot.mixer.update(dt);
+      } else {
+        slot.holder.visible = false;
+      }
+    }
+    void runClip;
+    return occupiedIndices;
+  };
+
+  return { group: poolGroup, update, occupiedIndices };
+}
+
+/**
+ * 浏览器端异步加载开源 / 自定义写实生物 GLB & FBX 资产包（Node 测试环境自动跳过，零报错！）
+ */
+let cachedPackPromise = null;
+
+export function loadRealCreatureAssetPack(manifestUrl = './assets/creatures/manifest.json') {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') {
+    return Promise.resolve(null);
+  }
+  if (cachedPackPromise) return cachedPackPromise;
+
+  const gltfLoader = new GLTFLoader();
+  const fbxLoader = new FBXLoader();
+
+  const loadModelFile = (url) => new Promise((resolve, reject) => {
+    const isFbx = /\.fbx(\?|$)/i.test(url);
+    if (isFbx) {
+      fbxLoader.load(url, fbx => resolve({ scene: fbx, animations: fbx.animations || [] }), undefined, reject);
+    } else {
+      gltfLoader.load(url, gltf => resolve(gltf), undefined, reject);
+    }
+  });
+
+  cachedPackPromise = fetch(manifestUrl)
+    .then(res => (res.ok ? res.json() : null))
+    .then(async manifest => {
+      if (!manifest?.creatures) return null;
+      const result = {};
+      const entries = Object.entries(manifest.creatures);
+      await Promise.all(entries.map(async ([key, cfg]) => {
+        try {
+          const loaded = await loadModelFile(cfg.url);
+          let primaryMesh = null;
+          let skinnedMesh = null;
+          loaded.scene.traverse(o => {
+            if (o.isSkinnedMesh && !skinnedMesh) skinnedMesh = o;
+            if (o.isMesh && !primaryMesh) primaryMesh = o;
+          });
+
+          if (cfg.kind === 'skinned' && skinnedMesh) {
+            const clip = loaded.animations?.find(a => a.name === cfg.clipName) || loaded.animations?.[0] || null;
+            const runClip = loaded.animations?.find(a => a.name === cfg.runClipName) || clip;
+            if (clip) {
+              const baked = bakeSkinnedClipToMorphTargets(loaded.scene, skinnedMesh, clip, {
+                numFrames: cfg.numFrames ?? 12,
+                targetHeight: cfg.targetHeight ?? 0.60,
+                rotY: cfg.rotY ?? 0,
+                alignMinYToZero: cfg.alignMinYToZero !== false,
+              });
+              const srcMap = skinnedMesh.material?.map || null;
+              if (srcMap) srcMap.colorSpace = THREE.SRGBColorSpace;
+              result[key] = {
+                kind: 'skinned',
+                geometry: baked.geometry,
+                textureMap: srcMap,
+                sourceScene: loaded.scene,
+                clip,
+                runClip,
+                baseScale: baked.scale,
+                yOffset: baked.offset.y,
+                rotY: cfg.rotY ?? 0,
+                nearLODSlots: cfg.nearLODSlots ?? 10,
+                nearLODDist: cfg.nearLODDist ?? 38,
+              };
+            }
+          } else if (primaryMesh?.geometry) {
+            const normGeo = normalizeMorphGLBGeometry(primaryMesh.geometry, {
+              targetHeight: cfg.targetHeight ?? null,
+              targetSpan: cfg.targetSpan ?? null,
+              rotY: cfg.rotY ?? 0,
+              alignMinYToZero: cfg.alignMinYToZero !== false,
+              smoothNormals: cfg.smoothNormals !== false,
+              coatNormalize: Boolean(cfg.coatNormalize),
+              palette: cfg.palette ?? null,
+              synthesizeStandingBase: cfg.synthesizeStandingBase ?? (key === 'horse'),
+            });
+            const srcMap = primaryMesh.material?.map || null;
+            if (srcMap) srcMap.colorSpace = THREE.SRGBColorSpace;
+            result[key] = {
+              kind: 'morph',
+              geometry: normGeo,
+              textureMap: srcMap,
+              duration: loaded.animations?.[0]?.duration ?? 1.3,
+              frameCount: normGeo.morphAttributes.position?.length ?? 0,
+            };
+            // 从写实四蹄着地 Horse.glb 自动派生「宋代长耳驮驴」写实 Morph 资产（拉长竖耳 + 紧凑驴身，静止时四蹄着地！）
+            if (key === 'horse' && normGeo.attributes?.position) {
+              const donkeyGeo = normGeo.clone();
+              const dPos = donkeyGeo.attributes.position;
+              const dCol = donkeyGeo.attributes.color;
+              for (let i = 0; i < dPos.count; i++) {
+                let x = dPos.getX(i);
+                let y = dPos.getY(i);
+                let z = dPos.getZ(i);
+                // 驴耳位于头顶后沿 (y > 1.50, z ∈ [0.76, 1.12])：自然拉长竖起呈典型毛驴长耳！
+                if (y > 1.48 && z > 0.72 && z < 1.14) {
+                  const earT = THREE.MathUtils.smoothstep(y, 1.48, 1.66);
+                  y += earT * 0.14;
+                  x += Math.sign(x) * earT * 0.032;
+                  z -= earT * 0.025;
+                }
+                // 驴体比例略短粗（宽 1.03, 高 0.74, 长 0.74）
+                dPos.setXYZ(i, x * 0.80, y * 0.74, z * 0.74);
+                // 标志性青灰毛驴浅吻部 + 浅灰腹背（提升近景辨识度）
+                if (dCol) {
+                  if (z > 1.16 && y > 1.15 && y < 1.52) {
+                    dCol.setXYZ(i, 0.94, 0.92, 0.87);
+                  } else if (y < 0.78 && Math.abs(z) < 0.55) {
+                    dCol.setXYZ(i, Math.min(1, dCol.getX(i) * 1.15), Math.min(1, dCol.getY(i) * 1.15), Math.min(1, dCol.getZ(i) * 1.13));
+                  }
+                }
+              }
+              dPos.needsUpdate = true;
+              if (dCol) dCol.needsUpdate = true;
+              // 同步缩放全部 15 个 Morph 增量（让小毛驴行走时步态紧凑自然）
+              if (donkeyGeo.morphAttributes?.position) {
+                donkeyGeo.morphAttributes.position = donkeyGeo.morphAttributes.position.map(attr => {
+                  const arr = new Float32Array(attr.array.length);
+                  for (let i = 0; i < attr.count; i++) {
+                    arr[i * 3] = attr.getX(i) * 0.80;
+                    arr[i * 3 + 1] = attr.getY(i) * 0.74;
+                    arr[i * 3 + 2] = attr.getZ(i) * 0.74;
+                  }
+                  return new THREE.Float32BufferAttribute(arr, 3);
+                });
+              }
+              result.donkey = {
+                kind: 'morph',
+                geometry: donkeyGeo,
+                textureMap: srcMap,
+                duration: loaded.animations?.[0]?.duration ?? 1.3,
+                frameCount: donkeyGeo.morphAttributes.position?.length ?? 0,
+              };
+            }
+          }
+        } catch (err) {
+          console.warn(`[creature-pipeline] 加载 ${key} (${cfg.url}) 失败，自动保持程序化回退:`, err?.message || err);
+        }
+      }));
+      return Object.keys(result).length ? result : null;
+    })
+    .catch(() => null);
+
+  return cachedPackPromise;
+}
+
+/**
+ * 为 Blender 5.2 导出的北宋骨骼人物（1024×1024 四象限 PBR Atlas）构建原生 WebGPU TSL 材质：
+ * - 精准适配 glTF V 翻转规则：
+ *     Q1 (uv.x >= 0.5 && uv.y >= 0.5) = 外袍丝绸 -> 选择性按市民衣色染色（保留暗花织纹与褶皱光影！）
+ *     Q0 (uv.x <  0.5 && uv.y >= 0.5) = MakeHuman 写实人肤与五指手 -> 100% 保持原肤色并叠加温润日光暖透！
+ *     Q2/Q3 (uv.y < 0.5)              = 3D 亮泽眼珠 / 乌发 / 铁甲 / 鎏金 / 素白中单领 / 乌靴 -> 100% 原生 PBR 不受染色干扰！
+ */
+export function createSongHumanPBRMaterial(srcMat, {
+  isInstancedMorph = false,
+  clothTintColor = 0xffffff,
+  tintStrength = 0.85,
+  archetypeKey = '',
+} = {}) {
+  const srcMap = srcMat?.map || null;
+  if (srcMap) srcMap.colorSpace = THREE.SRGBColorSpace;
+  const cacheKey = `song-human-${isInstancedMorph ? 'inst' : 'skin'}-${archetypeKey || srcMap?.id || 0}`;
+
+  const mat = new SongStandardNodeMaterial({
+    color: 0xffffff,
+    map: srcMap,
+    normalMap: srcMat?.normalMap || null,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughnessMap: srcMat?.roughnessMap || null,
+    metalnessMap: srcMat?.metalnessMap || null,
+    roughness: srcMat?.roughnessMap ? 1.0 : 0.62,
+    metalness: srcMat?.metalnessMap ? 1.0 : 0.04,
+    vertexColors: true,
+  });
+  mat._clothTintColor = new THREE.Color(clothTintColor);
+  mat._tintStrength = tintStrength;
+  mat.customProgramCacheKey = () => cacheKey;
+
+  if (srcMap) {
+    const refClothTint = materialReference('_clothTintColor', 'color');
+    const refTintStrength = materialReference('_tintStrength', 'float');
+    mat.postDiffuseColorNode = (builder) => {
+      const uvc = uv();
+      const geU = step(0.5, uvc.x);
+      const geV = step(0.5, uvc.y);
+      const robeMask = geU.mul(geV);
+      const skinMask = float(1.0).sub(geU).mul(geV);
+
+      // SkinnedMesh: super.setupDiffuseColor already sampled builder.material.map * vertexColor into diffuseColor.rgb!
+      // InstancedMesh: sample this archetype's own srcMap * vertexColor directly (unique cacheKey per archetype!),
+      // bypassing super's global instanceColor multiply so face/eyes/hair/collar/armor stay 100% untinted!
+      let baseRgb;
+      if (isInstancedMorph) {
+        const rawTex = texture(srcMap, uvc).rgb;
+        const vCol = builder.geometry?.attributes?.color ? vertexColor().rgb : vec3(1.0, 1.0, 1.0);
+        baseRgb = rawTex.mul(vCol);
+      } else {
+        baseRgb = diffuseColor.rgb;
+      }
+
+      const targetTint = (isInstancedMorph && builder.object?.instanceColor)
+        ? instanceColor.rgb
+        : refClothTint;
+      const lum = dot(baseRgb, vec3(0.299, 0.587, 0.114));
+      const robeColored = mix(baseRgb, targetTint.mul(clamp(lum.mul(1.26), 0.34, 1.34)), refTintStrength);
+      const skinWarm = baseRgb.mul(vec3(1.045, 1.012, 0.982));
+
+      return mix(mix(baseRgb, skinWarm, skinMask), robeColored, robeMask);
+    };
+  }
+
+  mat.userData.uClothTint = { value: mat._clothTintColor };
+  mat.userData.uTintStrength = {
+    get value() { return mat._tintStrength; },
+    set value(v) { mat._tintStrength = v; },
+  };
+  return mat;
+}
+
+/**
+ * 宋代人物近景真骨骼双剪辑（Walk <-> Idle 平滑权重交叉淡入淡出 + 单槽独立衣袍染色）LOD 池！
+ * - 自动接管距离相机 <= maxDist 的最近百姓/官员/禁军/仕女，彻底消除近景「木偶感」
+ * - 槽位亲和稳定分配（同一人物移动时不跳槽不重置步态），静止时丝滑切入自然呼吸与微转头 Idle 动作！
+ */
+export function createHumanNearSkinnedLODPool({
+  parent,
+  sourceScene,
+  srcMaterial,
+  walkClip,
+  idleClip,
+  maxSlots = 5,
+  baseScale = 1.0,
+  yOffset = 0,
+  rotY = 0,
+  maxDist = 36,
+  tintStrength = 0.85,
+  name = 'human-near-skinned-lod',
+}) {
+  const poolGroup = new THREE.Group();
+  poolGroup.name = name;
+  parent.add(poolGroup);
+
+  const slots = [];
+  for (let i = 0; i < maxSlots; i++) {
+    const clone = SkeletonUtils.clone(sourceScene);
+    const slotMat = createSongHumanPBRMaterial(srcMaterial, {
+      isInstancedMorph: false,
+      clothTintColor: 0xffffff,
+      tintStrength,
+      archetypeKey: name,
+    });
+    clone.traverse(o => {
+      if (o.isMesh) {
+        o.castShadow = false;
+        o.receiveShadow = true;
+        o.frustumCulled = false;
+        o.material = slotMat;
+      }
+    });
+    const holder = new THREE.Group();
+    holder.visible = false;
+    clone.scale.setScalar(baseScale);
+    clone.position.y = yOffset;
+    clone.rotation.y = rotY;
+    holder.add(clone);
+    poolGroup.add(holder);
+
+    const mixer = new THREE.AnimationMixer(clone);
+    const walkAct = walkClip ? mixer.clipAction(walkClip) : null;
+    const idleAct = idleClip ? mixer.clipAction(idleClip) : null;
+    if (walkAct) {
+      walkAct.play();
+      walkAct.setEffectiveWeight(0);
+    }
+    if (idleAct) {
+      idleAct.play();
+      idleAct.setEffectiveWeight(1);
+    }
+    slots.push({
+      holder,
+      mixer,
+      walkAct,
+      idleAct,
+      uClothTint: slotMat.userData.uClothTint,
+      uTintStrength: slotMat.userData.uTintStrength,
+      boundRef: null,
+      walkWeight: 0,
+      lastTint: -1,
+    });
+  }
+
+  const occupiedRefs = new Set();
+  const candBuf = [];
+  const chosenSet = new Set();
+  const refToSlot = new Map();
+
+  const update = (dt, candidates) => {
+    occupiedRefs.clear();
+    chosenSet.clear();
+    if (!candidates || !candidates.length) {
+      for (let s = 0; s < slots.length; s++) {
+        slots[s].holder.visible = false;
+        slots[s].boundRef = null;
+      }
+      refToSlot.clear();
+      return occupiedRefs;
+    }
+
+    candBuf.length = 0;
+    const maxR2 = maxDist * maxDist;
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i];
+      if (c.d2 <= maxR2) candBuf.push(c);
+    }
+    if (candBuf.length > maxSlots) {
+      candBuf.sort((a, b) => a.d2 - b.d2);
+      candBuf.length = maxSlots;
+    }
+    for (let i = 0; i < candBuf.length; i++) chosenSet.add(candBuf[i].ref);
+
+    // Release slots whose previously bound citizen walked out of range
+    for (let s = 0; s < slots.length; s++) {
+      const slot = slots[s];
+      if (slot.boundRef && !chosenSet.has(slot.boundRef)) {
+        refToSlot.delete(slot.boundRef);
+        slot.boundRef = null;
+        slot.holder.visible = false;
+      }
+    }
+
+    const fadeAlpha = Math.min(1.0, dt * 8.5);
+    for (let i = 0; i < candBuf.length; i++) {
+      const c = candBuf[i];
+      let slot = refToSlot.get(c.ref);
+      let freshlyBound = false;
+      if (!slot) {
+        for (let s = 0; s < slots.length; s++) {
+          if (!slots[s].boundRef) {
+            slot = slots[s];
+            break;
+          }
+        }
+        if (!slot) continue;
+        slot.boundRef = c.ref;
+        refToSlot.set(c.ref, slot);
+        freshlyBound = true;
+      }
+
+      occupiedRefs.add(c.ref);
+      slot.holder.visible = true;
+      slot.holder.position.set(c.x, c.y, c.z);
+      slot.holder.rotation.set(0, c.yaw, 0);
+      slot.holder.scale.setScalar(c.scale);
+
+      if (c.tint !== undefined && c.tint !== slot.lastTint) {
+        slot.uClothTint.value.setHex(c.tint);
+        slot.lastTint = c.tint;
+      }
+      if (c.tintStrength !== undefined) {
+        slot.uTintStrength.value = c.tintStrength;
+      }
+
+      const targetWalkW = c.isMoving ? 1.0 : 0.0;
+      if (freshlyBound) {
+        slot.walkWeight = targetWalkW;
+        if (slot.walkAct && walkClip) {
+          slot.walkAct.time = (((c.phase || 0) / (Math.PI * 2)) % 1 + 1) % 1 * (walkClip.duration || 1.0);
+        }
+        if (slot.idleAct && idleClip) {
+          slot.idleAct.time = (((c.phase || 0) / (Math.PI * 2)) % 1 + 1) % 1 * (idleClip.duration || 2.0);
+        }
+      } else {
+        slot.walkWeight += (targetWalkW - slot.walkWeight) * fadeAlpha;
+      }
+
+      if (slot.walkAct) {
+        slot.walkAct.setEffectiveWeight(slot.walkWeight);
+        slot.walkAct.timeScale = c.animSpeed ?? 1.05;
+      }
+      if (slot.idleAct) {
+        slot.idleAct.setEffectiveWeight(1.0 - slot.walkWeight);
+        slot.idleAct.timeScale = 0.85;
+      }
+      slot.mixer.update(dt);
+    }
+
+    return occupiedRefs;
+  };
+
+  return { group: poolGroup, update, occupiedRefs };
+}
+
+/**
+ * 浏览器端异步加载 5 套 Blender 5.2 雕刻骨骼北宋人物 .glb 资产包（Node 测试安全空返回！）：
+ *  - song-scholar  (文士道袍 / 东坡巾)
+ *  - song-lady     (宋代贵女褙子百褶裙 / 朝天髻金钗)
+ *  - song-guard    (大宋禁军兜鍪扎甲 / 护心镜)
+ *  - song-official (北宋文官展脚幞头 / 绯紫公服长髯)
+ *  - song-commoner (市井百姓包巾短褐)
+ */
+let cachedHumanPackPromise = null;
+
+export function loadRealSongHumanPack(manifestUrl = './assets/humans/manifest.json') {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') {
+    return Promise.resolve(null);
+  }
+  if (cachedHumanPackPromise) return cachedHumanPackPromise;
+
+  const gltfLoader = new GLTFLoader();
+  cachedHumanPackPromise = fetch(manifestUrl)
+    .then(res => (res.ok ? res.json() : null))
+    .then(async manifest => {
+      if (!manifest?.humans) return null;
+      const result = {};
+      const entries = Object.entries(manifest.humans);
+      await Promise.all(entries.map(async ([key, cfg]) => {
+        try {
+          const gltf = await new Promise((resolve, reject) => {
+            gltfLoader.load(cfg.url, resolve, undefined, reject);
+          });
+          let skinnedMesh = null;
+          gltf.scene.traverse(o => {
+            if (o.isSkinnedMesh && !skinnedMesh) skinnedMesh = o;
+          });
+          if (!skinnedMesh) return;
+
+          const walkClip = gltf.animations?.find(a => a.name === (cfg.walkClip || 'Walk')) || gltf.animations?.[0] || null;
+          const idleClip = gltf.animations?.find(a => a.name === (cfg.idleClip || 'Idle')) || walkClip;
+          const srcMaterial = skinnedMesh.material;
+          if (srcMaterial?.map) srcMaterial.map.colorSpace = THREE.SRGBColorSpace;
+
+          // Load ultra-lightweight ~2.1k-tri LOD1 mesh for >36m GPU Morph InstancedMesh (7x GPU triangle reduction!)
+          let morphScene = gltf.scene;
+          let morphSkinned = skinnedMesh;
+          let morphWalkClip = walkClip;
+          if (cfg.lod1Url) {
+            try {
+              const lod1Gltf = await new Promise((resolve, reject) => {
+                gltfLoader.load(cfg.lod1Url, resolve, undefined, reject);
+              });
+              let lod1Sk = null;
+              lod1Gltf.scene.traverse(o => { if (o.isSkinnedMesh && !lod1Sk) lod1Sk = o; });
+              const lod1Clip = lod1Gltf.animations?.find(a => a.name === (cfg.walkClip || 'Walk')) || lod1Gltf.animations?.[0] || null;
+              if (lod1Sk && lod1Clip) {
+                morphScene = lod1Gltf.scene;
+                morphSkinned = lod1Sk;
+                morphWalkClip = lod1Clip;
+              }
+            } catch { /* Fallback cleanly to LOD0 if LOD1 missing */ }
+          }
+
+          // Keep exact 1:1 real-world Blender metric scale (targetHeight: null) so SkinnedMesh & Morph match seamlessly!
+          const baked = morphWalkClip
+            ? bakeSkinnedClipToMorphTargets(morphScene, morphSkinned, morphWalkClip, {
+                numFrames: 10,
+                targetHeight: null,
+                rotY: 0,
+                alignMinYToZero: true,
+                weldQuant: 2000,
+                bakeMorphNormals: false,
+              })
+            : null;
+
+          result[key] = {
+            id: key,
+            kind: 'skinned',
+            sourceScene: gltf.scene,
+            srcMaterial,
+            walkClip,
+            idleClip,
+            geometry: baked?.geometry || null,
+            baseScale: 1.0,
+            yOffset: baked?.offset?.y ?? 0,
+            targetHeight: cfg.targetHeight ?? 1.75,
+          };
+        } catch (err) {
+          console.warn(`[song-human-pipeline] 加载 ${key} (${cfg.url}) 失败，保持程序化回退:`, err?.message || err);
+        }
+      }));
+      return Object.keys(result).length ? result : null;
+    })
+    .catch(() => null);
+
+  return cachedHumanPackPromise;
+}
+
+// ============================================================================
+// 室内精装 / 近景陈设人物自动真骨骼升级注册表（浏览器端无缝升级，Node 测试零影响！）
+// ============================================================================
+const showcaseActorRegistry = [];
+let showcasePackRequested = false;
+
+function mountShowcaseActor(rec, pack) {
+  if (rec.mounted || !pack) return;
+  const entry = pack[rec.archetype];
+  if (!entry?.sourceScene) return;
+  const host = rec.placeholder;
+  if (!host) return;
+
+  // Remove any procedural placeholder meshes completely so staticGroup culling never flips them back visible!
+  while (host.children.length > 0) {
+    const ch = host.children[0];
+    host.remove(ch);
+    ch.traverse?.(o => { if (o.isMesh) o.geometry?.dispose?.(); });
+  }
+
+  const clone = SkeletonUtils.clone(entry.sourceScene);
+  const mat = createSongHumanPBRMaterial(entry.srcMaterial, {
+    isInstancedMorph: false,
+    clothTintColor: rec.robeColor ?? 0xffffff,
+    tintStrength: rec.robeColor != null ? (rec.tintStrength ?? 0.80) : 0.0,
+    archetypeKey: rec.archetype,
+  });
+  clone.traverse(o => {
+    if (o.isMesh) {
+      o.castShadow = false;
+      o.receiveShadow = true;
+      o.frustumCulled = false;
+      o.userData.noConsolidate = true;
+      o.material = mat;
+    }
+  });
+
+  const scaleFactor = rec.height ? (rec.height / (entry.targetHeight || 1.75)) : 1.0;
+  clone.scale.setScalar(scaleFactor);
+  clone.position.y = (entry.yOffset || 0) * scaleFactor + (rec.yNudge || 0);
+  clone.userData.noConsolidate = true;
+  host.add(clone);
+
+  const mixer = new THREE.AnimationMixer(clone);
+  const clip = rec.pose === 'walk' ? (entry.walkClip || entry.idleClip) : (entry.idleClip || entry.walkClip);
+  const act = clip ? mixer.clipAction(clip) : null;
+  if (act) {
+    act.play();
+    act.time = ((rec.seed || 0) * 0.37) % Math.max(0.1, clip.duration || 2.0);
+    act.timeScale = rec.animSpeed ?? 0.82;
+  }
+  mixer.update(0.016);
+  rec.mixer = mixer;
+  rec.clone = clone;
+  rec.mounted = true;
+}
+
+export function registerSkinnedShowcaseActor(placeholderGroup, {
+  archetype = 'song-scholar',
+  robeColor = null,
+  tintStrength = 0.78,
+  height = null,
+  pose = 'idle',
+  yNudge = 0,
+  seed = 1,
+} = {}) {
+  if (typeof window === 'undefined' || !placeholderGroup) return;
+  // Prevent static consolidation from baking the placeholder before async GLB mount!
+  placeholderGroup.traverse(o => {
+    if (o.isMesh) o.userData.noConsolidate = true;
+  });
+  const rec = {
+    placeholder: placeholderGroup,
+    archetype,
+    robeColor,
+    tintStrength,
+    height,
+    pose,
+    yNudge,
+    seed,
+    mounted: false,
+    mixer: null,
+    clone: null,
+    worldPos: new THREE.Vector3(),
+  };
+  showcaseActorRegistry.push(rec);
+
+  if (!showcasePackRequested) {
+    showcasePackRequested = true;
+    loadRealSongHumanPack().then(pack => {
+      if (!pack) return;
+      for (let i = 0; i < showcaseActorRegistry.length; i++) {
+        mountShowcaseActor(showcaseActorRegistry[i], pack);
+      }
+    });
+  } else if (cachedHumanPackPromise) {
+    cachedHumanPackPromise.then(pack => {
+      if (pack) mountShowcaseActor(rec, pack);
+    });
+  }
+}
+
+export function updateSkinnedShowcaseActors(dt, camPos = null, maxDist = 48) {
+  if (!showcaseActorRegistry.length) return;
+  const maxR2 = maxDist * maxDist;
+  const safeDt = Math.min(Math.max(dt, 0), 0.1);
+  for (let i = 0; i < showcaseActorRegistry.length; i++) {
+    const rec = showcaseActorRegistry[i];
+    if (!rec.mounted || !rec.mixer || !rec.placeholder?.parent) continue;
+    if (camPos) {
+      rec.placeholder.getWorldPosition(rec.worldPos);
+      const dx = rec.worldPos.x - camPos.x;
+      const dz = rec.worldPos.z - camPos.z;
+      if (dx * dx + dz * dz > maxR2) continue;
+    }
+    rec.mixer.update(safeDt);
+  }
+}

@@ -1,0 +1,489 @@
+import * as THREE from 'three';
+import { createVillagePlantWindTSLMaterial } from './tsl/terrain-foliage-node.js';
+import { createVillagerClothTSLMaterial } from './tsl/crowd-fauna-node.js';
+import { createChimneySmokeSprite } from './tsl/vfx-world-node.js';
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+import {createVillagerGeometries} from './song-creatures.js';
+
+const TAU=Math.PI*2;
+const tint=(geometry,color)=>{
+  const value=new THREE.Color(color),colors=new Float32Array(geometry.attributes.position.count*3);
+  for(let i=0;i<colors.length;i+=3)colors.set([value.r,value.g,value.b],i);
+  geometry.setAttribute('color',new THREE.BufferAttribute(colors,3));return geometry;
+};
+function joined(parts){const geometry=mergeGeometries(parts);parts.forEach(part=>part.dispose());return geometry;}
+function ellipsoid(scale,position,color){const geometry=new THREE.SphereGeometry(1,10,7);geometry.scale(...scale);geometry.translate(...position);return color?tint(geometry,color):geometry;}
+function cylinder(top,bottom,length,position=[0,0,0],color){const geometry=new THREE.CylinderGeometry(top,bottom,length,10);geometry.translate(...position);return color?tint(geometry,color):geometry;}
+function instances(root,name,geometry,material,count){const mesh=new THREE.InstancedMesh(geometry,material,count);mesh.name=name;mesh.frustumCulled=false;root.add(mesh);return mesh;}
+
+function vegetationGeometry(reed=false){
+  const positions=[],colors=[],indices=[];
+  for(let blade=0;blade<(reed?4:5);blade++){
+    const angle=blade*2.399963,dx=Math.cos(angle),dz=Math.sin(angle),height=(reed?1.3:.46)*(1+(blade%3)*.18),start=positions.length/3;
+    for(let row=0;row<=3;row++){
+      const t=row/3,width=(reed?.035:.045)*(1-t)+.002,bend=t*t*(reed?.23:.15),color=new THREE.Color(reed?0x879563:0x668450).lerp(new THREE.Color(0xa6ad6e),t*.4);
+      for(const side of [-1,1]){positions.push(dx*bend-dz*width*side,t*height,dz*bend+dx*width*side);colors.push(color.r,color.g,color.b);}
+      if(row<3){const a=start+row*2;indices.push(a,a+2,a+1,a+1,a+2,a+3);}
+    }
+    if(reed){
+      const geometry=new THREE.CylinderGeometry(.027,.043,.28,5);geometry.translate(dx*.23,height-.05,dz*.23);
+      const p=geometry.attributes.position,index=geometry.index,offset=positions.length/3;
+      for(let i=0;i<p.count;i++){positions.push(p.getX(i),p.getY(i),p.getZ(i));colors.push(.4,.34,.18);}
+      for(let i=0;i<index.count;i++)indices.push(offset+index.getX(i));geometry.dispose();
+    }
+  }
+  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));geometry.setIndex(indices);geometry.computeVertexNormals();return geometry;
+}
+function flowersGeometry(){
+  const positions=[],colors=[],indices=[];
+  for(let flower=0;flower<3;flower++){
+    const angle=flower*2.4,cx=Math.cos(angle)*.12,cz=Math.sin(angle)*.12,height=.28+flower*.045;
+    let start=positions.length/3;positions.push(cx-.012,0,cz,cx+.012,0,cz,cx-.012,height,cz,cx+.012,height,cz);for(let i=0;i<4;i++)colors.push(.25,.39,.16);indices.push(start,start+2,start+1,start+1,start+2,start+3);
+    for(let petal=0;petal<5;petal++){
+      const a=petal/5*TAU,start=positions.length/3;
+      positions.push(cx,height,cz,cx+Math.cos(a-.35)*.075,height+.018,cz+Math.sin(a-.35)*.075,cx+Math.cos(a+.35)*.075,height+.018,cz+Math.sin(a+.35)*.075);
+      for(let i=0;i<3;i++)colors.push(.85,.82,.55);indices.push(start,start+1,start+2);
+    }
+  }
+  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));geometry.setIndex(indices);geometry.computeVertexNormals();return geometry;
+}
+function forestCrownGeometry(){
+  // 北宋青绿山水「攒针车轮松叶簇」高大古松冠盖（0 圆球/扁饼！7 组横斜松枝叶台 × 多簇放射状五顶点松针扇，疏朗透光、见枝见叶）
+  const positions=[],colors=[],indices=[];
+  const hubs=[
+    [-.34,.60,.06,.24,0x1e4331,0x55875d],
+    [.33,.72,-.07,.25,0x224a36,0x5e9164],
+    [-.18,.84,.22,.22,0x1d402f,0x4f8058],
+    [.22,.94,.18,.21,0x26503a,0x66996a],
+    [-.22,1.03,-.17,.22,0x204633,0x588a60],
+    [.14,1.10,-.14,.19,0x254e39,0x639668],
+    [.01,1.19,-.02,.26,0x29553e,0x6ea271],
+  ];
+  const subOffsets=[
+    [0,.012,0,1.00],
+    [-.46,-.008,.22,.82],
+    [.48,-.006,.18,.80],
+    [-.24,-.012,-.44,.78],
+    [.30,-.010,-.40,.78],
+    [.04,.032,.08,.70],
+  ];
+  const cBase=new THREE.Color(),cMid=new THREE.Color(),cTip=new THREE.Color();
+  hubs.forEach(([hx,hy,hz,spread,darkHex,brightHex],hIdx)=>{
+    cBase.setHex(darkHex);
+    cTip.setHex(brightHex);
+    cMid.copy(cBase).lerp(cTip,.56);
+    subOffsets.forEach(([ox,oy,oz,sc],sIdx)=>{
+      const cx=hx+ox*spread,cy=hy+oy,cz=hz+oz*spread;
+      const rFan=spread*.62*sc;
+      const fans=13;
+      for(let f=0;f<fans;f++){
+        const a=(f/fans)*TAU+hIdx*.91+sIdx*1.37+(f%2)*.08;
+        const pitch=.18+(f%3)*.13+(sIdx===5?.18:0);
+        const ca=Math.cos(a),sa=Math.sin(a);
+        const cp=Math.cos(pitch),sp=Math.sin(pitch);
+        const dx=ca*cp,dy=sp,dz=sa*cp;
+        const px=-sa,pz=ca;
+        const len=rFan*(.84+((f*5+sIdx)%3)*.12);
+        const hw=len*.28;
+        const start=positions.length/3;
+        positions.push(
+          cx,cy-.006,cz,
+          cx+dx*len*.54-px*hw,cy+dy*len*.52+.008,cz+dz*len*.54-pz*hw,
+          cx+dx*len-px*hw*.34,cy+dy*len-.004,cz+dz*len-pz*hw*.34,
+          cx+dx*len*1.06,cy+dy*len+.005,cz+dz*len*1.06,
+          cx+dx*len*.54+px*hw,cy+dy*len*.52+.008,cz+dz*len*.54+pz*hw,
+        );
+        colors.push(
+          cBase.r,cBase.g,cBase.b,
+          cMid.r,cMid.g,cMid.b,
+          cTip.r,cTip.g,cTip.b,
+          cTip.r,cTip.g,cTip.b,
+          cMid.r,cMid.g,cMid.b,
+        );
+        indices.push(start,start+1,start+2,start,start+2,start+3,start,start+3,start+4);
+      }
+    });
+  });
+  const geometry=new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const nrm=geometry.attributes.normal,v=new THREE.Vector3(),up=new THREE.Vector3(0,1,0);
+  for(let i=0;i<nrm.count;i++){
+    v.fromBufferAttribute(nrm,i);
+    if(v.y<0)v.negate();
+    v.lerp(up,.46).normalize();
+    nrm.setXYZ(i,v.x,v.y,v.z);
+  }
+  const out=geometry.toNonIndexed();
+  geometry.dispose();
+  return out;
+}
+function forestTrunkGeometry(){
+  const trunk=new THREE.CylinderGeometry(.016,.052,1.22,7,10).translate(0,.57,0),position=trunk.attributes.position;
+  for(let i=0;i<position.count;i++){const y=position.getY(i);position.setX(i,position.getX(i)+Math.sin(y*4.4)*.055+y*y*.018);position.setZ(i,position.getZ(i)+Math.sin(y*5.8)*.030);}
+  trunk.computeVertexNormals();const parts=[trunk];
+  const limbs=[
+    [[.02,.44,0],[-.34,.60,.06],.022,.009],
+    [[-.18,.53,.03],[-.44,.60,.15],.012,.006],
+    [[.01,.58,.01],[.33,.72,-.07],.021,.009],
+    [[.18,.66,-.03],[.42,.72,.04],.012,.006],
+    [[.01,.74,.02],[-.18,.84,.22],.018,.008],
+    [[-.10,.80,.13],[-.28,.84,.14],.010,.005],
+    [[.02,.86,.01],[.22,.94,.18],.017,.008],
+    [[.13,.91,.10],[.30,.94,.08],.010,.005],
+    [[.01,.95,-.01],[-.22,1.03,-.17],.016,.007],
+    [[-.12,.99,-.10],[-.12,1.03,-.28],.010,.005],
+    [[.02,1.03,-.01],[.14,1.10,-.14],.014,.006],
+  ];
+  for(const [a,b,rBottom,rTop]of limbs){
+    const start=new THREE.Vector3(...a),end=new THREE.Vector3(...b),direction=end.clone().sub(start),branch=new THREE.CylinderGeometry(rTop,rBottom,direction.length(),6);
+    branch.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),direction.normalize()));branch.translate(...start.add(end).multiplyScalar(.5).toArray());parts.push(branch);
+  }
+  return joined(parts);
+}
+function bambooGeometry(){
+  const pieces=[tint(new THREE.CylinderGeometry(.018,.028,1,6).translate(0,.5,0),0x698154)];
+  const positions=[],indices=[];
+  for(let branch=0;branch<9;branch++){
+    const angle=branch*2.399963,y=.36+branch*.075,dx=Math.cos(angle),dz=Math.sin(angle),start=positions.length/3;
+    positions.push(0,y,0,dx*.31-dz*.025,y+.05,dz*.31+dx*.025,dx*.42,y-.015,dz*.42,dx*.31+dz*.025,y+.05,dz*.31-dx*.025);indices.push(start,start+1,start+2,start,start+2,start+3);
+  }
+  const leaves=new THREE.BufferGeometry();leaves.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));leaves.setIndex(indices);leaves.computeVertexNormals();leaves.setAttribute('uv',new THREE.Float32BufferAttribute(new Float32Array(positions.length/3*2),2));pieces.push(tint(leaves,0x4f784c));return joined(pieces);
+}
+function windMaterial(){
+  return createVillagePlantWindTSLMaterial();
+}
+
+export function createVillageLife(parent,{groundAt,buildings,roads,surfaces,colliders}){
+  const root=new THREE.Group();root.name='living-villages-and-meadows';parent.add(root);
+  const windTime={value:0};let elapsed=0,seed=414971;
+  const random=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
+  const GRID=32,cellKey=(cx,cz)=>cx*65536+cz;
+  const insertGrid=(grid,item,minX,maxX,minZ,maxZ)=>{
+    const x0=Math.floor(minX/GRID),x1=Math.floor(maxX/GRID),z0=Math.floor(minZ/GRID),z1=Math.floor(maxZ/GRID);
+    for(let cx=x0;cx<=x1;cx++)for(let cz=z0;cz<=z1;cz++){
+      const k=cellKey(cx,cz);let bucket=grid.get(k);
+      if(!bucket){bucket=[];grid.set(k,bucket);}
+      bucket.push(item);
+    }
+  };
+  const buildingGrid=new Map();
+  const bounds=buildings.map(building=>{
+    const pts=building.courtyardFootprint?.length?[...building.footprint,...building.courtyardFootprint]:building.footprint;
+    const b={minX:Math.min(...pts.map(p=>p[0])),maxX:Math.max(...pts.map(p=>p[0])),minZ:Math.min(...pts.map(p=>p[1])),maxZ:Math.max(...pts.map(p=>p[1]))};
+    insertGrid(buildingGrid,b,b.minX-1.5,b.maxX+1.5,b.minZ-1.5,b.maxZ+1.5);
+    return b;
+  });
+  const buildingAt=(x,z,margin=.35)=>{
+    if(groundAt.collisionGuard?.pointInObstacle(x,z,margin,'walker'))return true;
+    const list=margin<=1.5?buildingGrid.get(cellKey(Math.floor(x/GRID),Math.floor(z/GRID))):bounds;
+    return list?list.some(b=>x>b.minX-margin&&x<b.maxX+margin&&z>b.minZ-margin&&z<b.maxZ+margin):false;
+  };
+  const roadGrid=new Map();
+  const roadBounds=roads.map(road=>{
+    const pad=(road.width??2.4)*0.5+1.6;
+    const rb={...road,pad,minX:Math.min(...road.samples.map(p=>p[0]))-pad,maxX:Math.max(...road.samples.map(p=>p[0]))+pad,minZ:Math.min(...road.samples.map(p=>p[2]))-pad,maxZ:Math.max(...road.samples.map(p=>p[2]))+pad};
+    insertGrid(roadGrid,rb,rb.minX,rb.maxX,rb.minZ,rb.maxZ);
+    return rb;
+  });
+  const distToRoadSq=(road,x,z)=>{
+    let best=Infinity;
+    const pts=road.samples;
+    for(let i=1;i<pts.length;i++){
+      const ax=pts[i-1][0],az=pts[i-1][2],bx=pts[i][0],bz=pts[i][2];
+      const vx=bx-ax,vz=bz-az,lenSq=vx*vx+vz*vz||1e-6;
+      const t=Math.max(0,Math.min(1,((x-ax)*vx+(z-az)*vz)/lenSq));
+      const dx=x-(ax+vx*t),dz=z-(az+vz*t);
+      const dSq=dx*dx+dz*dz;
+      if(dSq<best)best=dSq;
+    }
+    if(pts.length===1){const dx=pts[0][0]-x,dz=pts[0][2]-z;best=dx*dx+dz*dz;}
+    return best;
+  };
+  const onRoad=(x,z)=>{
+    const list=roadGrid.get(cellKey(Math.floor(x/GRID),Math.floor(z/GRID)));
+    return list?list.some(road=>x>road.minX&&x<road.maxX&&z>road.minZ&&z<road.maxZ&&distToRoadSq(road,x,z)<road.pad*road.pad):false;
+  };
+  const boxColliderGrid=new Map();
+  for(const c of colliders){
+    if(c.type==='box')insertGrid(boxColliderGrid,c,c.min[0]-.25,c.max[0]+.25,c.min[2]-.25,c.max[2]+.25);
+  }
+  const earth=new THREE.Color(0x9b916e),groundColor=new THREE.Color();
+  for(const surface of surfaces.filter(item=>!item.components)){
+    const homes=bounds.filter(b=>b.maxX>surface.min[0]&&b.minX<surface.max[0]&&b.maxZ>surface.min[2]&&b.minZ<surface.min[2]+(surface.max[2]-surface.min[2]));
+    const lanes=roadBounds.filter(road=>road.maxX>surface.min[0]&&road.minX<surface.max[0]&&road.maxZ>surface.min[2]&&road.minZ<surface.max[2]);
+    const positions=surface.mesh.geometry.attributes.position,colors=surface.mesh.geometry.attributes.color;
+    for(let index=0;index<positions.count;index++){
+      if(positions.getY(index)<.4)continue;
+      const x=positions.getX(index),z=positions.getZ(index);let wear=0;
+      for(const home of homes){const dx=Math.max(home.minX-x,x-home.maxX,0),dz=Math.max(home.minZ-z,z-home.maxZ,0),distance=Math.hypot(dx,dz);if(distance<2.5)wear=Math.max(wear,(1-THREE.MathUtils.smoothstep(distance,.2,2.5))*.38);}
+      for(const lane of lanes){
+        if(x<lane.minX||x>lane.maxX||z<lane.minZ||z>lane.maxZ)continue;
+        const distance=Math.sqrt(distToRoadSq(lane,x,z));
+        if(distance<lane.pad+.8)wear=Math.max(wear,(1-THREE.MathUtils.smoothstep(distance,lane.pad*.45,lane.pad+.8))*.42);
+      }
+      if(wear>0){groundColor.fromBufferAttribute(colors,index).lerp(earth,wear);colors.setXYZ(index,groundColor.r,groundColor.g,groundColor.b);}
+    }
+    colors.needsUpdate=true;
+  }
+  function gardenGround(x,z){
+    if(x>46&&x<310&&z>746&&z<1000)return null;
+    if(groundAt.isInPaddy?.(x,z,1.5)||groundAt.isInPavedZone?.(x,z,1.0))return null;
+    const y=groundAt(x,z);
+    if(y<.42||buildingAt(x,z,1)||onRoad(x,z))return null;
+    const boxes=boxColliderGrid.get(cellKey(Math.floor(x/GRID),Math.floor(z/GRID)));
+    if(boxes&&boxes.some(c=>c.max[1]>y+.15&&c.min[1]<y+1&&x>c.min[0]-.2&&x<c.max[0]+.2&&z>c.min[2]-.2&&z<c.max[2]+.2))return null;
+    return y;
+  }
+  const grass=[],reeds=[],flowers=[];
+  for(const surface of surfaces.filter(item=>!item.components)){
+    for(let cluster=0;cluster<24;cluster++){
+      const angle=random()*TAU,radius=.2+Math.sqrt(random())*.65,cx=surface.x+Math.cos(angle)*surface.rx*radius,cz=surface.z+Math.sin(angle)*surface.rz*radius;
+      for(let tuft=0;tuft<9;tuft++){
+        const a=random()*TAU,r=Math.sqrt(random())*(2.2+random()*2.4),x=cx+Math.cos(a)*r,z=cz+Math.sin(a)*r,y=gardenGround(x,z);
+        if(y===null)continue;grass.push({x,y,z,scale:.75+random()*.8,angle:random()*TAU});
+        if(tuft===0&&cluster%3===0)flowers.push({x,y,z,scale:1+random()*.6,angle:a});
+      }
+    }
+    for(let attempt=0;attempt<90;attempt++){
+      const angle=random()*TAU,radius=.83+random()*.15,x=surface.x+Math.cos(angle)*surface.rx*radius,z=surface.z+Math.sin(angle)*surface.rz*radius,y=gardenGround(x,z);
+      if(y!==null&&y<1.15)reeds.push({x,y,z,scale:.75+random()*.45,angle});
+    }
+  }
+  const plantMaterial=windMaterial(windTime),transform=new THREE.Object3D();
+  function plant(name,geometry,placements,material=plantMaterial){
+    const group=new THREE.Group();group.name=name;root.add(group);const sectors=new Map();
+    for(const point of placements){const key=`${Math.floor(point.x/560)},${Math.floor(point.z/560)}`;if(!sectors.has(key))sectors.set(key,[]);sectors.get(key).push(point);}
+    for(const [key,points]of sectors){
+      const mesh=instances(group,`${name}-${key}`,geometry,material,points.length);
+      points.forEach((point,index)=>{transform.position.set(point.x,point.y-.02,point.z);transform.rotation.set(0,point.angle,0);transform.scale.setScalar(point.scale);transform.updateMatrix();mesh.setMatrixAt(index,transform.matrix);});
+      mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();mesh.boundingSphere.radius+=3;mesh.frustumCulled=true;
+    }
+    return group;
+  }
+
+  const forest=[],bamboo=[];
+  for(const surface of surfaces.filter(item=>item.components)){
+    const lowerComponents=[surface.components[2],surface.components[3],surface.components[5]];
+    let accepted=0;
+    for(let attempt=0;attempt<220&&accepted<24;attempt++){
+      const component=lowerComponents[attempt%lowerComponents.length],angle=random()*TAU,radius=.25+random()*.7;
+      const x=surface.x+(component.x+Math.cos(angle)*component.sx*radius)*surface.rx,z=surface.z+(component.z+Math.sin(angle)*component.sz*radius)*surface.rz,y=gardenGround(x,z);
+      if(y===null||y<5||y>surface.max[1]*.83)continue;
+      const local=[groundAt(x-2,z),groundAt(x+2,z),groundAt(x,z-2),groundAt(x,z+2)];
+      if(Math.min(...local)<2||Math.max(...local)-Math.min(...local)>4)continue;
+      if(forest.some(tree=>(tree.x-x)**2+(tree.z-z)**2<25))continue;
+      const tree={x,y,z,scale:6+random()*4.4,angle:random()*TAU};forest.push(tree);accepted++;
+      for(let tuft=0;tuft<4;tuft++){
+        const a=random()*TAU,r=1+random()*3,gx=x+Math.cos(a)*r,gz=z+Math.sin(a)*r,gy=gardenGround(gx,gz);
+        if(gy!==null)grass.push({x:gx,y:gy,z:gz,scale:.9+random()*.5,angle:a});
+      }
+      if(accepted%6===0&&y<150)for(let cane=0;cane<6;cane++){
+        const a=cane*2.4,r=.3+random(),bx=x+Math.cos(a)*r+2.4,bz=z+Math.sin(a)*r,by=gardenGround(bx,bz);
+        if(by!==null&&Math.abs(by-y)<1.5)bamboo.push({x:bx,y:by,z:bz,scale:2.8+random()*1.7,angle:random()*TAU});
+      }
+    }
+  }
+  const vegetation={grass:plant('windy-meadow-grasses',vegetationGeometry(),grass),reeds:plant('shore-reed-clusters',vegetationGeometry(true),reeds),flowers:plant('meadow-wildflowers',flowersGeometry(),flowers)};
+  vegetation.forest=plant('mountain-pine-crowns',forestCrownGeometry(),forest);
+  const trunkMaterial=new THREE.MeshStandardMaterial({color:0x4b3a2b,roughness:.92});
+  vegetation.trunks=plant('mountain-pine-trunks',forestTrunkGeometry(),forest,trunkMaterial);
+  vegetation.bamboo=plant('mountain-bamboo-groves',bambooGeometry(),bamboo);
+
+  const segmentBlocked=(x0,z0,x1,z1)=>{
+    if(groundAt.collisionGuard?.segmentHitsObstacle(x0,z0,x1,z1,.45,'walker'))return true;
+    const dist=Math.hypot(x1-x0,z1-z0),steps=Math.max(1,Math.ceil(dist/1.4));
+    for(let s=1;s<=steps;s++){
+      const t=s/steps,mx=THREE.MathUtils.lerp(x0,x1,t),mz=THREE.MathUtils.lerp(z0,z1,t);
+      if(buildingAt(mx,mz,.42))return true;
+    }
+    return false;
+  };
+  const paths=[];
+  for(const road of roads){
+    let chain=[];
+    const finish=()=>{
+      if(chain.length<2){chain=[];return;}
+      const distances=[0];for(let i=1;i<chain.length;i++)distances.push(distances.at(-1)+Math.hypot(chain[i][0]-chain[i-1][0],chain[i][2]-chain[i-1][2]));
+      if(distances.at(-1)>10)paths.push({points:chain,distances,length:distances.at(-1),heightAt:road.heightAt});chain=[];
+    };
+    const sampleH=road.heightAt??groundAt;
+    for(const point of road.samples){
+      const py=sampleH(point[0],point[2]);
+      if(py>.45&&!buildingAt(point[0],point[2],.45)){
+        if(chain.length>0){
+          const prev=chain.at(-1);
+          if(segmentBlocked(prev[0],prev[2],point[0],point[2])){
+            finish();
+            chain.push(point);
+            continue;
+          }
+          const segD=Math.hypot(point[0]-prev[0],point[2]-prev[2]);
+          if(segD>3.5){
+            const sub=Math.ceil(segD/3.0);
+            for(let s=1;s<sub;s++){
+              const t=s/sub,mx=THREE.MathUtils.lerp(prev[0],point[0],t),mz=THREE.MathUtils.lerp(prev[2],point[2],t);
+              chain.push([mx,Math.max(sampleH(mx,mz)+.04,THREE.MathUtils.lerp(prev[1],point[1],t)),mz]);
+            }
+          }
+        }
+        chain.push(point);
+      }else finish();
+    }
+    finish();
+  }
+  if(paths.length===0)throw new Error('Villagers require connected dry roads.');
+  const villagers=[];
+  for(let index=0;index<paths.length;index++){
+    const path=paths[index];
+    const countOnPath=Math.max(index<8?2:1,Math.min(5,Math.round(path.length/38)));
+    for(let companion=0;companion<countOnPath;companion++){
+      const actor=new THREE.Group();actor.name='walking-villager';actor.userData={path,speed:.44+random()*.16,phase:random(),carrying:(index+companion)%3===0,working:false,heading:0};root.add(actor);villagers.push(actor);
+    }
+  }
+  const workers=[];
+  for(const building of buildings.filter((_,index)=>index%3===0)){
+    const angle=building.group.rotation.y,front=building.group.scale.x*2.1+1.75,x=building.group.position.x+Math.sin(angle)*front,z=building.group.position.z+Math.cos(angle)*front,ground=groundAt(x,z);
+    if(ground<.5||buildingAt(x,z,.75)||onRoad(x,z))continue;
+    const actor=new THREE.Group();actor.name='courtyard-basket-worker';actor.position.set(x,ground,z);actor.userData={working:true,carrying:false,phase:random(),heading:Math.PI*.5};root.add(actor);villagers.push(actor);workers.push(actor);
+  }
+  const villagerParts=createVillagerGeometries();
+  const clothMaterial=createVillagerClothTSLMaterial();
+  const detailMaterial=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.86,side:THREE.DoubleSide});
+  const skinMaterial=new THREE.MeshStandardMaterial({color:0xcfa984,vertexColors:true,roughness:.84,side:THREE.DoubleSide});
+  const multiToneMaterial=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.91,side:THREE.DoubleSide});
+  const strawMaterial=new THREE.MeshStandardMaterial({color:0xc2ab72,vertexColors:true,roughness:.93,side:THREE.DoubleSide});
+  const poleMaterial=new THREE.MeshStandardMaterial({color:0x8c7345,vertexColors:true,roughness:.88});
+  const body=instances(root,'villager-robes',villagerParts.robe,clothMaterial,villagers.length);
+  const head=instances(root,'villager-heads',villagerParts.head,detailMaterial,villagers.length);
+  const hats=instances(root,'villager-straw-hats',villagerParts.strawHat,strawMaterial,villagers.length);
+  const sleeves=instances(root,'villager-sleeves',villagerParts.sleeve,clothMaterial,villagers.length*2);
+  const hands=instances(root,'villager-hands',villagerParts.hand,skinMaterial,villagers.length*2);
+  const feet=instances(root,'villager-walking-feet',villagerParts.foot,multiToneMaterial,villagers.length*2);
+  const baskets=instances(root,'villager-carrying-baskets',villagerParts.basket,multiToneMaterial,villagers.length*2);
+  const poles=instances(root,'villager-shoulder-poles',villagerParts.pole,poleMaterial,villagers.length);
+  const actorMeshes=[body,head,hats,sleeves,hands,feet,baskets,poles],palette=[0x4c6e69,0x897859,0x455f6b,0x6e806d,0x8e866d,0x5c6f58,0x7a6955];
+  villagers.forEach((actor,index)=>{const color=new THREE.Color(palette[index%palette.length]);body.setColorAt(index,color);sleeves.setColorAt(index*2,color);sleeves.setColorAt(index*2+1,color);});
+  const bodyBaseCol=body.instanceColor?new Float32Array(body.instanceColor.array):null;
+  const sleevesBaseCol=sleeves.instanceColor?new Float32Array(sleeves.instanceColor.array):null;
+  let actorsCompacted=false;
+  actorMeshes.forEach(mesh=>mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage));
+
+  const chimneys=[],smokeSources=[];
+  for(let index=0;index<buildings.length;index+=3){
+    const building=buildings[index],scale=building.group.scale.x,angle=building.group.rotation.y,lift=building.stiltLift??0;
+    const x=building.group.position.x+Math.cos(angle)*.8*scale-Math.sin(angle)*.45*scale,z=building.group.position.z-Math.sin(angle)*.8*scale-Math.cos(angle)*.45*scale;
+    chimneys.push({x,y:building.baseY+(lift+3.72)*scale,z,scale,angle});smokeSources.push(new THREE.Vector3(x,building.baseY+(lift+4.38)*scale,z));
+  }
+  const chimneyMesh=instances(root,'village-roof-chimneys',new THREE.BoxGeometry(.35,1.3,.38),new THREE.MeshStandardMaterial({color:0x747762,roughness:1}),chimneys.length);
+  chimneys.forEach((point,index)=>{transform.position.set(point.x,point.y,point.z);transform.rotation.set(0,point.angle,0);transform.scale.setScalar(point.scale);transform.updateMatrix();chimneyMesh.setMatrixAt(index,transform.matrix);});
+  const puffsPerChimney=9,smokeCount=smokeSources.length*puffsPerChimney;
+  const smokeBuilt=createChimneySmokeSprite(smokeCount);
+  const smoke=smokeBuilt.sprite;
+  const smokeGeometry={attributes:smokeBuilt.attributes};
+  root.add(smoke);
+
+  const matrix=new THREE.Matrix4(),part=new THREE.Object3D();
+  // WebGPU 安全隐藏矩阵（严禁向 InstancedMesh 写入 scale=0 奇异矩阵，规避 WGSL 法线逆矩阵 NaN！）
+  function pose(mesh,index,actor,x,y,z,rx=0,rz=0,sx=1,sy=sx,sz=sx){
+    if(sx<=0||sy<=0||sz<=0){
+      part.position.set(0,-9999,0);part.rotation.set(0,0,0);part.scale.setScalar(0.001);part.updateMatrix();
+      mesh.setMatrixAt(index,part.matrix);return;
+    }
+    part.position.set(x,y,z);part.rotation.set(rx,0,rz);part.scale.set(sx,sy,sz);part.updateMatrix();
+    matrix.multiplyMatrices(actor.matrix,part.matrix);mesh.setMatrixAt(index,matrix);
+  }
+  function render(dt,viewerPos=null){
+    const hasViewer=Boolean(viewerPos&&Number.isFinite(viewerPos.x)&&Number.isFinite(viewerPos.z));
+    const vx=hasViewer?viewerPos.x:0,vz=hasViewer?viewerPos.z:0;
+    const VILLAGER_R2=520*520,SMOKE_R2=700*700;
+    if(!hasViewer&&actorsCompacted){
+      actorsCompacted=false;
+      body.count=head.count=hats.count=poles.count=villagers.length;
+      sleeves.count=hands.count=feet.count=baskets.count=villagers.length*2;
+      actorMeshes.forEach(mesh=>{mesh.visible=true;});
+      if(bodyBaseCol&&body.instanceColor){body.instanceColor.array.set(bodyBaseCol);body.instanceColor.needsUpdate=true;}
+      if(sleevesBaseCol&&sleeves.instanceColor){sleeves.instanceColor.array.set(sleevesBaseCol);sleeves.instanceColor.needsUpdate=true;}
+    }
+    const dstBodyCol=hasViewer&&bodyBaseCol&&body.instanceColor?body.instanceColor.array:null;
+    const dstSleeveCol=hasViewer&&sleevesBaseCol&&sleeves.instanceColor?sleeves.instanceColor.array:null;
+    let active=0;
+    let actorsDirty=false;
+    for(let index=0;index<villagers.length;index++){
+      const actor=villagers[index],data=actor.userData;
+      if(hasViewer){
+        const dx=actor.position.x-vx,dz=actor.position.z-vz;
+        if(dx*dx+dz*dz>VILLAGER_R2)continue;
+      }
+      const slot=hasViewer?active:index;
+      if(hasViewer){
+        if(dstBodyCol){const s=index*3,d=slot*3;dstBodyCol[d]=bodyBaseCol[s];dstBodyCol[d+1]=bodyBaseCol[s+1];dstBodyCol[d+2]=bodyBaseCol[s+2];}
+        if(dstSleeveCol){const s=index*6,d=slot*6;for(let k=0;k<6;k++)dstSleeveCol[d+k]=sleevesBaseCol[s+k];}
+        active++;
+      }
+      actorsDirty=true;
+      let walking=0;
+      if(!data.working){
+        const travel=data.path.length/data.speed,cycle=travel*2+3,t=(elapsed+data.phase*cycle)%cycle;
+        const distance=t<travel?t*data.speed:t<travel+1.5?data.path.length:t<travel*2+1.5?(travel*2+1.5-t)*data.speed:0;
+        const forward=t<travel||t>=travel*2+1.5;walking=t<travel||t>travel+1.5&&t<travel*2+1.5?1:0;
+        let segment=1;while(segment<data.path.distances.length-1&&data.path.distances[segment]<distance)segment++;
+        const a=data.path.points[segment-1],b=data.path.points[segment],span=data.path.distances[segment]-data.path.distances[segment-1],mix=span>0?(distance-data.path.distances[segment-1])/span:0;
+        const x=THREE.MathUtils.lerp(a[0],b[0],mix),z=THREE.MathUtils.lerp(a[2],b[2],mix),direction=forward?1:-1,target=Math.atan2((b[0]-a[0])*direction,(b[2]-a[2])*direction);
+        const roadHeight=data.path.heightAt?data.path.heightAt(x,z):-16;
+        actor.position.set(x,Math.max(groundAt(x,z),roadHeight,THREE.MathUtils.lerp(a[1],b[1],mix))+.025,z);data.heading+=Math.atan2(Math.sin(target-data.heading),Math.cos(target-data.heading))*(dt>0?1-Math.exp(-dt*4):1);
+      }
+      actor.rotation.y=data.heading;actor.updateMatrix();
+      const gait=Math.sin(elapsed*2.45+index)*walking,bob=Math.abs(gait)*.018,w=data.working?(.24+.14*Math.sin(elapsed*1.1+data.phase*TAU)):0;
+      const hipOffsetY=bob+.78*(1-Math.cos(w)),hipOffsetZ=-.78*Math.sin(w);
+      pose(body,slot,actor,0,hipOffsetY,hipOffsetZ,w);
+      pose(head,slot,actor,0,hipOffsetY,hipOffsetZ,w);
+      pose(hats,slot,actor,0,hipOffsetY,hipOffsetZ,w,0,index%2===0?1:0);
+      const sy=bob+.78+.44*Math.cos(w),sz=.44*Math.sin(w),poleTilt=Math.sin(elapsed*2.45+index)*walking*.022;
+      for(let side=0;side<2;side++){
+        const sign=side===0?-1:1,arm=data.working?-.64-w*.55:data.carrying?-.58:gait*sign*.20;
+        const rzArm=sign*.09,sx=sign*.188,L=.448,cz=.028,y1=-L*Math.cos(rzArm);
+        pose(sleeves,slot*2+side,actor,sx,sy,sz,arm,rzArm);
+        pose(hands,slot*2+side,actor,sx+L*Math.sin(rzArm),sy+y1*Math.cos(arm)-cz*Math.sin(arm),sz+y1*Math.sin(arm)+cz*Math.cos(arm),arm,rzArm);
+        pose(feet,slot*2+side,actor,sign*.102,.76+bob,0,gait*sign*.23);
+        const hasBasket=data.carrying||data.working&&side===0;
+        pose(baskets,slot*2+side,actor,data.working?0:sign*.72,data.working?.17:.59+bob+sign*.72*Math.sin(poleTilt),data.working?.62:.02,0,0,hasBasket?1:0);
+      }
+      pose(poles,slot,actor,0,1.31+bob,.02,0,poleTilt,data.carrying?1:0);
+    }
+    if(hasViewer){
+      actorsCompacted=true;
+      body.count=head.count=hats.count=poles.count=active;
+      sleeves.count=hands.count=feet.count=baskets.count=active*2;
+      const anyVisible=active>0;
+      actorMeshes.forEach(mesh=>{mesh.visible=anyVisible;});
+      if(anyVisible){
+        actorMeshes.forEach(mesh=>{mesh.instanceMatrix.needsUpdate=true;});
+        if(dstBodyCol&&body.instanceColor)body.instanceColor.needsUpdate=true;
+        if(dstSleeveCol&&sleeves.instanceColor)sleeves.instanceColor.needsUpdate=true;
+      }
+    }else if(actorsDirty){
+      actorMeshes.forEach(mesh=>{mesh.instanceMatrix.needsUpdate=true;});
+    }
+    const positions=smokeGeometry.attributes.position,opacity=smokeGeometry.attributes.aOpacity,sizes=smokeGeometry.attributes.aSize;
+    let smokeDirty=false;
+    for(let index=0;index<smokeCount;index++){
+      const source=smokeSources[Math.floor(index/puffsPerChimney)];
+      if(hasViewer){
+        const dx=source.x-vx,dz=source.z-vz;
+        if(dx*dx+dz*dz>SMOKE_R2)continue;
+      }
+      smokeDirty=true;
+      const phase=((elapsed*.11+(index%puffsPerChimney)/puffsPerChimney+Math.floor(index/puffsPerChimney)*.13)%1),age=phase*12.5;
+      positions.setXYZ(index,source.x+age*.34+Math.sin(age*.75+index)*age*.09,source.y+age*1.05,source.z+Math.sin(age*.55+source.x)*age*.15);
+      opacity.setX(index,Math.sin(phase*Math.PI)*.24);sizes.setX(index,.48+age*.28);
+    }
+    if(smokeDirty){positions.needsUpdate=true;opacity.needsUpdate=true;sizes.needsUpdate=true;}
+  }
+  function update(dt,viewerPos=null){if(!Number.isFinite(dt)||dt<0)throw new RangeError('Village animation dt must be finite and nonnegative.');if(dt===0)return;elapsed+=dt;windTime.value=elapsed;render(dt,viewerPos);}
+  render(0,null);
+  return {root,update,villagers,workers,paths,grass,reeds,flowers,forest,bamboo,vegetation,smoke,smokeSources,windTime,actorMeshes};
+}
+

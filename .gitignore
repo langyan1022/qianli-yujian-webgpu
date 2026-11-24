@@ -1,0 +1,23 @@
+# Dependencies & Build Outputs
+node_modules/
+dist/
+.vite/
+.work/
+test-results/
+*.log
+
+# OS & Editor Artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Keep vendored Three.js r188dev runtime (build/, src/, examples/jsm/) while skipping standalone demo HTMLs & repo utils
+vendor/three-r188-dev/examples/*.html
+vendor/three-r188-dev/examples/files.json
+vendor/three-r188-dev/examples/tags.json
+vendor/three-r188-dev/examples/main.css
+vendor/three-r188-dev/examples/example.css
+vendor/three-r188-dev/utils/
+vendor/three-r188-dev/package-lock.json
+vendor/three-r188-dev/llms.txt
