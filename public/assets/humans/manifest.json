@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "description": "Blender 5.2 3A Northern Song Dynasty Rigged Human Archetypes (MakeHuman sculpted head + 3D eyeballs + 5-finger hands + Cloth-Sim Song garments + 20-bone humanoid armature + Walk/Idle clips)",
+  "version": 2,
+  "description": "Blender 5.2 12-Archetype Northern Song Dynasty Rigged Cast (All Ages & Both Genders: Sculpted Youth/Adult/Elder/Child + Imperial Guard/Official/Scholar + 20-Bone Armature + Walk/Idle + Q1 Selective Cloth Tint + LOD1 Crowd Morphs)",
   "humans": {
     "song-scholar": {
       "url": "./assets/humans/song-scholar.glb",
@@ -28,11 +28,11 @@
       "targetHeight": 1.64,
       "walkClip": "Walk",
       "idleClip": "Idle",
-      "tris": 16028,
-      "lod1Tris": 2323,
+      "tris": 12799,
+      "lod1Tris": 1949,
       "bones": 20,
-      "sizeKB": 747.4,
-      "lod1SizeKB": 148.1,
+      "sizeKB": 1025.5,
+      "lod1SizeKB": 216.8,
       "clothUVRect": [
         0.5,
         0.0,
@@ -90,6 +90,139 @@
       "bones": 20,
       "sizeKB": 696.7,
       "lod1SizeKB": 137.9,
+      "clothUVRect": [
+        0.5,
+        0.0,
+        1.0,
+        0.5
+      ]
+    },
+    "song-lady-cloak": {
+      "url": "./assets/humans/song-lady-cloak.glb",
+      "lod1Url": "./assets/humans/song-lady-cloak-lod1.glb",
+      "kind": "skinned",
+      "targetHeight": 1.66,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "tris": 12800,
+      "lod1Tris": 1950,
+      "bones": 20,
+      "sizeKB": 953.8,
+      "lod1SizeKB": 201.8,
+      "clothUVRect": [
+        0.5,
+        0.0,
+        1.0,
+        0.5
+      ]
+    },
+    "song-woman": {
+      "url": "./assets/humans/song-woman.glb",
+      "lod1Url": "./assets/humans/song-woman-lod1.glb",
+      "kind": "skinned",
+      "targetHeight": 1.62,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "tris": 12198,
+      "lod1Tris": 1950,
+      "bones": 20,
+      "sizeKB": 902.7,
+      "lod1SizeKB": 194.7,
+      "clothUVRect": [
+        0.5,
+        0.0,
+        1.0,
+        0.5
+      ]
+    },
+    "song-elder-woman": {
+      "url": "./assets/humans/song-elder-woman.glb",
+      "lod1Url": "./assets/humans/song-elder-woman-lod1.glb",
+      "kind": "skinned",
+      "targetHeight": 1.58,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "tris": 12399,
+      "lod1Tris": 1949,
+      "bones": 20,
+      "sizeKB": 893.0,
+      "lod1SizeKB": 191.8,
+      "clothUVRect": [
+        0.5,
+        0.0,
+        1.0,
+        0.5
+      ]
+    },
+    "song-merchant": {
+      "url": "./assets/humans/song-merchant.glb",
+      "lod1Url": "./assets/humans/song-merchant-lod1.glb",
+      "kind": "skinned",
+      "targetHeight": 1.72,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "tris": 12400,
+      "lod1Tris": 1950,
+      "bones": 20,
+      "sizeKB": 1025.0,
+      "lod1SizeKB": 216.8,
+      "clothUVRect": [
+        0.5,
+        0.0,
+        1.0,
+        0.5
+      ]
+    },
+    "song-patrol": {
+      "url": "./assets/humans/song-patrol.glb",
+      "lod1Url": "./assets/humans/song-patrol-lod1.glb",
+      "kind": "skinned",
+      "targetHeight": 1.79,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "tris": 12600,
+      "lod1Tris": 1950,
+      "bones": 20,
+      "sizeKB": 1061.6,
+      "lod1SizeKB": 235.1,
+      "clothUVRect": [
+        0.5,
+        0.0,
+        1.0,
+        0.5
+      ]
+    },
+    "song-boy": {
+      "url": "./assets/humans/song-boy.glb",
+      "lod1Url": "./assets/humans/song-boy-lod1.glb",
+      "kind": "skinned",
+      "targetHeight": 1.3,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "tris": 11600,
+      "lod1Tris": 1914,
+      "bones": 20,
+      "sizeKB": 932.4,
+      "lod1SizeKB": 189.2,
+      "clothUVRect": [
+        0.5,
+        0.0,
+        1.0,
+        0.5
+      ]
+    },
+    "song-girl": {
+      "url": "./assets/humans/song-girl.glb",
+      "lod1Url": "./assets/humans/song-girl-lod1.glb",
+      "kind": "skinned",
+      "targetHeight": 1.12,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "tris": 11599,
+      "lod1Tris": 1913,
+      "bones": 20,
+      "sizeKB": 900.8,
+      "lod1SizeKB": 195.4,
       "clothUVRect": [
         0.5,
         0.0,

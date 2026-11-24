@@ -1847,71 +1847,85 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
   }
 
   // =========================================================================
-  // 4d. 浏览器异步接入 5 套 Blender 5.2 雕刻骨骼北宋人物 .glb（彻底告别木偶感！）
-  //     - 近景 <= 36m (24 槽真骨骼 SkinnedMesh + Walk/Idle 权重融合 + 单人独立衣袍染色)
-  //     - 中远景 > 36m (真实骨骼烘焙 10 帧 GPU Morph InstancedMesh + 1024×1024 MakeHuman PBR 贴图)
+  // 4d. 浏览器异步接入 12 套 Blender 5.2 全年龄/双性别雕刻骨骼北宋人物 .glb！
+  //     - 青年仕女 (song-lady) / 贵女披风 (song-lady-cloak) / 市井少妇 (song-woman)
+  //     - 慈祥老夫人 (song-elder-woman) / 商贾掌柜 (song-merchant) / 巡城武士 (song-patrol)
+  //     - 少年郎 (song-boy) / 小女童 (song-girl) / 文士 (song-scholar) / 文官 (song-official)
+  //     - 禁军铁甲 (song-guard) / 挑夫百姓 (song-commoner)
+  //     - 近景 <= 36m (34 槽真骨骼 SkinnedMesh + Walk/Idle 权重融合 + 单人独立衣袍染色)
+  //     - 中远景 > 36m (LOD1 ~1.9k 面真实骨骼烘焙 10 帧 GPU Morph InstancedMesh)
   // =========================================================================
   const ROLE_TO_HUMAN_ARCHETYPE = {
-    scholar:         { id: 'song-scholar',  scaleMul: 0.78, tintStrength: 0.86 },
-    merchant:        { id: 'song-scholar',  scaleMul: 0.77, tintStrength: 0.90 },
-    lady:            { id: 'song-lady',     scaleMul: 0.78, tintStrength: 0.88 },
-    parasolLady:     { id: 'song-lady',     scaleMul: 0.78, tintStrength: 0.88 },
-    palaceAttendant: { id: 'song-lady',     scaleMul: 0.76, tintStrength: 0.86 },
-    imperialGuard:   { id: 'song-guard',    scaleMul: 0.75, tintStrength: 0.42 },
-    citySoldier:     { id: 'song-guard',    scaleMul: 0.74, tintStrength: 0.55 },
-    courtOfficial:   { id: 'song-official', scaleMul: 0.77, tintStrength: 0.72 },
-    townsfolk:       { id: 'song-commoner', scaleMul: 0.78, tintStrength: 0.86 },
-    porter:          { id: 'song-commoner', scaleMul: 0.79, tintStrength: 0.82 },
-    hawker:          { id: 'song-commoner', scaleMul: 0.78, tintStrength: 0.88 },
-    child:           { id: 'song-commoner', scaleMul: 0.66, tintStrength: 0.90 },
+    scholar:         { id: 'song-scholar',     scaleMul: 0.78, tintStrength: 0.86 },
+    merchant:        { id: 'song-merchant',    scaleMul: 0.78, tintStrength: 0.72 },
+    lady:            { id: 'song-lady',        scaleMul: 0.78, tintStrength: 0.82 },
+    parasolLady:     { id: 'song-lady-cloak',  scaleMul: 0.78, tintStrength: 0.80 },
+    palaceAttendant: { id: 'song-lady',        scaleMul: 0.77, tintStrength: 0.84 },
+    imperialGuard:   { id: 'song-guard',       scaleMul: 0.75, tintStrength: 0.42 },
+    citySoldier:     { id: 'song-patrol',      scaleMul: 0.77, tintStrength: 0.72 },
+    courtOfficial:   { id: 'song-official',    scaleMul: 0.77, tintStrength: 0.72 },
+    townsfolk:       {
+      split: [
+        { id: 'song-woman',       scaleMul: 0.78, tintStrength: 0.78 },
+        { id: 'song-elder-woman', scaleMul: 0.78, tintStrength: 0.72 },
+      ],
+    },
+    porter:          { id: 'song-commoner',    scaleMul: 0.79, tintStrength: 0.82 },
+    hawker:          { id: 'song-merchant',    scaleMul: 0.77, tintStrength: 0.76 },
+    child:           {
+      split: [
+        { id: 'song-boy',         scaleMul: 0.78, tintStrength: 0.82 },
+        { id: 'song-girl',        scaleMul: 0.78, tintStrength: 0.82 },
+      ],
+    },
   };
   const HUMAN_NEAR_LOD_BUDGET = {
-    'song-scholar':  6,
-    'song-lady':     6,
-    'song-guard':    5,
-    'song-official': 3,
-    'song-commoner': 4,
+    'song-lady':        4,
+    'song-lady-cloak':  3,
+    'song-woman':       3,
+    'song-elder-woman': 3,
+    'song-merchant':    3,
+    'song-patrol':      3,
+    'song-boy':         2,
+    'song-girl':        2,
+    'song-scholar':     3,
+    'song-guard':       3,
+    'song-official':    2,
+    'song-commoner':    3,
   };
   const HUMAN_NEAR_R2 = 38 * 38;
   let humanNearPools = null;
-  const humanNearCands = {
-    'song-scholar': [],
-    'song-lady': [],
-    'song-guard': [],
-    'song-official': [],
-    'song-commoner': [],
-  };
+  const humanNearCands = Object.fromEntries(Object.keys(HUMAN_NEAR_LOD_BUDGET).map(k => [k, []]));
   const humanNearOccupied = new Set();
 
   if (useBrowserMorph) {
     loadRealSongHumanPack().then(humanPack => {
       if (!humanPack) return;
       const sharedMorphMats = new Map();
-      for (let g = 0; g < crowdGroups.length; g++) {
-        const grp = crowdGroups[g];
-        const spec = ROLE_TO_HUMAN_ARCHETYPE[grp.role];
-        if (!spec) continue;
-        const entry = humanPack[spec.id];
-        if (!entry?.geometry) continue;
-
-        const matKey = `${spec.id}_${spec.tintStrength.toFixed(2)}`;
+      const getMorphMat = (archId, tintStrength, srcMat) => {
+        const matKey = `${archId}_${tintStrength.toFixed(2)}`;
         let hMat = sharedMorphMats.get(matKey);
         if (!hMat) {
-          hMat = createSongHumanPBRMaterial(entry.srcMaterial, {
+          hMat = createSongHumanPBRMaterial(srcMat, {
             isInstancedMorph: true,
-            tintStrength: spec.tintStrength,
-            archetypeKey: spec.id,
+            tintStrength,
+            archetypeKey: archId,
           });
           sharedMorphMats.set(matKey, hMat);
         }
-
-        const hInst = new THREE.InstancedMesh(entry.geometry.clone(), hMat, grp.cap);
-        hInst.name = `bianliang-blender-human-${grp.role}`;
+        return hMat;
+      };
+      const buildMorphInst = (roleLabel, spec, listSlice, capSlice) => {
+        const entry = humanPack[spec.id];
+        if (!entry?.geometry) return null;
+        const hMat = getMorphMat(spec.id, spec.tintStrength, entry.srcMaterial);
+        const hInst = new THREE.InstancedMesh(entry.geometry.clone(), hMat, Math.max(1, capSlice));
+        hInst.name = `bianliang-blender-human-${roleLabel}`;
         hInst.frustumCulled = false;
         hInst.receiveShadow = true;
         hInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        for (let i = 0; i < Math.min(grp.cap, grp.list.length); i++) {
-          const it = grp.list[i];
+        for (let i = 0; i < Math.min(capSlice, listSlice.length); i++) {
+          const it = listSlice[i];
           tmpColor.setRGB(it._r ?? 1, it._g ?? 1, it._b ?? 1);
           hInst.setColorAt(i, tmpColor);
         }
@@ -1919,16 +1933,74 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
           hInst.instanceColor.setUsage(THREE.DynamicDrawUsage);
           hInst.instanceColor.needsUpdate = true;
         }
-        const hDriver = createInstancedMorphDriver(hInst);
-        grp.mesh.visible = false;
-        grp.mesh = hInst;
-        grp.animAttr = null;
-        grp.morphDriver = hDriver;
-        grp.scaleMul = spec.scaleMul;
-        grp.archetypeId = spec.id;
-        grp.tintStrength = spec.tintStrength;
-        grp.morphSpeedMul = spec.id === 'song-lady' ? 0.92 : (spec.id === 'song-guard' ? 1.05 : 0.98);
         crowdRoot.add(hInst);
+        const speedMul =
+          (spec.id === 'song-lady' || spec.id === 'song-lady-cloak' || spec.id === 'song-elder-woman') ? 0.90
+            : (spec.id === 'song-boy' || spec.id === 'song-girl') ? 1.15
+              : (spec.id === 'song-guard' || spec.id === 'song-patrol') ? 1.06 : 0.98;
+        return { hInst, hDriver: createInstancedMorphDriver(hInst), speedMul };
+      };
+
+      const origLen = crowdGroups.length;
+      for (let g = 0; g < origLen; g++) {
+        const grp = crowdGroups[g];
+        const cfg = ROLE_TO_HUMAN_ARCHETYPE[grp.role];
+        if (!cfg) continue;
+
+        if (cfg.split) {
+          const validSplits = cfg.split.filter(s => humanPack[s.id]?.geometry);
+          if (!validSplits.length) continue;
+          const buckets = validSplits.map(() => []);
+          for (let i = 0; i < grp.list.length; i++) {
+            buckets[i % validSplits.length].push(grp.list[i]);
+          }
+          grp.mesh.visible = false;
+          for (let si = 0; si < validSplits.length; si++) {
+            const spec = validSplits[si];
+            const subList = buckets[si];
+            if (!subList.length) continue;
+            const subCap = Math.max(1, Math.min(grp.cap, subList.length));
+            const built = buildMorphInst(`${grp.role}-${spec.id}`, spec, subList, subCap);
+            if (!built) continue;
+            if (si === 0) {
+              grp.list = subList;
+              grp.cap = subCap;
+              grp.mesh = built.hInst;
+              grp.animAttr = null;
+              grp.morphDriver = built.hDriver;
+              grp.scaleMul = spec.scaleMul;
+              grp.archetypeId = spec.id;
+              grp.tintStrength = spec.tintStrength;
+              grp.morphSpeedMul = built.speedMul;
+            } else {
+              crowdGroups.push({
+                role: `${grp.role}_${spec.id}`,
+                mesh: built.hInst,
+                cap: subCap,
+                list: subList,
+                animAttr: null,
+                morphDriver: built.hDriver,
+                accumDt: 0,
+                scaleMul: spec.scaleMul,
+                archetypeId: spec.id,
+                tintStrength: spec.tintStrength,
+                morphSpeedMul: built.speedMul,
+              });
+            }
+          }
+          continue;
+        }
+
+        const built = buildMorphInst(grp.role, cfg, grp.list, grp.cap);
+        if (!built) continue;
+        grp.mesh.visible = false;
+        grp.mesh = built.hInst;
+        grp.animAttr = null;
+        grp.morphDriver = built.hDriver;
+        grp.scaleMul = cfg.scaleMul;
+        grp.archetypeId = cfg.id;
+        grp.tintStrength = cfg.tintStrength;
+        grp.morphSpeedMul = built.speedMul;
       }
 
       const pools = {};
@@ -1946,7 +2018,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
           yOffset: entry.yOffset ?? 0,
           rotY: 0,
           maxDist: 36,
-          tintStrength: archId === 'song-guard' ? 0.48 : 0.86,
+          tintStrength: archId === 'song-guard' ? 0.48 : 0.78,
           name: `bianliang-human-skinned-lod-${archId}`,
         });
       }
@@ -2764,13 +2836,9 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
       return false;
     };
 
-    // 3) 更新 12 类人物与巡城兵队（含近景 <= 36m 60Hz 真骨骼 SkinnedMesh 候选收集 + 远景 30Hz 紧缩 GPU Morph！）
+    // 3) 更新全年龄/双性别北宋人物与巡城兵队（含近景 <= 36m 60Hz 真骨骼 SkinnedMesh 候选收集 + 远景 30Hz 紧缩 GPU Morph！）
     if (humanNearPools) {
-      humanNearCands['song-scholar'].length = 0;
-      humanNearCands['song-lady'].length = 0;
-      humanNearCands['song-guard'].length = 0;
-      humanNearCands['song-official'].length = 0;
-      humanNearCands['song-commoner'].length = 0;
+      for (const k in humanNearCands) humanNearCands[k].length = 0;
     }
 
     for (let g = 0; g < crowdGroups.length; g++) {

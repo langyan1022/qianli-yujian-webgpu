@@ -101,11 +101,15 @@ test('WebGPU InstancedMesh Morph 驱动器、平滑法线焊接与宋代丝绸 P
   assert.equal(await loadRealSongHumanPack(), null);
 });
 
-test('Blender 5.2 北宋骨骼人物与 LOD1 群演 GLB 资产清单、魔数校验与 TSL 象限染色材质验证', () => {
+test('Blender 5.2 全年龄/双性别北宋骨骼人物与 LOD1 群演 GLB 资产清单、魔数校验与 TSL 象限染色材质验证', () => {
   const manifestPath = path.join(ROOT, 'public/assets/humans/manifest.json');
   assert.ok(fs.existsSync(manifestPath), 'humans manifest.json must exist');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  const required = ['song-scholar', 'song-lady', 'song-guard', 'song-official', 'song-commoner'];
+  const required = [
+    'song-scholar', 'song-lady', 'song-lady-cloak', 'song-woman', 'song-elder-woman',
+    'song-merchant', 'song-patrol', 'song-boy', 'song-girl',
+    'song-guard', 'song-official', 'song-commoner',
+  ];
   for (const id of required) {
     const cfg = manifest.humans?.[id];
     assert.ok(cfg, `Missing human archetype: ${id}`);

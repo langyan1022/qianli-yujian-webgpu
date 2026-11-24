@@ -1519,21 +1519,30 @@ export function createSongLivingWorld({
     });
   }
 
-  // 主世界城池与集镇同步接入 5 套 Blender 5.2 雕刻骨骼北宋人物（近景 <= 36m 真骨骼 SkinnedMesh + 远景 GPU Morph！）
+  // 主世界城池与集镇同步接入全年龄/双性别 Blender 5.2 雕刻骨骼北宋人物（近景 <= 36m 真骨骼 SkinnedMesh + 远景 GPU Morph！）
   const MW_ROLE_TO_ARCHETYPE = {
-    scholar:     { id: 'song-scholar',  scaleMul: 0.78, tintStrength: 0.86 },
-    merchant:    { id: 'song-scholar',  scaleMul: 0.77, tintStrength: 0.90 },
-    lady:        { id: 'song-lady',     scaleMul: 0.78, tintStrength: 0.88 },
-    parasolLady: { id: 'song-lady',     scaleMul: 0.78, tintStrength: 0.88 },
-    townsfolk:   { id: 'song-commoner', scaleMul: 0.78, tintStrength: 0.86 },
-    porter:      { id: 'song-commoner', scaleMul: 0.79, tintStrength: 0.82 },
-    hawker:      { id: 'song-commoner', scaleMul: 0.78, tintStrength: 0.88 },
-    child:       { id: 'song-commoner', scaleMul: 0.66, tintStrength: 0.90 },
+    scholar:     { id: 'song-scholar',     scaleMul: 0.78, tintStrength: 0.86 },
+    merchant:    { id: 'song-merchant',    scaleMul: 0.78, tintStrength: 0.72 },
+    lady:        { id: 'song-lady',        scaleMul: 0.78, tintStrength: 0.82 },
+    parasolLady: { id: 'song-lady-cloak',  scaleMul: 0.78, tintStrength: 0.80 },
+    townsfolk:   { id: 'song-woman',       scaleMul: 0.78, tintStrength: 0.78 },
+    porter:      { id: 'song-commoner',    scaleMul: 0.79, tintStrength: 0.82 },
+    hawker:      { id: 'song-elder-woman', scaleMul: 0.78, tintStrength: 0.72 },
+    child:       { id: 'song-boy',         scaleMul: 0.78, tintStrength: 0.82 },
   };
-  const MW_NEAR_BUDGET = { 'song-scholar': 5, 'song-lady': 5, 'song-commoner': 6 };
+  const MW_NEAR_BUDGET = {
+    'song-scholar':     3,
+    'song-merchant':    3,
+    'song-lady':        3,
+    'song-lady-cloak':  2,
+    'song-woman':       3,
+    'song-elder-woman': 2,
+    'song-commoner':    3,
+    'song-boy':         2,
+  };
   const MW_NEAR_R2 = 38 * 38;
   let mwHumanPools = null;
-  const mwHumanCands = { 'song-scholar': [], 'song-lady': [], 'song-commoner': [] };
+  const mwHumanCands = Object.fromEntries(Object.keys(MW_NEAR_BUDGET).map(k => [k, []]));
   const mwHumanOccupied = new Set();
 
   if (useBrowserMorph) {
@@ -1705,9 +1714,7 @@ export function createSongLivingWorld({
 
     // 1. 更新市井移动人流矩阵与骨骼烘焙 GPU Morph（近景 <= 36m 无缝切换为真骨骼 SkinnedMesh！）
     if (mwHumanPools) {
-      mwHumanCands['song-scholar'].length = 0;
-      mwHumanCands['song-lady'].length = 0;
-      mwHumanCands['song-commoner'].length = 0;
+      for (const k in mwHumanCands) mwHumanCands[k].length = 0;
     }
     for (let ki = 0; ki < crowdKeys.length; ki++) {
       const key = crowdKeys[ki];

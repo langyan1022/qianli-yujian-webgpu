@@ -26,14 +26,15 @@
   2. **樊楼正殿大堂**（汴梁东华门外）：《千里江山》三折巨屏、丝竹乐台、东西敞开式博古百酒柜（24 坛红绸泥封酒坛）、四席汝瓷八仙酒宴、活态真骨骼歌伎与文士；
   3. **灵岩古刹大雄宝殿**（主世界灵岩山）：双层 16 瓣仰覆莲台、精雕鎏金释迦牟尼结跏趺坐佛与舟形火焰大背光、博山铜炉红烛供案、蒲团锦幡与禅僧。
 
-### 3. Blender 5.2 高精度骨骼北宋人物与双级 WebGPU LOD
-- **5 套北宋写实骨骼人物**（[public/assets/humans/manifest.json](public/assets/humans/manifest.json)）：文士 (`song-scholar`)、仕女 (`song-lady`)、禁军 (`song-guard`)、官吏 (`song-official`)、百姓 (`song-commoner`)。
-  - MakeHuman 解剖人头 + 照相级皮肤贴图 + 眼眶内嵌 3D 亮泽眼珠 + MakeHuman UV 朝向中式眉形 + 贴颅乌发 + 双侧写实五指手 + Blender Cloth 模拟宋装垂褶。
-  - 20 骨人形骨架，内置 30fps 无缝循环 `Walk` 与 `Idle` 动画（GLB 往返质检 0 NaN、0 坏权重、首尾跳变 `0.0°`）。
+### 3. Blender 5.2 全年龄/双性别 12 套骨骼北宋人物与双级 WebGPU LOD
+- **12 套北宋全年龄、双性别写实骨骼人物**（[public/assets/humans/manifest.json](public/assets/humans/manifest.json)）：
+  - **女性角色（6 套）**：青年仕女（`song-lady`，青瓷对襟褙子+藕荷长裙）、贵女/宫侍（`song-lady-cloak`，白毛领斗篷+黛青襦裙）、市井少妇（`song-woman`，素麻交领长裙）、慈祥老夫人（`song-elder-woman`，黛绿短袄+绛红长裙）、小女童（`song-girl`，双髻粉衫白褶裙）。
+  - **男性角色（6 套）**：商贾/员外掌柜（`song-merchant`，褐袍青袖员外帽）、巡城武士/青年侠客（`song-patrol`，靛青束带襕袍+皮护腕乌靴）、少年郎（`song-boy`，红带总角青衫）、青年文士（`song-scholar`，东坡巾道袍）、朝廷文官（`song-official`，展脚幞头绯袍长髯）、大内禁军（`song-guard`，凤翅兜鍪铁叶扎甲）、市井挑夫（`song-commoner`，包巾短褐）。
+  - 统一经 Blender 5.2 高模→低模拓扑减面、1024×1024 Cycles 烘焙与 PBR 哑光校准、20 骨标准人形骨架绑定，内置 30fps 无缝循环 `Walk` 与 `Idle` 动画（12 套全部通过 GLB 往返质检：0 NaN、0 坏权重、首尾跳变 `0.0°`）。
 - **WebGPU 双级渲染管线**（[src/instanced-morph-pipeline.js](src/instanced-morph-pipeline.js)）：
-  - **近景 `<= 36m`**：真实骨骼 `SkinnedMesh + AnimationMixer` 池（汴梁 24 槽、主世界 16 槽 + 室内精装直装），完整 15k 面细节，支持槽位稳定亲和与行止间 `Walk <-> Idle` 权重平滑过渡；
-  - **远景 `> 36m`**：7× 减面的 ~2.1k 面 LOD1 骨骼烘焙 10 帧 GPU Morph `InstancedMesh`（单 Draw Call 绘制上百人）；
-  - **TSL 四象限选择性染色**：基于 `materialReference` 仅对 Q1 丝绸外袍动态赋色，面容、眼珠、乌发、铁甲、鎏金与中单白领保持 100% 原生 PBR。
+  - **近景 `<= 36m`**：真实骨骼 `SkinnedMesh + AnimationMixer` 池（汴梁 34 槽全角色池、主世界 21 槽 + 开封府/樊楼/灵岩寺室内精装直装），完整 ~12k–15k 面细节，支持槽位稳定亲和与行止间 `Walk <-> Idle` 权重平滑过渡；
+  - **远景 `> 36m`**：7× 减面的 ~1.9k–2.1k 面 LOD1 骨骼烘焙 10 帧 GPU Morph `InstancedMesh`（单 Draw Call 绘制上百人）；
+  - **TSL 四象限选择性染色**：基于 `materialReference` 仅对 Q1 丝绸外袍动态赋色，面容、眼神、乌发、铁甲、鎏金、皮护腕、毛领与内裙保持 100% 原生 PBR。
 
 ---
 
@@ -93,7 +94,7 @@ node --test tests/instanced-morph-pipeline.test.js tests/bianliang-city.test.js 
 - **WebGPU & WGSL 安全门禁** (`tests/webgpu-migration.test.js`)：零遗留 `WebGLRenderer` / `ShaderMaterial` / `onBeforeCompile`，零 WGSL 倒序 `smoothstep(high, low)`。
 - **零穿模与物理边界门禁** (`tests/anti-clipping-guard.test.js`, `tests/wall-bridge-collision.test.js`, `tests/world-integrity-linter.test.js`)：主世界与汴梁桥梁、台基、阶梯、130m/s 城墙防穿墙、零浮空与零路侵占。
 - **汴梁城郭与长时交通零死锁** (`tests/bianliang-city.test.js`)：三重城郭合批预算 `mergedMeshes <= 280`、双御沟/河道零涉水、长时绿波零路口死锁、圣驾出巡清道与闭门拦截。
-- **Blender 骨骼人物与生物 Morph 管线** (`tests/instanced-morph-pipeline.test.js`)：5 套北宋骨骼人物 LOD0/LOD1 GLB 魔数、体积、骨骼与 TSL 材质完整性校验 + 开源写实动物 GLB 校验。
+- **Blender 骨骼人物与生物 Morph 管线** (`tests/instanced-morph-pipeline.test.js`)：12 套全年龄/双性别北宋骨骼人物 LOD0/LOD1 GLB 魔数、体积、骨骼与 TSL 材质完整性校验 + 开源写实动物 GLB 校验。
 
 ---
 
@@ -102,14 +103,15 @@ node --test tests/instanced-morph-pipeline.test.js tests/bianliang-city.test.js 
 仓库内置可复现 Blender 5.2+ 脚本（详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)）：
 
 ```powershell
-# 重新生成 5 套北宋人物 LOD0 + LOD1 GLB 与 manifest.json
+# 1. 重建经典程序化北宋角色（文士/禁军/文官/挑夫）LOD0 + LOD1 GLB
 & "D:\Blender 5.2\blender.exe" --background --factory-startup --python tools/build_song_humans_blender.py
 
-# 执行 GLB 往返导入质检（权重/法线/贴图/接地/Walk&Idle循环跳变）
+# 2. 批量转换高模精雕角色（仕女/贵女/少妇/老夫人/商贾/巡城武士/少年郎/小女童）为 20 骨 LOD0 + LOD1 GLB
+& "D:\Blender 5.2\blender.exe" --background --factory-startup --python tools/build_user_cast_blender.py
+
+# 3. 执行全部 12 套 GLB 往返导入质检（权重/法线/贴图/接地/Walk&Idle循环跳变）
 & "D:\Blender 5.2\blender.exe" --background --factory-startup --python tools/qa_verify_song_humans.py
 ```
-
-- 附带标准东亚女性 2D 正面参考图：[tools/references/asian-female-face-2d-front.jpg](tools/references/asian-female-face-2d-front.jpg)，可用于外部图生 3D 工具生成专属女性头部或全身 `.glb` 后替换 `public/assets/humans/song-lady.glb`。
 
 ---
 

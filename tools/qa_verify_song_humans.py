@@ -2,7 +2,8 @@ import bpy, os, math, json
 import numpy as np
 
 EXPORT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'public', 'assets', 'humans'))
-IDS = ["song-scholar", "song-lady", "song-guard", "song-official", "song-commoner"]
+with open(os.path.join(EXPORT_DIR, "manifest.json"), "r", encoding="utf-8") as _mf:
+    IDS = list(json.load(_mf)["humans"].keys())
 
 all_ok = True
 report = {}
@@ -74,7 +75,7 @@ for hid in IDS:
     ok = (
         nan_count == 0
         and abs(min_z) < 0.015
-        and 1.60 <= max_z <= 2.05
+        and 1.05 <= max_z <= 2.05
         and zero_w == 0
         and over4 == 0
         and bad_sum == 0

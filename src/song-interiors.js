@@ -451,20 +451,20 @@ export function furnishFanlouWineHall(parent, {
   }
   craft.flush();
 
-  // 乐台歌伎与雅座品茗文士（浏览器端直装 Blender 5.2 雕刻真骨骼呼吸人物，零双影！）
+  // 乐台歌伎与雅座品茗文士/商贾（浏览器端直装 Blender 5.2 雕刻真骨骼呼吸人物，零双影！）
   mountInteriorFigure(
     g,
     [0, floorY + 0.38, stageZ - 0.05],
     0,
     { role: 'lady', height: 1.62, seated: true, face: { preset: 'lady_noble' }, robeColor: 0xb85e58, seed: 802 },
-    { archetype: 'song-lady', robeColor: 0xd4787e, tintStrength: 0.84, height: 1.64, pose: 'idle', seed: 802 },
+    { archetype: 'song-lady', robeColor: 0xd4787e, tintStrength: 0.80, height: 1.64, pose: 'idle', seed: 802 },
   );
   mountInteriorFigure(
     g,
     [2.35, floorY + 0.38, stageZ + 0.15],
     -0.35,
     { role: 'lady', height: 1.64, face: { preset: 'lady_folk' }, robeColor: 0x528880, seed: 804 },
-    { archetype: 'song-lady', robeColor: 0x56968e, tintStrength: 0.85, height: 1.64, pose: 'idle', seed: 804 },
+    { archetype: 'song-lady-cloak', robeColor: 0x4e8e8a, tintStrength: 0.78, height: 1.66, pose: 'idle', seed: 804 },
   );
   mountInteriorFigure(
     g,
@@ -478,7 +478,7 @@ export function furnishFanlouWineHall(parent, {
     [5.2, floorY + 0.08, 0.85],
     0,
     { role: 'official', height: 1.75, seated: true, face: { preset: 'elder_sage', beard: true }, seed: 847 },
-    { archetype: 'song-official', robeColor: 0x7c2a44, tintStrength: 0.65, height: 1.76, pose: 'idle', seed: 847 },
+    { archetype: 'song-merchant', robeColor: 0x7c4a34, tintStrength: 0.65, height: 1.72, pose: 'idle', seed: 847 },
   );
 
   if (withPointLight) {
@@ -728,6 +728,13 @@ export function furnishTempleBuddhaHall(parent, {
     0.62,
     { role: 'monk', height: 1.72, face: { preset: 'monk_calm' }, seed: 707 },
     { archetype: 'song-scholar', robeColor: 0xb28244, tintStrength: 0.88, height: 1.73, pose: 'idle', seed: 707 },
+  );
+  mountInteriorFigure(
+    g,
+    [cx + 1.85, floorY + 0.05, cz + 1.95],
+    -2.75,
+    { role: 'lady', height: 1.58, face: { preset: 'lady_folk' }, robeColor: 0x3b5c4a, seed: 719 },
+    { archetype: 'song-elder-woman', robeColor: 0x3c5e4b, tintStrength: 0.65, height: 1.58, pose: 'idle', seed: 719 },
   );
 
   if (withPointLight) {
