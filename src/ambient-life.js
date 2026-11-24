@@ -7,20 +7,50 @@ const TAU = Math.PI * 2;
 const modulo = value => ((value % 1) + 1) % 1;
 const WAKE_SEGMENTS = 18;
 
-function waterRoute(boat, index, groundAt, colliders) {
+function buildWaterBoxGrid(colliders, cellSize = 64) {
+  const grid = new Map();
+  const maxPad = 6;
+  for (let i = 0; i < colliders.length; i++) {
+    const c = colliders[i];
+    if (c.type !== 'box' || c.min[1] >= 3.2 || c.max[1] <= -0.4) continue;
+    const gx0 = Math.floor((c.min[0] - maxPad) / cellSize);
+    const gx1 = Math.floor((c.max[0] + maxPad) / cellSize);
+    const gz0 = Math.floor((c.min[2] - maxPad) / cellSize);
+    const gz1 = Math.floor((c.max[2] + maxPad) / cellSize);
+    for (let gx = gx0; gx <= gx1; gx++) {
+      for (let gz = gz0; gz <= gz1; gz++) {
+        const k = `${gx},${gz}`;
+        let arr = grid.get(k);
+        if (!arr) { arr = []; grid.set(k, arr); }
+        arr.push(c);
+      }
+    }
+  }
+  return { grid, cellSize };
+}
+
+function waterRoute(boat, index, groundAt, colliders, waterBoxIndex = null) {
   if (boat.userData.precomputedRoute) return boat.userData.precomputedRoute;
   const origin = boat.userData.origin;
   const point = new THREE.Vector3();
   const isInland = Boolean(boat.userData.inlandWater);
   const bankClearance = isInland ? 2.6 : 7;
   const colliderPad = isInland ? 3.2 : 5;
+  const { grid: boxGrid, cellSize } = waterBoxIndex || buildWaterBoxGrid(colliders);
   const waterClear = (x, z) => {
     for (let side = 0; side < 9; side++) {
       const angle = side / 8 * TAU, radius = side === 8 ? 0 : bankClearance;
       if (groundAt(x + Math.cos(angle) * radius, z + Math.sin(angle) * radius) > -.08) return false;
     }
-    return !colliders.some(collider => collider.type === 'box' && collider.min[1] < 3.2 && collider.max[1] > -.4 &&
-      x > collider.min[0] - colliderPad && x < collider.max[0] + colliderPad && z > collider.min[2] - colliderPad && z < collider.max[2] + colliderPad);
+    const bucket = boxGrid.get(`${Math.floor(x / cellSize)},${Math.floor(z / cellSize)}`);
+    if (!bucket) return true;
+    for (let i = 0; i < bucket.length; i++) {
+      const c = bucket[i];
+      if (x > c.min[0] - colliderPad && x < c.max[0] + colliderPad && z > c.min[2] - colliderPad && z < c.max[2] + colliderPad) {
+        return false;
+      }
+    }
+    return true;
   };
   const offsets = isInland
     ? [
@@ -157,8 +187,9 @@ export function createAmbientLife(parent, boats, groundAt, colliders) {
   const root = new THREE.Group(); root.name = 'river-and-sky-life'; parent.add(root);
   const moving = [];
   const routes = [];
+  const waterBoxIndex = buildWaterBoxGrid(colliders);
   boats.filter(boat => boat.userData.speed > 0).forEach((boat, index) => {
-    const route = waterRoute(boat, index, groundAt, colliders);
+    const route = waterRoute(boat, index, groundAt, colliders, waterBoxIndex);
     if (!route) {
       boat.userData.speed = 0;
       return;

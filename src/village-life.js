@@ -445,21 +445,8 @@ export function createVillageLife(parent,{groundAt,buildings,roads,surfaces,coll
         const driver=createInstancedMorphDriver(inst);
         inst.count=0;
         inst.visible=false;
-        const nearPool=createHumanNearSkinnedLODPool({
-          parent:root,
-          sourceScene:hEntry.sourceScene,
-          srcMaterial:hEntry.srcMaterial,
-          walkClip:hEntry.walkClip,
-          idleClip:hEntry.idleClip,
-          maxSlots:2,
-          baseScale:0.98,
-          yOffset:hEntry.yOffset??0,
-          rotY:0,
-          maxDist:38,
-          tintStrength:spec.ts,
-          name:`village-human-skinned-${spec.id}`,
-        });
-        buckets.push({id:spec.id,ts:spec.ts,items,inst,driver,nearPool,nearCands:[],occupied:new Set()});
+        // 近景真骨骼池改为首次进入 <=38m 近景时按需懒创建，零启动期 SkeletonUtils.clone 卡顿！
+        buckets.push({id:spec.id,ts:spec.ts,hEntry,items,inst,driver,nearPool:null,nearCands:[],occupied:new Set()});
       }
       if(buckets.length){
         actorMeshes.forEach(mesh=>{mesh.visible=false;});
@@ -553,7 +540,23 @@ export function createVillageLife(parent,{groundAt,buildings,roads,surfaces,coll
           if(bk.inst.instanceColor)bk.inst.instanceColor.needsUpdate=true;
           if(bk.driver&&((bi%3)===(vMorphTick%3)||vMorphTick<4))bk.driver.commit();
         }
-        bk.occupied=hasViewer?bk.nearPool.update(dt,bk.nearCands):new Set();
+        if(hasViewer&&bk.nearCands.length>0&&!bk.nearPool&&bk.hEntry?.sourceScene){
+          bk.nearPool=createHumanNearSkinnedLODPool({
+            parent:root,
+            sourceScene:bk.hEntry.sourceScene,
+            srcMaterial:bk.hEntry.srcMaterial,
+            walkClip:bk.hEntry.walkClip,
+            idleClip:bk.hEntry.idleClip,
+            maxSlots:2,
+            baseScale:0.98,
+            yOffset:bk.hEntry.yOffset??0,
+            rotY:0,
+            maxDist:38,
+            tintStrength:bk.ts,
+            name:`village-human-skinned-${bk.id}`,
+          });
+        }
+        bk.occupied=(hasViewer&&bk.nearPool)?bk.nearPool.update(dt,bk.nearCands):new Set();
       }
       actorMeshes.forEach(mesh=>{mesh.visible=false;});
     }else{

@@ -12,6 +12,7 @@ import {
   abs,
   sin,
   cos,
+  max,
   clamp,
   uniform,
   attribute,
@@ -44,6 +45,26 @@ import {
 // ============================================================================
 
 let cachedPBRTextures = null;
+
+// 主世界启动闸门：允许 index.html 在开屏 0%->100% 揭幕期间暂缓 60+ 个异步 GLB 下载与 25× CPU 蒙皮烘焙，
+// 揭幕后再分帧流式加载，彻底避免启动期间抢占主线程与 100% 处同步编译冻结！（汴梁等未加闸页面不受影响）
+let _bootGatePromise = null;
+let _resolveBootGate = null;
+export function deferAsyncAssetPacksUntilBootComplete() {
+  if (_bootGatePromise) return;
+  _bootGatePromise = new Promise(resolve => { _resolveBootGate = resolve; });
+}
+export function releaseAsyncAssetPacksAfterBoot() {
+  if (_resolveBootGate) {
+    const fn = _resolveBootGate;
+    _resolveBootGate = null;
+    fn();
+  }
+}
+function waitForAsyncBootGate() {
+  return _bootGatePromise || Promise.resolve();
+}
+const yieldMacro = () => new Promise(resolve => setTimeout(resolve, 0));
 
 /**
  * 程序化生成宋代丝绸暗纹织锦 & 动物皮毛/羽翎 PBR 法线/凹凸/粗糙度贴图（零外网依赖、Node 测试安全！）
@@ -932,7 +953,8 @@ export function loadRealCreatureAssetPack(manifestUrl = './assets/creatures/mani
     }
   });
 
-  cachedPackPromise = fetch(manifestUrl)
+  cachedPackPromise = waitForAsyncBootGate()
+    .then(() => fetch(manifestUrl))
     .then(res => (res.ok ? res.json() : null))
     .then(async manifest => {
       if (!manifest?.creatures) return null;
@@ -1074,10 +1096,9 @@ export function createSongHumanPBRMaterial(srcMat, {
 } = {}) {
   const srcMap = srcMat?.map || null;
   if (srcMap) srcMap.colorSpace = THREE.SRGBColorSpace;
-  // 骨骼版仅依赖 diffuseColor 与 materialReference，25 套角色跨全场景共享 1 条 WGSL 管线（彻底杜绝 60× 重复编译卡顿！）
-  const cacheKey = isInstancedMorph
-    ? `song-human-p2-inst-${srcMap?.id || archetypeKey || 0}`
-    : 'song-human-p2-skin';
+  // 25 套人物全场景严格共享 2 条 WGSL 管线（'song-human-p2-skin' 骨骼 + 'song-human-p2-inst' 实例化 Morph），
+  // 彻底根除原先按 srcMap.id 拆出 25×3=75 条独立 WGSL 管线导致的数十秒编译卡死！
+  const cacheKey = isInstancedMorph ? 'song-human-p2-inst' : 'song-human-p2-skin';
 
   const mat = new SongStandardNodeMaterial({
     color: 0xffffff,
@@ -1114,18 +1135,12 @@ export function createSongHumanPBRMaterial(srcMat, {
       const headMask = float(1.0).sub(geU).mul(geV);   // Q0: Head, face & hair
       const bodyMask = float(1.0).sub(geV);            // Q2+Q3: Secondary garments, trousers, hands, shoes, armor
 
-      let baseRgb;
-      if (isInstancedMorph) {
-        const rawTex = texture(srcMap, uvc).rgb;
-        const vCol = builder.geometry?.attributes?.color ? vertexColor().rgb : vec3(1.0, 1.0, 1.0);
-        baseRgb = rawTex.mul(vCol);
-      } else {
-        baseRgb = diffuseColor.rgb;
-      }
-
-      const targetTint = (isInstancedMorph && builder.object?.instanceColor)
-        ? instanceColor.rgb
-        : refClothTint;
+      // super.setupDiffuseColor 已通过动态绑定 uniform 采样 material.map 并乘入 vertexColor * instanceColor；
+      // 仅对 instanceColor 做安全反除即可无损还原原贴图色，同时 25 套角色 100% 共享同一条 WGSL 管线！
+      const hasInstCol = Boolean(isInstancedMorph && builder.object?.instanceColor);
+      const safeInstCol = max(instanceColor.rgb, vec3(0.002));
+      const baseRgb = hasInstCol ? diffuseColor.rgb.div(safeInstCol) : diffuseColor.rgb;
+      const targetTint = hasInstCol ? instanceColor.rgb : refClothTint;
       const lum = dot(baseRgb, vec3(0.299, 0.587, 0.114));
 
       // 1) Q1 主衣袍宋代色谱染色（保留全部雕刻衣褶明暗层次）
@@ -1387,37 +1402,50 @@ export function loadRealSongHumanPack(manifestUrl = './assets/humans/manifest.js
   if (cachedHumanPackPromise) return cachedHumanPackPromise;
 
   const gltfLoader = new GLTFLoader();
-  cachedHumanPackPromise = fetch(manifestUrl)
+  cachedHumanPackPromise = waitForAsyncBootGate()
+    .then(() => fetch(manifestUrl))
     .then(res => (res.ok ? res.json() : null))
     .then(async manifest => {
       if (!manifest?.humans) return null;
       const result = {};
       const entries = Object.entries(manifest.humans);
-      await Promise.all(entries.map(async ([key, cfg]) => {
-        try {
-          const gltf = await new Promise((resolve, reject) => {
-            gltfLoader.load(cfg.url, resolve, undefined, reject);
-          });
-          let skinnedMesh = null;
-          gltf.scene.traverse(o => {
-            if (o.isSkinnedMesh && !skinnedMesh) skinnedMesh = o;
-          });
-          if (!skinnedMesh) return;
+      // 分批并发下载（每批 4 套）并在每次 CPU 蒙皮烘焙前让出事件循环，彻底杜绝流式加载期间掉帧或主线程假死！
+      const BATCH_SIZE = 4;
+      for (let bi = 0; bi < entries.length; bi += BATCH_SIZE) {
+        const batch = entries.slice(bi, bi + BATCH_SIZE);
+        const loadedBatch = await Promise.all(batch.map(async ([key, cfg]) => {
+          try {
+            const [gltf, lod1Gltf] = await Promise.all([
+              new Promise((resolve, reject) => gltfLoader.load(cfg.url, resolve, undefined, reject)),
+              cfg.lod1Url
+                ? new Promise(resolve => gltfLoader.load(cfg.lod1Url, resolve, undefined, () => resolve(null)))
+                : Promise.resolve(null),
+            ]);
+            return { key, cfg, gltf, lod1Gltf };
+          } catch (err) {
+            console.warn(`[song-human-pipeline] 加载 ${key} (${cfg.url}) 失败，保持程序化回退:`, err?.message || err);
+            return null;
+          }
+        }));
+        for (const item of loadedBatch) {
+          if (!item?.gltf) continue;
+          const { key, cfg, gltf, lod1Gltf } = item;
+          try {
+            let skinnedMesh = null;
+            gltf.scene.traverse(o => {
+              if (o.isSkinnedMesh && !skinnedMesh) skinnedMesh = o;
+            });
+            if (!skinnedMesh) continue;
 
-          const walkClip = gltf.animations?.find(a => a.name === (cfg.walkClip || 'Walk')) || gltf.animations?.[0] || null;
-          const idleClip = gltf.animations?.find(a => a.name === (cfg.idleClip || 'Idle')) || walkClip;
-          const srcMaterial = skinnedMesh.material;
-          if (srcMaterial?.map) srcMaterial.map.colorSpace = THREE.SRGBColorSpace;
+            const walkClip = gltf.animations?.find(a => a.name === (cfg.walkClip || 'Walk')) || gltf.animations?.[0] || null;
+            const idleClip = gltf.animations?.find(a => a.name === (cfg.idleClip || 'Idle')) || walkClip;
+            const srcMaterial = skinnedMesh.material;
+            if (srcMaterial?.map) srcMaterial.map.colorSpace = THREE.SRGBColorSpace;
 
-          // Load ultra-lightweight ~2.1k-tri LOD1 mesh for >36m GPU Morph InstancedMesh (7x GPU triangle reduction!)
-          let morphScene = gltf.scene;
-          let morphSkinned = skinnedMesh;
-          let morphWalkClip = walkClip;
-          if (cfg.lod1Url) {
-            try {
-              const lod1Gltf = await new Promise((resolve, reject) => {
-                gltfLoader.load(cfg.lod1Url, resolve, undefined, reject);
-              });
+            let morphScene = gltf.scene;
+            let morphSkinned = skinnedMesh;
+            let morphWalkClip = walkClip;
+            if (lod1Gltf) {
               let lod1Sk = null;
               lod1Gltf.scene.traverse(o => { if (o.isSkinnedMesh && !lod1Sk) lod1Sk = o; });
               const lod1Clip = lod1Gltf.animations?.find(a => a.name === (cfg.walkClip || 'Walk')) || lod1Gltf.animations?.[0] || null;
@@ -1426,37 +1454,38 @@ export function loadRealSongHumanPack(manifestUrl = './assets/humans/manifest.js
                 morphSkinned = lod1Sk;
                 morphWalkClip = lod1Clip;
               }
-            } catch { /* Fallback cleanly to LOD0 if LOD1 missing */ }
+            }
+
+            await yieldMacro();
+            // Keep exact 1:1 real-world Blender metric scale (targetHeight: null) so SkinnedMesh & Morph match seamlessly!
+            const baked = morphWalkClip
+              ? bakeSkinnedClipToMorphTargets(morphScene, morphSkinned, morphWalkClip, {
+                  numFrames: 10,
+                  targetHeight: null,
+                  rotY: 0,
+                  alignMinYToZero: true,
+                  weldQuant: 2000,
+                  bakeMorphNormals: false,
+                })
+              : null;
+
+            result[key] = {
+              id: key,
+              kind: 'skinned',
+              sourceScene: gltf.scene,
+              srcMaterial,
+              walkClip,
+              idleClip,
+              geometry: baked?.geometry || null,
+              baseScale: 1.0,
+              yOffset: baked?.offset?.y ?? 0,
+              targetHeight: cfg.targetHeight ?? 1.75,
+            };
+          } catch (err) {
+            console.warn(`[song-human-pipeline] 烘焙 ${key} 失败，保持程序化回退:`, err?.message || err);
           }
-
-          // Keep exact 1:1 real-world Blender metric scale (targetHeight: null) so SkinnedMesh & Morph match seamlessly!
-          const baked = morphWalkClip
-            ? bakeSkinnedClipToMorphTargets(morphScene, morphSkinned, morphWalkClip, {
-                numFrames: 10,
-                targetHeight: null,
-                rotY: 0,
-                alignMinYToZero: true,
-                weldQuant: 2000,
-                bakeMorphNormals: false,
-              })
-            : null;
-
-          result[key] = {
-            id: key,
-            kind: 'skinned',
-            sourceScene: gltf.scene,
-            srcMaterial,
-            walkClip,
-            idleClip,
-            geometry: baked?.geometry || null,
-            baseScale: 1.0,
-            yOffset: baked?.offset?.y ?? 0,
-            targetHeight: cfg.targetHeight ?? 1.75,
-          };
-        } catch (err) {
-          console.warn(`[song-human-pipeline] 加载 ${key} (${cfg.url}) 失败，保持程序化回退:`, err?.message || err);
         }
-      }));
+      }
       return Object.keys(result).length ? result : null;
     })
     .catch(() => null);
@@ -1478,6 +1507,8 @@ let showcasePackRequested = false;
 // - 近景 (<= 40m): 自动提升为真骨骼 SkinnedMesh + AnimationMixer + 完整参数化 DNA 微雕！
 // ============================================================================
 const pooledWorldHumans = [];
+const pooledRecordsByArch = new Map();
+let pooledIndexedCount = 0;
 let pooledPackRequested = false;
 let pooledHumanPack = null;
 let pooledSceneMounted = false;
@@ -1587,29 +1618,16 @@ function ensurePooledBucket(archId, pack) {
   inst.count = 0;
   inst.visible = false;
 
-  const nearPool = createHumanNearSkinnedLODPool({
-    parent: pooledGroupRoot,
-    sourceScene: hEntry.sourceScene,
-    srcMaterial: hEntry.srcMaterial,
-    walkClip: hEntry.walkClip,
-    idleClip: hEntry.idleClip,
-    maxSlots: 2,
-    baseScale: 1.0,
-    yOffset: hEntry.yOffset ?? 0,
-    rotY: 0,
-    maxDist: 40,
-    tintStrength,
-    name: `pooled-world-human-skinned-${archId}`,
-  });
-
+  // 近景真骨骼池（SkeletonUtils.clone）改为首次进入 <=40m 近景时按需懒创建，启动瞬间零多余骨骼克隆开销！
   const bk = {
     archId,
+    hEntry,
     inst,
     cap,
     driver,
-    nearPool,
+    nearPool: null,
     tintStrength,
-    records: [],
+    records: pooledRecordsByArch.get(archId) || [],
     nearCands: [],
     occupied: new Set(),
   };
@@ -1674,17 +1692,22 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
     if (!pooledSceneMounted) return;
   }
 
-  // Register any newly added placeholders into their archetype buckets and hide old procedural meshes
-  for (let i = 0; i < pooledWorldHumans.length; i++) {
-    const rec = pooledWorldHumans[i];
-    if (rec.registeredInBucket) continue;
-    const bk = ensurePooledBucket(rec.archId, pooledHumanPack);
-    if (!bk) continue;
-    bk.records.push(rec);
-    rec.registeredInBucket = true;
-    if (!rec.hiddenProc) {
-      hidePlaceholderProceduralMeshes(rec.placeholder);
-      rec.hiddenProc = true;
+  // 先将新登记的占位人物归入轻量级按原型分组表（不预先创建 25 套 GPU Mesh / 骨骼槽！）
+  while (pooledIndexedCount < pooledWorldHumans.length) {
+    const rec = pooledWorldHumans[pooledIndexedCount++];
+    let arr = pooledRecordsByArch.get(rec.archId);
+    if (!arr) {
+      arr = [];
+      pooledRecordsByArch.set(rec.archId, arr);
+    }
+    arr.push(rec);
+    const existingBk = pooledArchBuckets.get(rec.archId);
+    if (existingBk) {
+      if (!rec.hiddenProc) {
+        hidePlaceholderProceduralMeshes(rec.placeholder);
+        rec.hiddenProc = true;
+      }
+      rec.registeredInBucket = true;
     }
   }
 
@@ -1697,11 +1720,50 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
   const NEAR_R2 = NEAR_R * NEAR_R;
   const FAR_R2 = 240 * 240;
 
+  // 仅当某原型确有人物位于视野 240m 内时才按需创建 GPU 桶（单帧最多懒建 2 组，永不突发卡顿！）
+  let lazyCreatedThisFrame = 0;
   let bIdx = 0;
-  for (const bk of pooledArchBuckets.values()) {
+  for (const [archId, recs] of pooledRecordsByArch.entries()) {
     bIdx++;
-    const recs = bk.records;
     if (!recs.length) continue;
+    let bk = pooledArchBuckets.get(archId);
+    if (!bk) {
+      let hasNearby = false;
+      for (let i = 0; i < recs.length; i++) {
+        const rec = recs[i];
+        const ph = rec.placeholder;
+        if (!ph.parent) continue;
+        if (!rec.cachedStatic) {
+          ph.updateWorldMatrix(true, false);
+          const e = ph.matrixWorld.elements;
+          rec.wx = e[12];
+          rec.wy = e[13];
+          rec.wz = e[14];
+          rec.yaw = Math.atan2(e[8], e[10]);
+          const sy = Math.hypot(e[4], e[5], e[6]);
+          rec.sc = (Number.isFinite(sy) && sy > 0.25 && sy < 4.0) ? sy : 1.0;
+          if (!rec.isWalker && (rec.wx !== 0 || rec.wy !== 0 || rec.wz !== 0)) rec.cachedStatic = true;
+        }
+        const dx = rec.wx - cx;
+        const dz = rec.wz - cz;
+        if (!hasCam || dx * dx + dz * dz <= FAR_R2) {
+          hasNearby = true;
+          break;
+        }
+      }
+      if (!hasNearby || lazyCreatedThisFrame >= 2) continue;
+      bk = ensurePooledBucket(archId, pooledHumanPack);
+      if (!bk) continue;
+      lazyCreatedThisFrame++;
+      for (let i = 0; i < recs.length; i++) {
+        if (!recs[i].hiddenProc) {
+          hidePlaceholderProceduralMeshes(recs[i].placeholder);
+          recs[i].hiddenProc = true;
+        }
+        recs[i].registeredInBucket = true;
+      }
+    }
+
     bk.nearCands.length = 0;
     const colArr = bk.inst.instanceColor?.array;
     let active = 0;
@@ -1789,7 +1851,25 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
       }
     }
 
-    bk.occupied = bk.nearPool.update(dt, bk.nearCands);
+    if (bk.nearCands.length > 0 && !bk.nearPool && bk.hEntry?.sourceScene) {
+      bk.nearPool = createHumanNearSkinnedLODPool({
+        parent: pooledGroupRoot,
+        sourceScene: bk.hEntry.sourceScene,
+        srcMaterial: bk.hEntry.srcMaterial,
+        walkClip: bk.hEntry.walkClip,
+        idleClip: bk.hEntry.idleClip,
+        maxSlots: 2,
+        baseScale: 1.0,
+        yOffset: bk.hEntry.yOffset ?? 0,
+        rotY: 0,
+        maxDist: 40,
+        tintStrength: bk.tintStrength,
+        name: `pooled-world-human-skinned-${archId}`,
+      });
+    }
+    if (bk.nearPool) {
+      bk.occupied = bk.nearPool.update(dt, bk.nearCands);
+    }
   }
 }
 
@@ -1952,7 +2032,10 @@ export function createSongCarriagePBRMaterial(srcMat, {
   const uTime = timeUniform?.isNode ? timeUniform : uniform(timeUniform?.value ?? 0.0);
   const uWheelAngle = uniform(0.0);
   const uMoveAmp = uniform(0.0);
-  const cacheKey = `song-carriage-${isInstanced ? 'inst' : 'solo'}-${hasTintZone ? 't' : 'n'}-${carriageKey || srcMap?.id || 0}`;
+  // 6 款马车全场景严格共享 WGSL 管线（通过 materialReference 动态传轮轴尺寸与染色强度，告别 6×3=18 条重复管线编译！）
+  const cacheKey = isInstanced
+    ? (hasTintZone ? 'song-carriage-inst-t' : 'song-carriage-inst-n')
+    : 'song-carriage-solo';
 
   const mat = new SongStandardNodeMaterial({
     color: 0xffffff,
@@ -1966,16 +2049,21 @@ export function createSongCarriagePBRMaterial(srcMat, {
     vertexColors: false,
     side: THREE.DoubleSide,
   });
+  mat._wheelParams = new THREE.Vector4(wheelCenterY, wheelCenterZ, wheelRadius * 2.18, wheelMinX);
+  mat._wheelMaxDZ = wheelRadius * 1.15;
+  mat._tintStrength = tintStrength;
   mat.customProgramCacheKey = () => cacheKey;
   mat.userData.uWheelAngle = uWheelAngle;
   mat.userData.uMoveAmp = uMoveAmp;
 
   // GPU 物理车轮滚转 + 行进中柔和车厢悬架微晃！
-  const wY = float(wheelCenterY);
-  const wZ = float(wheelCenterZ);
-  const wMaxY = float(wheelRadius * 2.18);
-  const wMinX = float(wheelMinX);
-  const wMaxDZ = float(wheelRadius * 1.15);
+  const refWheelParams = materialReference('_wheelParams', 'vec4');
+  const refWheelMaxDZ = materialReference('_wheelMaxDZ', 'float');
+  const wY = refWheelParams.x;
+  const wZ = refWheelParams.y;
+  const wMaxY = refWheelParams.z;
+  const wMinX = refWheelParams.w;
+  const wMaxDZ = refWheelMaxDZ;
 
   if (isInstanced) {
     const aVehAnim = attribute('aVehAnim', 'vec4');
@@ -2028,19 +2116,25 @@ export function createSongCarriagePBRMaterial(srcMat, {
   }
 
   if (srcMap && hasTintZone && isInstanced) {
-    const tintStr = float(tintStrength);
+    const refTintStr = materialReference('_tintStrength', 'float');
     mat.postDiffuseColorNode = (builder) => {
       const uvc = uv();
-      const rawTex = texture(srcMap, uvc).rgb;
+      const hasInstCol = Boolean(builder.object?.instanceColor);
+      const safeInstCol = max(instanceColor.rgb, vec3(0.002));
+      const rawTex = hasInstCol ? diffuseColor.rgb.div(safeInstCol) : diffuseColor.rgb;
       const canopyMask = step(0.5, uvc.x).mul(step(0.5, uvc.y));
-      const targetTint = builder.object?.instanceColor ? instanceColor.rgb : vec3(1.0, 1.0, 1.0);
+      const targetTint = hasInstCol ? instanceColor.rgb : vec3(1.0, 1.0, 1.0);
       const lum = dot(rawTex, vec3(0.299, 0.587, 0.114));
-      const tinted = mix(rawTex, targetTint.mul(clamp(lum.mul(1.28), 0.30, 1.32)), tintStr);
+      const tinted = mix(rawTex, targetTint.mul(clamp(lum.mul(1.28), 0.30, 1.32)), refTintStr);
       return mix(rawTex, tinted, canopyMask);
     };
   } else if (srcMap && isInstanced) {
-    // 绕过 super 默认全局 instanceColor 乘色，保持木栏货车等原木/鎏金原色纯净！
-    mat.postDiffuseColorNode = () => texture(srcMap, uv()).rgb;
+    // 绕过 super 默认全局 instanceColor 乘色，保持木栏货车等原木/鎏金原色纯净并 100% 共享 WGSL 管线！
+    mat.postDiffuseColorNode = (builder) => (
+      builder.object?.instanceColor
+        ? diffuseColor.rgb.div(max(instanceColor.rgb, vec3(0.002)))
+        : diffuseColor.rgb
+    );
   }
 
   return mat;
@@ -2055,7 +2149,8 @@ export function loadRealSongCarriagePack(manifestUrl = './assets/carriages/manif
   if (cachedCarriagePackPromise) return cachedCarriagePackPromise;
 
   const gltfLoader = new GLTFLoader();
-  cachedCarriagePackPromise = fetch(manifestUrl)
+  cachedCarriagePackPromise = waitForAsyncBootGate()
+    .then(() => fetch(manifestUrl))
     .then(res => (res.ok ? res.json() : null))
     .then(async manifest => {
       if (!manifest?.carriages) return null;

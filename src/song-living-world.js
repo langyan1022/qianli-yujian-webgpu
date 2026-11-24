@@ -1689,6 +1689,7 @@ export function createSongLivingWorld({
   };
   const MW_NEAR_R2 = 38 * 38;
   let mwHumanPools = null;
+  let mwHumanPackRef = null;
   const mwHumanCands = Object.fromEntries(Object.keys(MW_NEAR_BUDGET).map(k => [k, []]));
   const mwHumanOccupied = new Set();
 
@@ -1819,26 +1820,9 @@ export function createSongLivingWorld({
           }
         }
       }
-      const pools = {};
-      for (const [archId, maxSlots] of Object.entries(MW_NEAR_BUDGET)) {
-        const hEntry = humanPack[archId];
-        if (!hEntry?.sourceScene) continue;
-        pools[archId] = createHumanNearSkinnedLODPool({
-          parent: root,
-          sourceScene: hEntry.sourceScene,
-          srcMaterial: hEntry.srcMaterial,
-          walkClip: hEntry.walkClip,
-          idleClip: hEntry.idleClip,
-          maxSlots,
-          baseScale: 1.0,
-          yOffset: hEntry.yOffset ?? 0,
-          rotY: 0,
-          maxDist: 36,
-          tintStrength: 0.84,
-          name: `song-living-human-skinned-${archId}`,
-        });
-      }
-      if (Object.keys(pools).length) mwHumanPools = pools;
+      // 近景真骨骼池按需懒创建（仅当该原型人物首次进入 <=38m 时克隆，启动阶段 0 次 SkeletonUtils.clone！）
+      mwHumanPackRef = humanPack;
+      mwHumanPools = {};
       needsFullMorphSync = true;
     });
   }
@@ -2072,9 +2056,31 @@ export function createSongLivingWorld({
     }
     if (mwHumanPools && hasViewer) {
       mwHumanOccupied.clear();
-      for (const archId in mwHumanPools) {
-        const occ = mwHumanPools[archId].update(dt, mwHumanCands[archId]);
-        for (const ref of occ) mwHumanOccupied.add(ref);
+      for (const archId in mwHumanCands) {
+        const cands = mwHumanCands[archId];
+        let pool = mwHumanPools[archId];
+        if (!pool && cands.length > 0 && mwHumanPackRef?.[archId]?.sourceScene) {
+          const hEntry = mwHumanPackRef[archId];
+          pool = createHumanNearSkinnedLODPool({
+            parent: root,
+            sourceScene: hEntry.sourceScene,
+            srcMaterial: hEntry.srcMaterial,
+            walkClip: hEntry.walkClip,
+            idleClip: hEntry.idleClip,
+            maxSlots: MW_NEAR_BUDGET[archId] || 2,
+            baseScale: 1.0,
+            yOffset: hEntry.yOffset ?? 0,
+            rotY: 0,
+            maxDist: 36,
+            tintStrength: 0.84,
+            name: `song-living-human-skinned-${archId}`,
+          });
+          mwHumanPools[archId] = pool;
+        }
+        if (pool) {
+          const occ = pool.update(dt, cands);
+          for (const ref of occ) mwHumanOccupied.add(ref);
+        }
       }
     }
 

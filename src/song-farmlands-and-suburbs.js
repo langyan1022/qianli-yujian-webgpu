@@ -796,27 +796,66 @@ export function createSongFarmlandsAndSuburbs({
     return false;
   };
 
+  // 空间哈希索引加速农田与全卷房屋/稻田/已建农田判重（O(N*M) -> O(1)！）
+  const FARM_CELL = 64;
+  const bldHashGrid = new Map();
+  const plotHashGrid = new Map();
+  const paddyHashGrid = new Map();
+  const insertGridPoint = (grid, x, z, item) => {
+    const k = `${Math.floor(x / FARM_CELL)},${Math.floor(z / FARM_CELL)}`;
+    let arr = grid.get(k);
+    if (!arr) { arr = []; grid.set(k, arr); }
+    arr.push(item);
+  };
+  for (let i = 0; i < buildings.length; i++) {
+    const b = buildings[i];
+    const bx = b?.group?.position?.x ?? b?.x;
+    const bz = b?.group?.position?.z ?? b?.z;
+    if (Number.isFinite(bx) && Number.isFinite(bz)) insertGridPoint(bldHashGrid, bx, bz, [bx, bz]);
+  }
+  for (let i = 0; i < allPaddyCenters.length; i++) {
+    const item = allPaddyCenters[i];
+    insertGridPoint(paddyHashGrid, item[0], item[1], item);
+  }
+  const registerBuiltPlotInGrid = pl => insertGridPoint(plotHashGrid, pl.x, pl.z, pl);
+
   const overlapsBuildingsOrFields = (wx, wz, radius, minCellSpan = 14) => {
     if (groundAt.isInPavedZone?.(wx, wz, minCellSpan * 0.45 + 3.5)) return true;
     if (groundAt.collisionGuard?.pointNearRoad(wx, wz, 4.2)) return true;
     if (groundAt.collisionGuard?.obbOverlapsRoad(wx, wz, minCellSpan * 0.54, minCellSpan * 0.54, 0, 3.2)) return true;
     if (groundAt.collisionGuard?.obbOverlapsObstacle(wx, wz, minCellSpan * 0.58, minCellSpan * 0.58, 0, 5.0, 'all')) return true;
-    for (let i = 0; i < buildings.length; i++) {
-      const b = buildings[i];
-      const bx = b?.group?.position?.x ?? b?.x;
-      const bz = b?.group?.position?.z ?? b?.z;
-      if (!Number.isFinite(bx) || !Number.isFinite(bz)) continue;
-      if (Math.abs(bx - wx) < radius && Math.abs(bz - wz) < radius) {
-        if (Math.hypot(bx - wx, bz - wz) < radius) return true;
+    const cgx = Math.floor(wx / FARM_CELL);
+    const cgz = Math.floor(wz / FARM_CELL);
+    const r2 = radius * radius;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const k = `${cgx + dx},${cgz + dz}`;
+        const bList = bldHashGrid.get(k);
+        if (bList) {
+          for (let i = 0; i < bList.length; i++) {
+            const ox = bList[i][0] - wx, oz = bList[i][1] - wz;
+            if (ox * ox + oz * oz < r2) return true;
+          }
+        }
+        const pList = plotHashGrid.get(k);
+        if (pList) {
+          for (let i = 0; i < pList.length; i++) {
+            const pl = pList[i];
+            const lim = Math.min(pl.w, pl.d) * 0.42 + minCellSpan * 0.42;
+            const ox = pl.x - wx, oz = pl.z - wz;
+            if (ox * ox + oz * oz < lim * lim) return true;
+          }
+        }
+        const pdList = paddyHashGrid.get(k);
+        if (pdList) {
+          for (let i = 0; i < pdList.length; i++) {
+            const [px, pz, pr] = pdList[i];
+            const lim = pr + minCellSpan * 0.52;
+            const ox = px - wx, oz = pz - wz;
+            if (ox * ox + oz * oz < lim * lim) return true;
+          }
+        }
       }
-    }
-    for (let i = 0; i < builtPlots.length; i++) {
-      const pl = builtPlots[i];
-      if (Math.hypot(pl.x - wx, pl.z - wz) < (Math.min(pl.w, pl.d) * 0.42 + minCellSpan * 0.42)) return true;
-    }
-    for (let i = 0; i < allPaddyCenters.length; i++) {
-      const [px, pz, pr] = allPaddyCenters[i];
-      if (Math.hypot(px - wx, pz - wz) < pr + minCellSpan * 0.52) return true;
     }
     if (groundAt.isInPaddy?.(wx, wz, minCellSpan * 0.55)) return true;
     return false;
@@ -1398,7 +1437,7 @@ export function createSongFarmlandsAndSuburbs({
     const area = computePolygonArea(perimSample);
 
     const distToVillage = Math.hypot(cx - anchorVillage.cx, cz - anchorVillage.cz);
-    builtPlots.push({
+    const newPlot = {
       type: resolvedType,
       x: cx,
       z: cz,
@@ -1412,7 +1451,9 @@ export function createSongFarmlandsAndSuburbs({
       anchorVillageX: anchorVillage.cx,
       anchorVillageZ: anchorVillage.cz,
       distToVillage,
-    });
+    };
+    builtPlots.push(newPlot);
+    registerBuiltPlotInGrid(newPlot);
     placedSites.push({
       kind: 'farmland',
       cropType: resolvedType,

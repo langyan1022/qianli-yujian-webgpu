@@ -214,9 +214,9 @@ function beam(parent, a, b, radius, material, segments = 7) {
   return object;
 }
 
-// 零克隆直写高速几何合并器：彻底消除 consolidate() 与 foundationBatch 的 10 万+ 次 .toNonIndexed()/.clone()/mergeGeometries() GC 风暴！
+// 零克隆直写高速几何合并器：彻底消除 consolidate() 与 foundationBatch 的 10 万+ 次 .toNonIndexed()/.clone()/Float64Array GC 风暴！
 const _mergeNrmMat = new THREE.Matrix3();
-function mergeEntriesDirect(entries) {
+function mergeEntriesDirect(entries, matSlab = null) {
   if (!entries.length) return null;
   const firstGeom = entries[0].geom;
   const attrNames = Object.keys(firstGeom.attributes);
@@ -237,19 +237,21 @@ function mergeEntriesDirect(entries) {
 
   let vertOffset = 0;
   for (let i = 0; i < entries.length; i++) {
-    const { geom, me, start, count } = entries[i];
+    const entry = entries[i];
+    const { geom, start, count } = entry;
+    const me = matSlab || entry.me;
+    const mo = matSlab ? entry.matOff : 0;
     const indexArr = geom.index ? geom.index.array : null;
 
     // 预提 4x4 矩阵元素与 3x3 法线逆转置矩阵（内联标量运算，零对象分配）
-    const m0 = me[0], m1 = me[1], m2 = me[2];
-    const m4 = me[4], m5 = me[5], m6 = me[6];
-    const m8 = me[8], m9 = me[9], m10 = me[10];
-    const m12 = me[12], m13 = me[13], m14 = me[14];
+    const m0 = me[mo], m1 = me[mo + 1], m2 = me[mo + 2];
+    const m4 = me[mo + 4], m5 = me[mo + 5], m6 = me[mo + 6];
+    const m8 = me[mo + 8], m9 = me[mo + 9], m10 = me[mo + 10];
+    const m12 = me[mo + 12], m13 = me[mo + 13], m14 = me[mo + 14];
 
     const hasNormal = !!outArrays.normal && !!geom.attributes.normal;
     let n0 = 1, n1 = 0, n2 = 0, n3 = 0, n4 = 1, n5 = 0, n6 = 0, n7 = 0, n8 = 1;
     if (hasNormal) {
-      // 直接求左上 3x3 的伴随逆转置（等价 Matrix3.getNormalMatrix，零临时 Matrix4 创建）
       const a00 = m0, a01 = m4, a02 = m8;
       const a10 = m1, a11 = m5, a12 = m9;
       const a20 = m2, a21 = m6, a22 = m10;
@@ -257,7 +259,7 @@ function mergeEntriesDirect(entries) {
       const c01 = a12 * a20 - a10 * a22;
       const c02 = a10 * a21 - a11 * a20;
       const det = a00 * c00 + a01 * c01 + a02 * c02;
-      if (Math.abs(det) > 1e-12) {
+      if (det > 1e-12 || det < -1e-12) {
         const invD = 1 / det;
         n0 = c00 * invD;
         n3 = c01 * invD;
@@ -278,18 +280,18 @@ function mergeEntriesDirect(entries) {
     const srcPos = geom.attributes.position.array;
     const dstPos = outArrays.position;
     if (indexArr) {
-      for (let k = 0; k < count; k++) {
+      let di = vertOffset * 3;
+      for (let k = 0; k < count; k++, di += 3) {
         const si = indexArr[start + k] * 3;
-        const di = (vertOffset + k) * 3;
         const x = srcPos[si], y = srcPos[si + 1], z = srcPos[si + 2];
         dstPos[di] = m0 * x + m4 * y + m8 * z + m12;
         dstPos[di + 1] = m1 * x + m5 * y + m9 * z + m13;
         dstPos[di + 2] = m2 * x + m6 * y + m10 * z + m14;
       }
     } else {
-      for (let k = 0; k < count; k++) {
-        const si = (start + k) * 3;
-        const di = (vertOffset + k) * 3;
+      let si = start * 3;
+      let di = vertOffset * 3;
+      for (let k = 0; k < count; k++, si += 3, di += 3) {
         const x = srcPos[si], y = srcPos[si + 1], z = srcPos[si + 2];
         dstPos[di] = m0 * x + m4 * y + m8 * z + m12;
         dstPos[di + 1] = m1 * x + m5 * y + m9 * z + m13;
@@ -300,17 +302,34 @@ function mergeEntriesDirect(entries) {
     if (hasNormal) {
       const srcNrm = geom.attributes.normal.array;
       const dstNrm = outArrays.normal;
-      for (let k = 0; k < count; k++) {
-        const si = (indexArr ? indexArr[start + k] : (start + k)) * 3;
-        const di = (vertOffset + k) * 3;
-        const x = srcNrm[si], y = srcNrm[si + 1], z = srcNrm[si + 2];
-        const nx = n0 * x + n3 * y + n6 * z;
-        const ny = n1 * x + n4 * y + n7 * z;
-        const nz = n2 * x + n5 * y + n8 * z;
-        const len = Math.hypot(nx, ny, nz) || 1;
-        dstNrm[di] = nx / len;
-        dstNrm[di + 1] = ny / len;
-        dstNrm[di + 2] = nz / len;
+      if (indexArr) {
+        let di = vertOffset * 3;
+        for (let k = 0; k < count; k++, di += 3) {
+          const si = indexArr[start + k] * 3;
+          const x = srcNrm[si], y = srcNrm[si + 1], z = srcNrm[si + 2];
+          const nx = n0 * x + n3 * y + n6 * z;
+          const ny = n1 * x + n4 * y + n7 * z;
+          const nz = n2 * x + n5 * y + n8 * z;
+          const lenSq = nx * nx + ny * ny + nz * nz;
+          const invL = lenSq > 1e-24 ? (1 / Math.sqrt(lenSq)) : 1;
+          dstNrm[di] = nx * invL;
+          dstNrm[di + 1] = ny * invL;
+          dstNrm[di + 2] = nz * invL;
+        }
+      } else {
+        let si = start * 3;
+        let di = vertOffset * 3;
+        for (let k = 0; k < count; k++, si += 3, di += 3) {
+          const x = srcNrm[si], y = srcNrm[si + 1], z = srcNrm[si + 2];
+          const nx = n0 * x + n3 * y + n6 * z;
+          const ny = n1 * x + n4 * y + n7 * z;
+          const nz = n2 * x + n5 * y + n8 * z;
+          const lenSq = nx * nx + ny * ny + nz * nz;
+          const invL = lenSq > 1e-24 ? (1 / Math.sqrt(lenSq)) : 1;
+          dstNrm[di] = nx * invL;
+          dstNrm[di + 1] = ny * invL;
+          dstNrm[di + 2] = nz * invL;
+        }
       }
     }
 
@@ -324,24 +343,24 @@ function mergeEntriesDirect(entries) {
       const sz = itemSizes[name];
       if (indexArr) {
         if (sz === 2) {
-          for (let k = 0; k < count; k++) {
+          let di = vertOffset * 2;
+          for (let k = 0; k < count; k++, di += 2) {
             const si = indexArr[start + k] * 2;
-            const di = (vertOffset + k) * 2;
             dstArr[di] = srcArr[si];
             dstArr[di + 1] = srcArr[si + 1];
           }
         } else if (sz === 3) {
-          for (let k = 0; k < count; k++) {
+          let di = vertOffset * 3;
+          for (let k = 0; k < count; k++, di += 3) {
             const si = indexArr[start + k] * 3;
-            const di = (vertOffset + k) * 3;
             dstArr[di] = srcArr[si];
             dstArr[di + 1] = srcArr[si + 1];
             dstArr[di + 2] = srcArr[si + 2];
           }
         } else {
-          for (let k = 0; k < count; k++) {
+          let di = vertOffset * sz;
+          for (let k = 0; k < count; k++, di += sz) {
             const si = indexArr[start + k] * sz;
-            const di = (vertOffset + k) * sz;
             for (let c = 0; c < sz; c++) dstArr[di + c] = srcArr[si + c];
           }
         }
@@ -368,7 +387,22 @@ function consolidate(parent, excluded = new Set()) {
   const originals = [];
   const transform = new THREE.Matrix4();
 
-  const pushEntry = (mat, geom, attrKey, me, start, count) => {
+  // 共享动态扩容矩阵池（消除 10 万+ 次小 Float64Array 堆分配与 GC 风暴！）
+  let matSlab = new Float32Array(4096 * 16);
+  let matCursor = 0;
+  const allocMat = elems => {
+    if (matCursor + 16 > matSlab.length) {
+      const next = new Float32Array(matSlab.length * 2);
+      next.set(matSlab);
+      matSlab = next;
+    }
+    const off = matCursor;
+    matSlab.set(elems, off);
+    matCursor += 16;
+    return off;
+  };
+
+  const pushEntry = (mat, geom, attrKey, matOff, start, count) => {
     if (!mat || count <= 0) return;
     const key = mat.uuid + ':' + attrKey;
     let bucket = groups.get(key);
@@ -376,7 +410,7 @@ function consolidate(parent, excluded = new Set()) {
       bucket = { material: mat, entries: [] };
       groups.set(key, bucket);
     }
-    bucket.entries.push({ geom, me, start, count });
+    bucket.entries.push({ geom, matOff, start, count });
   };
 
   const visit = object => {
@@ -388,8 +422,12 @@ function consolidate(parent, excluded = new Set()) {
           const totalCount = geom.index ? geom.index.count : geom.attributes.position.count;
           if (totalCount > 0) {
             transform.copy(inverse).multiply(object.matrixWorld);
-            const me = Float64Array.from(transform.elements);
-            const attrKey = Object.keys(geom.attributes).sort().join(',');
+            const matOff = allocMat(transform.elements);
+            let attrKey = geom.userData?._attrKey;
+            if (!attrKey) {
+              attrKey = Object.keys(geom.attributes).sort().join(',');
+              if (geom.userData) geom.userData._attrKey = attrKey;
+            }
             if (Array.isArray(object.material)) {
               if (geom.groups && geom.groups.length > 0) {
                 for (let g = 0; g < geom.groups.length; g++) {
@@ -397,13 +435,13 @@ function consolidate(parent, excluded = new Set()) {
                   const mat = object.material[grp.materialIndex] ?? object.material[0];
                   const end = Math.min(totalCount, grp.start + grp.count);
                   const cnt = end - grp.start;
-                  if (mat && cnt > 0) pushEntry(mat, geom, attrKey, me, grp.start, cnt);
+                  if (mat && cnt > 0) pushEntry(mat, geom, attrKey, matOff, grp.start, cnt);
                 }
               } else if (object.material[0]) {
-                pushEntry(object.material[0], geom, attrKey, me, 0, totalCount);
+                pushEntry(object.material[0], geom, attrKey, matOff, 0, totalCount);
               }
             } else {
-              pushEntry(object.material, geom, attrKey, me, 0, totalCount);
+              pushEntry(object.material, geom, attrKey, matOff, 0, totalCount);
             }
           }
         }
@@ -412,10 +450,31 @@ function consolidate(parent, excluded = new Set()) {
         originals.push(object);
       }
     }
-    for (let i = 0; i < object.children.length; i++) visit(object.children[i]);
+    const kids = object.children;
+    for (let i = 0; i < kids.length; i++) visit(kids[i]);
   };
   visit(parent);
-  for (let i = 0; i < originals.length; i++) originals[i].removeFromParent();
+  // 按父节点批量 O(N) 移除，彻底消除万级网格 removeFromParent() 的 O(N²) 数组搬移！
+  if (originals.length > 0) {
+    const byParent = new Map();
+    for (let i = 0; i < originals.length; i++) {
+      const o = originals[i];
+      const p = o.parent;
+      if (!p) continue;
+      let set = byParent.get(p);
+      if (!set) { set = new Set(); byParent.set(p, set); }
+      set.add(o);
+      o.parent = null;
+    }
+    for (const [p, set] of byParent.entries()) {
+      const ch = p.children;
+      let w = 0;
+      for (let r = 0; r < ch.length; r++) {
+        if (!set.has(ch[r])) ch[w++] = ch[r];
+      }
+      ch.length = w;
+    }
+  }
   for (const { material, entries } of groups.values()) {
     const CHUNK_SIZE = 720;
     const splitSpatial = entries.length >= 12;
@@ -434,9 +493,9 @@ function consolidate(parent, excluded = new Set()) {
         } else if (posAttr && posAttr.count > 0) {
           cx = posAttr.getX(0); cy = posAttr.getY(0); cz = posAttr.getZ(0);
         }
-        const me = e.me;
-        const wx = me[0] * cx + me[4] * cy + me[8] * cz + me[12];
-        const wz = me[2] * cx + me[6] * cy + me[10] * cz + me[14];
+        const mo = e.matOff;
+        const wx = matSlab[mo] * cx + matSlab[mo + 4] * cy + matSlab[mo + 8] * cz + matSlab[mo + 12];
+        const wz = matSlab[mo + 2] * cx + matSlab[mo + 6] * cy + matSlab[mo + 10] * cz + matSlab[mo + 14];
         const key = `${Math.floor(wx / CHUNK_SIZE)},${Math.floor(wz / CHUNK_SIZE)}`;
         let list = tileMap.get(key);
         if (!list) { list = []; tileMap.set(key, list); }
@@ -446,7 +505,7 @@ function consolidate(parent, excluded = new Set()) {
       tileMap.set('0', entries);
     }
     for (const tileEntries of tileMap.values()) {
-      const geometry = mergeEntriesDirect(tileEntries);
+      const geometry = mergeEntriesDirect(tileEntries, matSlab);
       if (!geometry) throw new Error('景物几何合并失败');
       geometry.computeBoundingSphere();
       const merged = mesh(parent, geometry, material);
@@ -3953,21 +4012,77 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     }
     return { minX: minX - 2, maxX: maxX + 2, minZ: minZ - 2, maxZ: maxZ + 2, samples: roadItem.samples };
   });
+  const PINE_CELL = 64;
+  const pineBldGrid = new Map();
+  const pineRoadGrid = new Map();
+  const addToGrid = (grid, minX, maxX, minZ, maxZ, item) => {
+    const gx0 = Math.floor(minX / PINE_CELL), gx1 = Math.floor(maxX / PINE_CELL);
+    const gz0 = Math.floor(minZ / PINE_CELL), gz1 = Math.floor(maxZ / PINE_CELL);
+    for (let gx = gx0; gx <= gx1; gx++) {
+      for (let gz = gz0; gz <= gz1; gz++) {
+        const k = `${gx},${gz}`;
+        let arr = grid.get(k);
+        if (!arr) { arr = []; grid.set(k, arr); }
+        arr.push(item);
+      }
+    }
+  };
+  for (let i = 0; i < pineBuildingBoxes.length; i++) {
+    const b = pineBuildingBoxes[i];
+    const ux0 = b.cMinX <= b.cMaxX ? Math.min(b.minX, b.cMinX) : b.minX;
+    const ux1 = b.cMinX <= b.cMaxX ? Math.max(b.maxX, b.cMaxX) : b.maxX;
+    const uz0 = b.cMinZ <= b.cMaxZ ? Math.min(b.minZ, b.cMinZ) : b.minZ;
+    const uz1 = b.cMinZ <= b.cMaxZ ? Math.max(b.maxZ, b.cMaxZ) : b.maxZ;
+    addToGrid(pineBldGrid, ux0, ux1, uz0, uz1, b);
+  }
+  for (let i = 0; i < pineRoadBoxes.length; i++) {
+    const r = pineRoadBoxes[i];
+    addToGrid(pineRoadGrid, r.minX, r.maxX, r.minZ, r.maxZ, r);
+  }
+  const removedPines = new Set();
   for (const tree of root.children.filter(object => object.name === 'pine')) {
     const tx = tree.position.x, tz = tree.position.z;
-    const intersectsBuilding = pineBuildingBoxes.some(b =>
-      (tx > b.minX && tx < b.maxX && tz > b.minZ && tz < b.maxZ) ||
-      (tx > b.cMinX && tx < b.cMaxX && tz > b.cMinZ && tz < b.cMaxZ)
-    );
-    const intersectsRoad = !intersectsBuilding && pineRoadBoxes.some(r =>
-      tx > r.minX && tx < r.maxX && tz > r.minZ && tz < r.maxZ &&
-      r.samples.some(p => (p[0] - tx) * (p[0] - tx) + (p[2] - tz) * (p[2] - tz) < 4)
-    );
+    const gKey = `${Math.floor(tx / PINE_CELL)},${Math.floor(tz / PINE_CELL)}`;
+    const bCand = pineBldGrid.get(gKey);
+    let intersectsBuilding = false;
+    if (bCand) {
+      for (let i = 0; i < bCand.length; i++) {
+        const b = bCand[i];
+        if ((tx > b.minX && tx < b.maxX && tz > b.minZ && tz < b.maxZ) ||
+            (tx > b.cMinX && tx < b.cMaxX && tz > b.cMinZ && tz < b.cMaxZ)) {
+          intersectsBuilding = true;
+          break;
+        }
+      }
+    }
+    let intersectsRoad = false;
+    if (!intersectsBuilding) {
+      const rCand = pineRoadGrid.get(gKey);
+      if (rCand) {
+        for (let i = 0; i < rCand.length && !intersectsRoad; i++) {
+          const r = rCand[i];
+          if (tx > r.minX && tx < r.maxX && tz > r.minZ && tz < r.maxZ) {
+            const samps = r.samples;
+            for (let j = 0; j < samps.length; j++) {
+              const dx = samps[j][0] - tx, dz = samps[j][2] - tz;
+              if (dx * dx + dz * dz < 4) { intersectsRoad = true; break; }
+            }
+          }
+        }
+      }
+    }
     const intersectsPaved = !intersectsBuilding && !intersectsRoad && Boolean(groundAt.isInPavedZone?.(tx, tz, 1.2));
     if (intersectsBuilding || intersectsRoad || intersectsPaved) {
-      for (let i = branches.length - 1; i >= 0; i--) if (branches[i].parent === tree) branches.splice(i, 1);
+      removedPines.add(tree);
       tree.removeFromParent();
     }
+  }
+  if (removedPines.size > 0) {
+    let w = 0;
+    for (let i = 0; i < branches.length; i++) {
+      if (!removedPines.has(branches[i].parent)) branches[w++] = branches[i];
+    }
+    branches.length = w;
   }
 
   const foliageTime = uniform(0);
@@ -4028,12 +4143,33 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     .map(r => r.mesh)
     .filter(Boolean);
 
-  // ★ 全卷无损材质去重 + 缺失 UV 兜底（将 1000+ 重复基础/标准材质合流并消除 WebGPU AttributeNode 警告，立减数倍首帧管线编译与 Draw Call！）
+  // ★ 全卷无损材质去重 + 缺失 UV 兜底（覆盖全部静态标准材质与无自定义节点的静态 NodeMaterial，立减数百个重复 WGSL 管线编译与 Draw Call！）
   {
     const canonicalMats = new Map();
+    const isPlainStaticNodeMat = m => (
+      m.isNodeMaterial
+      && (m.type === 'MeshStandardNodeMaterial' || m.type === 'MeshLambertNodeMaterial' || m.type === 'MeshBasicNodeMaterial')
+      && !m.localPositionNode
+      && !m.postDiffuseColorNode
+      && !m.positionNode
+      && !m.colorNode
+      && !m.opacityNode
+      && !m.emissiveNode
+      && !m.normalNode
+      && !m.roughnessNode
+      && !m.metalnessNode
+      && !m.fragmentNode
+      && !m.outputNode
+      && !m.backdropNode
+      && !m.alphaTestNode
+      && !m.vertexNode
+      && !m.envNode
+    );
     const keyOfMat = m => {
-      if (!m || m.isNodeMaterial || m.uniforms || m.userData?.noDedupe || m.userData?.dynamicMat) return null;
-      if (m.type !== 'MeshStandardMaterial' && m.type !== 'MeshBasicMaterial' && m.type !== 'MeshLambertMaterial') return null;
+      if (!m || m.uniforms || m.userData?.noDedupe || m.userData?.dynamicMat) return null;
+      const plainNode = isPlainStaticNodeMat(m);
+      if (m.isNodeMaterial && !plainNode) return null;
+      if (!plainNode && m.type !== 'MeshStandardMaterial' && m.type !== 'MeshBasicMaterial' && m.type !== 'MeshLambertMaterial') return null;
       // 仅对静态非发光动画材质去重（跳过带自定义 emissive 动画或夜灯标记的材质）
       if (m.userData?.isNightLamp || m.userData?.lanternGlow || m.name?.includes('lantern') || m.name?.includes('glow')) return null;
       return [
@@ -4046,6 +4182,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
         Math.round((m.opacity ?? 1) * 100),
         m.transparent ? 1 : 0,
         m.depthWrite ? 1 : 0,
+        m.depthTest === false ? 0 : 1,
         m.vertexColors ? 1 : 0,
         m.side,
         Math.round((m.alphaTest ?? 0) * 100),
@@ -4056,10 +4193,15 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
         m.bumpMap?.id ?? 0,
         Math.round((m.bumpScale ?? 0) * 1000),
         m.normalMap?.id ?? 0,
+        m.normalScale ? `${Math.round(m.normalScale.x * 100)},${Math.round(m.normalScale.y * 100)}` : '0',
         m.roughnessMap?.id ?? 0,
         m.metalnessMap?.id ?? 0,
         m.alphaMap?.id ?? 0,
+        m.aoMap?.id ?? 0,
+        m.emissiveMap?.id ?? 0,
         m.blending,
+        m.userData?.noCastShadow ? 1 : 0,
+        m.userData?.isSongRoad ? 1 : 0,
       ].join('|');
     };
     const ensureUv = (geom, mat) => {
@@ -4887,9 +5029,11 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     if (!geometry || seenGeos.has(geometry) || !geometry.attributes?.position) return;
     seenGeos.add(geometry);
     const array = geometry.attributes.position.array;
+    const len = array.length;
     let changed = false;
-    for (let index = 0; index < array.length; index++) {
-      if (!Number.isFinite(array[index])) { array[index] = 0; changed = true; sanitizedVertices++; }
+    for (let index = 0; index < len; index++) {
+      const v = array[index];
+      if (!(v === v && v > -1e30 && v < 1e30)) { array[index] = 0; changed = true; sanitizedVertices++; }
     }
     if (changed) {
       geometry.attributes.position.needsUpdate = true;

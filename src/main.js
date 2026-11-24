@@ -29,7 +29,11 @@ import {createTeleportFormations} from './teleport-formations.js';
 import {createXianxiaTouringController} from './xianxia-touring-modes.js';
 import {sampleRiverSurfaceY} from './river.js';
 import {sampleWalkableArchitectureY} from './song-architecture-kit.js';
-import {updateSkinnedShowcaseActors} from './instanced-morph-pipeline.js';
+import {
+  updateSkinnedShowcaseActors,
+  deferAsyncAssetPacksUntilBootComplete,
+  releaseAsyncAssetPacksAfterBoot,
+} from './instanced-morph-pipeline.js';
 import './style.css';
 const safeStorage={
   getItem(key){try{return window.localStorage.getItem(key);}catch(error){return null;}},
@@ -265,6 +269,8 @@ function updateBootProgress({percent=2,label='',detail='',tipIndex=null}={}){
 }
 const nextPaintFrame=()=>new Promise(resolve=>{let done=false;const finish=()=>{if(done)return;done=true;resolve();};setTimeout(finish,34);requestAnimationFrame(()=>setTimeout(finish,0));});
 updateBootProgress({percent:3,label:'展卷初启 · 研墨调合石青石绿',detail:'正在初始化渲染画布与青绿山水底色…'});
+// 启动期间暂缓 60+ 个异步 GLB 人物/马车/动物下载与 CPU 蒙皮烘焙，避免与 18km 世界生成抢占主线程；揭幕后自动流式升级！
+deferAsyncAssetPacksUntilBootComplete();
 await nextPaintFrame();
 const world=await createWorldAsync(scene,{quality:initialQuality,onProgress:info=>{
   const mappedPct=Math.min(76,Math.max(4,Math.round(4+(info.percent||0)*0.72)));
@@ -1705,11 +1711,17 @@ await nextPaintFrame();
 }
 updateBootProgress({percent:96,label:'拂袖入画 · 预热首帧江天与近景管线',detail:`正在点亮 ${backendLabel} 核心管线与首帧江天（远景城郭入画后无缝渐进加载）…`});
 await nextPaintFrame();
-// 首帧预热仅编译视野 1100m 内近景核心管线，并暂缓首帧阴影贴图、平面水镜二次通道与 2km 外远方大城至揭幕 520ms 渐隐期内分帧补齐，
-// 彻底根除 96% 一次性同步编译三套管线（主通道+阴影通道+平面镜反射通道）导致的数十秒卡死！
+// 首帧预热仅编译起始渡口与近景青绿山河核心管线，暂缓所有远景城池/林木/农田/人物群及阴影/水镜二次通道，
+// 并确保 100% 立即平滑撤幕后再分帧补齐远景与流式升级 Blender 精雕人物，彻底根除 96%/100% 长时间冻结！
 const fullCameraFar = camera.far;
 const deferredFarGroups = [];
 const DEFERRED_GROUP_NAMES = new Set([
+  'qingxi-song-county-town',
+  'song-mountain-sanctuaries',
+  'song-transport-system-static',
+  'living-villages-and-meadows',
+  'song-living-world',
+  'song-grand-treasure-fleet',
   'song-jinxi-water-city',
   'song-northern-frontier',
   'song-market-townships',
@@ -1732,44 +1744,52 @@ for (const extraGrp of [seals?.root, viewpoints?.root, encounters?.root, telepor
 }
 const prevShadowEnabled = renderer.shadowMap.enabled;
 renderer.shadowMap.enabled = false;
-world.setWaterMirrorWarmupDefer?.(2);
-camera.far = Math.min(fullCameraFar, 1100);
+world.setWaterMirrorWarmupDefer?.(3);
+camera.far = Math.min(fullCameraFar, 950);
 camera.updateProjectionMatrix();
 rendering.render(.016);
 if(renderer.info?.reset)renderer.info.reset();
-{
-  let expandFrames = 0;
-  const expandFar = () => {
-    expandFrames++;
-    if (expandFrames === 1 && prevShadowEnabled) {
-      renderer.shadowMap.enabled = true;
-      if (rendering.sun?.shadow) rendering.sun.shadow.needsUpdate = true;
-    }
-    if (deferredFarGroups.length > 0 && expandFrames >= 4 && expandFrames % 4 === 0) {
-      const grp = deferredFarGroups.shift();
-      if (grp) grp.visible = true;
-    }
-    if (expandFrames >= 28 && deferredFarGroups.length === 0) {
-      camera.far = fullCameraFar;
-      camera.updateProjectionMatrix();
-      return;
-    }
-    const t = Math.min(1, expandFrames / 28);
-    camera.far = Math.round(1100 + (fullCameraFar - 1100) * t * t);
-    camera.updateProjectionMatrix();
-    requestAnimationFrame(expandFar);
-  };
-  requestAnimationFrame(expandFar);
-}
 updateBootProgress({percent:100,label:'画卷已成 · 御剑乘风破云来',detail:'千里江山万象齐备，正在揭幕长卷…'});
 clearInterval(bootHeartbeatId);
-await nextPaintFrame();
-requestAnimationFrame(frame);
 const bootScreenEl=document.getElementById('boot');
+await nextPaintFrame();
 if(bootScreenEl){
   bootScreenEl.classList.add('is-complete');
   setTimeout(()=>bootScreenEl.remove(),520);
 }
+requestAnimationFrame(frame);
+// 揭幕渐隐启动后再温和分帧补齐阴影、远景群组与 60+ 异步精雕人物/马车流式包，保证 100% 瞬时进画零冻屏！
+setTimeout(() => {
+  let expandFrames = 0;
+  const expandFar = () => {
+    expandFrames++;
+    if (expandFrames === 2 && prevShadowEnabled) {
+      renderer.shadowMap.enabled = true;
+      if (rendering.sun?.shadow) rendering.sun.shadow.needsUpdate = true;
+    }
+    if (deferredFarGroups.length > 0 && expandFrames >= 5 && expandFrames % 5 === 0) {
+      const grp = deferredFarGroups.shift();
+      if (grp) {
+        // 锦溪/云朔由 world.update() 按距离 (2650m) 自动管理可见性，不强制强显远方大城！
+        if (grp.name !== 'song-jinxi-water-city' && grp.name !== 'song-northern-frontier') {
+          grp.visible = true;
+        }
+      }
+    }
+    if (expandFrames >= 36 && deferredFarGroups.length === 0) {
+      camera.far = fullCameraFar;
+      camera.updateProjectionMatrix();
+      releaseAsyncAssetPacksAfterBoot();
+      return;
+    }
+    const t = Math.min(1, expandFrames / 36);
+    camera.far = Math.round(950 + (fullCameraFar - 950) * t * t);
+    camera.updateProjectionMatrix();
+    requestAnimationFrame(expandFar);
+  };
+  requestAnimationFrame(expandFar);
+}, 240);
+setTimeout(() => releaseAsyncAssetPacksAfterBoot(), 1800);
 bootMark('game-ready');
 window.__game={sim,world,weather,dayNight,touring,toggleWalkMode,toggleBoatMode,enterCrimsonLoongRealm,enterBianliangRealm,exitCrimsonLoongRealm,get inSecretRealm(){return inSecretRealm;},get activeSecretRealm(){return activeSecretRealm;},get realmIframe(){return realmIframeEl;},scene,camera,renderer,isWebGPU,touch,seals,teleportFormations,teleportToFormation,openTeleportModal,getTeleportRitual:()=>teleportRitual,progression,encounters,effects,codex,orbit,getFreeFlight:()=>freeFlight,gateVisibility:()=>gates.root.visible,viewpoints,get challenge(){return challenge;},get route(){return route;},get mode(){return mode;},snapshot:()=>sim.snapshot(),get controls(){return controls();}};
 const paintingImages=[...ui.elements.painting.querySelectorAll('img')];
