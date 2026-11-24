@@ -503,6 +503,7 @@ function enterBianliangRealm({returnState=null}={}){
   }
   renderer.domElement.style.visibility='hidden';
   ui.root.dataset.secretRealm='active';
+  ui.root.dataset.activeRealm='bianliang';
   try{if(document.activeElement&&document.activeElement!==document.body)document.activeElement.blur?.();}catch(e){}
 
   realmOverlayEl=document.createElement('div');
@@ -567,6 +568,7 @@ function enterCrimsonLoongRealm({initialTime=8.2,returnState=null}={}){
   }
   renderer.domElement.style.visibility='hidden';
   ui.root.dataset.secretRealm='active';
+  ui.root.dataset.activeRealm='crimsonLoong';
   try{if(document.activeElement&&document.activeElement!==document.body)document.activeElement.blur?.();}catch(e){/* 忽略失焦异常 */}
 
   realmOverlayEl=document.createElement('div');
@@ -613,6 +615,7 @@ function exitCrimsonLoongRealm({silent=false}={}){
 
   renderer.domElement.style.visibility='';
   delete ui.root.dataset.secretRealm;
+  delete ui.root.dataset.activeRealm;
   if(renderer.shadowMap)renderer.shadowMap.needsUpdate=true;
   if(mode!=='playing')mode='playing';
   ui.setMode('playing');
@@ -643,13 +646,22 @@ function exitCrimsonLoongRealm({silent=false}={}){
 function completeSecretRealmTeleport(targetId){
   if(!inSecretRealm)return;
   const curRealm=activeSecretRealm||'crimsonLoong';
+  const savedReturn=preRealmReturnState;
   if(realmTeleportFallbackTimer){clearTimeout(realmTeleportFallbackTimer);realmTeleportFallbackTimer=0;}
   if(!targetId||targetId===curRealm){
     exitCrimsonLoongRealm({silent:false});
     return;
   }
   exitCrimsonLoongRealm({silent:true});
-  teleportToFormation(targetId,{fromSecretRealm:true});
+  if(targetId==='bianliang'){
+    enterBianliangRealm({returnState:savedReturn});
+    return;
+  }
+  if(targetId==='crimsonLoong'){
+    enterCrimsonLoongRealm({returnState:savedReturn});
+    return;
+  }
+  teleportToFormation(targetId,{fromSecretRealm:true,sourceRealmId:curRealm});
 }
 
 addEventListener('message',event=>{
@@ -709,7 +721,7 @@ const seals=createSeekSeals({
   onCollect(count,total){knownSealCount=count;sim.refillEnergy(30);progression.add(20,'seal');ui.toast(count>=total?'全卷寻胜圆满 · 残印已集齐':`寻得画卷残印 ${count} / ${total}`,count>=total?4.5:2.6);},
   onProgress(count,total){knownSealCount=count;ui.setSeekProgress(count,total);},
 });
-updateBootProgress({percent:90,label:'敕建阵枢 · 激发七城上空九天璇玑阵',detail:'正在构筑七大城池上空传送阵法与星宿符文…'});
+updateBootProgress({percent:90,label:'敕建阵枢 · 激发十方城池与皇都秘境金阵',detail:'正在构筑主世界城池、京都汴梁与赤龙秘境九天璇玑传送阵…'});
 await nextPaintFrame();
 teleportFormations=createTeleportFormations({
   scene,
@@ -757,12 +769,12 @@ function lerpAngle(a,b,t){
   return a+d*t;
 }
 
-function teleportToFormation(id,{immediate=false,fromSecretRealm=false}={}){
+function teleportToFormation(id,{immediate=false,fromSecretRealm=false,sourceRealmId=null}={}){
   if(!teleportFormations)return;
   const target=teleportFormations.getFormationById(id);
   if(!target)return;
 
-  // 若当前身处「丹枫赤龙谷」独立秘境副本：催动秘境内流光太极八卦传送阵（外层虚幻大光圈+金色虚幻指针+金色虚幻中国龙盘旋升霄），随后无缝切回目标城池！
+  // 若当前身处独立跨界场景（「京都汴梁」或「丹枫赤龙谷」）：催动界内传送金阵，随后无缝切回目标城池或另一重界域！
   if(inSecretRealm&&!fromSecretRealm){
     if(ui.teleportPickerVisible)ui.hideTeleportPicker(false);
     if(immediate){
@@ -770,11 +782,12 @@ function teleportToFormation(id,{immediate=false,fromSecretRealm=false}={}){
       return;
     }
     audio.cue(2,true,true);
+    const isReturningHome=id===activeSecretRealm;
     try{
       realmIframeEl?.contentWindow?.postMessage({
         type:'start-realm-teleport-ritual',
         targetId:id,
-        targetName:target.cityLabel||target.name,
+        targetName:isReturningHome?'千里江山':(target.cityLabel||target.name),
       },'*');
       realmIframeEl?.contentWindow?.focus();
     }catch(e){/* 忽略跨窗口通知异常 */}
@@ -804,13 +817,13 @@ function teleportToFormation(id,{immediate=false,fromSecretRealm=false}={}){
   pointer.x=pointer.y=0;
   sim.refillEnergy(100);
 
-  // 保存进入秘境前的返回位姿，以便从秘境传送法阵「原路返回」时精准回到出发地
-  if(id==='crimsonLoong'&&!fromSecretRealm){
+  // 保存进入独立皇都/秘境前的返回位姿，以便从界内传送法阵「原路返回」时精准回到出发地
+  if((id==='crimsonLoong'||id==='bianliang')&&!fromSecretRealm){
     const cp=sim.state.player.position;
-    if(Math.hypot(cp[0]-5376,cp[2]-(-1518))>180){
-      preRealmReturnState={position:[...cp],yaw:sim.state.player.yaw,pitch:sim.state.player.pitch};
-    }else{
+    if(id==='crimsonLoong'&&Math.hypot(cp[0]-5376,cp[2]-(-1518))<=180){
       preRealmReturnState={position:[-182,58,148],yaw:0,pitch:-0.05};
+    }else{
+      preRealmReturnState={position:[...cp],yaw:sim.state.player.yaw,pitch:sim.state.player.pitch};
     }
   }
 
@@ -842,7 +855,7 @@ function teleportToFormation(id,{immediate=false,fromSecretRealm=false}={}){
   }
 
   const sourceNode=fromSecretRealm
-    ?teleportFormations.getFormationById('crimsonLoong')
+    ?teleportFormations.getFormationById(sourceRealmId||'crimsonLoong')
     :teleportFormations.getCurrentFormation(sim.state.player.position);
   const sourceBase=sourceNode
     ?[sourceNode.position[0],sourceNode.position[1]+1.55,sourceNode.position[2]]
@@ -929,12 +942,12 @@ function updateTeleportRitualFrame(dt){
     // 跨图金卷交接点 (u >= 0.505)：若目的地为「丹枫赤龙谷」独立秘境副本，金龙升霄至极点时直接破空切入独立秘境！
     if(target.id==='crimsonLoong'){
       audio.cue(4,true,true);
-      enterCrimsonLoongRealm();
+      enterCrimsonLoongRealm({returnState:preRealmReturnState});
       return true;
     }
     if(target.id==='bianliang'){
       audio.cue(4,true,true);
-      enterBianliangRealm();
+      enterBianliangRealm({returnState:preRealmReturnState});
       return true;
     }
     if(!teleportRitual.handedOff){

@@ -65,7 +65,6 @@ export class UI {
           <button class="boat-mode-button" data-action="boatMode" aria-pressed="false" title="按 B 召唤青篷仙舟泛游江河湖泊（空格随波自流）">泛舟 <span>B</span></button>
           <button class="photo-button" data-action="photo">拍照</button>
           <button class="map-toggle" data-action="map" aria-expanded="false">舆图</button>
-          <button class="bianliang-button" data-action="enterBianliang" title="一键破空直飞独立皇都大城 · 京都汴梁（东京开封府）">汴梁皇都</button>
           <button class="codex-button" data-action="codex" aria-expanded="false">图鉴</button>
           <button class="touch-button-ui" data-action="touch" aria-pressed="false">触屏</button>
           <span class="fps-badge" hidden>0 FPS</span>
@@ -162,7 +161,6 @@ export class UI {
         <div class="menu-card">
           <h2>歇剑</h2><p class="pause-location">停在江上，山河仍在。</p>
           <button class="menu-primary" data-action="resume">继续游览</button>
-          <button class="menu-choice" data-action="enterBianliang">直飞京都汴梁 <small>独立皇都大城 · 皇宫/樊楼/汴河夜市</small></button>
           <button class="menu-choice" data-action="walkMode">收剑落地 · 徒步漫游 / 踏水凌波 <small>R 键 · 步履山川桥巷，入水轻功浮莲</small></button>
           <button class="menu-choice" data-action="boatMode">召舟泛游 · 宋式青篷画舫仙舟 <small>B 键 · 泛舟千里江河，空格随波自流</small></button>
           <button class="menu-choice" data-action="routes">选择路线 <small>入门 · 贴水 · 云海</small></button>
@@ -215,7 +213,7 @@ export class UI {
             </div>
             <button type="button" class="teleport-close-btn" data-action="closeTeleport" aria-label="暂留当前城池">暂留此地 <kbd>Esc</kbd></button>
           </div>
-          <p class="teleport-picker-intro">阵法灵枢已激发。请选择一处远方城池或山海阵眼，化虹瞬息直达目标上空，并获 <strong>15 秒「九天乘风」灵脉加速</strong>。</p>
+          <p class="teleport-picker-intro">阵法灵枢已激发。可择一处<strong>独立皇都 / 秘境</strong>或<strong>远方城池阵眼</strong>，化虹瞬息直达目标上空，并获 <strong>15 秒「九天乘风」灵脉加速</strong>。</p>
           <div class="teleport-list"></div>
         </div>
       </section>
@@ -566,21 +564,35 @@ export class UI {
     this.teleportSnapshot = items;
     const list = this.elements['teleport-list'];
     if (!list) return;
+    const INDEPENDENT_REALMS = new Set(['bianliang', 'crimsonLoong']);
     const inRealmNow = this.root.dataset.secretRealm === 'active';
-    const rawDestinations = items.filter(item => !item.isCurrent || item.id === 'crimsonLoong');
-    const destinations = inRealmNow
-      ? [
-          ...rawDestinations.filter(i => i.id === 'crimsonLoong'),
-          ...rawDestinations.filter(i => i.id !== 'crimsonLoong'),
-        ]
-      : rawDestinations;
+    const activeRealmId = inRealmNow ? (this.root.dataset.activeRealm || 'crimsonLoong') : null;
+    const rawDestinations = items.filter(item => !item.isCurrent || INDEPENDENT_REALMS.has(item.id));
+    let destinations;
+    if (inRealmNow) {
+      destinations = [
+        ...rawDestinations.filter(i => i.id === activeRealmId),
+        ...rawDestinations.filter(i => INDEPENDENT_REALMS.has(i.id) && i.id !== activeRealmId),
+        ...rawDestinations.filter(i => !INDEPENDENT_REALMS.has(i.id)),
+      ];
+    } else {
+      const currentRealm = rawDestinations.filter(i => i.isCurrent && INDEPENDENT_REALMS.has(i.id));
+      const otherRealms = rawDestinations.filter(i => !i.isCurrent && INDEPENDENT_REALMS.has(i.id));
+      const normalNodes = rawDestinations.filter(i => !INDEPENDENT_REALMS.has(i.id));
+      destinations = [...currentRealm, ...otherRealms, ...normalNodes];
+    }
     const frag = document.createDocumentFragment();
     for (const item of destinations) {
-      const isRealm = item.id === 'crimsonLoong';
-      const isRealmReturn = isRealm && inRealmNow;
+      const isBianliang = item.id === 'bianliang';
+      const isCrimsonLoong = item.id === 'crimsonLoong';
+      const isRealm = isBianliang || isCrimsonLoong;
+      const isRealmReturn = inRealmNow && item.id === activeRealmId;
       const card = document.createElement('button');
       card.type = 'button';
-      card.className = `teleport-option${item.tier === '三大城池' ? ' is-major-city' : ''}${isRealm ? ' is-secret-realm' : ''}`;
+      const realmClass = isBianliang
+        ? ' is-imperial-realm'
+        : (isCrimsonLoong ? ' is-secret-realm' : '');
+      card.className = `teleport-option${item.tier === '三大城池' ? ' is-major-city' : ''}${realmClass}`;
       card.dataset.teleport = item.id;
 
       const topRow = document.createElement('span');
@@ -591,46 +603,68 @@ export class UI {
       const resonance = document.createElement('span');
       resonance.className = `teleport-attune-tag${item.attuned || isRealmReturn ? ' is-attuned' : ''}`;
       resonance.textContent = isRealmReturn
-        ? '✦ 催动金龙阵返回江山'
+        ? (isBianliang ? '✦ 催动皇都金阵返回江山' : '✦ 催动金龙阵返回江山')
         : (item.attuned ? '✦ 阵枢已共鸣' : '待亲访共鸣 (+35 修为)');
       topRow.append(badge, resonance);
 
       const titleRow = document.createElement('span');
       titleRow.className = 'teleport-option-heading';
       const title = document.createElement('strong');
-      title.textContent = isRealmReturn ? '⬅ 破空出谷 · 返回千里江山（原路返卷）' : item.name;
+      title.textContent = isRealmReturn
+        ? (isBianliang ? '⬅ 破空返卷 · 返回千里江山' : '⬅ 破空出谷 · 返回千里江山')
+        : item.name;
       const dist = document.createElement('span');
       dist.className = 'teleport-distance';
       dist.textContent = isRealmReturn
-        ? '直返入谷前位置'
-        : (item.distance >= 1000
-          ? `距此 ${(item.distance / 1000).toFixed(1)} km`
-          : `距此 ${item.distance} m`);
+        ? (isBianliang ? '直返入京前位置' : '直返入谷前位置')
+        : (inRealmNow
+          ? (isRealm ? '跨界直达' : '返卷直达')
+          : (item.isCurrent && isRealm
+            ? '当前阵枢入口'
+            : (item.distance >= 1000
+              ? `距此 ${(item.distance / 1000).toFixed(1)} km`
+              : `距此 ${item.distance} m`)));
       titleRow.append(title, dist);
 
       const city = document.createElement('span');
       city.className = 'teleport-city-label';
       city.textContent = isRealmReturn
-        ? '脱离独立洞天秘境 · 恢复千里江山自在御剑'
+        ? (isBianliang
+          ? '脱离独立皇都大城 · 恢复千里江山自在御剑'
+          : '脱离独立洞天秘境 · 恢复千里江山自在御剑')
         : `${item.cityLabel} · ${item.highlights}`;
 
       const desc = document.createElement('span');
       desc.className = 'teleport-description';
       desc.textContent = isRealmReturn
-        ? '催动秘境湖上九天璇玑传送金阵，金色中国龙盘旋升霄，瞬间化虹返回入谷前位置（亦可点选下方任意城池奇观直达）。'
+        ? (isBianliang
+          ? '催动宣德门九天璇玑传送金阵，化虹返回入京前的千里江山原位（亦可点选下方任意城池或潜龙秘境跨界直达）。'
+          : '催动秘境湖上九天璇玑传送金阵，金色中国龙盘旋升霄，瞬间化虹返回入谷前位置（亦可点选下方任意城池或京都汴梁直达）。')
         : item.description;
 
       const foot = document.createElement('span');
       foot.className = 'teleport-option-footer';
       const alt = document.createElement('span');
-      alt.textContent = `阵眼云高 ${Math.round(item.y)} 米 · 剑气回满`;
+      alt.textContent = isRealm
+        ? (isRealmReturn ? '保留原位 · 剑气回满' : (isBianliang ? '独立三重城郭皇都 · 跨界传送' : '独立洞天秘境 · 跨界传送'))
+        : `阵眼云高 ${Math.round(item.y)} 米 · 剑气回满`;
       const cta = document.createElement('span');
       cta.className = 'teleport-cta';
-      cta.textContent = isRealm
-        ? (inRealmNow
-          ? '催动金龙阵返回千里江山 →'
-          : (item.isCurrent ? '破空进入潜龙秘境副本 →' : '化虹开启潜龙秘境副本 →'))
-        : (inRealmNow ? '自秘境化虹直达 →' : '御剑化虹直达 →');
+      if (isRealmReturn) {
+        cta.textContent = isBianliang ? '催动金阵返回千里江山 →' : '催动金龙阵返回千里江山 →';
+      } else if (isBianliang) {
+        cta.textContent = inRealmNow
+          ? '自秘境化虹直抵京都汴梁 →'
+          : (item.isCurrent ? '破空进入京都汴梁皇都 →' : '化虹开启京都汴梁皇都 →');
+      } else if (isCrimsonLoong) {
+        cta.textContent = inRealmNow
+          ? '自汴梁化虹直入潜龙秘境 →'
+          : (item.isCurrent ? '破空进入潜龙秘境副本 →' : '化虹开启潜龙秘境副本 →');
+      } else {
+        cta.textContent = inRealmNow
+          ? (activeRealmId === 'bianliang' ? '自汴梁化虹直达 →' : '自秘境化虹直达 →')
+          : '御剑化虹直达 →';
+      }
       foot.append(alt, cta);
 
       card.append(topRow, titleRow, city, desc, foot);

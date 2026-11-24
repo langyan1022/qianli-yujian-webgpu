@@ -220,6 +220,7 @@ export function createBianliangUIKit({
   onTeleport,
   onShowToast,
   onPauseChange,
+  onMapOpenChange,
 }) {
   const storageKey = 'bianliang-codex-v1';
   const discovered = new Set();
@@ -237,6 +238,7 @@ export function createBianliangUIKit({
   const kitStyle = document.createElement('style');
   kitStyle.textContent = `
     body.bl-ui-hidden .bl-hud,
+    body.bl-ui-hidden .bl-map-panel,
     body.bl-ui-hidden .webgpu-badge { opacity: 0 !important; pointer-events: none !important; }
     .bl-restore-ui-pill {
       position: fixed; bottom: 16px; right: 16px; z-index: 55;
@@ -247,72 +249,113 @@ export function createBianliangUIKit({
     }
     body.bl-ui-hidden .bl-restore-ui-pill { display: inline-flex; }
 
-    /* 宋刻《东京城坊舆图》与风物图鉴面板 */
-    .bl-map-overlay {
-      position: fixed; inset: 0; z-index: 48;
-      background: rgba(14, 12, 10, 0.64);
-      backdrop-filter: blur(7px);
-      display: none; align-items: center; justify-content: center; padding: 16px;
+    /* 宋刻《东京城坊舆图》非阻塞悬浮面板（与主世界一致：开图不暂停、不拦截御剑/漫步/乘车/泛舟操作！） */
+    .bl-map-panel {
+      position: fixed;
+      right: 20px;
+      top: calc(var(--bl-hud-top, 102px) + 10px);
+      z-index: 32;
+      width: min(412px, calc(100vw - 32px));
+      max-height: calc(100vh - var(--bl-hud-top, 102px) - 72px);
+      background: linear-gradient(180deg, rgba(243, 234, 208, 0.95), rgba(232, 219, 186, 0.94));
+      border-top: 2px solid #9d7636;
+      border-bottom: 2px solid #9d7636;
+      border-left: 1px solid rgba(157, 118, 54, 0.38);
+      border-right: 1px solid rgba(157, 118, 54, 0.38);
+      border-radius: 8px;
+      box-shadow: 0 14px 36px rgba(18, 16, 12, 0.34), inset 0 0 0 1px rgba(176, 134, 62, 0.24);
+      backdrop-filter: blur(6px);
+      color: #2b2016;
+      display: none;
+      flex-direction: column;
+      overflow: hidden;
+      pointer-events: auto;
+      transition: width 0.18s ease;
     }
-    .bl-map-overlay.open { display: flex; }
-    .bl-map-shell {
-      width: min(980px, 95vw); max-height: 90vh;
-      background: linear-gradient(180deg, #f3e8ce, #e4d3ae);
-      border: 2px solid #8c6430; border-radius: 14px;
-      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(176, 134, 62, 0.35);
-      color: #2b2016; display: flex; flex-direction: column; overflow: hidden;
-    }
+    .bl-map-panel.open { display: flex; }
+    .bl-map-panel.show-codex { width: min(706px, calc(100vw - 32px)); }
     .bl-map-head {
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      padding: 12px 18px; border-bottom: 1px solid rgba(124, 88, 40, 0.30);
-      background: rgba(146, 46, 34, 0.08);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 9px 12px 8px; border-bottom: 1px solid rgba(124, 88, 40, 0.26);
+      background: rgba(146, 46, 34, 0.06);
+      flex-shrink: 0;
     }
-    .bl-map-head h2 { font-size: 20px; letter-spacing: 4px; color: #7c2218; margin: 0; }
-    .bl-map-head small { font-size: 12px; color: #5b452d; letter-spacing: 0.5px; }
+    .bl-map-head-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+    .bl-map-head h2 { font-size: 15px; font-weight: 700; letter-spacing: 2px; color: #7c2218; margin: 0; white-space: nowrap; }
+    .bl-map-head small { font-size: 11px; color: #5b452d; letter-spacing: 0.4px; white-space: nowrap; }
+    .bl-map-head-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .bl-map-codex-toggle {
+      background: rgba(255, 250, 238, 0.78); color: #6f2419;
+      border: 1px solid rgba(138, 43, 32, 0.36); border-radius: 6px;
+      padding: 3px 8px; font-size: 11.5px; cursor: pointer; font-family: inherit;
+      transition: all 0.14s ease;
+    }
+    .bl-map-codex-toggle:hover,
+    .bl-map-codex-toggle.active { background: #8a2b20; color: #fff6df; border-color: #c99a42; }
     .bl-map-close {
-      background: #8a2b20; color: #fff5dc; border: 1px solid #c99a42;
-      border-radius: 8px; padding: 5px 12px; font-size: 13px; cursor: pointer; font-family: inherit;
+      background: transparent; color: #5d462e; border: 1px solid rgba(124, 88, 40, 0.32);
+      border-radius: 6px; padding: 3px 9px; font-size: 11.5px; cursor: pointer; font-family: inherit;
+      transition: all 0.14s ease;
     }
+    .bl-map-close:hover { background: rgba(138, 43, 32, 0.12); color: #7c2218; border-color: #8a2b20; }
     .bl-map-body {
-      display: grid; grid-template-columns: minmax(300px, 1.15fr) minmax(260px, 0.85fr);
-      gap: 14px; padding: 14px 16px; overflow: hidden; flex: 1;
+      display: grid; grid-template-columns: 1fr;
+      gap: 10px; padding: 10px 12px 8px; overflow: hidden; flex: 1; min-height: 0;
     }
-    @media (max-width: 760px) {
-      .bl-map-body { grid-template-columns: 1fr; overflow-y: auto; }
+    .bl-map-panel.show-codex .bl-map-body {
+      grid-template-columns: minmax(230px, 0.78fr) minmax(300px, 1fr);
+    }
+    @media (max-width: 780px) {
+      .bl-map-panel { right: 12px; width: min(350px, calc(100vw - 24px)); }
+      .bl-map-panel.show-codex { width: min(370px, calc(100vw - 24px)); }
+      .bl-map-panel.show-codex .bl-map-body { grid-template-columns: 1fr; overflow-y: auto; }
     }
     .bl-map-canvas-wrap {
       position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
-      background: #e9d9b6; border: 1.5px solid rgba(118, 84, 40, 0.45); border-radius: 10px;
-      overflow: hidden; aspect-ratio: 1 / 1; max-height: 68vh; width: 100%;
+      background: #e9d9b6; border: 1px solid rgba(118, 84, 40, 0.42); border-radius: 6px;
+      overflow: hidden; aspect-ratio: 1 / 1; width: 100%;
+      max-height: min(392px, calc(100vh - var(--bl-hud-top, 102px) - 168px));
     }
     .bl-map-canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
-    .bl-map-legend {
-      position: absolute; left: 8px; bottom: 8px;
-      background: rgba(34, 24, 18, 0.78); color: #f6e7c4;
-      padding: 4px 10px; border-radius: 6px; font-size: 11px; pointer-events: none;
-    }
     .bl-codex-pane {
-      display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 68vh; padding-right: 4px;
+      display: none; flex-direction: column; gap: 6px; overflow-y: auto;
+      max-height: min(392px, calc(100vh - var(--bl-hud-top, 102px) - 168px));
+      padding-right: 4px;
+      scrollbar-width: thin; scrollbar-color: rgba(138, 96, 48, 0.5) transparent;
     }
+    .bl-map-panel.show-codex .bl-codex-pane { display: flex; }
     .bl-codex-summary {
-      font-size: 13px; font-weight: 700; color: #7c2218;
+      font-size: 12px; font-weight: 700; color: #7c2218;
       display: flex; justify-content: space-between; align-items: center;
-      padding-bottom: 6px; border-bottom: 1px dashed rgba(124, 88, 40, 0.35);
+      padding-bottom: 5px; border-bottom: 1px dashed rgba(124, 88, 40, 0.35);
+      flex-shrink: 0;
     }
     .bl-codex-item {
-      background: rgba(255, 250, 238, 0.72); border: 1px solid rgba(132, 96, 48, 0.30);
-      border-radius: 8px; padding: 8px 10px; cursor: pointer; text-align: left; font-family: inherit;
+      background: rgba(255, 250, 238, 0.76); border: 1px solid rgba(132, 96, 48, 0.28);
+      border-radius: 6px; padding: 6px 8px; cursor: pointer; text-align: left; font-family: inherit;
       transition: all 0.14s ease;
     }
     .bl-codex-item:hover { background: #fffbf0; border-color: #9e2f24; transform: translateX(2px); }
-    .bl-codex-item.found { border-left: 3.5px solid #9e2f24; }
-    .bl-codex-title { display: flex; justify-content: space-between; align-items: center; font-size: 13.5px; font-weight: 700; color: #2f2014; }
+    .bl-codex-item.found { border-left: 3px solid #9e2f24; }
+    .bl-codex-title { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: #2f2014; }
     .bl-codex-badge {
-      font-size: 10.5px; padding: 1px 6px; border-radius: 4px;
+      font-size: 10px; padding: 1px 5px; border-radius: 4px; white-space: nowrap;
       background: rgba(138, 43, 32, 0.12); color: #8a2b20;
     }
     .bl-codex-item.found .bl-codex-badge { background: #8a2b20; color: #fff6e0; }
-    .bl-codex-quote { font-size: 11.5px; line-height: 1.48; color: #52402d; margin-top: 4px; }
+    .bl-codex-quote { font-size: 11px; line-height: 1.42; color: #52402d; margin-top: 3px; }
+    .bl-map-footer {
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+      gap: 4px 10px; padding: 6px 12px 8px;
+      border-top: 1px solid rgba(124, 88, 40, 0.22);
+      font-size: 11px; color: #4d3b26; flex-shrink: 0;
+    }
+    .bl-map-status { font-weight: 600; color: #6e2117; letter-spacing: 0.02em; }
+    .bl-map-legend-inline { display: inline-flex; align-items: center; gap: 10px; color: #5d4932; }
+    .bl-legend-dot { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+    .bl-legend-dot i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; }
+    .bl-legend-dot.site i { background: #b8291e; border: 1.5px solid #fff5dc; }
+    .bl-legend-dot.player i { background: #2ce8c6; border: 1.5px solid #0d3831; box-shadow: 0 0 5px rgba(44, 232, 198, 0.7); }
 
     /* 拍照取景模式 (O 键) */
     .bl-photo-grid {
@@ -357,32 +400,42 @@ export function createBianliangUIKit({
   restoreBtn.textContent = '显示界面 (U)';
   appEl.appendChild(restoreBtn);
 
-  // 2) 宋刻《东京城坊舆图》与风物图鉴覆层
-  const mapOverlay = document.createElement('div');
-  mapOverlay.className = 'bl-map-overlay';
-  mapOverlay.innerHTML = `
-    <div class="bl-map-shell">
-      <div class="bl-map-head">
-        <div>
-          <h2>东京开封府城坊舆图 · 梦华风物志</h2>
-          <small>点击图上任意朱印地标或城内坐标，立即御剑直飞（Tab / Esc 关闭）</small>
-        </div>
-        <button type="button" class="bl-map-close" id="bl-map-close-btn">合卷返回</button>
+  // 2) 宋刻《东京城坊舆图》非阻塞悬浮面板（点击地标/坐标即直飞，支持展开《东京梦华录》风物志）
+  const mapPanel = document.createElement('aside');
+  mapPanel.className = 'bl-map-panel';
+  mapPanel.setAttribute('aria-label', '东京开封府城坊舆图');
+  mapPanel.innerHTML = `
+    <div class="bl-map-head">
+      <div class="bl-map-head-title">
+        <h2>东京城坊舆图</h2>
+        <small>北 ↑ · Tab 开关</small>
       </div>
-      <div class="bl-map-body">
-        <div class="bl-map-canvas-wrap">
-          <canvas class="bl-map-canvas" id="bl-map-canvas" width="600" height="600"></canvas>
-          <div class="bl-map-legend">北 ↑ · 点击任意朱印或水岸即刻传送 · 红箭为当前剑影方位</div>
-        </div>
-        <div class="bl-codex-pane" id="bl-codex-pane"></div>
+      <div class="bl-map-head-actions">
+        <button type="button" class="bl-map-codex-toggle" id="bl-map-codex-btn" aria-expanded="false">风物志 0/${BIANLIANG_CODEX_SITES.length}</button>
+        <button type="button" class="bl-map-close" id="bl-map-close-btn">收起</button>
       </div>
     </div>
+    <div class="bl-map-body">
+      <div class="bl-codex-pane" id="bl-codex-pane"></div>
+      <div class="bl-map-canvas-wrap">
+        <canvas class="bl-map-canvas" id="bl-map-canvas" width="600" height="600" title="点击任意朱印地标或城内坐标即刻直飞"></canvas>
+      </div>
+    </div>
+    <div class="bl-map-footer">
+      <span class="bl-map-status" id="bl-map-status">当前位置：十里御街 · 朝向 正北</span>
+      <span class="bl-map-legend-inline" aria-hidden="true">
+        <span class="bl-legend-dot site"><i></i>朱印直飞</span>
+        <span class="bl-legend-dot player"><i></i>当前剑影</span>
+      </span>
+    </div>
   `;
-  appEl.appendChild(mapOverlay);
+  appEl.appendChild(mapPanel);
 
-  const mapCanvas = mapOverlay.querySelector('#bl-map-canvas');
+  const mapCanvas = mapPanel.querySelector('#bl-map-canvas');
   const mapCtx = mapCanvas.getContext('2d');
-  const codexPane = mapOverlay.querySelector('#bl-codex-pane');
+  const codexPane = mapPanel.querySelector('#bl-codex-pane');
+  const codexToggleBtn = mapPanel.querySelector('#bl-map-codex-btn');
+  const mapStatusEl = mapPanel.querySelector('#bl-map-status');
 
   // 3) 拍照取景模式 (O)
   const photoGridEl = document.createElement('div');
@@ -497,13 +550,23 @@ export function createBianliangUIKit({
   }
 
   let mapOpen = false;
+  let codexOpen = false;
   let photoOpen = false;
   let uiHidden = false;
   let gridVisible = true;
   let savedCanvasFilter = '';
   let savedFov = 62;
 
+  function syncCodexToggleLabel() {
+    if (!codexToggleBtn) return;
+    codexToggleBtn.textContent = `风物志 ${discovered.size}/${BIANLIANG_CODEX_SITES.length}`;
+    codexToggleBtn.classList.toggle('active', codexOpen);
+    codexToggleBtn.setAttribute('aria-expanded', String(codexOpen));
+  }
+  syncCodexToggleLabel();
+
   function renderCodexList() {
+    syncCodexToggleLabel();
     codexPane.innerHTML = `
       <div class="bl-codex-summary">
         <span>《东京梦华录》风物图鉴</span>
@@ -522,84 +585,162 @@ export function createBianliangUIKit({
         </div>
         <div class="bl-codex-quote">${site.quote}</div>
       `;
-      btn.addEventListener('click', () => {
-        setMapOpen(false);
+      btn.addEventListener('click', e => {
+        e.currentTarget.blur();
         onTeleport(site.jump, site.yaw, site.name, site.pitch);
       });
       codexPane.appendChild(btn);
     }
   }
 
-  function redrawMap(player) {
+  const COMPASS_DIRS = ['正北', '东北', '正东', '东南', '正南', '西南', '正西', '西北'];
+
+  function redrawMap(player, locationHint = '') {
     if (!mapOpen) return;
     const base = ensureBakedBaseMap();
     const sz = mapCanvas.width;
     mapCtx.clearRect(0, 0, sz, sz);
     mapCtx.drawImage(base, 0, 0, sz, sz);
 
-    // 绘制 16 枚可点击朱印地标
-    mapCtx.font = 'bold 11.5px "STKaiti","KaiTi","Microsoft YaHei",serif';
+    // 绘制 17 枚高辨识度可点击朱印地标
+    mapCtx.font = 'bold 14px "STKaiti","KaiTi","Microsoft YaHei",serif';
     mapCtx.textAlign = 'center';
+    mapCtx.textBaseline = 'middle';
     for (const site of BIANLIANG_CODEX_SITES) {
       const [sx, sy] = worldToCanvas(site.x, site.z, sz);
       const isFound = discovered.has(site.id);
       mapCtx.beginPath();
-      mapCtx.arc(sx, sy, isFound ? 5.6 : 4.5, 0, Math.PI * 2);
+      mapCtx.arc(sx, sy, isFound ? 6.2 : 5.0, 0, Math.PI * 2);
       mapCtx.fillStyle = isFound ? '#b8291e' : '#7b5a34';
       mapCtx.fill();
-      mapCtx.lineWidth = 1.6;
+      mapCtx.lineWidth = 1.8;
       mapCtx.strokeStyle = '#fff5dc';
       mapCtx.stroke();
 
-      mapCtx.fillStyle = 'rgba(250, 241, 218, 0.88)';
-      const w = site.short.length * 11 + 8;
-      mapCtx.fillRect(sx - w * 0.5, sy - 20, w, 14);
+      const labelW = mapCtx.measureText(site.short).width + 10;
+      const labelH = 18;
+      const lx = Math.max(labelW * 0.5 + 4, Math.min(sz - labelW * 0.5 - 4, sx));
+      const ly = Math.max(labelH * 0.5 + 4, sy - 16);
+      mapCtx.fillStyle = 'rgba(252, 244, 224, 0.92)';
+      mapCtx.fillRect(lx - labelW * 0.5, ly - labelH * 0.5, labelW, labelH);
+      mapCtx.strokeStyle = isFound ? 'rgba(158, 42, 30, 0.42)' : 'rgba(110, 82, 46, 0.30)';
+      mapCtx.lineWidth = 1;
+      mapCtx.strokeRect(lx - labelW * 0.5, ly - labelH * 0.5, labelW, labelH);
       mapCtx.fillStyle = isFound ? '#7c1c14' : '#3a2b1c';
-      mapCtx.fillText(site.short, sx, sy - 9);
+      mapCtx.fillText(site.short, lx, ly + 0.5);
     }
 
-    // 绘制实时玩家剑影方位
+    // 绘制实时玩家剑影方位（与主世界一致：双脉冲光环 + 视锥扇面 + 亮青鎏金剑标！）
     if (player?.position) {
-      const [px, py] = worldToCanvas(player.position[0], player.position[2], sz);
+      const [rawPx, rawPy] = worldToCanvas(player.position[0], player.position[2], sz);
+      const px = Math.max(16, Math.min(sz - 16, rawPx));
+      const py = Math.max(16, Math.min(sz - 16, rawPy));
       const yaw = player.yaw || 0;
+      const nowSec = (typeof performance !== 'undefined' ? performance.now() : 0) * 0.001;
+
       mapCtx.save();
       mapCtx.translate(px, py);
+
+      for (let ring = 0; ring < 2; ring++) {
+        const phase = (nowSec * 0.85 + ring * 0.5) % 1;
+        const radius = 10 + phase * 22;
+        const alpha = (1 - phase) * 0.72;
+        mapCtx.beginPath();
+        mapCtx.arc(0, 0, radius, 0, Math.PI * 2);
+        mapCtx.strokeStyle = ring === 0
+          ? `rgba(38, 232, 198, ${alpha.toFixed(3)})`
+          : `rgba(255, 206, 86, ${(alpha * 0.85).toFixed(3)})`;
+        mapCtx.lineWidth = 2.2 - phase * 1.1;
+        mapCtx.stroke();
+      }
+
       mapCtx.rotate(yaw);
+      const coneGrad = mapCtx.createRadialGradient(0, 0, 3, 0, 0, 42);
+      coneGrad.addColorStop(0, 'rgba(46, 240, 206, 0.45)');
+      coneGrad.addColorStop(0.65, 'rgba(46, 240, 206, 0.14)');
+      coneGrad.addColorStop(1, 'rgba(46, 240, 206, 0)');
+      mapCtx.fillStyle = coneGrad;
       mapCtx.beginPath();
-      mapCtx.moveTo(0, -11);
-      mapCtx.lineTo(7, 8);
-      mapCtx.lineTo(0, 4);
-      mapCtx.lineTo(-7, 8);
+      mapCtx.moveTo(0, 0);
+      mapCtx.arc(0, 0, 42, -Math.PI / 2 - 0.46, -Math.PI / 2 + 0.46);
       mapCtx.closePath();
-      mapCtx.fillStyle = '#e63322';
       mapCtx.fill();
-      mapCtx.lineWidth = 1.8;
-      mapCtx.strokeStyle = '#ffec9c';
+
+      mapCtx.beginPath();
+      mapCtx.moveTo(0, -14);
+      mapCtx.lineTo(8.5, 9.5);
+      mapCtx.lineTo(0, 4.8);
+      mapCtx.lineTo(-8.5, 9.5);
+      mapCtx.closePath();
+      mapCtx.lineJoin = 'round';
+      mapCtx.strokeStyle = '#0c2924';
+      mapCtx.lineWidth = 4.2;
       mapCtx.stroke();
+      mapCtx.fillStyle = '#36f3d0';
+      mapCtx.fill();
+      mapCtx.strokeStyle = '#fff9e4';
+      mapCtx.lineWidth = 1.6;
+      mapCtx.stroke();
+
+      mapCtx.beginPath();
+      mapCtx.moveTo(0, -12.5);
+      mapCtx.lineTo(7.0, 8.2);
+      mapCtx.lineTo(0, 4.2);
+      mapCtx.closePath();
+      mapCtx.fillStyle = '#ffe082';
+      mapCtx.fill();
       mapCtx.restore();
+
+      if (mapStatusEl) {
+        const normYaw = ((yaw % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+        const compass = COMPASS_DIRS[Math.round(normYaw / (Math.PI / 4)) % 8];
+        let shortLoc = locationHint && !locationHint.startsWith('京都汴梁') ? locationHint : '';
+        if (!shortLoc) {
+          let bestS = null;
+          let bestD = Infinity;
+          for (const s of BIANLIANG_CODEX_SITES) {
+            const d = Math.hypot(player.position[0] - s.x, player.position[2] - s.z);
+            if (d < bestD) { bestD = d; bestS = s; }
+          }
+          shortLoc = bestS && bestD < 520 ? `${bestS.short}附近` : '东京城坊';
+        } else {
+          shortLoc = shortLoc.split(' · ')[0].replace(/（.*?）/g, '');
+        }
+        mapStatusEl.textContent = `当前位置：${shortLoc} · 朝向 ${compass}`;
+      }
     }
   }
 
   function setMapOpen(next, player = null) {
     mapOpen = Boolean(next);
-    mapOverlay.classList.toggle('open', mapOpen);
+    mapPanel.classList.toggle('open', mapOpen);
     if (mapOpen) {
       if (photoOpen) setPhotoOpen(false);
       renderCodexList();
       redrawMap(player);
-      onPauseChange?.(true);
-    } else {
-      onPauseChange?.(false);
     }
+    onMapOpenChange?.(mapOpen);
   }
+
+  function setCodexOpen(next) {
+    codexOpen = Boolean(next);
+    mapPanel.classList.toggle('show-codex', codexOpen);
+    if (codexOpen) renderCodexList();
+    else syncCodexToggleLabel();
+  }
+
+  codexToggleBtn.addEventListener('click', e => {
+    e.currentTarget.blur();
+    setCodexOpen(!codexOpen);
+  });
 
   mapCanvas.addEventListener('click', e => {
     const rect = mapCanvas.getBoundingClientRect();
     const cx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * mapCanvas.width;
     const cy = ((e.clientY - rect.top) / Math.max(1, rect.height)) * mapCanvas.height;
-    // 先检测是否点中 16 枚朱印地标
+    // 先检测是否点中 17 枚朱印地标
     let bestSite = null;
-    let bestDist = 18;
+    let bestDist = 20;
     for (const site of BIANLIANG_CODEX_SITES) {
       const [sx, sy] = worldToCanvas(site.x, site.z, mapCanvas.width);
       const d = Math.hypot(cx - sx, cy - sy);
@@ -608,7 +749,6 @@ export function createBianliangUIKit({
         bestSite = site;
       }
     }
-    setMapOpen(false);
     if (bestSite) {
       onTeleport(bestSite.jump, bestSite.yaw, bestSite.name, bestSite.pitch);
     } else {
@@ -617,7 +757,10 @@ export function createBianliangUIKit({
       onTeleport([wx, gy + 38, wz], 0, `舆图点选 (${Math.round(wx)}, ${Math.round(wz)})`, -0.22);
     }
   });
-  mapOverlay.querySelector('#bl-map-close-btn').addEventListener('click', () => setMapOpen(false));
+  mapPanel.querySelector('#bl-map-close-btn').addEventListener('click', e => {
+    e.currentTarget.blur();
+    setMapOpen(false);
+  });
 
   // 拍照取景控制
   const FILTER_CSS = {
@@ -691,6 +834,8 @@ export function createBianliangUIKit({
       if (Math.hypot(px - site.x, pz - site.z) <= site.r) {
         discovered.add(site.id);
         saveDiscovered();
+        if (codexOpen) renderCodexList();
+        else syncCodexToggleLabel();
         onShowToast?.(`【梦华风物志 ${discovered.size}/${BIANLIANG_CODEX_SITES.length}】已游历「${site.name}」`, 4.2);
         return site;
       }
@@ -700,10 +845,12 @@ export function createBianliangUIKit({
 
   return {
     get isMapOpen() { return mapOpen; },
+    get isCodexOpen() { return codexOpen; },
     get isPhotoOpen() { return photoOpen; },
     get isUIHidden() { return uiHidden; },
     get discoveredCount() { return discovered.size; },
     setMapOpen,
+    setCodexOpen,
     toggleMap(player) { setMapOpen(!mapOpen, player); },
     setPhotoOpen,
     togglePhoto() { setPhotoOpen(!photoOpen); },

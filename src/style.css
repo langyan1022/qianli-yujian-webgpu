@@ -1465,6 +1465,34 @@ body.is-ui-hidden .crimson-loong-hud {
   from { opacity: 0; }
   to { opacity: 1; }
 }
+.teleport-option.is-imperial-realm {
+  border: 1.5px solid rgba(240, 194, 86, 0.88);
+  background: linear-gradient(145deg, rgba(102, 42, 22, 0.94), rgba(56, 26, 16, 0.96));
+  color: #faecd0;
+}
+.teleport-option.is-imperial-realm .teleport-option-heading strong {
+  color: #fff6dc;
+}
+.teleport-option.is-imperial-realm .teleport-tier-badge {
+  background: rgba(246, 196, 86, 0.24);
+  color: #ffeaad;
+  border-color: rgba(255, 220, 130, 0.62);
+}
+.teleport-option.is-imperial-realm .teleport-attune-tag,
+.teleport-option.is-imperial-realm .teleport-city-label,
+.teleport-option.is-imperial-realm .teleport-cta {
+  color: #ffe08a;
+}
+.teleport-option.is-imperial-realm .teleport-description,
+.teleport-option.is-imperial-realm .teleport-distance,
+.teleport-option.is-imperial-realm .teleport-option-footer {
+  color: rgba(252, 238, 208, 0.90);
+  border-top-color: rgba(244, 198, 104, 0.30);
+}
+.teleport-option.is-imperial-realm:hover {
+  border-color: rgba(255, 228, 146, 0.98);
+  box-shadow: 0 8px 26px rgba(214, 146, 38, 0.40);
+}
 .teleport-option.is-secret-realm {
   border: 1.5px solid rgba(236, 152, 86, 0.78);
   background: linear-gradient(145deg, rgba(78, 24, 18, 0.92), rgba(38, 14, 13, 0.95));

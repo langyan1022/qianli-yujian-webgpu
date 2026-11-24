@@ -503,7 +503,7 @@ async function initBianliangRealm() {
         <button class="bl-btn" id="bl-time-btn" title="按 N 跳转下一个十二时辰（破晓/辰巳/正阳/落霞/东京夜市，全城人车按时辰编排！）">时辰：<span>第1日·辰时正 08:30</span></button>
         <button class="bl-btn" id="bl-clock-btn" title="按 K 切换十二时辰时间流速（常速流转 / 疾流 4× / 定格）">流转：<span>流转</span></button>
         <button class="bl-btn" id="bl-weather-btn" title="按 T 切换风雨天象（植物/帆船/炊烟/水流实时响应！）">天象：<span>晴空微风 · 2级</span></button>
-        <button class="bl-btn" id="bl-teleport-btn" title="按 G 呼出千里江山传送阵">传送阵 (G)</button>
+        <button class="bl-btn" id="bl-teleport-btn" title="按 G 呼出九天璇玑跨界传送阵（原路返卷 / 直飞主世界各大城池或潜龙秘境）">传送阵 (G)</button>
         <button class="bl-btn bl-btn-primary" id="bl-return-btn">返回千里江山</button>
         <button class="bl-btn" id="bl-pause-btn">暂停 (Esc)</button>
       </div>
@@ -846,7 +846,6 @@ async function initBianliangRealm() {
   }
   function teleportLocal(pos, yaw, label, pitch = -0.08) {
     if (touring.mode !== 'flight') touring.setMode('flight', { silent: true });
-    if (uiKit?.isMapOpen) uiKit.setMapOpen(false);
     if (uiKit?.isPhotoOpen) uiKit.setPhotoOpen(false);
     sim.state.player.position = [...pos];
     sim.state.player.velocity = [0, 0, 0];
@@ -858,10 +857,20 @@ async function initBianliangRealm() {
     setPaused(false);
     snapCameraNow();
     updateFollowingSunShadow(pos[0], pos[1], pos[2], true);
+    if (uiKit?.isMapOpen) uiKit.redrawMap(sim.state.player, label);
     showToast(`御剑直抵 · ${label}`, 2.6);
   }
 
-  // 宋刻《东京开封府城坊舆图》(Tab) + 《东京梦华录》16 地标风物图鉴 + 画卷取景拍照 (O) + 隐去界面 (U)
+  const mapBtnEl = document.getElementById('bl-map-btn');
+  const topHudEl = hudEl.querySelector('.bl-top');
+  function measureTopHud() {
+    if (!topHudEl) return;
+    const rect = topHudEl.getBoundingClientRect();
+    const bottom = Math.max(76, Math.round(rect.bottom || 96));
+    document.documentElement.style.setProperty('--bl-hud-top', `${bottom}px`);
+  }
+
+  // 宋刻《东京开封府城坊舆图》(Tab 非阻塞悬浮面板) + 《东京梦华录》17 地标风物图鉴 + 画卷取景拍照 (O) + 隐去界面 (U)
   const uiKit = createBianliangUIKit({
     appEl,
     world,
@@ -874,12 +883,19 @@ async function initBianliangRealm() {
       paused = Boolean(isPhoto);
       if (paused) { keys.clear(); pointer.x = pointer.y = 0; }
     },
+    onMapOpenChange: isOpen => {
+      mapBtnEl?.classList.toggle('is-active', Boolean(isOpen));
+      mapBtnEl?.setAttribute('aria-expanded', String(Boolean(isOpen)));
+      if (isOpen) measureTopHud();
+    },
   });
 
   // UI 按钮事件绑定
-  document.getElementById('bl-map-btn').addEventListener('click', () => {
+  mapBtnEl.setAttribute('aria-expanded', 'false');
+  mapBtnEl.addEventListener('click', e => {
+    e.currentTarget.blur();
     audio.unlock();
-    if (paused && !uiKit.isMapOpen) setPaused(false);
+    measureTopHud();
     uiKit.toggleMap(sim.state.player);
   });
   walkBtnEl.addEventListener('click', () => { audio.unlock(); toggleWalkingMode(); });
@@ -954,18 +970,15 @@ async function initBianliangRealm() {
     if (e.repeat) return;
     if (e.code === 'Escape' || e.code === 'KeyP') {
       e.preventDefault();
-      if (uiKit.isMapOpen) { uiKit.setMapOpen(false); return; }
       if (uiKit.isPhotoOpen) { uiKit.setPhotoOpen(false); return; }
       setPaused(!paused);
       return;
     }
     if (e.code === 'Tab') {
       e.preventDefault();
-      if (paused && !uiKit.isMapOpen) setPaused(false);
       if (uiKit.isPhotoOpen) uiKit.setPhotoOpen(false);
+      measureTopHud();
       uiKit.toggleMap(sim.state.player);
-      keys.clear();
-      pointer.x = pointer.y = 0;
       return;
     }
     if (e.code === 'KeyO') {
@@ -990,7 +1003,7 @@ async function initBianliangRealm() {
       openMainTeleportPicker();
       return;
     }
-    if (paused || uiKit.isMapOpen || uiKit.isPhotoOpen) return;
+    if (paused || uiKit.isPhotoOpen) return;
     if (e.code === 'KeyF') { toggleWalkingMode(); return; }
     if (e.code === 'KeyC') { toggleCarriageMode(); return; }
     if (e.code === 'KeyB') { toggleBoatingMode(); return; }
@@ -1006,7 +1019,7 @@ async function initBianliangRealm() {
   addEventListener('blur', () => { keys.clear(); pointer.x = pointer.y = 0; endOrbitDrag(); endSteerDrag(); });
 
   addEventListener('mousemove', e => {
-    if (paused || introActive || uiKit.isMapOpen || uiKit.isPhotoOpen) return;
+    if (paused || introActive || uiKit.isPhotoOpen) return;
     if (orbit.dragging) {
       if (!(e.buttons & 4)) { endOrbitDrag(); return; }
       orbit.yaw -= (e.clientX - orbit.x) * 0.007;
@@ -1028,7 +1041,7 @@ async function initBianliangRealm() {
       return;
     }
     if (orbit.active) return;
-    if (e.target?.closest?.('.bl-hud button, .bl-title-card, .bl-pause-card, .bl-skip-btn, .bl-map-shell, .bl-photo-bar')) {
+    if (e.target?.closest?.('.bl-hud button, .bl-title-card, .bl-pause-card, .bl-skip-btn, .bl-map-panel, .bl-photo-bar')) {
       pointer.x = 0;
       pointer.y = 0;
       return;
@@ -1040,7 +1053,7 @@ async function initBianliangRealm() {
   renderer.domElement.addEventListener('pointerleave', () => { pointer.x = pointer.y = 0; });
   renderer.domElement.addEventListener('pointerdown', e => {
     audio.unlock();
-    if (paused || introActive || uiKit.isMapOpen || uiKit.isPhotoOpen) return;
+    if (paused || introActive || uiKit.isPhotoOpen) return;
     if (e.button === 1) {
       e.preventDefault();
       orbit.active = orbit.dragging = true;
@@ -1097,6 +1110,9 @@ async function initBianliangRealm() {
       setTimeout(() => {
         window.parent.postMessage({ type: 'complete-realm-teleport', targetId: d.targetId }, '*');
       }, 650);
+    } else if (d.type === 'cancel-realm-teleport-picker') {
+      keys.clear();
+      pointer.x = pointer.y = 0;
     }
   });
 
@@ -1107,6 +1123,7 @@ async function initBianliangRealm() {
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);
+    measureTopHud();
   };
   addEventListener('resize', syncSize);
   syncSize();
@@ -1166,6 +1183,8 @@ async function initBianliangRealm() {
   let lastFov = 62;
   let discoveryTimer = 0;
   let lastAnnouncedOutingId = 0;
+  let returnPortalLatched = false;
+  let returnPortalCooldown = 1.2;
 
   function frame(now) {
     requestAnimationFrame(frame);
@@ -1233,46 +1252,41 @@ async function initBianliangRealm() {
           orbit.yaw += ((keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0)) * dt;
           orbit.pitch = THREE.MathUtils.clamp(orbit.pitch + ((keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') ? 1 : 0)) * dt * 0.65, -0.3, 1.12);
         }
-        const mapOpen = uiKit.isMapOpen;
-        const pActive = !orbit.active && !mapOpen && performance.now() < pointerActiveUntil;
+        const pActive = !orbit.active && performance.now() < pointerActiveUntil;
         const pTurn = pActive ? dead(pointer.x, 0.16) : 0;
         const pPitch = pActive ? dead(pointer.y, 0.16) : 0;
         const keyTurn = keys.has('KeyA') || keys.has('ArrowLeft') ? -1 : (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0);
         const keyPitch = keys.has('ArrowUp') ? 0.65 : (keys.has('ArrowDown') ? -0.65 : 0);
         // 漫步 / 乘车 / 泛舟禁止鼠标悬停自动偏转（仅 A/D 或拖拽转向，彻底解决「走着走着就老歪」！）
         const isFlight = touring.mode === 'flight';
-        const turnInput = orbit.active || mapOpen ? 0 : (keyTurn !== 0 ? keyTurn : (isFlight ? pTurn : 0));
-        const pitchInput = orbit.active || mapOpen ? 0 : (keyPitch !== 0 ? keyPitch : (isFlight ? pPitch : 0));
+        const turnInput = orbit.active ? 0 : (keyTurn !== 0 ? keyTurn : (isFlight ? pTurn : 0));
+        const pitchInput = orbit.active ? 0 : (keyPitch !== 0 ? keyPitch : (isFlight ? pPitch : 0));
 
-        if (!mapOpen) {
-          if (touring.mode === 'flight') {
-            const input = {
-              forward: keys.has('KeyW') ? 1 : 0,
-              turn: turnInput,
-              pitch: pitchInput,
-              lift: (keys.has('Space') || keys.has('KeyE')) ? 1 : (keys.has('KeyQ') ? -1 : 0),
-              boost: keys.has('ShiftLeft') || keys.has('ShiftRight'),
-              brake: keys.has('KeyS'),
-            };
-            sim.update(dt, input);
-            const p = sim.state.player;
-            p.position[0] = THREE.MathUtils.clamp(p.position[0], -2720, 2720);
-            p.position[2] = THREE.MathUtils.clamp(p.position[2], -2720, 2720);
-            p.position[1] = THREE.MathUtils.clamp(p.position[1], 1.8, 1080);
-            touring.update(dt, elapsed, { nightFactor: timeSnap.nightFactor });
-          } else {
-            touring.update(dt, elapsed, {
-              forward: (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0),
-              turn: turnInput,
-              pitchInput,
-              boost: keys.has('ShiftLeft') || keys.has('ShiftRight'),
-              jump: keys.has('Space'),
-              nightFactor: timeSnap.nightFactor,
-              speedScale: sim.speedScale,
-            });
-          }
+        if (touring.mode === 'flight') {
+          const input = {
+            forward: keys.has('KeyW') ? 1 : 0,
+            turn: turnInput,
+            pitch: pitchInput,
+            lift: (keys.has('Space') || keys.has('KeyE')) ? 1 : (keys.has('KeyQ') ? -1 : 0),
+            boost: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+            brake: keys.has('KeyS'),
+          };
+          sim.update(dt, input);
+          const p = sim.state.player;
+          p.position[0] = THREE.MathUtils.clamp(p.position[0], -2720, 2720);
+          p.position[2] = THREE.MathUtils.clamp(p.position[2], -2720, 2720);
+          p.position[1] = THREE.MathUtils.clamp(p.position[1], 1.8, 1080);
+          touring.update(dt, elapsed, { nightFactor: timeSnap.nightFactor });
         } else {
-          uiKit.redrawMap(sim.state.player);
+          touring.update(dt, elapsed, {
+            forward: (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0),
+            turn: turnInput,
+            pitchInput,
+            boost: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+            jump: keys.has('Space'),
+            nightFactor: timeSnap.nightFactor,
+            speedScale: sim.speedScale,
+          });
         }
 
         const p = sim.state.player;
@@ -1425,9 +1439,27 @@ async function initBianliangRealm() {
           lastHudText = hudLine;
         }
 
+        if (uiKit.isMapOpen) {
+          uiKit.redrawMap(p, nearName);
+        }
+
         const rp = BIANLIANG_SPEC.returnPortal;
-        const inPortal = Math.hypot(p.position[0] - rp[0], p.position[2] - rp[2]) < 18 && Math.abs(p.position[1] - rp[1]) < 16;
+        const distPortalXZ = Math.hypot(p.position[0] - rp[0], p.position[2] - rp[2]);
+        const distPortalY = Math.abs(p.position[1] - rp[1]);
+        const inPortal = distPortalXZ < 18 && distPortalY < 16;
         portalBannerEl.classList.toggle('show', inPortal);
+        if (returnPortalCooldown > 0) returnPortalCooldown = Math.max(0, returnPortalCooldown - dt);
+        if (!inPortal && (distPortalXZ > 24 || distPortalY > 20)) {
+          returnPortalLatched = false;
+        } else if (inPortal && !returnPortalLatched && returnPortalCooldown <= 0 && !uiKit.isPhotoOpen) {
+          returnPortalLatched = true;
+          returnPortalCooldown = 1.6;
+          if (isEmbedded) {
+            keys.clear();
+            pointer.x = pointer.y = 0;
+            openMainTeleportPicker();
+          }
+        }
 
         skySystem.update(dt, elapsed, camera.position);
         windRibbons.update(elapsed, camera.position);
@@ -1436,7 +1468,7 @@ async function initBianliangRealm() {
     }
 
     audio.update(dt, sim.state.player, {
-      paused: paused || introActive || uiKit.isMapOpen,
+      paused: paused || introActive,
       walking: (touring.isWalking && !touring.isWaterWalking) || touring.isCarriage,
       windStrength: wpNow.wind,
       nearWater: touring.isBoating || touring.isWaterWalking || world.groundAt.isWater(sim.state.player.position[0], sim.state.player.position[2], 32) || world.groundAt.isInUrbanCreek(sim.state.player.position[0], sim.state.player.position[2], 14),
