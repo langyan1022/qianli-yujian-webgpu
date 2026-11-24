@@ -24,6 +24,7 @@ import {
   loadRealCreatureAssetPack,
   loadRealSongHumanPack,
 } from './instanced-morph-pipeline.js';
+import { computeCitizenParametricDNA } from './song-character-parametric.js';
 
 const TAU = Math.PI * 2;
 
@@ -1519,26 +1520,78 @@ export function createSongLivingWorld({
     });
   }
 
-  // 主世界城池与集镇同步接入全年龄/双性别 Blender 5.2 雕刻骨骼北宋人物（近景 <= 36m 真骨骼 SkinnedMesh + 远景 GPU Morph！）
+  // 主世界城池与集镇同步接入 17 套全年龄/双性别雕刻骨骼北宋人物 + 跨角色基础复用 + 实时参数微雕！
   const MW_ROLE_TO_ARCHETYPE = {
-    scholar:     { id: 'song-scholar',     scaleMul: 0.78, tintStrength: 0.86 },
-    merchant:    { id: 'song-merchant',    scaleMul: 0.78, tintStrength: 0.72 },
-    lady:        { id: 'song-lady',        scaleMul: 0.78, tintStrength: 0.82 },
-    parasolLady: { id: 'song-lady-cloak',  scaleMul: 0.78, tintStrength: 0.80 },
-    townsfolk:   { id: 'song-woman',       scaleMul: 0.78, tintStrength: 0.78 },
-    porter:      { id: 'song-commoner',    scaleMul: 0.79, tintStrength: 0.82 },
-    hawker:      { id: 'song-elder-woman', scaleMul: 0.78, tintStrength: 0.72 },
-    child:       { id: 'song-boy',         scaleMul: 0.78, tintStrength: 0.82 },
+    scholar: {
+      split: [
+        { id: 'song-scholar',      scaleMul: 0.78, tintStrength: 0.86 },
+        { id: 'song-scholar',      scaleMul: 0.78, tintStrength: 0.86 },
+        { id: 'song-monk',         scaleMul: 0.78, tintStrength: 0.60 },
+      ],
+    },
+    merchant: {
+      split: [
+        { id: 'song-merchant',     scaleMul: 0.78, tintStrength: 0.76 },
+        { id: 'song-commoner',     scaleMul: 0.78, tintStrength: 0.84 },
+      ],
+    },
+    lady: {
+      split: [
+        { id: 'song-lady',         scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-woman',        scaleMul: 0.78, tintStrength: 0.84 },
+      ],
+    },
+    parasolLady: {
+      split: [
+        { id: 'song-lady-cloak',   scaleMul: 0.78, tintStrength: 0.82 },
+        { id: 'song-lady',         scaleMul: 0.78, tintStrength: 0.84 },
+      ],
+    },
+    townsfolk: {
+      split: [
+        { id: 'song-woman',         scaleMul: 0.78, tintStrength: 0.80 },
+        { id: 'song-peasant-woman', scaleMul: 0.78, tintStrength: 0.80 },
+        { id: 'song-elder-woman',   scaleMul: 0.78, tintStrength: 0.74 },
+        { id: 'song-commoner',      scaleMul: 0.78, tintStrength: 0.84 },
+      ],
+    },
+    porter: {
+      split: [
+        { id: 'song-porter',        scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-laborer',       scaleMul: 0.78, tintStrength: 0.80 },
+        { id: 'song-commoner',      scaleMul: 0.78, tintStrength: 0.84 },
+      ],
+    },
+    hawker: {
+      split: [
+        { id: 'song-porter',        scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-peasant-woman', scaleMul: 0.78, tintStrength: 0.80 },
+        { id: 'song-merchant',      scaleMul: 0.78, tintStrength: 0.76 },
+      ],
+    },
+    child: {
+      split: [
+        { id: 'song-boy',           scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-girl',          scaleMul: 0.78, tintStrength: 0.84 },
+        { id: 'song-kid-straw',     scaleMul: 0.78, tintStrength: 0.82 },
+      ],
+    },
   };
   const MW_NEAR_BUDGET = {
-    'song-scholar':     3,
-    'song-merchant':    3,
-    'song-lady':        3,
-    'song-lady-cloak':  2,
-    'song-woman':       3,
-    'song-elder-woman': 2,
-    'song-commoner':    3,
-    'song-boy':         2,
+    'song-scholar':       3,
+    'song-monk':          2,
+    'song-merchant':      3,
+    'song-lady':          3,
+    'song-lady-cloak':    2,
+    'song-woman':         2,
+    'song-peasant-woman': 2,
+    'song-elder-woman':   2,
+    'song-commoner':      3,
+    'song-laborer':       2,
+    'song-porter':        2,
+    'song-boy':           2,
+    'song-girl':          2,
+    'song-kid-straw':     2,
   };
   const MW_NEAR_R2 = 38 * 38;
   let mwHumanPools = null;
@@ -1549,56 +1602,124 @@ export function createSongLivingWorld({
     loadRealSongHumanPack().then(humanPack => {
       if (!humanPack) return;
       const sharedMats = new Map();
-      for (const key of crowdKeys) {
-        const entry = crowdMeshes[key];
-        const spec = MW_ROLE_TO_ARCHETYPE[key];
-        if (!entry || !spec || !humanPack[spec.id]?.geometry) continue;
-        const hEntry = humanPack[spec.id];
-        const matKey = `${spec.id}_${spec.tintStrength.toFixed(2)}`;
+      const getMat = (archId, tintStrength, srcMat) => {
+        const matKey = `${archId}_${tintStrength.toFixed(2)}`;
         let hMat = sharedMats.get(matKey);
         if (!hMat) {
-          hMat = createSongHumanPBRMaterial(hEntry.srcMaterial, {
+          hMat = createSongHumanPBRMaterial(srcMat, {
             isInstancedMorph: true,
-            tintStrength: spec.tintStrength,
-            archetypeKey: spec.id,
+            tintStrength,
+            archetypeKey: archId,
           });
           sharedMats.set(matKey, hMat);
         }
-        const hInst = new THREE.InstancedMesh(hEntry.geometry.clone(), hMat, entry.list.length);
-        hInst.name = `song-living-blender-human-${key}`;
-        hInst.frustumCulled = false;
-        hInst.receiveShadow = true;
-        hInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        if (entry.baseCol) {
-          for (let i = 0; i < entry.list.length; i++) {
-            tmpColor.setRGB(entry.baseCol[i * 3], entry.baseCol[i * 3 + 1], entry.baseCol[i * 3 + 2]);
-            hInst.setColorAt(i, tmpColor);
+        return hMat;
+      };
+
+      const origKeys = [...crowdKeys];
+      for (const key of origKeys) {
+        const entry = crowdMeshes[key];
+        const cfg = MW_ROLE_TO_ARCHETYPE[key];
+        if (!entry || !cfg) continue;
+        const splits = (cfg.split ? cfg.split : [cfg]).filter(s => humanPack[s.id]?.geometry);
+        if (!splits.length) continue;
+
+        const subIdxBuckets = splits.map(() => []);
+        for (let i = 0; i < entry.list.length; i++) {
+          subIdxBuckets[i % splits.length].push(i);
+        }
+        entry.mesh.visible = false;
+
+        for (let si = 0; si < splits.length; si++) {
+          const spec = splits[si];
+          const idxs = subIdxBuckets[si];
+          if (!idxs.length) continue;
+          const hEntry = humanPack[spec.id];
+          const hMat = getMat(spec.id, spec.tintStrength, hEntry.srcMaterial);
+          const n = idxs.length;
+          const subList = new Array(n);
+          const subMat = new Float32Array(n * 16);
+          const subCol = new Float32Array(n * 3);
+          const hInst = new THREE.InstancedMesh(hEntry.geometry.clone(), hMat, n);
+          hInst.name = `song-living-blender-human-${key}-${spec.id}-${si}`;
+          hInst.frustumCulled = false;
+          hInst.receiveShadow = true;
+          hInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+          const sm = spec.scaleMul;
+          for (let j = 0; j < n; j++) {
+            const origI = idxs[j];
+            const item = entry.list[origI];
+            const dna = computeCitizenParametricDNA(origI + 1 + si * 313 + key.length * 97, key, spec.id);
+            item._dna = dna;
+            item.tint = dna.primaryTint;
+            subList[j] = item;
+
+            tmpColor.setHex(dna.primaryTint);
+            subCol[j * 3] = tmpColor.r;
+            subCol[j * 3 + 1] = tmpColor.g;
+            subCol[j * 3 + 2] = tmpColor.b;
+            hInst.setColorAt(j, tmpColor);
+
+            const so = origI * 16;
+            const doff = j * 16;
+            const sx = sm * dna.shoulderScale;
+            const sy = sm * dna.heightScale;
+            const sz = sm * dna.torsoDepth;
+            subMat[doff]     = entry.baseMat[so]     * sx;
+            subMat[doff + 1] = entry.baseMat[so + 1] * sx;
+            subMat[doff + 2] = entry.baseMat[so + 2] * sx;
+            subMat[doff + 3] = 0;
+            subMat[doff + 4] = entry.baseMat[so + 4] * sy;
+            subMat[doff + 5] = entry.baseMat[so + 5] * sy;
+            subMat[doff + 6] = entry.baseMat[so + 6] * sy;
+            subMat[doff + 7] = 0;
+            subMat[doff + 8] = entry.baseMat[so + 8] * sz;
+            subMat[doff + 9] = entry.baseMat[so + 9] * sz;
+            subMat[doff + 10] = entry.baseMat[so + 10] * sz;
+            subMat[doff + 11] = 0;
+            subMat[doff + 12] = entry.baseMat[so + 12];
+            subMat[doff + 13] = entry.baseMat[so + 13];
+            subMat[doff + 14] = entry.baseMat[so + 14];
+            subMat[doff + 15] = 1;
           }
           if (hInst.instanceColor) {
             hInst.instanceColor.setUsage(THREE.DynamicDrawUsage);
             hInst.instanceColor.needsUpdate = true;
           }
-        }
-        // Re-scale baseMat columns so static citizens use exact metric scaleMul!
-        const sm = spec.scaleMul;
-        const bm = entry.baseMat;
-        for (let i = 0; i < entry.list.length; i++) {
-          const o = i * 16;
-          bm[o] *= sm; bm[o + 1] *= sm; bm[o + 2] *= sm;
-          bm[o + 4] *= sm; bm[o + 5] *= sm; bm[o + 6] *= sm;
-          bm[o + 8] *= sm; bm[o + 9] *= sm; bm[o + 10] *= sm;
-        }
-        hInst.instanceMatrix.array.set(bm);
-        hInst.instanceMatrix.needsUpdate = true;
+          hInst.instanceMatrix.array.set(subMat);
+          hInst.instanceMatrix.needsUpdate = true;
+          root.add(hInst);
 
-        entry.mesh.visible = false;
-        entry.mesh = hInst;
-        entry.animAttr = null;
-        entry.morphDriver = createInstancedMorphDriver(hInst);
-        entry.scaleMul = sm;
-        entry.archetypeId = spec.id;
-        entry.tintStrength = spec.tintStrength;
-        root.add(hInst);
+          const driver = createInstancedMorphDriver(hInst);
+          if (si === 0) {
+            entry.mesh = hInst;
+            entry.list = subList;
+            entry.baseMat = subMat;
+            entry.baseCol = subCol;
+            entry.animAttr = null;
+            entry.morphDriver = driver;
+            entry.scaleMul = sm;
+            entry.archetypeId = spec.id;
+            entry.tintStrength = spec.tintStrength;
+          } else {
+            const subKey = `${key}_${spec.id}_${si}`;
+            crowdMeshes[subKey] = {
+              mesh: hInst,
+              list: subList,
+              baseMat: subMat,
+              baseCol: subCol,
+              baseAnim: null,
+              animAttr: null,
+              morphDriver: driver,
+              scaleMul: sm,
+              archetypeId: spec.id,
+              tintStrength: spec.tintStrength,
+              compacted: false,
+            };
+            crowdKeys.push(subKey);
+          }
+        }
       }
       const pools = {};
       for (const [archId, maxSlots] of Object.entries(MW_NEAR_BUDGET)) {
@@ -1615,7 +1736,7 @@ export function createSongLivingWorld({
           yOffset: hEntry.yOffset ?? 0,
           rotY: 0,
           maxDist: 36,
-          tintStrength: 0.86,
+          tintStrength: 0.84,
           name: `song-living-human-skinned-${archId}`,
         });
       }
@@ -1759,6 +1880,7 @@ export function createSongLivingWorld({
               scale: (item.scale ?? 1.0) * scMul,
               tint: item.tint ?? 0xffffff,
               tintStrength: entry.tintStrength,
+              dna: item._dna || null,
               isMoving: Boolean(item.moving),
               phase: item.phase ?? 0,
               animSpeed: item.moving ? Math.max(0.75, (item.speed ?? 1.4) * 0.65) : 0.85,
@@ -1770,7 +1892,13 @@ export function createSongLivingWorld({
           if (item.moving) {
             dummy.position.set(px, py, pz);
             dummy.rotation.set(0, pyaw, 0);
-            dummy.scale.setScalar((item.scale ?? 1.0) * scMul);
+            const bsc = (item.scale ?? 1.0) * scMul;
+            const dna = item._dna;
+            if (dna) {
+              dummy.scale.set(bsc * dna.shoulderScale, bsc * dna.heightScale, bsc * dna.torsoDepth);
+            } else {
+              dummy.scale.setScalar(bsc);
+            }
             dummy.updateMatrix();
             inst.setMatrixAt(active, dummy.matrix);
           } else {

@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import {
   uv,
   step,
+  smoothstep,
   float,
   vec3,
   mix,
@@ -17,6 +18,11 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { SongStandardNodeMaterial, makeClothMaskDiffuseResolver } from './tsl/material-base.js';
+import {
+  computeCitizenParametricDNA,
+  attachParametricRigKit,
+  applyParametricDNAFrame,
+} from './song-character-parametric.js';
 
 // ============================================================================
 // WebGPU 原生「InstancedMesh Morph 动画池 + FBX/GLB 骨骼加载 + 骨骼重定向烘焙」统一管线
@@ -1052,11 +1058,15 @@ export function createSongHumanPBRMaterial(srcMat, {
   isInstancedMorph = false,
   clothTintColor = 0xffffff,
   tintStrength = 0.85,
+  secondaryTintColor = 0xffffff,
+  secondaryStrength = 0.0,
+  skinShift = [1.0, 1.0, 1.0],
+  hairAgeGray = 0.0,
   archetypeKey = '',
 } = {}) {
   const srcMap = srcMat?.map || null;
   if (srcMap) srcMap.colorSpace = THREE.SRGBColorSpace;
-  const cacheKey = `song-human-${isInstancedMorph ? 'inst' : 'skin'}-${archetypeKey || srcMap?.id || 0}`;
+  const cacheKey = `song-human-p2-${isInstancedMorph ? 'inst' : 'skin'}-${archetypeKey || srcMap?.id || 0}`;
 
   const mat = new SongStandardNodeMaterial({
     color: 0xffffff,
@@ -1071,21 +1081,28 @@ export function createSongHumanPBRMaterial(srcMat, {
   });
   mat._clothTintColor = new THREE.Color(clothTintColor);
   mat._tintStrength = tintStrength;
+  mat._secondaryTintColor = new THREE.Color(secondaryTintColor);
+  mat._secondaryStrength = secondaryStrength;
+  mat._skinToneShift = new THREE.Vector3(skinShift[0], skinShift[1], skinShift[2]);
+  mat._hairAgeGray = hairAgeGray;
   mat.customProgramCacheKey = () => cacheKey;
 
   if (srcMap) {
     const refClothTint = materialReference('_clothTintColor', 'color');
     const refTintStrength = materialReference('_tintStrength', 'float');
+    const refSecTint = materialReference('_secondaryTintColor', 'color');
+    const refSecStrength = materialReference('_secondaryStrength', 'float');
+    const refSkinShift = materialReference('_skinToneShift', 'vec3');
+    const refHairGray = materialReference('_hairAgeGray', 'float');
+
     mat.postDiffuseColorNode = (builder) => {
       const uvc = uv();
       const geU = step(0.5, uvc.x);
       const geV = step(0.5, uvc.y);
-      const robeMask = geU.mul(geV);
-      const skinMask = float(1.0).sub(geU).mul(geV);
+      const robeMask = geU.mul(geV);                   // Q1: Primary Song garment
+      const headMask = float(1.0).sub(geU).mul(geV);   // Q0: Head, face & hair
+      const bodyMask = float(1.0).sub(geV);            // Q2+Q3: Secondary garments, trousers, hands, shoes, armor
 
-      // SkinnedMesh: super.setupDiffuseColor already sampled builder.material.map * vertexColor into diffuseColor.rgb!
-      // InstancedMesh: sample this archetype's own srcMap * vertexColor directly (unique cacheKey per archetype!),
-      // bypassing super's global instanceColor multiply so face/eyes/hair/collar/armor stay 100% untinted!
       let baseRgb;
       if (isInstancedMorph) {
         const rawTex = texture(srcMap, uvc).rgb;
@@ -1099,10 +1116,32 @@ export function createSongHumanPBRMaterial(srcMat, {
         ? instanceColor.rgb
         : refClothTint;
       const lum = dot(baseRgb, vec3(0.299, 0.587, 0.114));
-      const robeColored = mix(baseRgb, targetTint.mul(clamp(lum.mul(1.26), 0.34, 1.34)), refTintStrength);
-      const skinWarm = baseRgb.mul(vec3(1.045, 1.012, 0.982));
 
-      return mix(mix(baseRgb, skinWarm, skinMask), robeColored, robeMask);
+      // 1) Q1 主衣袍宋代色谱染色（保留全部雕刻衣褶明暗层次）
+      const robeColored = mix(baseRgb, targetTint.mul(clamp(lum.mul(1.26), 0.32, 1.34)), refTintStrength);
+
+      // 2) Q0 面部与毛发年龄参数微调：
+      //    - 仅作用于冠帽线以下自然鬓发/胡须区 (uvc.y > 0.73 in flipped glTF V!)，确保黑漆幞头/儒巾/头盔永不发白！
+      //    - 同时避开正面双目窄带 (u ∈ [0.15..0.35], v ∈ [0.70..0.82])，确保眼珠永远乌黑有神！
+      //    - 肤色区 (lum >= 0.24) 按 refSkinShift 微调冷暖白皙/健康小麦日晒肤色！
+      const isDarkHair = float(1.0).sub(smoothstep(0.16, 0.27, lum));
+      const belowHatBrim = smoothstep(0.73, 0.77, uvc.y);
+      const inEyeU = smoothstep(0.13, 0.16, uvc.x).mul(float(1.0).sub(smoothstep(0.34, 0.37, uvc.x)));
+      const inEyeV = smoothstep(0.67, 0.70, uvc.y).mul(float(1.0).sub(smoothstep(0.83, 0.86, uvc.y)));
+      const hairAgeMask = isDarkHair.mul(belowHatBrim).mul(float(1.0).sub(inEyeU.mul(inEyeV)));
+      const silverHair = vec3(0.74, 0.72, 0.69).mul(clamp(lum.mul(2.8).add(0.45), 0.45, 1.05));
+      const skinToned = baseRgb.mul(vec3(1.04, 1.01, 0.98)).mul(refSkinShift);
+      const headFinal = mix(skinToned, mix(baseRgb, silverHair, refHairGray), hairAgeMask);
+
+      // 3) Q2+Q3 次要服饰副色微调（仅作用于非暗靴、非皮肤、非右边缘甲胄/鞋履区 u < 0.85！）
+      const notStrip = float(1.0).sub(step(0.845, uvc.x));
+      const notDark = smoothstep(0.14, 0.24, lum);
+      const skinWarmth = baseRgb.r.sub(baseRgb.b);
+      const notHandSkin = float(1.0).sub(smoothstep(0.08, 0.18, skinWarmth).mul(smoothstep(0.42, 0.56, baseRgb.r)));
+      const secClothMask = bodyMask.mul(notStrip).mul(notDark).mul(notHandSkin);
+      const secColored = mix(baseRgb, refSecTint.mul(clamp(lum.mul(1.22), 0.28, 1.26)), refSecStrength.mul(secClothMask));
+
+      return mix(mix(secColored, headFinal, headMask), robeColored, robeMask);
     };
   }
 
@@ -1110,6 +1149,16 @@ export function createSongHumanPBRMaterial(srcMat, {
   mat.userData.uTintStrength = {
     get value() { return mat._tintStrength; },
     set value(v) { mat._tintStrength = v; },
+  };
+  mat.userData.uSecondaryTint = { value: mat._secondaryTintColor };
+  mat.userData.uSecondaryStrength = {
+    get value() { return mat._secondaryStrength; },
+    set value(v) { mat._secondaryStrength = v; },
+  };
+  mat.userData.uSkinToneShift = { value: mat._skinToneShift };
+  mat.userData.uHairAgeGray = {
+    get value() { return mat._hairAgeGray; },
+    set value(v) { mat._hairAgeGray = v; },
   };
   return mat;
 }
@@ -1173,13 +1222,20 @@ export function createHumanNearSkinnedLODPool({
       idleAct.play();
       idleAct.setEffectiveWeight(1);
     }
+    const archTag = name.replace(/^.*?(song-[a-z-]+)$/, '$1');
+    const paramKit = attachParametricRigKit(clone, archTag);
     slots.push({
       holder,
       mixer,
       walkAct,
       idleAct,
+      paramKit,
       uClothTint: slotMat.userData.uClothTint,
       uTintStrength: slotMat.userData.uTintStrength,
+      uSecondaryTint: slotMat.userData.uSecondaryTint,
+      uSecondaryStrength: slotMat.userData.uSecondaryStrength,
+      uSkinToneShift: slotMat.userData.uSkinToneShift,
+      uHairAgeGray: slotMat.userData.uHairAgeGray,
       boundRef: null,
       walkWeight: 0,
       lastTint: -1,
@@ -1247,7 +1303,9 @@ export function createHumanNearSkinnedLODPool({
       slot.holder.visible = true;
       slot.holder.position.set(c.x, c.y, c.z);
       slot.holder.rotation.set(0, c.yaw, 0);
-      slot.holder.scale.setScalar(c.scale);
+      const dna = c.dna || null;
+      const finalScale = dna ? (c.scale * dna.heightScale) : c.scale;
+      slot.holder.scale.setScalar(finalScale);
 
       if (c.tint !== undefined && c.tint !== slot.lastTint) {
         slot.uClothTint.value.setHex(c.tint);
@@ -1255,6 +1313,18 @@ export function createHumanNearSkinnedLODPool({
       }
       if (c.tintStrength !== undefined) {
         slot.uTintStrength.value = c.tintStrength;
+      }
+      if (freshlyBound) {
+        if (dna) {
+          slot.uSecondaryTint.value.setHex(dna.secondaryTint);
+          slot.uSecondaryStrength.value = dna.secondaryStrength;
+          slot.uSkinToneShift.value.set(dna.skinShift[0], dna.skinShift[1], dna.skinShift[2]);
+          slot.uHairAgeGray.value = dna.ageGray;
+        } else {
+          slot.uSecondaryStrength.value = 0.0;
+          slot.uSkinToneShift.value.set(1.0, 1.0, 1.0);
+          slot.uHairAgeGray.value = 0.0;
+        }
       }
 
       const targetWalkW = c.isMoving ? 1.0 : 0.0;
@@ -1272,13 +1342,16 @@ export function createHumanNearSkinnedLODPool({
 
       if (slot.walkAct) {
         slot.walkAct.setEffectiveWeight(slot.walkWeight);
-        slot.walkAct.timeScale = c.animSpeed ?? 1.05;
+        slot.walkAct.timeScale = (c.animSpeed ?? 1.05) * (dna ? dna.strideSpeedMul : 1.0);
       }
       if (slot.idleAct) {
         slot.idleAct.setEffectiveWeight(1.0 - slot.walkWeight);
-        slot.idleAct.timeScale = 0.85;
+        slot.idleAct.timeScale = 0.85 * (dna ? dna.strideSpeedMul : 1.0);
       }
       slot.mixer.update(dt);
+      if (dna && slot.paramKit) {
+        applyParametricDNAFrame(slot.paramKit, dna, freshlyBound);
+      }
     }
 
     return occupiedRefs;
@@ -1402,10 +1475,18 @@ function mountShowcaseActor(rec, pack) {
   }
 
   const clone = SkeletonUtils.clone(entry.sourceScene);
+  const dna = {
+    ...computeCitizenParametricDNA(rec.seed || 1, rec.role || 'townsfolk', rec.archetype),
+    ...(rec.dnaOverrides || {}),
+  };
   const mat = createSongHumanPBRMaterial(entry.srcMaterial, {
     isInstancedMorph: false,
-    clothTintColor: rec.robeColor ?? 0xffffff,
+    clothTintColor: rec.robeColor ?? dna.primaryTint ?? 0xffffff,
     tintStrength: rec.robeColor != null ? (rec.tintStrength ?? 0.80) : 0.0,
+    secondaryTintColor: dna.secondaryTint,
+    secondaryStrength: dna.secondaryStrength * 0.75,
+    skinShift: dna.skinShift,
+    hairAgeGray: dna.ageGray,
     archetypeKey: rec.archetype,
   });
   clone.traverse(o => {
@@ -1417,6 +1498,7 @@ function mountShowcaseActor(rec, pack) {
       o.material = mat;
     }
   });
+  const paramKit = attachParametricRigKit(clone, rec.archetype);
 
   const scaleFactor = rec.height ? (rec.height / (entry.targetHeight || 1.75)) : 1.0;
   clone.scale.setScalar(scaleFactor);
@@ -1430,22 +1512,27 @@ function mountShowcaseActor(rec, pack) {
   if (act) {
     act.play();
     act.time = ((rec.seed || 0) * 0.37) % Math.max(0.1, clip.duration || 2.0);
-    act.timeScale = rec.animSpeed ?? 0.82;
+    act.timeScale = (rec.animSpeed ?? 0.82) * dna.strideSpeedMul;
   }
   mixer.update(0.016);
+  applyParametricDNAFrame(paramKit, dna, true);
   rec.mixer = mixer;
   rec.clone = clone;
+  rec.paramKit = paramKit;
+  rec.dna = dna;
   rec.mounted = true;
 }
 
 export function registerSkinnedShowcaseActor(placeholderGroup, {
   archetype = 'song-scholar',
+  role = null,
   robeColor = null,
   tintStrength = 0.78,
   height = null,
   pose = 'idle',
   yNudge = 0,
   seed = 1,
+  dnaOverrides = null,
 } = {}) {
   if (typeof window === 'undefined' || !placeholderGroup) return;
   // Prevent static consolidation from baking the placeholder before async GLB mount!
@@ -1455,15 +1542,19 @@ export function registerSkinnedShowcaseActor(placeholderGroup, {
   const rec = {
     placeholder: placeholderGroup,
     archetype,
+    role: role || (archetype === 'song-official' ? 'courtOfficial' : archetype === 'song-guard' ? 'imperialGuard' : archetype === 'song-lady' ? 'lady' : 'scholar'),
     robeColor,
     tintStrength,
     height,
     pose,
     yNudge,
     seed,
+    dnaOverrides,
     mounted: false,
     mixer: null,
     clone: null,
+    paramKit: null,
+    dna: null,
     worldPos: new THREE.Vector3(),
   };
   showcaseActorRegistry.push(rec);
@@ -1497,5 +1588,8 @@ export function updateSkinnedShowcaseActors(dt, camPos = null, maxDist = 48) {
       if (dx * dx + dz * dz > maxR2) continue;
     }
     rec.mixer.update(safeDt);
+    if (rec.paramKit && rec.dna) {
+      applyParametricDNAFrame(rec.paramKit, rec.dna, false);
+    }
   }
 }

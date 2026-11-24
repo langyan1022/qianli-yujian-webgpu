@@ -324,7 +324,7 @@ export function furnishYamenCourtroom(parent, {
     [cx, floorY + 0.16, deskZ - 0.62],
     0,
     { role: 'official', height: 1.78, face: { preset: 'official_mature', beard: true }, robeColor: 0x6c242c, seed: 901 },
-    { archetype: 'song-official', robeColor: 0x7c202c, tintStrength: 0.65, height: 1.78, pose: 'idle', seed: 901 },
+    { archetype: 'song-official', role: 'courtOfficial', robeColor: 0x7c202c, tintStrength: 0.90, height: 1.78, pose: 'idle', seed: 901, dnaOverrides: { beardStyle: 2, ageGray: 0.25, propType: 'tablet' } },
   );
   for (const side of [-1, 1]) {
     mountInteriorFigure(
@@ -332,7 +332,7 @@ export function furnishYamenCourtroom(parent, {
       [cx + side * 2.55, floorY + 0.05, cz + 0.65],
       -side * 0.55,
       { role: 'bailiff', height: 1.76, face: { preset: side < 0 ? 'guard_young' : 'guard_veteran' }, seed: side < 0 ? 911 : 919 },
-      { archetype: 'song-guard', robeColor: 0x862620, tintStrength: 0.42, height: 1.78, pose: 'idle', seed: side < 0 ? 911 : 919 },
+      { archetype: 'song-guard', role: 'imperialGuard', robeColor: 0x9c2820, tintStrength: 0.88, height: 1.80, pose: 'idle', seed: side < 0 ? 911 : 919, dnaOverrides: { propType: 'spear', beardStyle: side < 0 ? 0 : 1 } },
     );
   }
 
@@ -727,7 +727,7 @@ export function furnishTempleBuddhaHall(parent, {
     [cx - 2.35, floorY + 0.05, cz + 0.85],
     0.62,
     { role: 'monk', height: 1.72, face: { preset: 'monk_calm' }, seed: 707 },
-    { archetype: 'song-scholar', robeColor: 0xb28244, tintStrength: 0.88, height: 1.73, pose: 'idle', seed: 707 },
+    { archetype: 'song-monk', role: 'monk', robeColor: 0x766e66, tintStrength: 0.45, height: 1.72, pose: 'idle', seed: 707, dnaOverrides: { beardStyle: 0, propType: 'none' } },
   );
   mountInteriorFigure(
     g,

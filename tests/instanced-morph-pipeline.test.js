@@ -18,6 +18,12 @@ import {
   createUrbanCrowdGeometries,
   createUrbanDynamicAssetGeometries,
 } from '../src/song-creatures.js';
+import {
+  SONG_ROLE_PALETTES,
+  computeCitizenParametricDNA,
+  attachParametricRigKit,
+  applyParametricDNAFrame,
+} from '../src/song-character-parametric.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -101,14 +107,16 @@ test('WebGPU InstancedMesh Morph 驱动器、平滑法线焊接与宋代丝绸 P
   assert.equal(await loadRealSongHumanPack(), null);
 });
 
-test('Blender 5.2 全年龄/双性别北宋骨骼人物与 LOD1 群演 GLB 资产清单、魔数校验与 TSL 象限染色材质验证', () => {
+test('Blender 5.2 全年龄/双性别 17 套雕刻北宋骨骼人物与 LOD1 群演 GLB 资产清单、魔数校验、TSL 多通道染色与参数化微雕验证', () => {
   const manifestPath = path.join(ROOT, 'public/assets/humans/manifest.json');
   assert.ok(fs.existsSync(manifestPath), 'humans manifest.json must exist');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const required = [
-    'song-scholar', 'song-lady', 'song-lady-cloak', 'song-woman', 'song-elder-woman',
-    'song-merchant', 'song-patrol', 'song-boy', 'song-girl',
-    'song-guard', 'song-official', 'song-commoner',
+    'song-official', 'song-scholar', 'song-monk',
+    'song-guard', 'song-patrol',
+    'song-merchant', 'song-commoner', 'song-laborer', 'song-porter',
+    'song-lady', 'song-lady-cloak', 'song-woman', 'song-peasant-woman', 'song-elder-woman',
+    'song-boy', 'song-girl', 'song-kid-straw',
   ];
   for (const id of required) {
     const cfg = manifest.humans?.[id];
@@ -127,11 +135,63 @@ test('Blender 5.2 全年龄/双性别北宋骨骼人物与 LOD1 群演 GLB 资�
     assert.ok(cfg.lod1Tris < cfg.tris * 0.25, `${id} LOD1 tris must be <= 25% of LOD0`);
   }
 
-  // 验证 TSL 材质构造与独立着色器缓存键及衣袍染色属性
+  // 验证 TSL 多通道材质构造（主袍染色 + 副衣色 + 肤色冷暖 + 发色花白度）
   const fakeTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
-  const matSkin = createSongHumanPBRMaterial({ map: fakeTex }, { isInstancedMorph: false, clothTintColor: 0x489698, tintStrength: 0.85, archetypeKey: 'song-scholar' });
+  const matSkin = createSongHumanPBRMaterial({ map: fakeTex }, {
+    isInstancedMorph: false,
+    clothTintColor: 0x489698,
+    tintStrength: 0.85,
+    secondaryTintColor: 0xa89284,
+    secondaryStrength: 0.30,
+    skinShift: [1.02, 0.99, 0.95],
+    hairAgeGray: 0.65,
+    archetypeKey: 'song-scholar',
+  });
   const matInst = createSongHumanPBRMaterial({ map: fakeTex }, { isInstancedMorph: true, tintStrength: 0.85, archetypeKey: 'song-scholar' });
   assert.ok(matSkin.isSongStandardNodeMaterial && matInst.isSongStandardNodeMaterial);
   assert.notEqual(matSkin.customProgramCacheKey(), matInst.customProgramCacheKey());
   assert.ok(matSkin._clothTintColor?.isColor && matSkin.userData.uClothTint?.value === matSkin._clothTintColor);
+  assert.ok(matSkin.userData.uSecondaryTint?.value?.isColor && Math.abs(matSkin.userData.uHairAgeGray.value - 0.65) < 1e-6);
+
+  // 验证「基础 GLB + 程序化参数微雕 DNA」多样性、历史规制（文官无明黄、妇童僧无须）与骨骼挂件切换
+  const heights = new Set();
+  const beards = new Set();
+  const grays = new Set();
+  for (let s = 1; s <= 40; s++) {
+    const dMale = computeCitizenParametricDNA(s, 'scholar', 'song-scholar');
+    heights.add(Math.round(dMale.heightScale * 100));
+    beards.add(dMale.beardStyle);
+    grays.add(dMale.ageGray > 0.4 ? 'elder' : (dMale.ageGray > 0.1 ? 'mature' : 'young'));
+
+    const dLady = computeCitizenParametricDNA(s, 'lady', 'song-lady');
+    assert.equal(dLady.beardStyle, 0, 'female citizens must never spawn beards');
+    const dKid = computeCitizenParametricDNA(s, 'child', 'song-boy');
+    assert.equal(dKid.beardStyle, 0, 'children must never spawn beards');
+    assert.equal(dKid.ageTier, 'child');
+    const dMonk = computeCitizenParametricDNA(s, 'scholar', 'song-monk');
+    assert.equal(dMonk.beardStyle, 0, 'monks must remain clean-shaven');
+
+    const dOff = computeCitizenParametricDNA(s, 'courtOfficial', 'song-official');
+    assert.ok(SONG_ROLE_PALETTES.courtOfficial.includes(dOff.primaryTint), 'court officials must wear authentic Song purple/crimson/green/cyan robes');
+  }
+  assert.ok(heights.size >= 6, 'parametric height variation must produce diverse builds');
+  assert.ok(beards.size >= 3, 'adult males must vary across clean-shaven, short mustache, flowing & elder beards');
+  assert.ok(grays.size >= 3, 'age graying must span young, mature and frost-silver elder tiers');
+
+  // 验证骨骼挂载与零报错微雕驱动
+  const dummyRoot = new THREE.Group();
+  const bPelvis = new THREE.Bone(); bPelvis.name = 'pelvis';
+  const bSpine = new THREE.Bone(); bSpine.name = 'spine';
+  const bChest = new THREE.Bone(); bChest.name = 'chest';
+  const bHead = new THREE.Bone(); bHead.name = 'head';
+  const bHandR = new THREE.Bone(); bHandR.name = 'hand.R';
+  bPelvis.add(bSpine); bSpine.add(bChest); bChest.add(bHead); bChest.add(bHandR);
+  dummyRoot.add(bPelvis);
+  const kit = attachParametricRigKit(dummyRoot);
+  const elderDna = { ...computeCitizenParametricDNA(7, 'scholar', 'song-scholar'), beardStyle: 3, propType: 'folding_fan', hairOrnament: 'song_flower' };
+  applyParametricDNAFrame(kit, elderDna, true);
+  assert.equal(kit.headGroups.beard3.visible, true);
+  assert.equal(kit.headGroups.beard1.visible, false);
+  assert.equal(kit.handGroups.folding_fan.visible, true);
+  assert.equal(kit.handGroups.spear.visible, false);
 });
