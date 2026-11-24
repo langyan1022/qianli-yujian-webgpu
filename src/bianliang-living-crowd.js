@@ -22,6 +22,7 @@ import {
   createMorphInstancedPBRMaterial,
   createNearSkinnedLODPool,
   createSongHumanPBRMaterial,
+  buildSeatedRiderGeometryFromHuman,
   createHumanNearSkinnedLODPool,
   createSongCarriagePBRMaterial,
   loadRealCreatureAssetPack,
@@ -365,7 +366,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
       dist: initDist,
       segIdx: sampleScratch.segIdx,
       dwellTimer: 0,
-      baseSpeed: 2.15 + rng() * 0.48,
+      baseSpeed: 1.28 + rng() * 0.34,
       ux: sampleScratch.ux,
       uz: sampleScratch.uz,
       dir: 1,
@@ -1539,7 +1540,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
           dist: d0,
           segIdx: sampleScratch.segIdx,
           dwellTimer: 0,
-          baseSpeed: 2.35 + rng() * 0.55,
+          baseSpeed: 1.48 + rng() * 0.46,
           curX: sampleScratch.x,
           curZ: sampleScratch.z,
           curYaw: sampleScratch.yaw,
@@ -1630,6 +1631,19 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
   let carriageHorseMorphDriver = null;
   let riderHorseMorphMesh = null;
   let riderHorseMorphDriver = null;
+  let sculptedRiderBuckets = null;
+  let riderSaddleSwapped = false;
+  const swapRiderMeshToSaddleOnly = () => {
+    if (riderSaddleSwapped || !riderHorseMorphMesh || !sculptedRiderBuckets || !dynAssets.riderSaddle) return;
+    riderSaddleSwapped = true;
+    const oldAnim = riderMesh.userData._animAttr;
+    const sadGeo = dynAssets.riderSaddle.clone();
+    sadGeo.translate(0, 0.02, 0.02);
+    if (oldAnim) sadGeo.setAttribute('aVehAnim', oldAnim);
+    const oldGeo = riderMesh.geometry;
+    riderMesh.geometry = sadGeo;
+    oldGeo?.dispose?.();
+  };
   let foxNearLOD = null;
   let foxNearOccupied = null;
 
@@ -1723,6 +1737,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
           }
           riderHorseMorphDriver = createInstancedMorphDriver(riderHorseMorphMesh);
           crowdRoot.add(riderHorseMorphMesh);
+          swapRiderMeshToSaddleOnly();
         }
 
         // (c) 马行街 / 金明池拴马桩战马
@@ -1835,6 +1850,8 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
             fInst.instanceColor.needsUpdate = true;
           }
           const fDriver = createInstancedMorphDriver(fInst);
+          fInst.count = 0;
+          fInst.visible = false;
           dogGrp.mesh.visible = false;
           dogGrp.mesh = fInst;
           dogGrp.animAttr = null;
@@ -1843,19 +1860,9 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
           dogGrp.scaleMul = isRealDahuang ? 0.68 : 0.85;
           crowdRoot.add(fInst);
 
+          // 近景高精度真骨骼大黄池改为首次靠近 <= 26m 时按需懒创建（最多 4 槽），消除 T=+10s 瞬间克隆 10 套 15k 骨骼模型卡顿！
           if (dogAsset.sourceScene && dogAsset.clip) {
-            foxNearLOD = createNearSkinnedLODPool({
-              parent: crowdRoot,
-              sourceScene: dogAsset.sourceScene,
-              clip: dogAsset.clip,
-              runClip: dogAsset.runClip,
-              maxSlots: dogAsset.nearLODSlots ?? 10,
-              baseScale: dogAsset.baseScale,
-              yOffset: dogAsset.yOffset,
-              rotY: dogAsset.rotY ?? 0,
-              maxDist: dogAsset.nearLODDist ?? 40,
-              name: 'bianliang-dog-skinned-lod',
-            });
+            dogPackAsset = dogAsset;
           }
         }
       }
@@ -2078,9 +2085,13 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
     'song-girl':          2,
     'song-kid-straw':     2,
   };
-  const HUMAN_NEAR_R2 = 38 * 38;
+  const HUMAN_NEAR_R2 = 24 * 24;
+  const MAX_BL_SKINNED_HUMANS = 12;
   let humanNearPools = null;
+  let humanPackRef = null;
+  let dogPackAsset = null;
   const humanNearCands = Object.fromEntries(Object.keys(HUMAN_NEAR_LOD_BUDGET).map(k => [k, []]));
+  const globalBlHumanCands = [];
   const humanNearOccupied = new Set();
 
   if (useBrowserMorph) {
@@ -2193,27 +2204,63 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
         grp.morphSpeedMul = built.speedMul;
       }
 
-      const pools = {};
-      for (const [archId, maxSlots] of Object.entries(HUMAN_NEAR_LOD_BUDGET)) {
-        const entry = humanPack[archId];
-        if (!entry?.sourceScene) continue;
-        pools[archId] = createHumanNearSkinnedLODPool({
-          parent: crowdRoot,
-          sourceScene: entry.sourceScene,
-          srcMaterial: entry.srcMaterial,
-          walkClip: entry.walkClip,
-          idleClip: entry.idleClip,
-          maxSlots,
-          baseScale: entry.baseScale ?? 1.0,
-          yOffset: entry.yOffset ?? 0,
-          rotY: 0,
-          maxDist: 36,
-          tintStrength: archId === 'song-official' ? 0.90 : 0.84,
-          name: `bianliang-human-skinned-lod-${archId}`,
-        });
-      }
-      if (Object.keys(pools).length > 0) {
-        humanNearPools = pools;
+      // 25 套近景真骨骼池改为首次靠近 <= 24m 时按需懒创建（每帧最多建 1 组），彻底根除加载完瞬间克隆百余骨骼触发 Windows GPU 冻屏！
+      humanPackRef = humanPack;
+      humanNearPools = {};
+
+      // 将全城所有骑马骑士从旧程序化木偶（riderTop）无缝升级为 5 类 Blender 精雕骨骼跨鞍北宋骑士（禁军骑将/巡城马卒/朝服骑官/策马书生/行商骑客）！
+      if (riderList.length > 0) {
+        const RIDER_ARCHS = [
+          { id: 'song-guard',    tintStrength: 0.72 },
+          { id: 'song-patrol',   tintStrength: 0.80 },
+          { id: 'song-official', tintStrength: 0.86 },
+          { id: 'song-scholar',  tintStrength: 0.84 },
+          { id: 'song-merchant', tintStrength: 0.78 },
+        ].filter(spec => humanPack[spec.id]?.sourceScene);
+        if (RIDER_ARCHS.length > 0) {
+          const rBuckets = [];
+          const byArch = RIDER_ARCHS.map(() => []);
+          for (let i = 0; i < riderList.length; i++) {
+            byArch[i % RIDER_ARCHS.length].push(riderList[i]);
+          }
+          for (let ai = 0; ai < RIDER_ARCHS.length; ai++) {
+            const spec = RIDER_ARCHS[ai];
+            const subList = byArch[ai];
+            if (!subList.length) continue;
+            const entry = humanPack[spec.id];
+            const riderGeo = buildSeatedRiderGeometryFromHuman(entry, { saddleY: 1.42, saddleZ: 0.02, scale: 0.85 });
+            if (!riderGeo) continue;
+            const rMat = createSongHumanPBRMaterial(entry.srcMaterial, {
+              isStaticInstanced: true,
+              tintStrength: spec.tintStrength,
+              archetypeKey: spec.id,
+            });
+            const rCap = Math.min(subList.length, 28);
+            const rInst = new THREE.InstancedMesh(riderGeo, rMat, Math.max(1, rCap));
+            rInst.name = `bianliang-sculpted-rider-${spec.id}`;
+            rInst.frustumCulled = false;
+            rInst.receiveShadow = true;
+            rInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+            for (let j = 0; j < subList.length; j++) {
+              const vc = subList[j];
+              tmpColor.setHex(vc.tint ?? 0xffffff);
+              vc._r = tmpColor.r; vc._g = tmpColor.g; vc._b = tmpColor.b;
+              if (j < rCap) rInst.setColorAt(j, tmpColor);
+            }
+            if (rInst.instanceColor) {
+              rInst.instanceColor.setUsage(THREE.DynamicDrawUsage);
+              rInst.instanceColor.needsUpdate = true;
+            }
+            rInst.count = 0;
+            rInst.visible = false;
+            crowdRoot.add(rInst);
+            rBuckets.push({ id: spec.id, list: subList, mesh: rInst });
+          }
+          if (rBuckets.length > 0) {
+            sculptedRiderBuckets = rBuckets;
+            swapRiderMeshToSaddleOnly();
+          }
+        }
       }
     });
   }
@@ -2236,11 +2283,11 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
   let updateFrameTick = 0;
   let lastIdleCullX = 1e9;
   let lastIdleCullZ = 1e9;
-  const CROWD_DRAW_R2 = useBrowserMorph ? (280 * 280) : (620 * 620);
-  const CROWD_RENDER_R2 = useBrowserMorph ? (165 * 165) : (240 * 240);
-  const VEHICLE_DRAW_R2 = 260 * 260;
-  const CRANE_DRAW_R2 = 460 * 460;
-  const ANIMAL_DRAW_R2 = useBrowserMorph ? (155 * 155) : (220 * 220);
+  const CROWD_DRAW_R2 = useBrowserMorph ? (220 * 220) : (620 * 620);
+  const CROWD_RENDER_R2 = useBrowserMorph ? (128 * 128) : (240 * 240);
+  const VEHICLE_DRAW_R2 = 200 * 200;
+  const CRANE_DRAW_R2 = 420 * 420;
+  const ANIMAL_DRAW_R2 = useBrowserMorph ? (115 * 115) : (220 * 220);
   const sampleMeshY = groundAt.meshGroundAt ?? groundAt;
 
   // 零分配直写平面 Y 轴旋转缩放矩阵到 InstancedMesh 底层 Float32Array（比 Euler->Quat->compose 快 6 倍！）
@@ -2810,6 +2857,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
       morphAmp = 0.82,
       packMesh = null,
       animAttr = null,
+      skipPhaseUpdate = false,
     } = {}) => {
       const cap = mesh.instanceMatrix.count;
       const arr = mesh.instanceMatrix.array;
@@ -2821,19 +2869,21 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
       let active = 0;
       for (let i = 0; i < list.length && active < cap; i++) {
         const vc = list[i];
-        // 统一推进每辆车马/驴子的平滑步态融合权重与物理车轮转角（停车即刻归零稳立四蹄、车轮稳停！）
-        const targetBlend = vc.moving ? morphAmp : 0.0;
-        vc.animBlend = (vc.animBlend ?? 0.0) + (targetBlend - (vc.animBlend ?? 0.0)) * blendAlpha;
-        if (vc.animBlend < 0.004 && !vc.moving) vc.animBlend = 0.0;
-        if (vc.moving) {
-          const schedMul = timeState.getClassSchedule(vc.socialClass).speedMul;
-          const speedNow = vc.cruiseSpeed * schedMul;
-          vc.animPhase = (vc.animPhase ?? vc.phase * 0.35) + safeDt * morphRate * Math.max(0.55, schedMul);
-          if (isCarriage) {
-            vc.wheelAngle = (vc.wheelAngle ?? vc.phase) + (speedNow * safeDt) / (0.65 * vc.scale);
+        if (!skipPhaseUpdate) {
+          // 统一推进每辆车马/驴子的平滑步态融合权重与物理车轮转角（停车即刻归零稳立四蹄、车轮稳停！）
+          const targetBlend = vc.moving ? morphAmp : 0.0;
+          vc.animBlend = (vc.animBlend ?? 0.0) + (targetBlend - (vc.animBlend ?? 0.0)) * blendAlpha;
+          if (vc.animBlend < 0.004 && !vc.moving) vc.animBlend = 0.0;
+          if (vc.moving) {
+            const schedMul = timeState.getClassSchedule(vc.socialClass).speedMul;
+            const speedNow = vc.cruiseSpeed * schedMul;
+            vc.animPhase = (vc.animPhase ?? vc.phase * 0.35) + safeDt * morphRate * Math.max(0.55, schedMul);
+            if (isCarriage) {
+              vc.wheelAngle = (vc.wheelAngle ?? vc.phase) + (speedNow * safeDt) / (0.65 * vc.scale);
+            }
+          } else if (vc.animPhase == null) {
+            vc.animPhase = vc.phase * 0.35;
           }
-        } else if (vc.animPhase == null) {
-          vc.animPhase = vc.phase * 0.35;
         }
 
         const x = vc.curX, z = vc.curZ;
@@ -2912,6 +2962,12 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
       writeVehicleMesh(carriageList, carriageMesh, { isCarriage: true });
     }
     writeVehicleMesh(riderList, riderMesh, { riderGallopBob: Boolean(riderHorseMorphMesh), morphRate: 1.22, morphAmp: 0.95 });
+    if (sculptedRiderBuckets && riderHorseMorphMesh) {
+      for (let ri = 0; ri < sculptedRiderBuckets.length; ri++) {
+        const rb = sculptedRiderBuckets[ri];
+        writeVehicleMesh(rb.list, rb.mesh, { riderGallopBob: true, skipPhaseUpdate: true });
+      }
+    }
     if (donkeyGroup) {
       writeVehicleMesh(donkeyEntries, donkeyGroup.mesh, {
         scaleMul: donkeyGroup.scaleMul ?? 1.0,
@@ -3058,8 +3114,13 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
       const animArr = animAttr?.array;
       let activeCount = 0;
 
-      const emitPerson = (p, x, y, z, yaw, isMoving = false) => {
+      const emitPerson = (p, x, y, z, yaw, isMoving = false, moveSpeed = 0) => {
         let d2 = Infinity;
+        const baseSc = p.scale * scMul;
+        // 真实步频严格对齐水平位移 ÷ 单周期步幅（成人约 1.24m/周期 × 体型比例），彻底根除滑步漂移！
+        const effStride = Math.max(0.75, 1.24 * baseSc);
+        const effAnimSpeed = isMoving && moveSpeed > 0.05 ? Math.min(2.4, moveSpeed / effStride) : 0.0;
+        p._animPhase = (p._animPhase ?? p.phase * 0.35) + (effAnimSpeed > 0 ? grpDt * effAnimSpeed : 0);
         if (hasCam) {
           const rdx = x - camX, rdz = z - camZ;
           d2 = rdx * rdx + rdz * rdz;
@@ -3072,20 +3133,19 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
               y,
               z,
               yaw,
-              scale: p.scale * scMul,
+              scale: baseSc,
               tint: p.tint,
               tintStrength: grp.tintStrength,
               dna: p._dna || null,
               isMoving,
               phase: p.phase,
-              animSpeed: mSpd,
+              animSpeed: isMoving ? Math.max(0.55, effAnimSpeed) : 0.85,
               d2,
             });
           }
         }
         if (humanNearOccupied.size > 0 && humanNearOccupied.has(p)) return;
         if (activeCount >= cap) return;
-        const baseSc = p.scale * scMul;
         const dna = p._dna;
         if (dna) {
           writeFlatMatrix(arr, activeCount, x, y, z, yaw, baseSc * dna.shoulderScale, baseSc * dna.heightScale, baseSc * dna.torsoDepth);
@@ -3101,7 +3161,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
           animArr[ao] = p._a0 ?? 0; animArr[ao + 1] = p._a1 ?? 1.75; animArr[ao + 2] = p._a2 ?? 0; animArr[ao + 3] = p._a3 ?? 1;
         }
         if (morphDriver) {
-          morphDriver.setPhase(activeCount, time * mSpd + p.phase * 0.35, isMoving ? 1.0 : 0.0);
+          morphDriver.setPhase(activeCount, p._animPhase, isMoving ? 1.0 : 0.0);
         }
         activeCount++;
       };
@@ -3203,7 +3263,8 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
 
           const inCordonClear = isPointInCordon(p.curX, p.curZ, 0.8);
           const urgentYield = p._urgentClear === updateFrameTick;
-          const nd = p.dist + p.baseSpeed * speedMul * (inCordonClear ? 1.75 : (urgentYield ? 1.65 : 1.0)) * stepDt;
+          const liveSpeed = p.baseSpeed * speedMul * (inCordonClear ? 1.75 : (urgentYield ? 1.65 : 1.0));
+          const nd = p.dist + liveSpeed * stepDt;
           const reachedEnd = nd >= p.poly.totalLen;
           const sampDist = reachedEnd ? p.poly.totalLen : nd;
           sampleArcPolyline(p.poly, sampDist, sampleScratch, p.segIdx);
@@ -3224,7 +3285,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
               p.dwellTimer = pSched.dwell[0] + rng() * Math.max(0.5, pSched.dwell[1] - pSched.dwell[0]);
             }
           }
-          emitPerson(p, p.curX, p.curY, p.curZ, p.curYaw, !blocked && p.dwellTimer <= 0);
+          emitPerson(p, p.curX, p.curY, p.curZ, p.curYaw, !blocked && p.dwellTimer <= 0, !blocked ? liveSpeed : 0);
           continue;
         }
 
@@ -3315,7 +3376,8 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
           p.curYaw = Math.atan2(dx, dz);
         }
 
-        emitPerson(p, p.curX, p.curY, p.curZ, p.curYaw, !blocked);
+        const laneMetersPerSec = (p.speed || 0) * (p.len || 1) * speedMul;
+        emitPerson(p, p.curX, p.curY, p.curZ, p.curYaw, !blocked, !blocked ? laneMetersPerSec : 0);
       }
 
       grp._hasNear = grpFoundNear;
@@ -3330,17 +3392,57 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
       }
     }
 
-    // 3b) 刷新近景 <= 36m 5 大原型 24 槽真骨骼 SkinnedMesh 人物池 + 室内精装真骨骼人物呼吸动画！
+    // 3b) 刷新近景 <= 24m 真骨骼 SkinnedMesh 人物池（全局硬上限 <= 12 名最近百姓 + 按需懒建每帧最多 1 组！）
     if (humanNearPools && hasCam) {
       humanNearOccupied.clear();
-      for (const archId in humanNearPools) {
-        const pool = humanNearPools[archId];
-        const occ = pool.update(safeDt, humanNearCands[archId]);
-        for (const ref of occ) humanNearOccupied.add(ref);
+      globalBlHumanCands.length = 0;
+      for (const archId in humanNearCands) {
+        const list = humanNearCands[archId];
+        for (let i = 0; i < list.length; i++) {
+          list[i]._archId = archId;
+          globalBlHumanCands.push(list[i]);
+        }
+        list.length = 0;
+      }
+      if (globalBlHumanCands.length > MAX_BL_SKINNED_HUMANS) {
+        globalBlHumanCands.sort((a, b) => a.d2 - b.d2);
+        globalBlHumanCands.length = MAX_BL_SKINNED_HUMANS;
+      }
+      for (let i = 0; i < globalBlHumanCands.length; i++) {
+        const c = globalBlHumanCands[i];
+        humanNearCands[c._archId].push(c);
+      }
+      let lazyCreatedBlPool = 0;
+      for (const archId in humanNearCands) {
+        const cands = humanNearCands[archId];
+        let pool = humanNearPools[archId];
+        if (!pool && cands.length > 0 && lazyCreatedBlPool < 1 && humanPackRef?.[archId]?.sourceScene) {
+          lazyCreatedBlPool++;
+          const entry = humanPackRef[archId];
+          pool = createHumanNearSkinnedLODPool({
+            parent: crowdRoot,
+            sourceScene: entry.sourceScene,
+            srcMaterial: entry.srcMaterial,
+            walkClip: entry.walkClip,
+            idleClip: entry.idleClip,
+            maxSlots: Math.min(3, HUMAN_NEAR_LOD_BUDGET[archId] || 2),
+            baseScale: entry.baseScale ?? 1.0,
+            yOffset: entry.yOffset ?? 0,
+            rotY: 0,
+            maxDist: 24,
+            tintStrength: archId === 'song-official' ? 0.90 : 0.84,
+            name: `bianliang-human-skinned-lod-${archId}`,
+          });
+          humanNearPools[archId] = pool;
+        }
+        if (pool) {
+          const occ = pool.update(safeDt, cands);
+          for (const ref of occ) humanNearOccupied.add(ref);
+        }
       }
     }
     if (useBrowserMorph) {
-      updateSkinnedShowcaseActors(safeDt, camPos, 54);
+      updateSkinnedShowcaseActors(safeDt, camPos, 32);
     }
 
     // 白昼彻底关闭 3,411 盏手提灯笼绘制，入夜仅紧缩渲染 260m 内近景提灯！
@@ -3399,24 +3501,62 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
       if (morphCraneDriver && ((updateFrameTick & 1) === 1 || updateFrameTick < 3)) morphCraneDriver.commit();
     }
 
-    // 近景 40m 坊巷中华田园犬自动切换为真实骨骼 SkinnedMesh + AnimationMixer！
+    // 近景 26m 坊巷中华田园犬按需懒建真实骨骼 LOD0 SkinnedMesh（最多 4 槽），中远景走轻量 1.9k 面 LOD1 Morph！
     const dogGroupForLOD = dynamicAnimalGroups.find(g => g.key === 'dog');
-    if (foxNearLOD && dogGroupForLOD && hasCam) {
-      const dogLodScaleMul = dogGroupForLOD.scaleMul ?? 0.68;
-      foxNearOccupied = foxNearLOD.update(safeDt, dogGroupForLOD.entries, camPos, (e) => {
-        if (e._hiddenFar) return null;
-        if (e.motion === 'graph') {
-          return { x: e.curX, y: surfaceYAt(e.curX, e.curZ), z: e.curZ, yaw: e.curYaw, scale: (e.scale ?? 1.5) * dogLodScaleMul, tint: e._tintHex ?? 0xffffff, animSpeed: e.dwellTimer > 0 ? 0.0 : 1.10 };
+    if (dogGroupForLOD && hasCam) {
+      if (!foxNearLOD && dogPackAsset?.sourceScene && dogPackAsset?.clip) {
+        let hasNearDog = false;
+        const nearR2 = 26 * 26;
+        for (let di = 0; di < dogGroupForLOD.entries.length; di++) {
+          const de = dogGroupForLOD.entries[di];
+          if (de._hiddenFar) continue;
+          const dx = (de.motion === 'orbit' ? de.cx : de.curX) - camX;
+          const dz = (de.motion === 'orbit' ? de.cz : de.curZ) - camZ;
+          if (dx * dx + dz * dz <= nearR2) { hasNearDog = true; break; }
         }
-        if (e.motion === 'orbit') {
-          const ox = e.cx + Math.cos(e.angle) * e.rx;
-          const oz = e.cz + Math.sin(e.angle) * e.rz;
-          const oy = e.useSurfaceY ? surfaceYAt(ox, oz) : Math.max(2.1, sampleMeshY(ox, oz) - 0.04);
-          const oyaw = Math.atan2(-Math.sin(e.angle) * e.rx * e.angSpeed, Math.cos(e.angle) * e.rz * e.angSpeed);
-          return { x: ox, y: oy, z: oz, yaw: oyaw, scale: (e.scale ?? 1.5) * dogLodScaleMul, tint: e._tintHex ?? 0xffffff, animSpeed: 1.10 };
+        if (hasNearDog) {
+          foxNearLOD = createNearSkinnedLODPool({
+            parent: crowdRoot,
+            sourceScene: dogPackAsset.sourceScene,
+            clip: dogPackAsset.clip,
+            runClip: dogPackAsset.runClip,
+            maxSlots: Math.min(4, dogPackAsset.nearLODSlots ?? 4),
+            baseScale: dogPackAsset.baseScale,
+            yOffset: dogPackAsset.yOffset,
+            rotY: dogPackAsset.rotY ?? 0,
+            maxDist: Math.min(26, dogPackAsset.nearLODDist ?? 26),
+            name: 'bianliang-dog-skinned-lod',
+          });
         }
-        return null;
-      });
+      }
+      if (foxNearLOD) {
+        const dogLodScaleMul = dogGroupForLOD.scaleMul ?? 0.68;
+        const dogSchedNear = timeState.getClassSchedule('dog');
+        foxNearOccupied = foxNearLOD.update(safeDt, dogGroupForLOD.entries, camPos, (e) => {
+          if (e._hiddenFar) return null;
+          const effSc = (e.scale ?? 1.5) * dogLodScaleMul;
+          const strideLen = 0.94 * Math.max(0.65, effSc);
+          if (e.motion === 'graph') {
+            const spd = e.dwellTimer > 0 ? 0.0 : (e.baseSpeed ?? 1.65) * dogSchedNear.speedMul;
+            const rate = spd > 0.05 ? Math.min(2.4, spd / strideLen) : 0.0;
+            return { x: e.curX, y: surfaceYAt(e.curX, e.curZ), z: e.curZ, yaw: e.curYaw, scale: effSc, tint: e._tintHex ?? 0xffffff, animSpeed: rate, useRun: spd > 2.25, runSpeed: spd / (strideLen * 1.45) };
+          }
+          if (e.motion === 'orbit') {
+            const ox = e.cx + Math.cos(e.angle) * e.rx;
+            const oz = e.cz + Math.sin(e.angle) * e.rz;
+            const oy = e.useSurfaceY ? surfaceYAt(ox, oz) : Math.max(2.1, sampleMeshY(ox, oz) - 0.04);
+            const vx = -Math.sin(e.angle) * e.rx * e.angSpeed;
+            const vz = Math.cos(e.angle) * e.rz * e.angSpeed;
+            const spd = Math.hypot(vx, vz);
+            const oyaw = Math.atan2(vx, vz);
+            const rate = Math.min(2.2, Math.max(0.45, spd / strideLen));
+            return { x: ox, y: oy, z: oz, yaw: oyaw, scale: effSc, tint: e._tintHex ?? 0xffffff, animSpeed: rate, useRun: spd > 2.25 };
+          }
+          return null;
+        });
+      } else {
+        foxNearOccupied = null;
+      }
     } else {
       foxNearOccupied = null;
     }

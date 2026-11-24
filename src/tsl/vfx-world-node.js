@@ -6,6 +6,7 @@ import {
   vec3,
   vec4,
   uniform,
+  materialReference,
   attribute,
   varying,
   texture,
@@ -788,8 +789,10 @@ export function createPeachPetalSprite(positions) {
  */
 export function createPlungeMistSprite({ positions, textureMap, worldSize = 4.4 }) {
   const count = positions.length / 3;
-  const uOpacity = uniform(0.55);
 
+  // 全卷 55+ 处瀑布飞沫严格共享 1 条 WGSL 粒子管线（通过 materialReference 驱动各自缩放与透明度，根除 55 次重复 DXC 编译！）
+  const refSize = materialReference('_worldSize', 'float');
+  const refOpacity = materialReference('_uOpacity', 'float');
   const built = createInstancedParticleSprite({
     count,
     positions,
@@ -799,14 +802,24 @@ export function createPlungeMistSprite({ positions, textureMap, worldSize = 4.4 
       fog: true,
     },
     name: 'plunge-spray-mist',
-    buildNodes: ({ attrs }) => ({
-      positionNode: attrs.position,
-      sizeNode: float(worldSize),
-      colorNode: vec3(0.96, 0.98, 0.96),
-      opacityNode: texture(textureMap, uv()).a.mul(uOpacity),
-    }),
+    cacheKey: 'song-plunge-mist-sprite-v1',
+    buildNodes: ({ mat, attrs }) => {
+      mat._worldSize = worldSize;
+      mat._uOpacity = 0.55;
+      return {
+        positionNode: attrs.position,
+        sizeNode: refSize,
+        colorNode: vec3(0.96, 0.98, 0.96),
+        opacityNode: texture(textureMap, uv()).a.mul(refOpacity),
+      };
+    },
   });
-  built.material.uniforms = { uOpacity };
+  built.material.uniforms = {
+    uOpacity: {
+      get value() { return built.material._uOpacity; },
+      set value(v) { built.material._uOpacity = v; },
+    },
+  };
   built.sprite.renderOrder = 4;
   return built;
 }

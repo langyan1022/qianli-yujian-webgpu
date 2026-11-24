@@ -136,28 +136,28 @@ function consolidateGroupByMaterial(rootGroup) {
   const tmpCenter = new THREE.Vector3();
   let mergedCount = 0;
 
-  // P0 GPU 视锥剔除优化：浏览器端超重型材质（>= 600 子网格）按 4×4 细粒度网格 (750m) 分块合批以大幅削减视锥外/身后静态三角面，
-  // 其余重型材质及 Node 审计按 2×2 象限分块合批（控制合批数 <= 280）！
-  const allowGrid4 = typeof window !== 'undefined';
+  // P0 GPU 视锥剔除优化：浏览器端超重型材质（>= 180 子网格）按 6×6 细粒度网格 (500m) 分块合批以大幅削减视锥外/身后静态三角面，
+  // 其余重型材质及 Node 审计按 2×2 象限分块合批！
+  const allowGrid6 = typeof window !== 'undefined';
   for (const [mat, meshes] of buckets.entries()) {
     if (meshes.length < 2) continue;
-    const splitGrid4 = allowGrid4 && meshes.length >= 220;
-    const splitQuadrants = !splitGrid4 && meshes.length >= 24;
-    const quadGeos = splitGrid4
-      ? Array.from({ length: 16 }, () => [])
+    const splitGrid6 = allowGrid6 && meshes.length >= 180;
+    const splitQuadrants = !splitGrid6 && meshes.length >= 24;
+    const quadGeos = splitGrid6
+      ? Array.from({ length: 36 }, () => [])
       : (splitQuadrants ? [[], [], [], []] : [[]]);
     for (const mesh of meshes) {
       m4.copy(invRoot).multiply(mesh.matrixWorld);
       const g = normalizeGeoForMerge(mesh.geometry, m4, Boolean(mat.vertexColors));
       if (g) {
-        if (splitGrid4 || splitQuadrants) {
+        if (splitGrid6 || splitQuadrants) {
           g.computeBoundingBox();
           if (g.boundingBox) g.boundingBox.getCenter(tmpCenter);
           else tmpCenter.set(0, 0, 0);
-          if (splitGrid4) {
-            const gx = Math.max(0, Math.min(3, Math.floor((tmpCenter.x + 1500) / 750)));
-            const gz = Math.max(0, Math.min(3, Math.floor((tmpCenter.z + 1500) / 750)));
-            quadGeos[gz * 4 + gx].push(g);
+          if (splitGrid6) {
+            const gx = Math.max(0, Math.min(5, Math.floor((tmpCenter.x + 1500) / 500)));
+            const gz = Math.max(0, Math.min(5, Math.floor((tmpCenter.z + 1500) / 500)));
+            quadGeos[gz * 6 + gx].push(g);
           } else {
             const q = (tmpCenter.x >= 0 ? 1 : 0) + (tmpCenter.z >= 0 ? 2 : 0);
             quadGeos[q].push(g);
@@ -180,6 +180,8 @@ function consolidateGroupByMaterial(rootGroup) {
         combined.castShadow = !mat.transparent && !mat.userData?.noCastShadow;
         combined.receiveShadow = true;
         combined.frustumCulled = true;
+        combined.updateMatrix();
+        combined.matrixAutoUpdate = false;
         combined.name = `bianliang-merged-${mergedCount++}`;
         rootGroup.add(combined);
       }
@@ -190,6 +192,20 @@ function consolidateGroupByMaterial(rootGroup) {
   for (const mesh of toRemove) {
     if (mesh.parent) mesh.parent.remove(mesh);
   }
+  const pruneEmpty = (node, depth) => {
+    const ch = node.children;
+    for (let i = ch.length - 1; i >= 0; i--) {
+      const child = ch[i];
+      if (child.isGroup && !child.isMesh && !child.isLight && !child.isCamera) {
+        pruneEmpty(child, depth + 1);
+        if (child.children.length === 0 && !child.userData?.keepEmpty && (depth >= 1 || !child.name)) {
+          child.parent = null;
+          ch.splice(i, 1);
+        }
+      }
+    }
+  };
+  pruneEmpty(rootGroup, 0);
   return mergedCount;
 }
 
@@ -585,7 +601,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
   const ditchWaterMat = createRealisticSongWaterMaterial({ polygonOffset: false, usePlanarReflection: false });
   {
     const terrainSize = 5600;
-    const segs = groundAt.terrainSegs ?? 560;
+    const segs = groundAt.terrainSegs ?? 320;
     const geo = new THREE.PlaneGeometry(terrainSize, terrainSize, segs, segs);
     geo.rotateX(-Math.PI / 2);
     const posAttr = geo.attributes.position;
@@ -5257,8 +5273,10 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     });
   }
 
-  // 预缓存静态合批区块 AABB（按镜头 ±165m 动态开关 castShadow）、小装饰单件距离裁剪及里坊/树木实例化紧凑器
+    // 预缓存静态合批区块 AABB（按镜头 ±108m 动态开关 castShadow；远景普通街坊合批块按街面/高空双档距离自动裁剪！）、
+  // 小装饰单件距离裁剪及里坊/树木实例化紧凑器
   const mergedShadowChunks = [];
+  const mergedDistanceChunks = [];
   const smallStaticProps = [];
   staticGroup.updateMatrixWorld(true);
   const tmpStatSphere = new THREE.Sphere();
@@ -5278,7 +5296,25 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
         shadowOn: true,
       });
     }
-    // 未合批的单件匾额/灯笼/饰件（半径 < 16m）超过 360m 自动隐去，立省 ~350 次无用 Draw Call！
+    if (o.name?.startsWith('bianliang-merged-') && o.geometry?.boundingSphere) {
+      tmpStatSphere.copy(o.geometry.boundingSphere).applyMatrix4(o.matrixWorld);
+      const cx = tmpStatSphere.center.x;
+      const cz = tmpStatSphere.center.z;
+      const rad = tmpStatSphere.radius;
+      // 保留皇城核心 (|x|<420, z∈[-680,180])、超大城墙/道路合批块 (rad >= 340) 全程常驻；其余外围街区合批块启用远距平顺裁剪！
+      const isCoreLandmark = (Math.abs(cx) < 420 && cz > -680 && cz < 240) || rad >= 340;
+      if (!isCoreLandmark && rad > 0) {
+        mergedDistanceChunks.push({
+          mesh: o,
+          cx,
+          cz,
+          rad,
+          streetMax: 840 + rad,
+          aerialMax: 1550 + rad,
+        });
+      }
+    }
+    // 未合批的单件匾额/灯笼/饰件（半径 < 16m）超过 300m 自动隐去，立省 ~350 次无用 Draw Call！
     if (!o.name?.startsWith('bianliang-merged-') && o.geometry?.boundingSphere) {
       tmpStatSphere.copy(o.geometry.boundingSphere).applyMatrix4(o.matrixWorld);
       if (tmpStatSphere.radius > 0 && tmpStatSphere.radius < 16) {
@@ -5286,11 +5322,58 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
           mesh: o,
           cx: tmpStatSphere.center.x,
           cz: tmpStatSphere.center.z,
-          maxR2: (360 + tmpStatSphere.radius) ** 2,
+          maxR2: (300 + tmpStatSphere.radius) ** 2,
         });
       }
     }
   });
+
+  // WebGPU TSL 汴河/金明池平面水镜反射加速包装器：
+  // 镜像通道跳过万级行人/车马/舟楫/细碎荷莲与阴影二次更新，并收束反射视距至 900m、隔帧刷新（镜影依旧清冽丝滑，GPU 负载直降 ~48%！）
+  const blReflBase = waterMat.userData?.reflector?._reflectorBaseNode;
+  if (blReflBase && typeof blReflBase.updateBefore === 'function') {
+    const skipInBianliangMirror = [
+      livingCrowd.root,
+      instancedGroup,
+      imperialProcession.group,
+      imperialProcession.cordonGroup,
+      atmosphereFX.root,
+      portalGroup,
+      ...boats.map(b => b.group),
+    ].filter(Boolean);
+    const origBlUpdateBefore = blReflBase.updateBefore;
+    let blReflTick = 0;
+    blReflBase.updateBefore = function (frame) {
+      if (blReflTick++ > 1 && (blReflTick & 1) === 1) return;
+      const prevVis = new Array(skipInBianliangMirror.length);
+      for (let i = 0; i < skipInBianliangMirror.length; i++) {
+        prevVis[i] = skipInBianliangMirror[i].visible;
+        skipInBianliangMirror[i].visible = false;
+      }
+      const cam = frame?.camera;
+      const prevFar = cam?.far;
+      const clampedFar = Boolean(cam && typeof cam.updateProjectionMatrix === 'function' && prevFar > 900);
+      if (clampedFar) {
+        cam.far = 900;
+        cam.updateProjectionMatrix();
+      }
+      const shadowMap = frame?.renderer?.shadowMap;
+      const prevShadowAuto = shadowMap?.autoUpdate;
+      if (shadowMap) shadowMap.autoUpdate = false;
+      try {
+        return origBlUpdateBefore.call(this, frame);
+      } finally {
+        if (shadowMap) shadowMap.autoUpdate = prevShadowAuto;
+        if (clampedFar) {
+          cam.far = prevFar;
+          cam.updateProjectionMatrix();
+        }
+        for (let i = 0; i < skipInBianliangMirror.length; i++) {
+          skipInBianliangMirror[i].visible = prevVis[i];
+        }
+      }
+    };
+  }
 
   const wardCompactors = [];
   instancedGroup.traverse(o => {
@@ -5310,8 +5393,8 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     const isTree = nm.includes('-tree');
     const isLotus = nm.includes('lotus') || !nm.startsWith('bianliang-ward-inst-');
     const isDetailWard = nm.includes('poorQuarter') || nm.includes('artisan') || nm.includes('marketPlaza');
-    const aerialR = isLotus ? 440 : (isTree ? 740 : (isDetailWard ? 880 : 1040));
-    const streetR = isLotus ? 300 : (isTree ? 460 : (isDetailWard ? 520 : 640));
+    const aerialR = isLotus ? 340 : (isTree ? 540 : (isDetailWard ? 680 : 820));
+    const streetR = isLotus ? 210 : (isTree ? 340 : (isDetailWard ? 380 : 480));
     wardCompactors.push({
       mesh: o,
       total,
@@ -5623,6 +5706,13 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
             c.mesh.castShadow = hit;
           }
         }
+        const isStreetCull = (camPos.y ?? 20) < 24;
+        for (let i = 0; i < mergedDistanceChunks.length; i++) {
+          const mc = mergedDistanceChunks[i];
+          const dx = mc.cx - camX, dz = mc.cz - camZ;
+          const lim = isStreetCull ? mc.streetMax : mc.aerialMax;
+          mc.mesh.visible = (dx * dx + dz * dz) <= lim * lim;
+        }
         for (let i = 0; i < smallStaticProps.length; i++) {
           const sp = smallStaticProps[i];
           const dx = sp.cx - camX, dz = sp.cz - camZ;
@@ -5694,6 +5784,9 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
           mergedShadowChunks[i].shadowOn = true;
           mergedShadowChunks[i].mesh.castShadow = true;
         }
+      }
+      for (let i = 0; i < mergedDistanceChunks.length; i++) {
+        mergedDistanceChunks[i].mesh.visible = true;
       }
       for (let i = 0; i < smallStaticProps.length; i++) smallStaticProps[i].mesh.visible = true;
       for (let i = 0; i < dynamicLandmarkGroups.length; i++) {

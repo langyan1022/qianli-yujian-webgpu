@@ -64,9 +64,9 @@ const TILE_LEATHER = 15;
 
 function createUnifiedHumanMasterAtlas() {
   // 4×4 统一人物 PBR 超级图集（Albedo + Bump + Roughness + Metalness）
-  // 浏览器 2048×2048（每张 3A 写实面庞独享 512×512 高清手绘精度 + 独立眼眸高光粗糙度与微凹凸），Node 测试 64×64 秒建！
+  // 浏览器 512×512（仅用于 Blender 精雕人物加载前的瞬时兜底，立省 ~80 MB GPU 显存与 2s 启动像素绘制时间！），Node 测试 64×64 秒建！
   // 每个静态人物仍仅需 1 个合并 Mesh + 1 个共享 PBR 材质，Draw Call 零膨胀！
-  const tile = IS_BROWSER ? 512 : 16;
+  const tile = IS_BROWSER ? 128 : 16;
   const w = tile * ATLAS_GRID;
   const h = tile * ATLAS_GRID;
   const col = new Uint8Array(w * h * 4);

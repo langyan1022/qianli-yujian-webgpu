@@ -771,20 +771,35 @@ export function createSongFisherfolk({
     }
   }
 
-  // 将所有分桶几何体合并为极少数大网格挂入场景！
+  // 将所有分桶几何体按 450m 空间网格分片合并（彻底消除 17km 跨江巨型单网格无法剔除与全图投射阴影的 GPU 浪费！）
+  const TILE_SZ = 450;
   for (const [mat, list] of buckets.entries()) {
     if (!list.length) continue;
-    const merged = mergeGeometries(list, false);
-    list.forEach(g => g.dispose());
-    if (!merged) continue;
-    merged.computeBoundingSphere();
     const isNetMesh = mat === fisherMats.netMesh;
-    const mesh = new THREE.Mesh(merged, mat);
-    mesh.name = isNetMesh ? 'song-fishing-nets-merged' : 'song-fisherfolk-props-merged';
-    mesh.castShadow = !isNetMesh;
-    mesh.receiveShadow = !isNetMesh;
     if (isNetMesh) mat.userData.noCastShadow = true;
-    group.add(mesh);
+    const tileBuckets = new Map();
+    for (let i = 0; i < list.length; i++) {
+      const g = list[i];
+      if (!g.boundingBox) g.computeBoundingBox();
+      const bb = g.boundingBox;
+      const cx = bb ? (bb.min.x + bb.max.x) * 0.5 : 0;
+      const cz = bb ? (bb.min.z + bb.max.z) * 0.5 : 0;
+      const key = `${Math.floor(cx / TILE_SZ)},${Math.floor(cz / TILE_SZ)}`;
+      let arr = tileBuckets.get(key);
+      if (!arr) { arr = []; tileBuckets.set(key, arr); }
+      arr.push(g);
+    }
+    for (const tileList of tileBuckets.values()) {
+      const merged = mergeGeometries(tileList, false);
+      tileList.forEach(g => g.dispose());
+      if (!merged) continue;
+      merged.computeBoundingSphere();
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.name = isNetMesh ? 'song-fishing-nets-merged' : 'song-fisherfolk-props-merged';
+      mesh.castShadow = false;
+      mesh.receiveShadow = !isNetMesh;
+      group.add(mesh);
+    }
   }
 
   unitBox.dispose();

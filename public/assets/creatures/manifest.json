@@ -43,30 +43,32 @@
       "numFrames": 12,
       "targetHeight": 0.58,
       "alignMinYToZero": true,
-      "nearLODSlots": 10,
-      "nearLODDist": 38
+      "nearLODSlots": 4,
+      "nearLODDist": 26
     },
     "wolf": {
       "url": "./assets/creatures/gray-wolf.glb",
+      "lod1Url": "./assets/creatures/gray-wolf-lod1.glb",
       "kind": "skinned",
       "clipName": "Walk",
       "runClipName": "Run",
       "numFrames": 12,
       "targetHeight": 0.94,
       "alignMinYToZero": true,
-      "nearLODSlots": 8,
-      "nearLODDist": 46
+      "nearLODSlots": 4,
+      "nearLODDist": 32
     },
     "dog": {
       "url": "./assets/creatures/song-dog-dahuang.glb",
+      "lod1Url": "./assets/creatures/song-dog-dahuang-lod1.glb",
       "kind": "skinned",
       "clipName": "Walk",
       "runClipName": "Run",
       "numFrames": 12,
       "targetHeight": 0.78,
       "alignMinYToZero": true,
-      "nearLODSlots": 10,
-      "nearLODDist": 40
+      "nearLODSlots": 4,
+      "nearLODDist": 28
     }
   }
 }

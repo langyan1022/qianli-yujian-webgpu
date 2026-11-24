@@ -9,6 +9,7 @@ import {
   vec3,
   vec4,
   uniform,
+  materialReference,
   attribute,
   varying,
   uv,
@@ -335,14 +336,27 @@ export function createWaterMistSprite(count) {
 // 2. Flight Challenge Gates (`gates.js`)
 // ----------------------------------------------------------------------------
 
+const _scalarRef = (mat, prop) => ({
+  isNode: true,
+  get value() { return mat[prop]; },
+  set value(v) { mat[prop] = v; },
+});
+const _vecOrColorRef = (mat, prop) => ({
+  isNode: true,
+  get value() { return mat[prop]; },
+  set value(v) {
+    if (v && mat[prop] && typeof mat[prop].copy === 'function') mat[prop].copy(v);
+    else mat[prop] = v;
+  },
+});
+
 export function createGateRingTSLMaterial(radius, tube, halo, seed) {
-  const uRadius = uniform(radius.clone());
-  const uTube = uniform(tube);
-  const uTime = uniform(0.0);
-  const uIntensity = uniform(0.0);
-  const uHalo = uniform(halo);
-  const uSeed = uniform(seed);
-  const uViewportHeight = uniform(800.0);
+  const uRadius = materialReference('_uRadius', 'vec2');
+  const uTube = materialReference('_uTube', 'float');
+  const uTime = materialReference('_uTime', 'float');
+  const uIntensity = materialReference('_uIntensity', 'float');
+  const uHalo = materialReference('_uHalo', 'float');
+  const uSeed = materialReference('_uSeed', 'float');
 
   const arc = uv().x.mul(6.28318530718);
   const tubeAng = uv().y.mul(6.28318530718);
@@ -368,6 +382,14 @@ export function createGateRingTSLMaterial(radius, tube, halo, seed) {
     toneMapped: false,
     fog: false,
   });
+  mat._uRadius = radius.clone();
+  mat._uTube = tube;
+  mat._uTime = 0.0;
+  mat._uIntensity = 0.0;
+  mat._uHalo = halo;
+  mat._uSeed = seed;
+  mat._uViewportHeight = 800.0;
+  mat.customProgramCacheKey = () => 'song-gate-ring-v1';
   mat.positionNode = posNode;
   mat.colorNode = Fn(() => {
     const glint = pow(max(0.0, sin(vArc.mul(3.0).sub(uTime.mul(0.55)).add(uSeed))), 16.0);
@@ -378,15 +400,23 @@ export function createGateRingTSLMaterial(radius, tube, halo, seed) {
     const pulse = float(0.91).add(sin(uTime.mul(0.6).add(vArc.mul(3.0)).add(uSeed)).mul(0.09));
     return uIntensity.mul(face).mul(pulse).mul(0.85);
   })();
-  mat.uniforms = { uRadius, uTube, uTime, uIntensity, uHalo, uSeed, uViewportHeight };
+  mat.uniforms = {
+    uRadius: _vecOrColorRef(mat, '_uRadius'),
+    uTube: _scalarRef(mat, '_uTube'),
+    uTime: _scalarRef(mat, '_uTime'),
+    uIntensity: _scalarRef(mat, '_uIntensity'),
+    uHalo: _scalarRef(mat, '_uHalo'),
+    uSeed: _scalarRef(mat, '_uSeed'),
+    uViewportHeight: _scalarRef(mat, '_uViewportHeight'),
+  };
   return mat;
 }
 
 export function createGateCoronaTSLMaterial(radius, seed) {
-  const uRadius = uniform(radius.clone());
-  const uTime = uniform(0.0);
-  const uIntensity = uniform(0.0);
-  const uSeed = uniform(seed);
+  const uRadius = materialReference('_uRadius', 'vec2');
+  const uTime = materialReference('_uTime', 'float');
+  const uIntensity = materialReference('_uIntensity', 'float');
+  const uSeed = materialReference('_uSeed', 'float');
   const vPoint = varying(positionGeometry.xy, 'vCoronaPt');
 
   const rgbaNode = Fn(() => {
@@ -438,19 +468,29 @@ export function createGateCoronaTSLMaterial(radius, seed) {
     toneMapped: false,
     fog: false,
   });
+  mat._uRadius = radius.clone();
+  mat._uTime = 0.0;
+  mat._uIntensity = 0.0;
+  mat._uSeed = seed;
+  mat.customProgramCacheKey = () => 'song-gate-corona-v1';
   mat.positionNode = vec3(positionGeometry.x.mul(uRadius.x), positionGeometry.y.mul(uRadius.y), 0.0);
   mat.colorNode = rgbaNode.rgb;
   mat.opacityNode = rgbaNode.a;
-  mat.uniforms = { uRadius, uTime, uIntensity, uSeed };
+  mat.uniforms = {
+    uRadius: _vecOrColorRef(mat, '_uRadius'),
+    uTime: _scalarRef(mat, '_uTime'),
+    uIntensity: _scalarRef(mat, '_uIntensity'),
+    uSeed: _scalarRef(mat, '_uSeed'),
+  };
   return mat;
 }
 
 export function createGateDustSprite(dustPositions, radius, seed) {
-  const uRadius = uniform(radius.clone());
-  const uTime = uniform(0.0);
-  const uIntensity = uniform(0.0);
-  const uPassed = uniform(0.0);
-  const uSeed = uniform(seed);
+  const uRadius = materialReference('_uRadius', 'vec2');
+  const uTime = materialReference('_uTime', 'float');
+  const uIntensity = materialReference('_uIntensity', 'float');
+  const uPassed = materialReference('_uPassed', 'float');
+  const uSeed = materialReference('_uSeed', 'float');
   const count = dustPositions.length / 3;
 
   const built = createInstancedParticleSprite({
@@ -462,7 +502,13 @@ export function createGateDustSprite(dustPositions, radius, seed) {
       fog: false,
     },
     name: 'gate-drifting-dust',
-    buildNodes: ({ attrs }) => {
+    cacheKey: 'song-gate-dust-v1',
+    buildNodes: ({ mat, attrs }) => {
+      mat._uRadius = radius.clone();
+      mat._uTime = 0.0;
+      mat._uIntensity = 0.0;
+      mat._uPassed = 0.0;
+      mat._uSeed = seed;
       const life = fract(uTime.mul(0.24).add(attrs.position.y));
       const angle = attrs.position.x.add(uTime.mul(float(0.085).add(attrs.position.z.mul(0.05)))).add(uSeed);
       const outward = life.sub(0.35).mul(0.5).add(uPassed.mul(0.5));
@@ -486,7 +532,13 @@ export function createGateDustSprite(dustPositions, radius, seed) {
     },
   });
 
-  built.material.uniforms = { uRadius, uTime, uIntensity, uPassed, uSeed };
+  built.material.uniforms = {
+    uRadius: _vecOrColorRef(built.material, '_uRadius'),
+    uTime: _scalarRef(built.material, '_uTime'),
+    uIntensity: _scalarRef(built.material, '_uIntensity'),
+    uPassed: _scalarRef(built.material, '_uPassed'),
+    uSeed: _scalarRef(built.material, '_uSeed'),
+  };
   built.sprite.renderOrder = 4;
   return built;
 }
@@ -502,12 +554,12 @@ export function createGoldenMistAuraTSLMaterial({
   seed = 0,
   innerClear = 0.18,
 } = {}) {
-  const uTime = uniform(0.0);
-  const uOpacity = uniform(opacity);
-  const uSeed = uniform(seed);
-  const uInnerClear = uniform(innerClear);
-  const uCoreColor = uniform(new THREE.Color(coreHex));
-  const uMistColor = uniform(new THREE.Color(mistHex));
+  const uTime = materialReference('_uTime', 'float');
+  const uOpacity = materialReference('_uOpacity', 'float');
+  const uSeed = materialReference('_uSeed', 'float');
+  const uInnerClear = materialReference('_uInnerClear', 'float');
+  const uCoreColor = materialReference('_uCoreColor', 'color');
+  const uMistColor = materialReference('_uMistColor', 'color');
 
   const rgbaNode = Fn(() => {
     const p = uv().mul(2.0).sub(1.0);
@@ -549,9 +601,23 @@ export function createGoldenMistAuraTSLMaterial({
     blending: THREE.AdditiveBlending,
     fog: false,
   });
+  mat._uTime = 0.0;
+  mat._uOpacity = opacity;
+  mat._uSeed = seed;
+  mat._uInnerClear = innerClear;
+  mat._uCoreColor = new THREE.Color(coreHex);
+  mat._uMistColor = new THREE.Color(mistHex);
+  mat.customProgramCacheKey = () => 'song-golden-mist-aura-v1';
   mat.colorNode = rgbaNode.rgb;
   mat.opacityNode = rgbaNode.a;
-  mat.uniforms = { uTime, uOpacity, uSeed, uInnerClear, uCoreColor, uMistColor };
+  mat.uniforms = {
+    uTime: _scalarRef(mat, '_uTime'),
+    uOpacity: _scalarRef(mat, '_uOpacity'),
+    uSeed: _scalarRef(mat, '_uSeed'),
+    uInnerClear: _scalarRef(mat, '_uInnerClear'),
+    uCoreColor: _vecOrColorRef(mat, '_uCoreColor'),
+    uMistColor: _vecOrColorRef(mat, '_uMistColor'),
+  };
   return mat;
 }
 
@@ -561,11 +627,11 @@ export function createGoldenMistRibbonTSLMaterial({
   opacity = 0.65,
   seed = 0,
 } = {}) {
-  const uTime = uniform(0.0);
-  const uOpacity = uniform(opacity);
-  const uSeed = uniform(seed);
-  const uCoreColor = uniform(new THREE.Color(coreHex));
-  const uMistColor = uniform(new THREE.Color(mistHex));
+  const uTime = materialReference('_uTime', 'float');
+  const uOpacity = materialReference('_uOpacity', 'float');
+  const uSeed = materialReference('_uSeed', 'float');
+  const uCoreColor = materialReference('_uCoreColor', 'color');
+  const uMistColor = materialReference('_uMistColor', 'color');
 
   const rgbaNode = Fn(() => {
     const vUv = uv();
@@ -590,9 +656,21 @@ export function createGoldenMistRibbonTSLMaterial({
     blending: THREE.AdditiveBlending,
     fog: false,
   });
+  mat._uTime = 0.0;
+  mat._uOpacity = opacity;
+  mat._uSeed = seed;
+  mat._uCoreColor = new THREE.Color(coreHex);
+  mat._uMistColor = new THREE.Color(mistHex);
+  mat.customProgramCacheKey = () => 'song-golden-mist-ribbon-v1';
   mat.colorNode = rgbaNode.rgb;
   mat.opacityNode = rgbaNode.a;
-  mat.uniforms = { uTime, uOpacity, uSeed, uCoreColor, uMistColor };
+  mat.uniforms = {
+    uTime: _scalarRef(mat, '_uTime'),
+    uOpacity: _scalarRef(mat, '_uOpacity'),
+    uSeed: _scalarRef(mat, '_uSeed'),
+    uCoreColor: _vecOrColorRef(mat, '_uCoreColor'),
+    uMistColor: _vecOrColorRef(mat, '_uMistColor'),
+  };
   return mat;
 }
 
@@ -636,9 +714,9 @@ const trigramBitTSL = (sector, barIdx) => {
 };
 
 export function createTaijiBaguaPortalTSLMaterial() {
-  const uTime = uniform(0.0);
-  const uSpin = uniform(0.0);
-  const uResonance = uniform(0.0);
+  const uTime = materialReference('_uTime', 'float');
+  const uSpin = materialReference('_uSpin', 'float');
+  const uResonance = materialReference('_uResonance', 'float');
 
   const PI = float(3.14159265359);
   const TAU = float(6.28318530718);
@@ -800,9 +878,17 @@ export function createTaijiBaguaPortalTSLMaterial() {
     toneMapped: false,
     fog: false,
   });
+  mat._uTime = 0.0;
+  mat._uSpin = 0.0;
+  mat._uResonance = 0.0;
+  mat.customProgramCacheKey = () => 'song-taiji-bagua-portal-v1';
   mat.colorNode = rgbaNode.rgb;
   mat.opacityNode = rgbaNode.a;
-  mat.uniforms = { uTime, uSpin, uResonance };
+  mat.uniforms = {
+    uTime: _scalarRef(mat, '_uTime'),
+    uSpin: _scalarRef(mat, '_uSpin'),
+    uResonance: _scalarRef(mat, '_uResonance'),
+  };
   return mat;
 }
 

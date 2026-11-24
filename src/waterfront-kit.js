@@ -135,14 +135,14 @@ class Grown {
     }
   }
 
-  // 14-barb feathery reed panicle plume (荻芦花穗, ported from kit.js plume())
+  // 6-barb feathery reed panicle plume (荻芦花穗，兼顾迎光羽毛质感与 4× 轻量化三角预算)
   featheryPlume(origin, axisDir, len, spread, seedVal, baseCol, tipCol) {
     const dir = axisDir.clone().normalize();
     const spinePts = [];
     const spineR = [];
     const spineC = [];
-    for (let i = 0; i <= 4; i++) {
-      const t = i / 4;
+    for (let i = 0; i <= 3; i++) {
+      const t = i / 3;
       const droop = t * t * 0.08 * len;
       spinePts.push(new THREE.Vector3(
         origin.x + dir.x * len * t,
@@ -152,9 +152,9 @@ class Grown {
       spineR.push(THREE.MathUtils.lerp(0.0085, 0.0022, t));
       spineC.push(baseCol.clone().lerp(tipCol, t));
     }
-    this.tube(spinePts, spineR, spineC, 4, 0.85);
+    this.tube(spinePts, spineR, spineC, 3, 0.85);
 
-    const barbs = 14;
+    const barbs = 6;
     for (let b = 0; b < barbs; b++) {
       const u = (b + 0.4) / barbs;
       const phi = b * 2.39996 + seedVal * 5.1;
@@ -164,19 +164,19 @@ class Grown {
         origin.z + dir.z * len * (u * 0.88),
       );
       const envelope = Math.sin(Math.pow(u, 0.75) * Math.PI) * (1.08 - 0.32 * u);
-      const barbLen = len * (0.34 + 0.24 * hash(seedVal, b)) * envelope;
+      const barbLen = len * (0.38 + 0.24 * hash(seedVal, b)) * envelope;
       const outR = spread * envelope;
       const rx = Math.cos(phi), rz = Math.sin(phi);
 
       const bPts = [], bW = [], bC = [];
-      for (let s = 0; s <= 3; s++) {
-        const st = s / 3;
+      for (let s = 0; s <= 2; s++) {
+        const st = s / 2;
         bPts.push(new THREE.Vector3(
           anchor.x + (dir.x * 0.62 + rx * outR) * barbLen * st,
           anchor.y + (dir.y * 0.72 - st * 0.46) * barbLen * st,
           anchor.z + (dir.z * 0.62 + rz * outR) * barbLen * st,
         ));
-        bW.push(Math.sin(st * Math.PI * 0.88 + 0.15) * 0.026 * (1.1 - 0.55 * st));
+        bW.push(Math.sin(st * Math.PI * 0.88 + 0.15) * 0.036 * (1.12 - 0.50 * st));
         bC.push(baseCol.clone().lerp(tipCol, 0.25 + st * 0.75));
       }
       this.ribbon(bPts, bW, bC, 0.18, 1.0);
@@ -204,8 +204,8 @@ function addArchedBlade(grown, attachPos, azimuth, archLen, maxWidth, droopAmt, 
   const pts = [], widths = [], cols = [];
   const dx = Math.cos(azimuth), dz = Math.sin(azimuth);
   const rise = 0.55 - droopAmt * 0.25;
-  for (let i = 0; i <= 5; i++) {
-    const t = i / 5;
+  for (let i = 0; i <= 3; i++) {
+    const t = i / 3;
     const reach = archLen * t;
     const y = attachPos.y + reach * rise - droopAmt * archLen * t * t;
     pts.push(new THREE.Vector3(attachPos.x + dx * reach, y, attachPos.z + dz * reach));
@@ -228,29 +228,28 @@ export function getWaterfrontFloraGeometries() {
   const plumeWarm = new THREE.Color(0xcab98b);
   const plumeSilk = new THREE.Color(0xeae0c2);
 
-  for (let c = 0; c < 9; c++) {
-    const ang = (c / 9) * TAU + hash(c, 1) * 0.45;
+  for (let c = 0; c < 6; c++) {
+    const ang = (c / 6) * TAU + hash(c, 1) * 0.45;
     const rad = 0.06 + hash(c, 2) * 0.28;
     const bx = Math.cos(ang) * rad, bz = Math.sin(ang) * rad;
-    const isBroken = c === 7 || c === 8;
-    const h = isBroken ? (0.75 + hash(c, 3) * 0.55) : (1.75 + hash(c, 3) * 0.95);
+    const isBroken = c === 5;
+    const h = isBroken ? (0.85 + hash(c, 3) * 0.55) : (1.75 + hash(c, 3) * 0.95);
     const leanDir = ang + (hash(c, 4) - 0.5) * 0.55;
     const leanAmt = (0.24 + hash(c, 5) * 0.34) * (isBroken ? 0.45 : 1.0);
     const lx = Math.cos(leanDir), lz = Math.sin(leanDir);
 
     const pts = [], radii = [], cols = [];
-    const segs = isBroken ? 4 : 6;
+    const segs = isBroken ? 3 : 4;
     for (let s = 0; s <= segs; s++) {
       const t = s / segs;
       const bend = Math.pow(t, 1.75) * leanAmt * h * 0.38;
       pts.push(new THREE.Vector3(bx + lx * bend, -0.14 + h * t, bz + lz * bend));
-      radii.push(THREE.MathUtils.lerp(0.017, isBroken ? 0.011 : 0.0055, t));
+      radii.push(THREE.MathUtils.lerp(0.019, isBroken ? 0.012 : 0.006, t));
       cols.push(culmBase.clone().lerp(culmGold, Math.pow(t, 0.85)));
     }
-    plumedGrown.tube(pts, radii, cols, 5, 0.05);
+    plumedGrown.tube(pts, radii, cols, 4, 0.05);
 
-    // Clasping arched ribbon leaves at 2-3 nodes along each culm
-    const leafCount = isBroken ? 1 : 3;
+    const leafCount = isBroken ? 1 : 2;
     for (let lf = 0; lf < leafCount; lf++) {
       const nodeIdx = Math.min(pts.length - 2, 1 + lf);
       const attach = pts[nodeIdx];
@@ -260,24 +259,23 @@ export function getWaterfrontFloraGeometries() {
         plumedGrown,
         attach,
         bladeAz,
-        0.52 + hash(c, lf + 20) * 0.36,
-        0.036 + hash(c, lf + 30) * 0.014,
+        0.56 + hash(c, lf + 20) * 0.36,
+        0.042 + hash(c, lf + 30) * 0.014,
         0.58 + hash(c, lf + 40) * 0.35,
         leafOlive,
         isDryLeaf ? leafAmber : leafOlive.clone().offsetHSL(0.02, 0.03, 0.08),
       );
     }
 
-    // Feathery panicle plume at culm apex
-    if (!isBroken && c < 6) {
+    if (!isBroken && c < 4) {
       const tip = pts[pts.length - 1];
       const prev = pts[pts.length - 2];
       const dir = tip.clone().sub(prev).normalize();
       plumedGrown.featheryPlume(
         tip,
         dir,
-        0.44 + hash(c, 50) * 0.20,
-        0.82 + hash(c, 60) * 0.25,
+        0.46 + hash(c, 50) * 0.20,
+        0.86 + hash(c, 60) * 0.25,
         c + 1.7,
         plumeWarm,
         plumeSilk,
@@ -292,8 +290,8 @@ export function getWaterfrontFloraGeometries() {
   const jadeTip = new THREE.Color(0x88995c);
   const spearPlume = new THREE.Color(0xbba978);
 
-  for (let c = 0; c < 8; c++) {
-    const ang = (c / 8) * TAU + hash(c, 71) * 0.5;
+  for (let c = 0; c < 5; c++) {
+    const ang = (c / 5) * TAU + hash(c, 71) * 0.5;
     const rad = 0.05 + hash(c, 72) * 0.26;
     const bx = Math.cos(ang) * rad, bz = Math.sin(ang) * rad;
     const h = 1.45 + hash(c, 73) * 0.88;
@@ -301,33 +299,33 @@ export function getWaterfrontFloraGeometries() {
     const lx = Math.cos(ang), lz = Math.sin(ang);
 
     const pts = [], radii = [], cols = [];
-    for (let s = 0; s <= 5; s++) {
-      const t = s / 5;
+    for (let s = 0; s <= 4; s++) {
+      const t = s / 4;
       const bend = Math.pow(t, 1.7) * leanAmt * h * 0.35;
       pts.push(new THREE.Vector3(bx + lx * bend, -0.14 + h * t, bz + lz * bend));
-      radii.push(THREE.MathUtils.lerp(0.015, 0.005, t));
+      radii.push(THREE.MathUtils.lerp(0.017, 0.0055, t));
       cols.push(jadeBase.clone().lerp(jadeMid, t));
     }
-    emeraldGrown.tube(pts, radii, cols, 5, 0.05);
+    emeraldGrown.tube(pts, radii, cols, 4, 0.05);
 
-    for (let lf = 0; lf < 3; lf++) {
+    for (let lf = 0; lf < 2; lf++) {
       const attach = pts[1 + lf];
       addArchedBlade(
         emeraldGrown,
         attach,
-        ang + (lf - 1) * 0.95 + hash(c, lf + 80) * 0.4,
-        0.58 + hash(c, lf + 85) * 0.34,
-        0.038,
+        ang + (lf === 0 ? -0.9 : 0.95) + hash(c, lf + 80) * 0.4,
+        0.60 + hash(c, lf + 85) * 0.34,
+        0.044,
         0.52 + lf * 0.14,
         jadeBase,
         jadeTip,
       );
     }
 
-    if (c < 4) {
+    if (c < 3) {
       const tip = pts[pts.length - 1];
       const dir = tip.clone().sub(pts[pts.length - 2]).normalize();
-      emeraldGrown.featheryPlume(tip, dir, 0.36 + hash(c, 90) * 0.14, 0.62, c + 9.3, spearPlume, plumeSilk);
+      emeraldGrown.featheryPlume(tip, dir, 0.38 + hash(c, 90) * 0.14, 0.65, c + 9.3, spearPlume, plumeSilk);
     }
   }
 
@@ -339,19 +337,19 @@ export function getWaterfrontFloraGeometries() {
   const velvetWarm = new THREE.Color(0x52311f);
   const seedDown = new THREE.Color(0xeae1c8);
 
-  // 11 upright sword-shaped V-keeled leaves fanning from shallow water
-  for (let b = 0; b < 11; b++) {
-    const az = (b / 11) * TAU + hash(b, 101) * 0.35;
+  // 7 upright sword-shaped V-keeled leaves fanning from shallow water
+  for (let b = 0; b < 7; b++) {
+    const az = (b / 7) * TAU + hash(b, 101) * 0.35;
     const rad = 0.04 + hash(b, 102) * 0.18;
     const h = 1.35 + hash(b, 103) * 0.72;
     const splay = 0.12 + hash(b, 104) * 0.22;
     const dx = Math.cos(az), dz = Math.sin(az);
     const pts = [], widths = [], cols = [];
-    for (let s = 0; s <= 5; s++) {
-      const t = s / 5;
+    for (let s = 0; s <= 3; s++) {
+      const t = s / 3;
       const out = splay * h * Math.pow(t, 1.55);
       pts.push(new THREE.Vector3(dx * (rad + out), -0.14 + h * t * (1 - 0.06 * t * t), dz * (rad + out)));
-      const w = 0.044 * Math.sin(Math.min(1, t * 0.88 + 0.12) * Math.PI) * (1 - 0.28 * t);
+      const w = 0.050 * Math.sin(Math.min(1, t * 0.88 + 0.12) * Math.PI) * (1 - 0.28 * t);
       widths.push(Math.max(0.004, w));
       cols.push(maceLeafBase.clone().lerp(maceLeafTip, t));
     }

@@ -15,6 +15,7 @@ import {
   step,
   smoothstep,
   positionLocal,
+  attribute,
   diffuseColor,
   vertexColor,
   instanceColor,
@@ -223,15 +224,20 @@ export function createInstancedParticleSprite({
   materialOptions = {},
   buildNodes,
   name = 'webgpu-particles',
+  cacheKey = null,
 }) {
   const posAttr = new THREE.InstancedBufferAttribute(positions, 3);
   if (dynamicPositions) posAttr.setUsage(THREE.DynamicDrawUsage);
-  const posNode = dynamicPositions
-    ? instancedDynamicBufferAttribute(posAttr)
-    : instancedBufferAttribute(posAttr);
+  const useGeomInstAttrs = Boolean(cacheKey);
+  const posNode = useGeomInstAttrs
+    ? attribute('aInstPos', 'vec3')
+    : (dynamicPositions
+      ? instancedDynamicBufferAttribute(posAttr)
+      : instancedBufferAttribute(posAttr));
 
   const attrNodes = { position: posNode };
   const rawAttrs = { position: posAttr };
+  const extraGeomAttrs = [];
 
   for (const [key, spec] of Object.entries(extraAttributes)) {
     const arr = spec.array;
@@ -240,7 +246,14 @@ export function createInstancedParticleSprite({
     const attr = new THREE.InstancedBufferAttribute(arr, itemSize);
     if (isDyn) attr.setUsage(THREE.DynamicDrawUsage);
     rawAttrs[key] = attr;
-    attrNodes[key] = isDyn ? instancedDynamicBufferAttribute(attr) : instancedBufferAttribute(attr);
+    if (useGeomInstAttrs) {
+      const aName = `aInst_${key}`;
+      const aType = itemSize === 1 ? 'float' : itemSize === 2 ? 'vec2' : itemSize === 4 ? 'vec4' : 'vec3';
+      extraGeomAttrs.push([aName, attr]);
+      attrNodes[key] = attribute(aName, aType);
+    } else {
+      attrNodes[key] = isDyn ? instancedDynamicBufferAttribute(attr) : instancedBufferAttribute(attr);
+    }
   }
 
   const mat = new THREE.PointsNodeMaterial({
@@ -248,6 +261,9 @@ export function createInstancedParticleSprite({
     depthWrite: false,
     ...materialOptions,
   });
+  if (cacheKey) {
+    mat.customProgramCacheKey = () => cacheKey;
+  }
 
   if (typeof buildNodes === 'function') {
     const built = buildNodes({ mat, attrs: attrNodes, rawAttrs });
@@ -262,6 +278,13 @@ export function createInstancedParticleSprite({
   }
 
   const sprite = new THREE.Sprite(mat);
+  if (useGeomInstAttrs && sprite.geometry) {
+    sprite.geometry = sprite.geometry.clone();
+    sprite.geometry.setAttribute('aInstPos', posAttr);
+    for (let i = 0; i < extraGeomAttrs.length; i++) {
+      sprite.geometry.setAttribute(extraGeomAttrs[i][0], extraGeomAttrs[i][1]);
+    }
+  }
   sprite.name = name;
   sprite.count = count;
   sprite.userData.particleAttributes = rawAttrs;

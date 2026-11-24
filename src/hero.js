@@ -2911,48 +2911,50 @@ export function updateHero(player, dt, time, state = {}) {
   hero.bank = THREE.MathUtils.lerp(hero.bank, state.player?.bank || 0, blend);
   hero.pitch = THREE.MathUtils.lerp(hero.pitch, state.player?.pitch || 0, blend);
 
-  // 步态相位与轻功踏水融合状态（随地面移动速度精准推进步频，停步自动回正双足！）
-  const movingWalk = isWalk && speed > 0.22;
+  // 步态相位与轻功踏水融合状态（步频与真实地面位移 1:1 严格锁步，停步自动回正双足，零滑步零浮空！）
+  const movingWalk = isWalk && speed > 0.16;
   const targetWalkAmp = !movingWalk
     ? 0
     : (isWaterWalk
-      ? clamp(0.32 + speed / 11.5, 0.32, 0.92)
-      : clamp(speed / 5.4, 0.28, 1.36));
+      ? clamp(0.36 + speed / 11.5, 0.36, 0.94)
+      : clamp(0.56 + (speed - 1.4) * 0.14, 0.44, 1.32));
   const targetGlideW = isWaterWalk ? (speed > 0.35 ? 1.0 : 0.45) : 0.0;
   const targetWalkModeBlend = isWalk ? 1.0 : 0.0;
 
-  hero.walkAmp = THREE.MathUtils.lerp(hero.walkAmp ?? 0, targetWalkAmp, dt > 0 ? (1 - Math.exp(-dt * 11.0)) : 1);
+  hero.walkAmp = THREE.MathUtils.lerp(hero.walkAmp ?? 0, targetWalkAmp, dt > 0 ? (1 - Math.exp(-dt * 12.0)) : 1);
   hero.glideWeight = THREE.MathUtils.lerp(hero.glideWeight ?? 0, targetGlideW, blend);
-  hero.walkModeBlend = THREE.MathUtils.lerp(hero.walkModeBlend ?? 0, targetWalkModeBlend, dt > 0 ? (1 - Math.exp(-dt * 9.0)) : 1);
+  hero.walkModeBlend = THREE.MathUtils.lerp(hero.walkModeBlend ?? 0, targetWalkModeBlend, dt > 0 ? (1 - Math.exp(-dt * 10.0)) : 1);
 
   if (dt > 0) {
-    if (hero.walkAmp > 0.02) {
-      // 真实步频：漫步约 5.6 m/s -> 7.6 rad/s (~1.2 步/秒)，Shift 疾跑约 11.4 m/s -> 12.2 rad/s
+    if (movingWalk && hero.walkAmp > 0.02) {
+      // 步频严格按真实水平位移 ÷ 单周期步幅推进：漫步 (~2.55 m/s) 步幅 ~1.38m/周期，疾跑 (~6.2 m/s) 步幅 ~2.20m/周期，脚掌稳踏实感 1:1！
+      const strideCycleLen = THREE.MathUtils.lerp(1.38, 2.22, clamp((speed - 2.3) / 3.9, 0, 1));
       const cadence = isWaterWalk
-        ? (5.4 + Math.min(speed, 16) * 0.42)
-        : (3.2 + Math.min(speed, 13) * 0.82);
+        ? (4.8 + Math.min(speed, 14) * 0.42)
+        : ((Math.min(speed, 10.5) / strideCycleLen) * TAU);
       hero.walkPhase = (hero.walkPhase + dt * cadence) % (TAU * 100);
     } else {
       // 停步平滑归零步相（防止单脚停在半空）
       const nearZero = Math.round(hero.walkPhase / Math.PI) * Math.PI;
-      hero.walkPhase = THREE.MathUtils.lerp(hero.walkPhase, nearZero, 1 - Math.exp(-dt * 10.0));
+      hero.walkPhase = THREE.MathUtils.lerp(hero.walkPhase, nearZero, 1 - Math.exp(-dt * 11.0));
     }
   }
 
   const walkSin = Math.sin(hero.walkPhase);
-  const walkBob = Math.abs(walkSin) * 0.044 * Math.min(1.2, hero.walkAmp) * (isWaterWalk ? 0.55 : 1.0);
+  // 重心起伏：迈步跨立瞬间重心微沉 (-0.022m) 压实支撑脚，经过中立位时微抬 (+0.014m)，彻底根除始终上抬的“飘着走”错觉！
+  const walkBob = (Math.abs(walkSin) * 0.034 - 0.022) * Math.min(1.15, hero.walkAmp) * (isWaterWalk ? 0.42 : 1.0);
   const breath = Math.sin(time * 2.15);
   const microSway = Math.cos(time * 1.45);
   const w = hero.wind;
 
-  const glideFloat = isWaterWalk ? (Math.sin(time * 3.8) * 0.028 + (boosting && speed > 4 ? 0.08 : 0)) : 0;
-  // 御剑时双靴稳踏剑脊 (+0.044m)；落地漫步与泛舟收剑后同步落回地面/船板 (-0.044m)，彻底消除靴底浮空缝隙！
-  const footGroundOffset = (isWalk || isBoat) ? -0.044 : 0;
-  hero.rider.position.y = footGroundOffset + breath * 0.006 + walkBob + glideFloat;
-  hero.rider.rotation.z = hero.bank * (isWaterWalk ? 0.52 : 0.36) + microSway * 0.008 + (isWalk && !isWaterWalk ? walkSin * 0.028 * Math.min(1, hero.walkAmp) : 0);
+  const glideFloat = isWaterWalk ? (Math.sin(time * 3.8) * 0.024 + (boosting && speed > 4 ? 0.07 : 0)) : 0;
+  // 御剑时双靴稳踏剑脊 (+0.044m)；落地漫步与泛舟收剑后稳实贴地 (-0.052m)，彻底消除靴底浮空缝隙！
+  const footGroundOffset = isWalk ? -0.052 : (isBoat ? -0.044 : 0);
+  hero.rider.position.y = footGroundOffset + breath * 0.004 + walkBob + glideFloat;
+  hero.rider.rotation.z = hero.bank * (isWaterWalk ? 0.52 : 0.36) + microSway * 0.006 + (isWalk && !isWaterWalk ? walkSin * 0.030 * Math.min(1, hero.walkAmp) : 0);
   const walkLean = isWaterWalk
     ? (-0.06 - clamp(speed / 16, 0, 1) * 0.14 - (boosting ? 0.06 : 0))
-    : (isWalk ? -clamp(speed / 12, 0, 1) * 0.075 : (isBoat ? -0.015 : -w * 0.078));
+    : (isWalk ? -clamp(speed / 9.5, 0, 1) * 0.085 : (isBoat ? -0.015 : -w * 0.078));
   hero.rider.rotation.x = walkLean;
 
   if (hero.swordAura && hero.materials?.swordAura) {
@@ -2980,7 +2982,7 @@ export function updateHero(player, dt, time, state = {}) {
       : (isBoat ? (0.14 - hero.bank * 0.10) : (0.26 - hero.bank * 0.12));
     hero.glbHolder.rotation.y = THREE.MathUtils.lerp(hero.glbHolder.rotation.y, baseYaw, dt > 0 ? (1 - Math.exp(-dt * 10.0)) : 1);
     // 落地漫步时鞋底精准贴合地面 y=0（去除御剑时的 +0.044 剑脊垫高！）
-    hero.glbHolder.position.y = isWalk ? -0.042 : (isBoat ? -0.032 : 0.0);
+    hero.glbHolder.position.y = isWalk ? -0.052 : (isBoat ? -0.032 : 0.0);
     if (hero.glbBones) {
       const b = hero.glbBones;
       if (b.head) {

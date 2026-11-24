@@ -20,6 +20,7 @@ import {
   createMorphInstancedPBRMaterial,
   createNearSkinnedLODPool,
   createSongHumanPBRMaterial,
+  buildSeatedRiderGeometryFromHuman,
   createHumanNearSkinnedLODPool,
   createSongCarriagePBRMaterial,
   loadRealCreatureAssetPack,
@@ -1383,6 +1384,19 @@ export function createSongLivingWorld({
   let carriageHorseMorphDriver = null;
   let riderHorseMorphMesh = null;
   let riderHorseMorphDriver = null;
+  let mwRiderBuckets = null;
+  let mwRiderSaddleSwapped = false;
+  const swapMwRiderMeshToSaddleOnly = () => {
+    if (mwRiderSaddleSwapped || !riderMesh || !riderHorseMorphMesh || !mwRiderBuckets || !dynAssets.riderSaddle) return;
+    mwRiderSaddleSwapped = true;
+    const oldAnim = riderMesh.userData._animAttr;
+    const sadGeo = dynAssets.riderSaddle.clone();
+    sadGeo.translate(0, 0.02, 0.02);
+    if (oldAnim) sadGeo.setAttribute('aVehAnim', oldAnim);
+    const oldGeo = riderMesh.geometry;
+    riderMesh.geometry = sadGeo;
+    oldGeo?.dispose?.();
+  };
   let foxNearLOD = null;
   let foxNearOccupied = null;
   let dogNearLOD = null;
@@ -1469,6 +1483,7 @@ export function createSongLivingWorld({
           if (riderHorseMorphMesh.instanceColor) riderHorseMorphMesh.instanceColor.needsUpdate = true;
           riderHorseMorphDriver = createInstancedMorphDriver(riderHorseMorphMesh);
           root.add(riderHorseMorphMesh);
+          swapMwRiderMeshToSaddleOnly();
         }
 
         const horseEntry = animalMeshes.horse;
@@ -1533,6 +1548,9 @@ export function createSongLivingWorld({
         if (sInst.instanceColor) sInst.instanceColor.needsUpdate = true;
         sInst.instanceMatrix.array.set(spEntry.baseMat);
         sInst.instanceMatrix.needsUpdate = true;
+        // 初始隐藏并清零绘制数，交由下一帧按视距紧凑裁剪，杜绝首次挂载瞬间全图 324 匹狼/198 只犬一次性砸出数百万三角面！
+        sInst.count = 0;
+        sInst.visible = false;
         spEntry.mesh.visible = false;
         spEntry.mesh = sInst;
         spEntry.baseCol = newBaseCol;
@@ -1716,10 +1734,12 @@ export function createSongLivingWorld({
     'song-girl':          2,
     'song-kid-straw':     2,
   };
-  const MW_NEAR_R2 = 38 * 38;
+  const MW_NEAR_R2 = 24 * 24;
+  const MAX_MW_SKINNED_HUMANS = 12;
   let mwHumanPools = null;
   let mwHumanPackRef = null;
   const mwHumanCands = Object.fromEntries(Object.keys(MW_NEAR_BUDGET).map(k => [k, []]));
+  const mwGlobalHumanCands = [];
   const mwHumanOccupied = new Set();
 
   if (useBrowserMorph) {
@@ -1849,7 +1869,59 @@ export function createSongLivingWorld({
           }
         }
       }
-      // 近景真骨骼池按需懒创建（仅当该原型人物首次进入 <=38m 时克隆，启动阶段 0 次 SkeletonUtils.clone！）
+      // 将主世界所有骑马骑士从旧程序化木偶（riderTop）无缝升级为 5 类 Blender 精雕骨骼跨鞍北宋骑士！
+      if (riderMesh && riderList.length > 0) {
+        const MW_RIDER_ARCHS = [
+          { id: 'song-guard',    tintStrength: 0.72 },
+          { id: 'song-patrol',   tintStrength: 0.80 },
+          { id: 'song-official', tintStrength: 0.86 },
+          { id: 'song-scholar',  tintStrength: 0.84 },
+          { id: 'song-merchant', tintStrength: 0.78 },
+        ].filter(spec => humanPack[spec.id]?.sourceScene);
+        if (MW_RIDER_ARCHS.length > 0) {
+          const buckets = [];
+          const byArch = MW_RIDER_ARCHS.map(() => []);
+          for (let i = 0; i < riderList.length; i++) {
+            byArch[i % MW_RIDER_ARCHS.length].push(i);
+          }
+          for (let ai = 0; ai < MW_RIDER_ARCHS.length; ai++) {
+            const spec = MW_RIDER_ARCHS[ai];
+            const idxs = byArch[ai];
+            if (!idxs.length) continue;
+            const hEntry = humanPack[spec.id];
+            const riderGeo = buildSeatedRiderGeometryFromHuman(hEntry, { saddleY: 1.42, saddleZ: 0.02, scale: 0.85 });
+            if (!riderGeo) continue;
+            const rMat = createSongHumanPBRMaterial(hEntry.srcMaterial, {
+              isStaticInstanced: true,
+              tintStrength: spec.tintStrength,
+              archetypeKey: spec.id,
+            });
+            const rInst = new THREE.InstancedMesh(riderGeo, rMat, idxs.length);
+            rInst.name = `song-urban-sculpted-rider-${spec.id}`;
+            rInst.frustumCulled = false;
+            rInst.receiveShadow = true;
+            rInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+            for (let j = 0; j < idxs.length; j++) {
+              tmpColor.setHex(riderList[idxs[j]].tint ?? 0xffffff);
+              rInst.setColorAt(j, tmpColor);
+            }
+            if (rInst.instanceColor) {
+              rInst.instanceColor.setUsage(THREE.DynamicDrawUsage);
+              rInst.instanceColor.needsUpdate = true;
+            }
+            rInst.count = 0;
+            rInst.visible = false;
+            root.add(rInst);
+            buckets.push({ id: spec.id, idxs, mesh: rInst });
+          }
+          if (buckets.length > 0) {
+            mwRiderBuckets = buckets;
+            swapMwRiderMeshToSaddleOnly();
+          }
+        }
+      }
+
+      // 近景真骨骼池按需懒创建（仅当该原型人物首次进入 <=24m 时克隆，启动阶段 0 次 SkeletonUtils.clone！）
       mwHumanPackRef = humanPack;
       mwHumanPools = {};
       needsFullMorphSync = true;
@@ -1937,10 +2009,10 @@ export function createSongLivingWorld({
     const hasViewer = Boolean(viewerPos && Number.isFinite(viewerPos.x) && Number.isFinite(viewerPos.z));
     const vx = hasViewer ? viewerPos.x : 0;
     const vz = hasViewer ? viewerPos.z : 0;
-    const CROWD_CULL_R = 280;
+    const CROWD_CULL_R = 175;
     const CROWD_CULL_R2 = CROWD_CULL_R * CROWD_CULL_R;
-    const AIR_CULL_R2 = 680 * 680;
-    const ANIMAL_CULL_R2 = 300 * 300;
+    const AIR_CULL_R2 = 580 * 580;
+    const ANIMAL_CULL_R2 = 175 * 175;
     const forceSyncAll = needsFullMorphSync;
     if (needsFullMorphSync) needsFullMorphSync = false;
 
@@ -1981,6 +2053,8 @@ export function createSongLivingWorld({
             px = item.x; py = item.y; pz = item.z; pyaw = item.yaw ?? 0;
           }
 
+          const effHumanSc = (item.scale ?? 1.0) * scMul;
+          const humanStrideRate = item.moving ? Math.min(2.4, (item.speed ?? 1.4) / Math.max(0.75, 1.24 * effHumanSc)) : 0.85;
           if (nearList && d2 <= MW_NEAR_R2) {
             nearList.push({
               ref: item,
@@ -1988,13 +2062,13 @@ export function createSongLivingWorld({
               y: py,
               z: pz,
               yaw: pyaw,
-              scale: (item.scale ?? 1.0) * scMul,
+              scale: effHumanSc,
               tint: item.tint ?? 0xffffff,
               tintStrength: entry.tintStrength,
               dna: item._dna || null,
               isMoving: Boolean(item.moving),
               phase: item.phase ?? 0,
-              animSpeed: item.moving ? Math.max(0.75, (item.speed ?? 1.4) * 0.65) : 0.85,
+              animSpeed: humanStrideRate,
               d2,
             });
           }
@@ -2003,7 +2077,7 @@ export function createSongLivingWorld({
           if (item.moving) {
             dummy.position.set(px, py, pz);
             dummy.rotation.set(0, pyaw, 0);
-            const bsc = (item.scale ?? 1.0) * scMul;
+            const bsc = effHumanSc;
             const dna = item._dna;
             if (dna) {
               dummy.scale.set(bsc * dna.shoulderScale, bsc * dna.heightScale, bsc * dna.torsoDepth);
@@ -2031,7 +2105,7 @@ export function createSongLivingWorld({
           }
           if (morphDriver) {
             if (item.moving) {
-              morphDriver.setPhase(active, elapsed * (item.speed * 0.56) + item.phase * 0.35, 1.0);
+              morphDriver.setPhase(active, elapsed * humanStrideRate + item.phase * 0.35, 1.0);
             } else {
               morphDriver.setPhase(active, 0, 0.0);
             }
@@ -2085,10 +2159,30 @@ export function createSongLivingWorld({
     }
     if (mwHumanPools && hasViewer) {
       mwHumanOccupied.clear();
+      // 全局硬上限 <= 12 名近景真骨骼人物（按距相机由近到远严格遴选），且每帧最多懒建 1 个新原型骨骼池，永不暴涨骨骼矩阵！
+      mwGlobalHumanCands.length = 0;
+      for (const archId in mwHumanCands) {
+        const list = mwHumanCands[archId];
+        for (let i = 0; i < list.length; i++) {
+          list[i]._archId = archId;
+          mwGlobalHumanCands.push(list[i]);
+        }
+        list.length = 0;
+      }
+      if (mwGlobalHumanCands.length > MAX_MW_SKINNED_HUMANS) {
+        mwGlobalHumanCands.sort((a, b) => a.d2 - b.d2);
+        mwGlobalHumanCands.length = MAX_MW_SKINNED_HUMANS;
+      }
+      for (let i = 0; i < mwGlobalHumanCands.length; i++) {
+        const c = mwGlobalHumanCands[i];
+        mwHumanCands[c._archId].push(c);
+      }
+      let lazyCreatedPool = 0;
       for (const archId in mwHumanCands) {
         const cands = mwHumanCands[archId];
         let pool = mwHumanPools[archId];
-        if (!pool && cands.length > 0 && mwHumanPackRef?.[archId]?.sourceScene) {
+        if (!pool && cands.length > 0 && lazyCreatedPool < 1 && mwHumanPackRef?.[archId]?.sourceScene) {
+          lazyCreatedPool++;
           const hEntry = mwHumanPackRef[archId];
           pool = createHumanNearSkinnedLODPool({
             parent: root,
@@ -2100,7 +2194,7 @@ export function createSongLivingWorld({
             baseScale: 1.0,
             yOffset: hEntry.yOffset ?? 0,
             rotY: 0,
-            maxDist: 36,
+            maxDist: 24,
             tintStrength: 0.84,
             name: `song-living-human-skinned-${archId}`,
           });
@@ -2227,7 +2321,9 @@ export function createSongLivingWorld({
       }
     }
     if (riderMesh) {
-      let dirty = false;
+      let activeRider = 0;
+      const rMeshCol = riderMesh.instanceColor?.array;
+      const hMeshCol = riderHorseMorphMesh?.instanceColor?.array;
       for (let i = 0; i < riderList.length; i++) {
         const item = riderList[i];
         if (hasViewer && !forceSyncAll) {
@@ -2235,7 +2331,6 @@ export function createSongLivingWorld({
           const lim = CROWD_CULL_R + item._r;
           if (dx * dx + dz * dz > lim * lim) continue;
         }
-        dirty = true;
         item.halfWheelbase = 0.56;
         const { wx, wy, wz, yaw, pitch } = sampleRoutePose(item, elapsed);
         const gallopBob = riderHorseMorphMesh
@@ -2245,37 +2340,94 @@ export function createSongLivingWorld({
         dummy.rotation.set(pitch, yaw, 0);
         dummy.scale.setScalar(item.scale);
         dummy.updateMatrix();
-        riderMesh.setMatrixAt(i, dummy.matrix);
+        riderMesh.setMatrixAt(activeRider, dummy.matrix);
+        if (rMeshCol) {
+          tmpColor.setHex(item.tint ?? 0xffffff);
+          rMeshCol[activeRider * 3] = tmpColor.r;
+          rMeshCol[activeRider * 3 + 1] = tmpColor.g;
+          rMeshCol[activeRider * 3 + 2] = tmpColor.b;
+        }
         if (riderHorseMorphMesh && riderHorseMorphDriver) {
           dummy.position.set(wx, wy, wz);
           dummy.rotation.set(pitch, yaw, 0);
           dummy.scale.setScalar(item.scale * 1.04);
           dummy.updateMatrix();
-          riderHorseMorphMesh.setMatrixAt(i, dummy.matrix);
-          riderHorseMorphDriver.setPhase(i, elapsed * 1.25 + item.phase * 0.35, 1.0);
+          riderHorseMorphMesh.setMatrixAt(activeRider, dummy.matrix);
+          if (hMeshCol) {
+            tmpColor.setHex(HORSE_COAT_PALETTE[(i + 2) % HORSE_COAT_PALETTE.length]);
+            hMeshCol[activeRider * 3] = tmpColor.r;
+            hMeshCol[activeRider * 3 + 1] = tmpColor.g;
+            hMeshCol[activeRider * 3 + 2] = tmpColor.b;
+          }
+          riderHorseMorphDriver.setPhase(activeRider, elapsed * 1.25 + item.phase * 0.35, 1.0);
+        }
+        activeRider++;
+      }
+      riderMesh.count = activeRider;
+      riderMesh.visible = activeRider > 0;
+      if (activeRider > 0) {
+        markBufRange(riderMesh.instanceMatrix, activeRider, 16);
+        if (rMeshCol && riderMesh.instanceColor) markBufRange(riderMesh.instanceColor, activeRider, 3);
+      }
+      if (riderHorseMorphMesh && riderHorseMorphDriver) {
+        riderHorseMorphMesh.count = activeRider;
+        riderHorseMorphMesh.visible = activeRider > 0;
+        if (activeRider > 0) {
+          markBufRange(riderHorseMorphMesh.instanceMatrix, activeRider, 16);
+          if (hMeshCol && riderHorseMorphMesh.instanceColor) markBufRange(riderHorseMorphMesh.instanceColor, activeRider, 3);
+          if ((morphCommitTick & 1) === 0 || morphCommitTick < 3 || forceSyncAll) riderHorseMorphDriver.commit();
         }
       }
-      if (dirty) {
-        riderMesh.instanceMatrix.needsUpdate = true;
-        if (riderHorseMorphMesh && riderHorseMorphDriver) {
-          riderHorseMorphMesh.instanceMatrix.needsUpdate = true;
-          if ((morphCommitTick & 1) === 0 || morphCommitTick < 3 || forceSyncAll) riderHorseMorphDriver.commit();
+      if (mwRiderBuckets && riderHorseMorphMesh) {
+        for (let bi = 0; bi < mwRiderBuckets.length; bi++) {
+          const bk = mwRiderBuckets[bi];
+          const rColArr = bk.mesh.instanceColor?.array;
+          let activeR = 0;
+          for (let j = 0; j < bk.idxs.length; j++) {
+            const i = bk.idxs[j];
+            const item = riderList[i];
+            if (hasViewer && !forceSyncAll) {
+              const dx = item._cx - vx, dz = item._cz - vz;
+              const lim = CROWD_CULL_R + item._r;
+              if (dx * dx + dz * dz > lim * lim) continue;
+            }
+            item.halfWheelbase = 0.56;
+            const { wx, wy, wz, yaw, pitch } = sampleRoutePose(item, elapsed);
+            const gallopBob = (0.5 - 0.5 * Math.cos((elapsed * 1.25 + item.phase * 0.35) * Math.PI * 2)) * 0.06 * item.scale;
+            dummy.position.set(wx, wy + gallopBob, wz);
+            dummy.rotation.set(pitch, yaw, 0);
+            dummy.scale.setScalar(item.scale);
+            dummy.updateMatrix();
+            bk.mesh.setMatrixAt(activeR, dummy.matrix);
+            if (rColArr) {
+              tmpColor.setHex(item.tint ?? 0xffffff);
+              rColArr[activeR * 3] = tmpColor.r;
+              rColArr[activeR * 3 + 1] = tmpColor.g;
+              rColArr[activeR * 3 + 2] = tmpColor.b;
+            }
+            activeR++;
+          }
+          bk.mesh.count = activeR;
+          bk.mesh.visible = activeR > 0;
+          if (activeR > 0) {
+            markBufRange(bk.mesh.instanceMatrix, activeR, 16);
+            if (rColArr && bk.mesh.instanceColor) markBufRange(bk.mesh.instanceColor, activeR, 3);
+          }
         }
       }
     }
 
-    // 3. 更新绕城盘旋白鸽群矩阵（带盘旋倾侧角 + Parrot.glb 12 帧真扇翅 Morph！）
+    // 3. 更新绕城盘旋白鸽群矩阵（带视距紧凑裁剪 + 盘旋倾侧角 + Parrot.glb 12 帧真扇翅 Morph！）
     {
       const activePigeonMesh = morphPigeonMesh || pigeonMesh;
       const pScaleMul = morphPigeonMesh ? 0.86 : 1.0;
-      let dirty = false;
+      let activePigeons = 0;
       for (let i = 0; i < pigeonList.length; i++) {
         const p = pigeonList[i];
         if (hasViewer && !forceSyncAll) {
           const dx = p.cx - vx, dz = p.cz - vz;
           if (dx * dx + dz * dz > AIR_CULL_R2) continue;
         }
-        dirty = true;
         const th = p.phase + elapsed * p.angSpeed;
         const px = p.cx + Math.cos(th) * p.rx;
         const pz = p.cz + Math.sin(th) * p.rz;
@@ -2287,13 +2439,16 @@ export function createSongLivingWorld({
         dummy.rotation.set(0, Math.atan2(vxP, vzP), bank);
         dummy.scale.setScalar(p.scale * pScaleMul);
         dummy.updateMatrix();
-        activePigeonMesh.setMatrixAt(i, dummy.matrix);
+        activePigeonMesh.setMatrixAt(activePigeons, dummy.matrix);
         if (morphPigeonDriver) {
-          morphPigeonDriver.setPhase(i, elapsed * 1.65 + p.phase * 0.4, 1.0);
+          morphPigeonDriver.setPhase(activePigeons, elapsed * 1.65 + p.phase * 0.4, 1.0);
         }
+        activePigeons++;
       }
-      if (dirty) {
-        activePigeonMesh.instanceMatrix.needsUpdate = true;
+      activePigeonMesh.count = activePigeons;
+      activePigeonMesh.visible = activePigeons > 0;
+      if (activePigeons > 0) {
+        markBufRange(activePigeonMesh.instanceMatrix, activePigeons, 16);
         if (morphPigeonDriver && ((morphCommitTick & 1) === 1 || morphCommitTick < 3 || forceSyncAll)) morphPigeonDriver.commit();
       }
     }
@@ -2320,18 +2475,31 @@ export function createSongLivingWorld({
       if (dirty) sAttr.needsUpdate = true;
     }
 
-    // 4b. 近景 42m~46m 赤狐 / 中华田园犬·大黄 / 深山大灰狼按需懒建真实骨骼 SkinnedMesh + AnimationMixer！
-    const sampleAnimalNearPose = (item, animSpd = 1.12, keepTint = true) => {
+    // 4b. 近景 26m~32m 赤狐 / 中华田园犬·大黄 / 深山大灰狼按需懒建真实骨骼 SkinnedMesh + 步频速度严格同步！
+    const sampleAnimalNearPose = (item, baseStrideLen = 0.96, keepTint = true) => {
       if (item.mode === 'orbit') {
         const angRate = item.speed / Math.max(1.8, (item.rx + item.rz) * 0.5);
         const th = item.phase + elapsed * angRate;
         const wx = item.cx + Math.cos(th) * item.rx;
         const wz = item.cz + Math.sin(th) * item.rz;
-        const vxA = -Math.sin(th) * item.rx;
-        const vzA = Math.cos(th) * item.rz;
-        return { x: wx, y: walkHeightAt(wx, wz), z: wz, yaw: Math.atan2(vxA, vzA), scale: item.scale, tint: keepTint ? (item.tint ?? 0xffffff) : 0xffffff, animSpeed: animSpd };
+        const vxA = -Math.sin(th) * item.rx * angRate;
+        const vzA = Math.cos(th) * item.rz * angRate;
+        const linSpd = Math.hypot(vxA, vzA);
+        const stride = baseStrideLen * Math.max(0.65, item.scale ?? 1.0);
+        const rate = Math.min(2.4, Math.max(0.45, linSpd / stride));
+        return {
+          x: wx,
+          y: walkHeightAt(wx, wz),
+          z: wz,
+          yaw: Math.atan2(vxA, vzA),
+          scale: item.scale,
+          tint: keepTint ? (item.tint ?? 0xffffff) : 0xffffff,
+          animSpeed: rate,
+          useRun: linSpd > 2.25,
+          runSpeed: linSpd / (stride * 1.45),
+        };
       }
-      return { x: item.x, y: item.y, z: item.z, yaw: item.yaw, scale: item.scale, tint: keepTint ? (item.tint ?? 0xffffff) : 0xffffff, animSpeed: 0.15 };
+      return { x: item.x, y: item.y, z: item.z, yaw: item.yaw, scale: item.scale, tint: keepTint ? (item.tint ?? 0xffffff) : 0xffffff, animSpeed: 0.0 };
     };
     const hasAnyWithinR = (list, maxDist) => {
       const r2 = (maxDist + 14) * (maxDist + 14);
@@ -2363,20 +2531,20 @@ export function createSongLivingWorld({
     };
 
     if (hasViewer && animalMeshes.fox) {
-      foxNearLOD = ensureNearCreaturePool(foxNearLOD, 'fox', 42, 8, 'song-living-fox-skinned-lod', animalMeshes.fox.list);
-      foxNearOccupied = foxNearLOD ? foxNearLOD.update(dt, animalMeshes.fox.list, viewerPos, it => sampleAnimalNearPose(it, 1.15, false)) : null;
+      foxNearLOD = ensureNearCreaturePool(foxNearLOD, 'fox', 26, 4, 'song-living-fox-skinned-lod', animalMeshes.fox.list);
+      foxNearOccupied = foxNearLOD ? foxNearLOD.update(dt, animalMeshes.fox.list, viewerPos, it => sampleAnimalNearPose(it, 0.78, false)) : null;
     } else {
       foxNearOccupied = null;
     }
     if (hasViewer && animalMeshes.dog) {
-      dogNearLOD = ensureNearCreaturePool(dogNearLOD, 'dog', 40, 10, 'song-living-dog-skinned-lod', animalMeshes.dog.list);
-      dogNearOccupied = dogNearLOD ? dogNearLOD.update(dt, animalMeshes.dog.list, viewerPos, it => sampleAnimalNearPose(it, 1.10, true)) : null;
+      dogNearLOD = ensureNearCreaturePool(dogNearLOD, 'dog', 28, 4, 'song-living-dog-skinned-lod', animalMeshes.dog.list);
+      dogNearOccupied = dogNearLOD ? dogNearLOD.update(dt, animalMeshes.dog.list, viewerPos, it => sampleAnimalNearPose(it, 0.94, true)) : null;
     } else {
       dogNearOccupied = null;
     }
     if (hasViewer && animalMeshes.wolf) {
-      wolfNearLOD = ensureNearCreaturePool(wolfNearLOD, 'wolf', 46, 8, 'song-living-wolf-skinned-lod', animalMeshes.wolf.list);
-      wolfNearOccupied = wolfNearLOD ? wolfNearLOD.update(dt, animalMeshes.wolf.list, viewerPos, it => sampleAnimalNearPose(it, 1.05, true)) : null;
+      wolfNearLOD = ensureNearCreaturePool(wolfNearLOD, 'wolf', 32, 4, 'song-living-wolf-skinned-lod', animalMeshes.wolf.list);
+      wolfNearOccupied = wolfNearLOD ? wolfNearLOD.update(dt, animalMeshes.wolf.list, viewerPos, it => sampleAnimalNearPose(it, 1.18, true)) : null;
     } else {
       wolfNearOccupied = null;
     }
@@ -2447,7 +2615,9 @@ export function createSongLivingWorld({
             dstAnim[aDst + 3] = baseAnim[aSrc + 3];
           }
           if (morphDriver) {
-            morphDriver.setPhase(active, elapsed * mSpeed + item.phase * 0.35, moving ? 1.0 : 0.0);
+            const spStride = sp === 'wolf' ? 1.18 : (sp === 'dog' ? 0.94 : (sp === 'fox' ? 0.78 : 1.05));
+            const aRate = moving ? Math.min(2.4, (item.speed ?? 1.2) / Math.max(0.65, spStride * (item.scale ?? 1.0))) : 0;
+            morphDriver.setPhase(active, elapsed * (aRate || mSpeed) + item.phase * 0.35, moving ? 1.0 : 0.0);
           }
           active++;
         }

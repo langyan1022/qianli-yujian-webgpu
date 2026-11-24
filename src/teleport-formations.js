@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { uniform, float, uv, texture } from 'three/tsl';
+import { uniform, materialReference, float, uv, texture } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   createGoldenMistAuraMaterial,
@@ -219,7 +219,8 @@ function createEtherealLoongMaterial(ritualUniforms, isEye = false) {
 }
 
 function createSpiritMoteSprite({ positions, colors, map, size = 0.9, opacity = 0.9, name = 'spirit-motes' }) {
-  const uOpacity = uniform(opacity);
+  const refSize = materialReference('_moteSize', 'float');
+  const refOpacity = materialReference('_uOpacity', 'float');
   const built = createInstancedParticleSprite({
     count: positions.length / 3,
     positions,
@@ -233,14 +234,24 @@ function createSpiritMoteSprite({ positions, colors, map, size = 0.9, opacity = 
       fog: false,
     },
     name,
-    buildNodes: ({ attrs }) => ({
-      positionNode: attrs.position,
-      sizeNode: float(size),
-      colorNode: attrs.aColor,
-      opacityNode: texture(map, uv()).a.mul(uOpacity),
-    }),
+    cacheKey: 'song-spirit-mote-sprite-v1',
+    buildNodes: ({ mat, attrs }) => {
+      mat._moteSize = size;
+      mat._uOpacity = opacity;
+      return {
+        positionNode: attrs.position,
+        sizeNode: refSize,
+        colorNode: attrs.aColor,
+        opacityNode: texture(map, uv()).a.mul(refOpacity),
+      };
+    },
   });
-  built.material.uniforms = { uOpacity };
+  built.material.uniforms = {
+    uOpacity: {
+      get value() { return built.material._uOpacity; },
+      set value(v) { built.material._uOpacity = v; },
+    },
+  };
   return {
     sprite: built.sprite,
     material: built.material,

@@ -3092,7 +3092,24 @@ export function createUrbanDynamicAssetGeometries({ compact = false } = {}) {
       taperedTube([[0.18, 1.74, 0.03], [0.20, 1.56, 0.18], [0.12, 1.49, 0.32]], [0.062, 0.056, 0.044], 7, 7, 0xffffff),
     ]),
   );
-  // 独立保留骑士上半身与马鞍 riderTop（配合写实 Horse.glb Morph 实例！）
+  // 独立保留骑士上半身与马鞍 riderTop（Node 兜底），以及流线贴背宋式雕鞍+薄障泥+马镫+缰绳 riderSaddle（精确匹配 Horse.glb 实测脊高 y≈1.37m 与马腹半宽 0.28m！）
+  const riderSaddle = joinParts([
+    // 贴背朱漆薄鞍垫 + 前后微翘鞍桥（严合 Horse.glb 脊背高度 y=1.37m，零悬空零陷背！）
+    boxPart([0.48, 0.055, 0.48], [0, 1.37, 0.02], 0x7c2d22),
+    boxPart([0.30, 0.080, 0.045], [0, 1.435, 0.22], 0x5c2419),
+    boxPart([0.32, 0.090, 0.045], [0, 1.445, -0.18], 0x5c2419),
+    // 左右薄皮障泥护片紧贴马腹两侧外缘（|x|=0.285 严密包覆马肋零穿插）
+    boxPart([0.026, 0.26, 0.40], [-0.285, 1.21, 0.02], 0x363f45),
+    boxPart([0.026, 0.26, 0.40], [0.285, 1.21, 0.02], 0x363f45),
+    // 左右皮镫带 + 铁马镫（严丝合缝承托跨鞍骑士双靴底！）
+    taperedTube([[-0.28, 1.31, 0.04], [-0.315, 0.86, 0.10]], [0.011, 0.010], 4, 4, 0x3d2a1b),
+    taperedTube([[0.28, 1.31, 0.04], [0.315, 0.86, 0.10]], [0.011, 0.010], 4, 4, 0x3d2a1b),
+    boxPart([0.048, 0.024, 0.090], [-0.315, 0.84, 0.11], 0x454a50),
+    boxPart([0.048, 0.024, 0.090], [0.315, 0.84, 0.11], 0x454a50),
+    // 双侧牛皮缰绳直连骑士双手与马衔
+    taperedTube([[-0.12, 1.59, 0.34], [-0.11, 1.45, 0.90]], [0.008, 0.007], 4, 5, 0x523b26),
+    taperedTube([[0.12, 1.59, 0.34], [0.11, 1.45, 0.90]], [0.008, 0.007], 4, 5, 0x523b26),
+  ]);
   const riderTop = joinParts([...riderNonTinted.slice(1).map(g => g.clone()), riderTinted.clone()]);
   const rider = joinParts([...riderNonTinted, riderTinted]);
 
@@ -3156,6 +3173,7 @@ export function createUrbanDynamicAssetGeometries({ compact = false } = {}) {
     donkeyPack,
     rider,
     riderTop,
+    riderSaddle,
     banner,
     pigeon,
   };

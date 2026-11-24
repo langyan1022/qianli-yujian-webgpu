@@ -1772,7 +1772,8 @@ export function createXianxiaTouringController({
 
       const fx = Math.sin(p.yaw), fz = -Math.cos(p.yaw);
       const rx = Math.cos(p.yaw), rz = Math.sin(p.yaw);
-      const baseSpeed = waterWalking ? (boost ? 16.5 : 8.2) : (boost ? 11.4 : 5.6);
+      // 地面漫步对齐真实人步速度 (2.55 m/s 稳步 / 6.2 m/s Shift 疾跑)，水上轻功凌波微步保持灵动 (6.8 / 13.5 m/s)，彻底告别滑冰飘浮感！
+      const baseSpeed = waterWalking ? (boost ? 13.5 : 6.8) : (boost ? 6.2 : 2.55);
       const moveSpeed = forward * baseSpeed * THREE.MathUtils.clamp(speedScale, 0.6, 1.4);
       const dx = fx * moveSpeed * dt;
       const dz = fz * moveSpeed * dt;

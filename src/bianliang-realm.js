@@ -651,9 +651,9 @@ async function initBianliangRealm() {
   }
 
   const QUALITY_PRESETS = [
-    { key: 'high', label: '高', pixelRatio: 1.25, shadows: true, shadowSize: 1024, bloom: 'night', far: 6800 },
-    { key: 'medium', label: '流畅', pixelRatio: 1.0, shadows: true, shadowSize: 1024, bloom: false, far: 6600 },
-    { key: 'low', label: '极速', pixelRatio: 0.85, shadows: false, shadowSize: 512, bloom: false, far: 6400 },
+    { key: 'high', label: '高', pixelRatio: 1.25, shadows: true, shadowSize: 1024, bloom: 'night', far: 3600 },
+    { key: 'medium', label: '流畅', pixelRatio: 1.0, shadows: true, shadowSize: 1024, bloom: false, far: 3100 },
+    { key: 'low', label: '极速', pixelRatio: 0.85, shadows: false, shadowSize: 512, bloom: false, far: 2500 },
   ];
   function applyQuality(idx, notify = false) {
     qualityIdx = ((idx % QUALITY_PRESETS.length) + QUALITY_PRESETS.length) % QUALITY_PRESETS.length;

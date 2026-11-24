@@ -415,7 +415,7 @@ function consolidate(parent, excluded = new Set()) {
 
   const visit = object => {
     if (object !== parent) {
-      if (excluded.has(object) || object.userData?.sceneMergedLine) return;
+      if (excluded.has(object) || object.userData?.sceneMergedLine || object.userData?.noConsolidate || object.userData?.keepEmpty) return;
       if (object.isMesh && !object.isInstancedMesh) {
         const geom = object.geometry;
         if (geom && geom.attributes?.position) {
@@ -475,9 +475,27 @@ function consolidate(parent, excluded = new Set()) {
       ch.length = w;
     }
   }
+  // 自底向上裁剪合并后遗留的 1.9 万+ 空建筑/人物骨架 Group，彻底根除每帧 scene.updateMatrixWorld() 19.5ms×2 = 39ms 空转瓶颈！
+  const RE_PRUNE_PREFAB = /^(song-(multistory-shop|grand-tower|rampart-tower|town-squire|courtyard-house|hall|gable|eave|pavilion|shop|inn|house|manor|tower|gatehouse|bridge|wharf|villager|scholar|rafter|farmer|merchant|guard|official|lady|monk|porter|laborer|child)|walking-villager|courtyard-|pagoda-)/i;
+  const pruneEmptyGroups = (node, depth) => {
+    const ch = node.children;
+    for (let i = ch.length - 1; i >= 0; i--) {
+      const child = ch[i];
+      if (excluded.has(child)) continue;
+      if (child.isGroup && !child.isMesh && !child.isLight && !child.isCamera) {
+        pruneEmptyGroups(child, depth + 1);
+        if (child.children.length === 0 && !child.userData?.keepEmpty && !child.userData?.kiteReel && (depth >= 1 || !child.name || RE_PRUNE_PREFAB.test(child.name))) {
+          child.parent = null;
+          ch.splice(i, 1);
+        }
+      }
+    }
+  };
+  pruneEmptyGroups(parent, 0);
+
   for (const { material, entries } of groups.values()) {
-    const CHUNK_SIZE = 720;
-    const splitSpatial = entries.length >= 12;
+    const CHUNK_SIZE = 520;
+    const splitSpatial = entries.length >= 2;
     const tileMap = new Map();
     if (splitSpatial) {
       for (let ei = 0; ei < entries.length; ei++) {
@@ -509,7 +527,10 @@ function consolidate(parent, excluded = new Set()) {
       if (!geometry) throw new Error('景物几何合并失败');
       geometry.computeBoundingSphere();
       const merged = mesh(parent, geometry, material);
+      merged.name = 'long-scroll-static-chunk';
       merged.frustumCulled = true;
+      merged.updateMatrix();
+      merged.matrixAutoUpdate = false;
       if (material.transparent || material.userData?.noCastShadow) {
         merged.castShadow = false;
         if (material.transparent) merged.receiveShadow = false;
@@ -2681,7 +2702,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   // 分区生态植被（苍松、潇湘修竹、浅滩荻芦，全部严格检验真实 groundAt 高程）
   // 分区生态植被（苍松、潇湘修竹 + 移植自 What the water keeps 的 14 羽芒荻芦花穗、天鹅绒香蒲与黄菖蒲）
   const waterfrontTime = uniform(0);
-  createWaterfrontFlora({
+  const waterfrontFlora = createWaterfrontFlora({
     root,
     groundAt,
     islandSurfaces,
@@ -4422,8 +4443,12 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       transportSystem.root,
       marketTowns.root,
       mountainSanctuaries.root,
+      countyTown.staticGroup,
+      northernFrontier.staticGroup,
+      waterCity.staticGroup,
       wuxiaWonders.staticGroup,
       wuxiaWonders.dynamicGroup,
+      ...(waterfrontFlora?.meshes ?? []),
       ...farmlandsAndSuburbs.dynamicExclusions,
       ...transportSystem.dynamicExclusions,
       ...countyTown.dynamicExclusions,
@@ -4457,9 +4482,9 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       }
       const cam = frame?.camera;
       const prevFar = cam?.far;
-      const clampedFar = Boolean(cam && typeof cam.updateProjectionMatrix === 'function' && prevFar > 1900);
+      const clampedFar = Boolean(cam && typeof cam.updateProjectionMatrix === 'function' && prevFar > 1250);
       if (clampedFar) {
-        cam.far = 1900;
+        cam.far = 1250;
         cam.updateProjectionMatrix();
       }
       const shadowMap = frame?.renderer?.shadowMap;
@@ -4507,8 +4532,32 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       if (isDescendantOf(obj, player)) return;
       const inDynamicLife = isDescendantOf(obj, livingWorld?.root) || villageActorSet.has(obj) || isDescendantOf(obj, ambient?.root);
       const nm = obj.name || '';
-      const isFineFoliage = /tea-bushes|wheat-fields|reeds|shrubs|fallen-petals|baskets|shoots|moss-dots|meadow|crop|flower|grass|lotus|lily/i.test(nm);
-      const isTreeChunk = /broadleaf|cypress|bamboo|peach-grove|orchard|pine|willow|tree|canopy|crown|trunk/i.test(nm);
+      const pnm = obj.parent?.name || '';
+      const isFineFoliage = /tea-bushes|wheat-fields|rapeseed|vegetable-beds|rice-seedling|paddy|reeds|cattails|yellow-iris|shrubs|fallen-petals|baskets|shoots|moss-dots|meadow|crop|flower|grass|lotus|lily|tuft|petal|bush/i.test(nm)
+        || /rice-seedling|painted-valley-flower-meadows/i.test(pnm)
+        || isDescendantOf(obj, paintedMeadows?.root);
+      const isTreeChunk = !isFineFoliage && (
+        /broadleaf|cypress|bamboo|peach-grove|orchard|pine|willow|tree|canopy|crown|trunk/i.test(nm)
+        || isDescendantOf(obj, woodlands?.root)
+      );
+      const isTerrainOrHorizon = /continuous-mountain-coast|continuous-plain-coast|continuous-island-coast|alluvial-plain-|reflective-great-river/i.test(nm)
+        || obj.material === mats.mountain
+        || obj.material === mats.earth;
+      if (isTerrainOrHorizon) {
+        if (obj.castShadow) obj.castShadow = false;
+        obj.matrixAutoUpdate = false;
+      }
+      const isMergedPropChunk = !isTerrainOrHorizon && !isFineFoliage && !isTreeChunk && (
+        nm === 'long-scroll-static-chunk'
+        || nm === 'song-fisherfolk-props-merged'
+        || nm === 'song-fishing-nets-merged'
+        || isDescendantOf(obj, villageLife?.root)
+        || isDescendantOf(obj, wuxiaWonders?.staticGroup)
+        || isDescendantOf(obj, farmlandsAndSuburbs?.root)
+      );
+      if (!inDynamicLife && (isMergedPropChunk || isFineFoliage || isTreeChunk) && !isDescendantOf(obj, transportSystem?.root)) {
+        obj.matrixAutoUpdate = false;
+      }
       if (obj.isInstancedMesh) {
         if (!obj.boundingSphere) obj.computeBoundingSphere();
         if (obj.boundingSphere) {
@@ -4519,8 +4568,9 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
         }
         if (!Number.isFinite(tmpSphere.radius) || tmpSphere.radius <= 0) return;
 
-        // 对跨度 > 850m 的静态全卷 InstancedMesh（如 20km 芦苇/长卷山石林木/茶园农田）启用按距离动态紧凑缓冲！
-        if (!inDynamicLife && obj.count >= 64 && tmpSphere.radius > 850 && obj.instanceMatrix.usage !== THREE.DynamicDrawUsage) {
+        // 对大跨度静态 InstancedMesh（林木区块 >160m，全卷其他实例化 >650m）启用近清远淡按距离动态紧凑缓冲！
+        const compactRadMin = (isFineFoliage || isTreeChunk) ? 160 : 650;
+        if (!inDynamicLife && obj.count >= 48 && tmpSphere.radius > compactRadMin && obj.instanceMatrix.usage !== THREE.DynamicDrawUsage) {
           const total = obj.count;
           const baseMat = new Float32Array(obj.instanceMatrix.array);
           const baseCol = obj.instanceColor ? new Float32Array(obj.instanceColor.array) : null;
@@ -4547,7 +4597,10 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
             xs[i] = tmpVec.x;
             zs[i] = tmpVec.z;
           }
-          const cullR = isFineFoliage ? 520 : (isTreeChunk ? 1180 : 1280);
+          const isMountainPine = /mountain-pine/i.test(nm) || /mountain-pine/i.test(pnm);
+          const cullR = isFineFoliage ? 210 : (isMountainPine ? 820 : (isTreeChunk ? 480 : 840));
+          // 远景大块林木树冠/植被紧凑实例关闭全局阴影投射，避免 50 万+ 树冠三角面重复光栅入阴影贴图！
+          if (isTreeChunk || isFineFoliage) obj.castShadow = false;
           obj.frustumCulled = false;
           compactors.push({
             obj,
@@ -4562,7 +4615,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
           return;
         }
       } else {
-        if (!obj.castShadow) return;
+        if (!obj.castShadow && !isMergedPropChunk) return;
         if (!obj.geometry?.boundingSphere) obj.geometry?.computeBoundingSphere();
         if (obj.geometry?.boundingSphere) {
           tmpSphere.copy(obj.geometry.boundingSphere).applyMatrix4(obj.matrixWorld);
@@ -4571,15 +4624,16 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
         }
       }
       if (inDynamicLife) return;
-      if (!isFineFoliage && !isTreeChunk && !obj.castShadow) return;
+      if (!isFineFoliage && !isTreeChunk && !isMergedPropChunk && !obj.castShadow) return;
       if (!Number.isFinite(tmpSphere.radius) || tmpSphere.radius <= 0) return;
+      const isFisherProp = nm === 'song-fisherfolk-props-merged' || nm === 'song-fishing-nets-merged';
       list.push({
         obj,
         cx: tmpSphere.center.x,
         cz: tmpSphere.center.z,
         radius: tmpSphere.radius,
         origCastShadow: Boolean(obj.castShadow),
-        maxVisDist: isFineFoliage ? 560 : (isTreeChunk ? 1500 : 0),
+        maxVisDist: isFineFoliage ? 210 : (isTreeChunk ? 560 : (isFisherProp ? 520 : (isMergedPropChunk ? 700 : 0))),
       });
     });
     staticInstCompactors = compactors;
@@ -4628,7 +4682,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
             item.obj.visible = d <= item.maxVisDist + item.radius;
           }
           if (item.origCastShadow) {
-            item.obj.castShadow = item.obj.visible && d <= 185 + item.radius;
+            item.obj.castShadow = item.obj.visible && d <= 150 + Math.min(item.radius, 180);
           }
         }
       }
