@@ -52,7 +52,7 @@
       "clipName": "Walk",
       "runClipName": "Run",
       "numFrames": 12,
-      "targetHeight": 0.82,
+      "targetHeight": 0.94,
       "alignMinYToZero": true,
       "nearLODSlots": 8,
       "nearLODDist": 46
