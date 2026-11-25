@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 
 export const BLADE_COLORS = Object.freeze([
   0x2a5a66,

@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { SCROLL_MAPPING, SCROLL_SEGMENTS } from './scroll-profile.js';
 import { WORLD_DISTRICTS, districtAt } from './world-plan.js';
 

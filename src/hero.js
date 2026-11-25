@@ -1,5 +1,5 @@
-import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import * as THREE from 'three/webgpu';
+import { createSongGLTFLoader } from './gltf-loader-factory.js';
 import {
   Fn,
   If,
@@ -2647,7 +2647,7 @@ export function createHero() {
         : './assets/hero-lixiaoyao.glb?v=9';
       const yawOverrideDeg = params.has('heroYaw') ? Number(params.get('heroYaw')) : null;
       const glbBaseYaw = Number.isFinite(yawOverrideDeg) ? THREE.MathUtils.degToRad(yawOverrideDeg) : Math.PI;
-      const loader = new GLTFLoader();
+      const loader = createSongGLTFLoader();
       player.userData.hero.glbReadyPromise = new Promise(resolve => {
         loader.load(
           glbUrl,

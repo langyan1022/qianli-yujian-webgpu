@@ -203,7 +203,11 @@ test('所有核心原生 TSL 材质与多像素 WebGPU 粒子系统构造无报�
   assert.equal(fs.existsSync(path.join(rootDir, 'public', 'crimson-loong-realm.html')), true, '应保留原版 public/crimson-loong-realm.html');
 
   // 3) 汴梁宫殿主殿与东西配殿必须采用多层须弥座台基 + 四面青白石雕花护栏望柱，且严守北宋青灰瓦+青碧翠绿琉璃脊（非明清金黄大红！）
-  const blSrc = fs.readFileSync(path.join(srcDir, 'song-imperial-bianliang.js'), 'utf8');
+  const blFiles = [
+    path.join(srcDir, 'song-imperial-bianliang.js'),
+    ...collectJsFiles(path.join(srcDir, 'bianliang')),
+  ];
+  const blSrc = blFiles.map(f => fs.readFileSync(f, 'utf8')).join('\n');
   assert.ok(blSrc.includes('addStoneBalustradeSeg') && blSrc.includes('Math.max(2, tiers)'), '主要宫殿台基必须为多层并配青白石护栏');
   assert.ok(blSrc.includes('songPalaceTile') && blSrc.includes('songEmeraldGlaze') && !blSrc.includes('imperialGoldTile'), '宋宫屋瓦应为青灰筒板瓦配青碧翠绿琉璃脊饰，绝非明清金黄大顶');
   assert.ok(blSrc.includes('buildSongCaiLouHuanMen') && blSrc.includes('barbicanStyle') && blSrc.includes('buildBrickArchPortal'), '应包含《清明上河图》竹木彩楼欢门、两类北宋真实瓮城与砖券圆弧拱门洞');

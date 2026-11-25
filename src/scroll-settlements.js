@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { SCROLL_SITES } from './scroll-sites.js';
 import { scrollToWorldX, worldToScrollX, scrollDepthToWorldZ, riverCenterAt, riverHalfAt } from './scroll-world.js';
 import { SCROLL_SEGMENTS } from './scroll-profile.js';

@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { compilePlainWater } from './plains-and-basins.js';
 import {
   createWaterfrontFloraTSLMaterial,

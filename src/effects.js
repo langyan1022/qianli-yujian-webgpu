@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { FLIGHT } from './config.js';
 import { sampleRiverSurfaceY } from './river.js';
 import {

@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { createBoatSailTSLMaterial } from './tsl/terrain-foliage-node.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLOBAL_WIND_UNIFORMS } from './wind-field.js';

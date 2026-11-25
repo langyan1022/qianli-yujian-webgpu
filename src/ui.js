@@ -1,3 +1,4 @@
+import { createEventScope } from './lifecycle.js';
 import { LANDMARKS, WORLD_BOUNDS, INTRO_TIMING } from './config.js';
 import {formatTime,medalTargetsFor} from './challenge.js';
 import { TELEPORT_FORMATION_SPECS } from './teleport-formations.js';
@@ -11,6 +12,7 @@ const scoreText = value => Math.round(value || 0).toLocaleString('zh-CN');
 
 export class UI {
   constructor(callbacks = {}, { terrain = [] } = {}) {
+    this.events = createEventScope();
     this.callbacks = callbacks;
     this.mode = 'intro';
     this.state = null;
@@ -235,7 +237,7 @@ export class UI {
     this.header = this.root.querySelector('.hud-header');
     this.headerBottom = 160;
     this.lastChallengePhase = null;
-    addEventListener('resize', () => this.measureHeader());
+    addEventListener('resize', () => this.measureHeader(), { signal: this.events.signal });
     this.root.addEventListener('click', event => {
       const button = event.target.closest('button');
       if (!button || button.disabled) return;
@@ -268,9 +270,9 @@ export class UI {
       else if (action === 'hideHelp') this.hideHelp();
       else if (action === 'hints') this.toggleHints();
       else callbacks[action]?.();
-    });
-    this.elements['route-picker'].addEventListener('click',event=>{if(event.target===this.elements['route-picker'])this.hideRoutePicker();});
-    this.elements['teleport-picker'].addEventListener('click',event=>{if(event.target===this.elements['teleport-picker'])this.hideTeleportPicker();});
+    }, { signal: this.events.signal });
+    this.elements['route-picker'].addEventListener('click',event=>{if(event.target===this.elements['route-picker'])this.hideRoutePicker();}, { signal: this.events.signal });
+    this.elements['teleport-picker'].addEventListener('click',event=>{if(event.target===this.elements['teleport-picker'])this.hideTeleportPicker();}, { signal: this.events.signal });
     this.map.addEventListener('click',event=>{
       const rect=this.map.getBoundingClientRect();
       const mx=((event.clientX-rect.left)/Math.max(1,rect.width))*this.map.width;
@@ -285,10 +287,10 @@ export class UI {
         event.stopPropagation();
         this.toast(`太极八卦金阵 · ${hit.name}（御剑飞入城池上空金阵即可选择传送目的地）`,3.4);
       }
-    });
-    this.elements['painting-zoom-range'].addEventListener('input',event=>this.setPaintingZoom(Number(event.target.value)));
-    this.elements['painting-viewer'].addEventListener('click',event=>{if(event.target===this.elements['painting-viewer'])this.hidePaintingViewer();});
-    this.elements['painting-scroll'].addEventListener('scroll',()=>this.updatePaintingMinimap());
+    }, { signal: this.events.signal });
+    this.elements['painting-zoom-range'].addEventListener('input',event=>this.setPaintingZoom(Number(event.target.value)), { signal: this.events.signal });
+    this.elements['painting-viewer'].addEventListener('click',event=>{if(event.target===this.elements['painting-viewer'])this.hidePaintingViewer();}, { signal: this.events.signal });
+    this.elements['painting-scroll'].addEventListener('scroll',()=>this.updatePaintingMinimap(), { signal: this.events.signal });
     this.elements['painting-minimap']=this.root.querySelector('.painting-minimap');
     this.elements['painting-window']=this.root.querySelector('.painting-window');
     this.elements['painting-minimap'].addEventListener('pointerdown',event=>{
@@ -297,17 +299,17 @@ export class UI {
       const viewport=this.elements['painting-scroll'];
       viewport.scrollLeft=ratio*viewport.scrollWidth-viewport.clientWidth/2;
       this.updatePaintingMinimap();
-    });
-    this.elements['painting-scroll'].querySelector('img').addEventListener('dblclick',event=>{if(this.paintingViewerVisible)this.zoomPaintingAt(event);});
+    }, { signal: this.events.signal });
+    this.elements['painting-scroll'].querySelector('img').addEventListener('dblclick',event=>{if(this.paintingViewerVisible)this.zoomPaintingAt(event);}, { signal: this.events.signal });
     this.touchMode=matchMedia('(pointer: coarse)').matches||location.search.includes('touch');
     this.hintsCollapsed=false;
     try{this.hintsCollapsed=localStorage.getItem('qianli-hints-collapsed')==='1';}catch(error){this.hintsCollapsed=false;}
     this.elements['speed-range']=this.root.querySelector('.speed-range');
     this.elements['speed-range-value']=this.root.querySelector('.speed-range-value');
-    this.elements['speed-range'].addEventListener('input',event=>{this.setSpeedScale(Number(event.target.value));this.callbacks.speedScale?.(Number(event.target.value));});
+    this.elements['speed-range'].addEventListener('input',event=>{this.setSpeedScale(Number(event.target.value));this.callbacks.speedScale?.(Number(event.target.value));}, { signal: this.events.signal });
     this.elements['stick-sens-range']=this.root.querySelector('.stick-sens-range');
     this.elements['stick-sens-value']=this.root.querySelector('.stick-sens-value');
-    this.elements['stick-sens-range']?.addEventListener('input',event=>{this.setStickSensitivity(Number(event.target.value));this.callbacks.stickSensitivity?.(Number(event.target.value));});
+    this.elements['stick-sens-range']?.addEventListener('input',event=>{this.setStickSensitivity(Number(event.target.value));this.callbacks.stickSensitivity?.(Number(event.target.value));}, { signal: this.events.signal });
     this.elements['gallery-panel']=this.root.querySelector('.gallery-panel');
     this.elements['gallery-count']=this.root.querySelector('.gallery-count');
     this.elements['gallery-grid']=this.root.querySelector('.gallery-grid');
@@ -319,18 +321,18 @@ export class UI {
     this.elements['gallery-grid'].addEventListener('click',event=>{
       const item=event.target.closest('.gallery-open');
       if(item)this.openGalleryImage(Number(item.dataset.index));
-    });
-    this.elements['gallery-filter'].addEventListener('change',()=>this.renderGalleryGrid());
+    }, { signal: this.events.signal });
+    this.elements['gallery-filter'].addEventListener('change',()=>this.renderGalleryGrid(), { signal: this.events.signal });
     this.elements['quality-select']=this.root.querySelector('.quality-select');
     this.elements['fps-checkbox']=this.root.querySelector('.fps-checkbox');
     this.elements['fps-badge']=this.root.querySelector('.fps-badge');
     this.elements['pointer-lock-checkbox']=this.root.querySelector('.pointer-lock-checkbox');
-    this.elements['quality-select'].addEventListener('change',event=>this.callbacks.quality?.(event.target.value));
-    this.elements['fps-checkbox'].addEventListener('change',event=>this.setFpsVisible(event.target.checked));
-    this.elements['pointer-lock-checkbox']?.addEventListener('change',event=>this.callbacks.pointerLock?.(event.target.checked));
+    this.elements['quality-select'].addEventListener('change',event=>this.callbacks.quality?.(event.target.value), { signal: this.events.signal });
+    this.elements['fps-checkbox'].addEventListener('change',event=>this.setFpsVisible(event.target.checked), { signal: this.events.signal });
+    this.elements['pointer-lock-checkbox']?.addEventListener('change',event=>this.callbacks.pointerLock?.(event.target.checked), { signal: this.events.signal });
     this.elements['camera-range']=this.root.querySelector('.camera-range');
     this.elements['camera-range-value']=this.root.querySelector('.camera-range-value');
-    this.elements['camera-range'].addEventListener('input',event=>{this.setCameraDistance(Number(event.target.value));this.callbacks.cameraDistance?.(Number(event.target.value));});
+    this.elements['camera-range'].addEventListener('input',event=>{this.setCameraDistance(Number(event.target.value));this.callbacks.cameraDistance?.(Number(event.target.value));}, { signal: this.events.signal });
     this.root.querySelector('.game-hud').append(this.root.querySelector('.photo-frame'));
     this.hintToggle=this.root.querySelector('.hint-toggle');
     this.applyHints();
@@ -368,7 +370,7 @@ export class UI {
         const index=buttons.indexOf(document.activeElement);
         event.preventDefault();buttons[(index+(event.shiftKey?-1:1)+buttons.length)%buttons.length]?.focus();
       }
-    },true);
+    }, { capture: Boolean(true), signal: this.events.signal });
     this.setMode('intro');
     this.intro(0);
     this.measureHeader();
@@ -521,7 +523,7 @@ export class UI {
     for(const img of this.elements['painting-viewer'].querySelectorAll('img[data-src]')){
       if(!img.getAttribute('src')){
         img.src=img.dataset.src;
-        img.addEventListener('load',()=>this.updatePaintingMinimap(),{once:true});
+        img.addEventListener('load',()=>this.updatePaintingMinimap(), { once:true, signal: this.events.signal });
       }
     }
     this.paintingResumeOnClose=this.routePickerVisible?this.routeResumeOnClose:this.mode==='playing';
@@ -1976,6 +1978,10 @@ export class UI {
         ?? (nearest && nearestDist < 900 ? `${nearest.name}附近` : '千里江面');
       this.elements['map-player-status'].textContent = `当前位置：${locLabel} · 朝向 ${compass}`;
     }
+  }
+
+  dispose() {
+    this.events.dispose();
   }
 }
 

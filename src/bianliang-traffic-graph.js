@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 
 // ============================================================================
 // 《天际线》式北宋东京汴梁全城路网与建筑节点图系统 (BianliangTrafficGraph)

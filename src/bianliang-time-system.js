@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 
 // ============================================================================
 // 北宋东京开封府 · 十二时辰历法与全城统一调度时钟 (BianliangTimeSystem)

@@ -39,7 +39,9 @@ import {
   deferAsyncAssetPacksUntilBootComplete,
   releaseAsyncAssetPacksAfterBoot,
 } from './instanced-morph-pipeline.js';
+import { createEventScope } from './lifecycle.js';
 import './style.css';
+const events = createEventScope();
 const safeStorage={
   getItem(key){try{return window.localStorage.getItem(key);}catch(error){return null;}},
   setItem(key,value){try{window.localStorage.setItem(key,value);}catch(error){/* 本地存储不可用时忽略 */}},
@@ -53,7 +55,7 @@ let altitudeHaze=null;
 }
 let debugPlan=null;
 if(bootDebug){debugPlan=document.createElement('div');debugPlan.id='debug-plan';document.body.appendChild(debugPlan);}
-const bootMark=(label)=>window.performance&&bootDebug&&console.log('[boot]',label,Math.round(performance.now()));
+const bootMark=(label)=>window.performance&&bootDebug&&console.debug('[boot]',label,Math.round(performance.now()));
 bootMark('module-start');
 
 const canvasElement=document.querySelector('#game');
@@ -65,12 +67,12 @@ function showContextLostOverlay(){
   const title=document.createElement('p');title.className='boot-title';title.textContent='画面暂时中断';
   const note=document.createElement('p');note.className='boot-note';note.textContent='显卡上下文丢失，正在尝试恢复。若长时间停在这里，请点击下面按钮重新载入。';
   const button=document.createElement('button');button.type='button';button.className='context-reload';button.textContent='重新载入';
-  button.addEventListener('click',()=>location.reload());
+  button.addEventListener('click',()=>location.reload(), { signal: events.signal });
   overlay.append(title,note,button);
   document.body.append(overlay);
 }
-canvasElement.addEventListener('webglcontextlost',event=>{event.preventDefault();showContextLostOverlay();});
-canvasElement.addEventListener('webglcontextrestored',()=>{document.getElementById('context-lost')?.remove();});
+canvasElement.addEventListener('webglcontextlost',event=>{event.preventDefault();showContextLostOverlay();}, { signal: events.signal });
+canvasElement.addEventListener('webglcontextrestored',()=>{document.getElementById('context-lost')?.remove();}, { signal: events.signal });
 (async () => {
 await new Promise(resolve => setTimeout(resolve, 0));
 let renderer=null,isWebGPU=false,backendLabel='',gpuInfo=null;
@@ -155,7 +157,7 @@ if(new URLSearchParams(location.search).has('heroPreview')){
     }
   };
   renderQuad();
-  window.addEventListener('resize',renderQuad);
+  window.addEventListener('resize',renderQuad, { signal: events.signal });
   if(typeof ResizeObserver!=='undefined')new ResizeObserver(renderQuad).observe(document.documentElement);
   window.__heroPreviewReady=true;
   return;
@@ -207,7 +209,7 @@ if(new URLSearchParams(location.search).has('cityPreview')){
     }
   };
   renderCityQuad();
-  window.addEventListener('resize',renderCityQuad);
+  window.addEventListener('resize',renderCityQuad, { signal: events.signal });
   if(typeof ResizeObserver!=='undefined')new ResizeObserver(renderCityQuad).observe(document.documentElement);
   window.__cityPreviewReady=true;
   return;
@@ -460,7 +462,7 @@ const touch=createTouchControls({
 ui.setStickSensitivity(touch.sensitivity);
 ui.setMuted(audio.muted);
 const syncFullscreenLabel=()=>{const button=document.querySelector('.menu-choice[data-action="fullscreen"]');if(button)button.textContent=document.fullscreenElement?'退出全屏':'全屏游览';};
-document.addEventListener('fullscreenchange',syncFullscreenLabel);
+document.addEventListener('fullscreenchange',syncFullscreenLabel, { signal: events.signal });
 const progression=createProgression();
 ui.setCultivation(progression.snapshot());
 function refreshBladeTint(){
@@ -528,7 +530,7 @@ function enterBianliangRealm({returnState=null}={}){
   realmIframeEl.addEventListener('load',()=>{
     focusSecretRealmFrame();
     setTimeout(focusSecretRealmFrame,120);
-  });
+  }, { signal: events.signal });
   realmIframeEl.src='./bianliang-realm.html?v=bl2';
   realmOverlayEl.appendChild(realmIframeEl);
   document.body.appendChild(realmOverlayEl);
@@ -593,7 +595,7 @@ function enterCrimsonLoongRealm({initialTime=8.2,returnState=null}={}){
   realmIframeEl.addEventListener('load',()=>{
     focusSecretRealmFrame();
     setTimeout(focusSecretRealmFrame,120);
-  });
+  }, { signal: events.signal });
   realmIframeEl.src=`./crimson-loong-realm.html?t=${Number(initialTime||8.2).toFixed(1)}&v=cl3`;
   realmOverlayEl.appendChild(realmIframeEl);
   document.body.appendChild(realmOverlayEl);
@@ -688,7 +690,7 @@ addEventListener('message',event=>{
   }else if(d.type==='complete-realm-teleport'){
     completeSecretRealmTeleport(d.targetId);
   }
-});
+}, { signal: events.signal });
 progression.onChange(()=>{
   refreshBladeTint();
   ui.setCultivation(progression.snapshot());
@@ -1370,7 +1372,7 @@ addEventListener('keydown',event=>{
   if(event.code==='Enter'&&mode==='intro'){begin();return;}
   if(event.code==='KeyW'){endOrbitDrag();orbit.active=false;pointer.x=pointer.y=0;}
   keys.add(event.code);
-});
+}, { signal: events.signal });
 addEventListener('keyup',event=>{
   keys.delete(event.code);
   if(inSecretRealm){
@@ -1384,8 +1386,8 @@ addEventListener('keyup',event=>{
       },'*');
     }catch(e){/* 忽略跨窗口转发异常 */}
   }
-});
-addEventListener('blur',()=>{if(inSecretRealm)return;keys.clear();pause();});
+}, { signal: events.signal });
+addEventListener('blur',()=>{if(inSecretRealm)return;keys.clear();pause();}, { signal: events.signal });
 addEventListener('mousemove',event=>{
   if(mode!=='playing'||interiorGuide.isPanelOpen){pointer.x=pointer.y=0;return;}
   if(touch.enabled){pointer.x=pointer.y=0;return;}
@@ -1409,29 +1411,29 @@ addEventListener('mousemove',event=>{
   pointer.x=(event.clientX/innerWidth-.5)*2;
   pointer.y=(.5-event.clientY/innerHeight)*2;
   pointerActiveUntil=performance.now()+2500;
-});
+}, { signal: events.signal });
 renderer.domElement.addEventListener('pointerdown',event=>{
   if(event.button!==1||mode!=='playing'||interiorGuide.isPanelOpen)return;
   event.preventDefault();orbit.active=orbit.dragging=true;orbit.x=event.clientX;orbit.y=event.clientY;
   pointer.x=pointer.y=0;orbit.pointerId=event.pointerId;renderer.domElement.setPointerCapture(event.pointerId);
-});
+}, { signal: events.signal });
 function endOrbitDrag(){
   orbit.dragging=false;
   if(orbit.pointerId!==null&&renderer.domElement.hasPointerCapture(orbit.pointerId))renderer.domElement.releasePointerCapture(orbit.pointerId);
   orbit.pointerId=null;
 }
-addEventListener('pointerup',event=>{if(!(event.buttons&4))endOrbitDrag();});
-renderer.domElement.addEventListener('pointercancel',endOrbitDrag);
-renderer.domElement.addEventListener('lostpointercapture',endOrbitDrag);
-renderer.domElement.addEventListener('auxclick',event=>{if(event.button===1)event.preventDefault();});
+addEventListener('pointerup',event=>{if(!(event.buttons&4))endOrbitDrag();}, { signal: events.signal });
+renderer.domElement.addEventListener('pointercancel',endOrbitDrag, { signal: events.signal });
+renderer.domElement.addEventListener('lostpointercapture',endOrbitDrag, { signal: events.signal });
+renderer.domElement.addEventListener('auxclick',event=>{if(event.button===1)event.preventDefault();}, { signal: events.signal });
 renderer.domElement.addEventListener('wheel',event=>{
   if(mode!=='playing'||interiorGuide.isPanelOpen||!orbit.active)return;
   event.preventDefault();
   const delta=event.deltaY*(event.deltaMode===1?16:event.deltaMode===2?innerHeight:1);
   orbit.distance=THREE.MathUtils.clamp(orbit.distance*Math.exp(delta*.0015),2.4,10);
-},{passive:false});
-renderer.domElement.addEventListener('pointerleave',()=>{if(!isPointerLocked())pointer.x=pointer.y=0;});
-renderer.domElement.addEventListener('click',()=>{audio.unlock();if(mode==='playing'&&!photoMode&&!interiorGuide.isPanelOpen)requestCanvasPointerLock();});
+}, { passive:false, signal: events.signal });
+renderer.domElement.addEventListener('pointerleave',()=>{if(!isPointerLocked())pointer.x=pointer.y=0;}, { signal: events.signal });
+renderer.domElement.addEventListener('click',()=>{audio.unlock();if(mode==='playing'&&!photoMode&&!interiorGuide.isPanelOpen)requestCanvasPointerLock();}, { signal: events.signal });
 const syncViewportSize=()=>{
   const el=renderer.domElement;
   const w=Math.max(1,Math.round(el?.clientWidth||window.innerWidth||1280));
@@ -1441,7 +1443,8 @@ const syncViewportSize=()=>{
   renderer.setSize(w,h,false);
   rendering.resize(w,h);
 };
-addEventListener('resize',syncViewportSize);
+addEventListener('resize',syncViewportSize, { signal: events.signal });
+addEventListener('pagehide',()=>{events.dispose();ui?.dispose?.();touch?.dispose?.();interiorGuide?.dispose?.();},{once:true});
 if(typeof ResizeObserver!=='undefined'&&renderer.domElement){new ResizeObserver(syncViewportSize).observe(renderer.domElement);}
 syncViewportSize();
 

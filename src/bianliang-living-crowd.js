@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { uniform } from 'three/tsl';
 import { BIANLIANG_SPEC, createBianliangBridgeSpecs } from './bianliang-terrain-water.js';

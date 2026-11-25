@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 
 const TAU = Math.PI * 2;
 const hash = (a, b = 0) => {

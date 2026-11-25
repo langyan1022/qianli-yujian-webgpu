@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { worldToScrollX } from './scroll-world.js';
 import { buildSongFigure, buildAnimatedSongWalker } from './song-creatures.js';
 import {

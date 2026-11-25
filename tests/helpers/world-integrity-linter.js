@@ -8,9 +8,9 @@
 //   5. 水文连通与桥下净空门禁（Hydrology, Moat Bridge & Millstream Clearance Audit）
 // ============================================================================
 
-import * as THREE from 'three';
-import { STAIR_AUDIT_LOG } from './song-architecture-kit.js';
-import { MILITARY_CAMP_SPECS } from './song-wuxia-wonders-and-camps.js';
+import * as THREE from 'three/webgpu';
+import { STAIR_AUDIT_LOG } from '../../src/song-architecture-kit.js';
+import { MILITARY_CAMP_SPECS } from '../../src/song-wuxia-wonders-and-camps.js';
 
 export function auditProceduralWorldIntegrity(world) {
   const issues = [];

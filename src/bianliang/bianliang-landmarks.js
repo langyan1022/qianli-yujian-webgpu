@@ -1,0 +1,952 @@
+import * as THREE from 'three/webgpu';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { addOpenCarvedDoors, furnishFanlouWineHall } from '../song-interiors.js';
+import { computeYamenEnterableEntry } from '../song-interior-guide.js';
+import {
+  getSongArchTextures,
+  getSongArchKitMaterials,
+  getCurvedXieshanRoofGeometries,
+  addSongGuardianLionPair,
+  addSongDrumStonePair,
+  buildAncientGnarledGinkgo,
+  buildSongCurvedOctagonalPagoda,
+  addDougongBracketRow,
+  buildSongSteppedApproach,
+  buildSongGrandTower,
+  buildSongArchedSkybridge,
+  addCraggyCliffBoulders,
+  resetStairAuditLog,
+  registerWalkableRamp,
+  registerWalkablePlatform,
+  finalizeWalkableArchitectureSurfaces,
+  sampleWalkableArchitectureY,
+} from '../song-architecture-kit.js';
+import {
+  getSongCityWallMaterials,
+  addBatteredBrickBlock,
+  buildSongWallParapets,
+  buildSongRampartTower,
+} from '../song-city-wall-kit.js';
+import {
+  createSongPlaqueTexture,
+  buildSongBellOrDrumTower,
+  buildSongConfucianTemple,
+  buildSongYamenCompound,
+  buildSongPleasurePavilion,
+  buildSongWasheTheater,
+  buildUrbanAristocratMansion,
+} from '../song-city-landmarks.js';
+import { createOctagonalCurvedRoofGeometry } from '../song-pagoda.js';
+import { buildSongFigure, buildAnimatedSongWalker } from '../song-creatures.js';
+import { createBoatMaterials, createBoat } from '../boat.js';
+import { createBoatSailTSLMaterial } from '../tsl/terrain-foliage-node.js';
+import { createBianliangLivingCrowd } from '../bianliang-living-crowd.js';
+import { createBianliangTrafficGraph } from '../bianliang-traffic-graph.js';
+import { createRoadCorridorGuard } from '../road-corridor-guard.js';
+import { createBianliangAtmosphereFX } from '../bianliang-atmosphere-fx.js';
+import {
+  BIANLIANG_SPEC,
+  createBianliangGroundAt,
+  createBianliangBridgeSpecs,
+} from '../bianliang-terrain-water.js';
+import {
+  getRealisticSurfaceTextures,
+  createRealisticSongWaterMaterial,
+  buildRealisticSongTreeGroup,
+  createImperialLotusDrifts,
+} from '../bianliang-realism-kit.js';
+import { getGlobalWindState } from '../wind-field.js';
+import { SONG_BUILDING_BY_ID, createSongBuildingInstancer } from '../song-building-assets.js';
+import {
+  createSeededRng,
+  consolidateGroupByMaterial,
+  bakePrototypeParts,
+  createLightweightSongRoofGeo,
+  createBianliangBuildPrimitives,
+} from './bianliang-static-merge.js';
+
+export function buildBianliangLandmarks(ctx) {
+  const {
+    previewMode, rng, root, staticGroup, instancedGroup, dynamicGroup, groundAt, roadCorridorGuard, colliders, buildings, groundChecks, gateControllers, archTex, km, wallKitMats, songPalaceTile, songEmeraldGlaze, songPalaceWallBrick, songPalaceWallBrickDark, songPalaceTimber, songPalaceDougong, songPalaceWallWarm, songStonePave, songRoadFlagstone, songYuDaoStone, songRainbowTimber, songStrawAwning, songBannerCyan, songBannerRed, songBannerOchre, gateDoorCrimsonMat, gateIronStrapMat, gateBronzeStudMat, peonyCrimsonMat, peonyPinkMat, peonyGoldMat, gardenLoamMat, gardenShrubMat, ironPagodaGlaze, ironPagodaTrim, ironPagodaRoof, nightLanternRed, nightLanternGold, nightWindowGlow, mats, addBox, addCyl, addBeam, addMountedLantern, roofBuilder, addOrganicSongTree, pineBuilder, majorAvenuesX, majorAvenuesZ, ditchWaterMat, ditchBedMat,
+    plaqueTextures, makePlaqueMat, buildCityGate,
+    buildSongImperialHall, addFloweringBlossomTree, addGardenLanternPost, addSongGardenPavilion,
+  } = ctx;
+  // =========================================================================
+  // 7. 东京开封府真实考古坐标十二大传世地标 + 《清明上河图》竹木「彩楼欢门」+ 四园苑！
+  // =========================================================================
+  const reservedLandmarks = [];
+  const reserveBox = (x, z, hw, hd) => reservedLandmarks.push({ x0: x - hw, x1: x + hw, z0: z - hd, z1: z + hd });
+
+  // 辅助：建造《清明上河图》& 星球研究所《彩楼欢门拆解示意》正宗「竹木缚结·彩楼欢门」！
+  const buildSongCaiLouHuanMen = (hx, hz, { yaw = 0, scale = 1.0 } = {}) => {
+    const hy = BIANLIANG_SPEC.cityGroundY;
+    const hg = new THREE.Group();
+    hg.position.set(hx, hy, hz);
+    hg.rotation.y = yaw;
+    hg.scale.setScalar(scale);
+    staticGroup.add(hg);
+    // 底部四根高耸缚结主立柱 + 中段平座格子竹架 + 挑出反翘腰檐/上檐斜撑 + 顶冠双旗杆 + 彩绸绣球红灯笼！
+    const pXs = [-6.2, -2.4, 2.4, 6.2];
+    for (const px of pXs) {
+      const h = Math.abs(px) < 3 ? 11.4 : 9.4;
+      addBox(hg, [0.95, 0.65, 0.95], [px, 0.32, 0], km.marbleLight);
+      addCyl(hg, 0.16, 0.20, h, [px, 0.5 + h * 0.5, 0], km.cedarWarm, 7);
+      // 两侧外张竹木斜撑（《彩楼欢门拆解示意》灵魂剪影！）
+      if (Math.abs(px) > 5) {
+        const s = Math.sign(px);
+        addBeam(hg, [px, 5.4, 0], [px + s * 3.0, 8.2, 0], 0.08, km.cedarWarm, 5);
+        addBeam(hg, [px, 7.6, 0], [px + s * 3.4, 10.6, 0], 0.08, km.cedarWarm, 5);
+      }
+    }
+    for (const fy of [5.4, 7.4, 9.2]) {
+      addBox(hg, [13.2, 0.24, 0.36], [0, fy, 0], km.cedarWarm);
+      addBox(hg, [13.0, 0.42, 0.08], [0, fy - 0.34, 0.24], fy === 7.4 ? songBannerCyan : songBannerRed);
+    }
+    // 彩楼平座与斜格交叉竹网
+    addBox(hg, [6.2, 0.22, 1.8], [0, 7.2, 0], songPalaceTimber);
+    for (let xi = -2; xi <= 2; xi++) {
+      addBeam(hg, [xi * 1.1, 7.4, 0.3], [xi * 1.1 + 0.9, 10.6, 0.3], 0.055, km.cedarWarm, 5);
+      addBeam(hg, [xi * 1.1 + 0.9, 7.4, 0.3], [xi * 1.1, 10.6, 0.3], 0.055, km.cedarWarm, 5);
+    }
+    // 尖顶彩楼冠架 + 居中酒楼金匾 + 垂挂红金宫灯 + 两翼高挑酒旗！
+    addBeam(hg, [-2.8, 10.6, 0], [0, 14.2, 0], 0.10, songPalaceTimber, 5);
+    addBeam(hg, [2.8, 10.6, 0], [0, 14.2, 0], 0.10, songPalaceTimber, 5);
+    addBox(hg, [4.6, 1.25, 0.24], [0, 8.3, 0.36], km.towerPlaque);
+    for (const [lx, ly, lm] of [[-4.3, 5.2, nightLanternRed], [0, 5.2, nightLanternGold], [4.3, 5.2, nightLanternRed], [-2.0, 10.2, nightLanternGold], [2.0, 10.2, nightLanternGold]]) {
+      addMountedLantern(hg, { x: lx, topY: ly, z: 0.36, mat: lm, radius: 0.38, height: 0.74, cordLen: 0.28 });
+    }
+    for (const sx of [-1, 1]) {
+      addCyl(hg, 0.05, 0.07, 13.8, [sx * 7.4, 6.9, 0], km.cypressDark, 5);
+      addBox(hg, [0.95, 2.8, 0.05], [sx * 8.0, 11.4, 0], sx > 0 ? songBannerOchre : songBannerRed);
+    }
+  };
+
+  // ★ (1) 樊楼（白矾楼 / 丰乐楼）— 历史真址在「东华门外景明坊宫市」at (+335, -165)！
+  //       五楼相向、三层相高、飞桥连阁 + 门首正宗北宋竹木「彩楼欢门」迎东华门横街 (z=-90)！
+  let fanlouPlinthH = 1.62;
+  {
+    const fx = 335, fz = -165, fy = BIANLIANG_SPEC.cityGroundY;
+    reserveBox(fx, fz, 64, 58);
+    addBox(staticGroup, [120, 0.65, 108], [fx, fy + 0.18, fz], songStonePave, null, 6.0);
+    const mainTower = buildSongGrandTower({ parent: staticGroup, x: fx, y: fy, z: fz, stories: 5, width: 22.0, depth: 19.0, style: 'northern', openSouthEntrance: true, mats, colliders, seed: 1 });
+    fanlouPlinthH = mainTower.plinthH ?? fanlouPlinthH;
+    addOpenCarvedDoors(mainTower.group, { cx: 0, floorY: mainTower.plinthH, doorZ: 9.06, openWidth: 5.0, doorHeight: 3.05, inwardSign: -1 });
+    furnishFanlouWineHall(mainTower.group, { floorY: mainTower.plinthH, width: 21.1, depth: 18.1, height: 3.85, withPointLight: true });
+    const wings = [[fx - 34, fz - 28], [fx + 34, fz - 28], [fx - 34, fz + 28], [fx + 34, fz + 28]];
+    const bIdx = 2;
+    const deckY = mainTower.floorY[bIdx];
+    for (let wi = 0; wi < wings.length; wi++) {
+      const [wx, wz] = wings[wi];
+      const wingT = buildSongGrandTower({ parent: staticGroup, x: wx, y: fy, z: wz, stories: 4, width: 15.5, depth: 14.5, style: 'northern', mats, colliders, seed: 3 + wi });
+      const sx = Math.sign(wx - fx), sz = Math.sign(wz - fz);
+      const p0 = [fx + sx * (mainTower.balconyHalfW[bIdx] - 0.7), fz + sz * (mainTower.balconyHalfD[bIdx] - 0.7)];
+      const p1 = [wx - sx * (wingT.balconyHalfW[bIdx] - 0.7), wz - sz * (wingT.balconyHalfD[bIdx] - 0.7)];
+      buildSongArchedSkybridge({ parent: staticGroup, p0, p1, deckY, archRise: 3.0, width: 4.0, withPavilion: false, tileMat: km.greyTile, colliders });
+    }
+    buildSongCaiLouHuanMen(fx, fz + 48, { yaw: 0, scale: 1.35 });
+  }
+
+  // ★ (1b) 大宋教坊司（宣徽院教坊司 · 梨园乐舞大院）— 历史真址紧邻宫城东华门外、樊楼之南、潘楼之北 at (+335, -10)！
+  //        含三间歇山彩门牌楼「大宋教坊司」+ 中庭莲池水榭八角重檐「霓裳露臺」歌舞大戏台（实时旋舞水袖舞姬 + 琵琶/古筝/羯鼓四部乐工）
+  //        + 北侧重檐「梨園正殿」+ 东西「四部习乐回廊（大曲部/法曲部/龜茲部/鼓笛部）」+ 宣徽铜鼎檀香炉 + 绯桃杏花宫灯雅院！
+  const jiaofangDancers = [];
+  const jiaofangMusicians = [];
+  {
+    const jx = 335, jz = -10, jy = BIANLIANG_SPEC.cityGroundY;
+    reserveBox(jx, jz, 58, 50);
+    groundChecks.push({ name: 'song-jiaofangsi-court', x: jx, z: jz, baseY: jy - 0.5 });
+
+    const jfStatic = new THREE.Group();
+    jfStatic.name = 'song-jiaofangsi-compound';
+    jfStatic.position.set(jx, jy, jz);
+    staticGroup.add(jfStatic);
+
+    // 1) 青石汉白玉大院台基与中轴玉道 (106m × 90m)
+    addBox(jfStatic, [106, 0.56, 90], [0, -0.14, 0], songStonePave, null, 6.0);
+    addBox(jfStatic, [12.0, 0.16, 84], [0, 0.18, 0], songYuDaoStone, null, 4.0);
+
+    // 2) 宋式素白粉墙 + 翠绿琉璃瓦顶四面院墙（正南留 26m 宽阔牌楼广场口）
+    addBox(jfStatic, [0.95, 4.2, 88], [-52.5, 2.1, 0], songPalaceWallWarm, null, 6.0);
+    addBox(jfStatic, [1.55, 0.36, 88.8], [-52.5, 4.35, 0], songEmeraldGlaze);
+    addBox(jfStatic, [0.95, 4.2, 88], [52.5, 2.1, 0], songPalaceWallWarm, null, 6.0);
+    addBox(jfStatic, [1.55, 0.36, 88.8], [52.5, 4.35, 0], songEmeraldGlaze);
+    addBox(jfStatic, [106, 4.2, 0.95], [0, 2.1, -44.5], songPalaceWallWarm, null, 6.0);
+    addBox(jfStatic, [106.8, 0.36, 1.55], [0, 4.35, -44.5], songEmeraldGlaze);
+    for (const sx of [-1, 1]) {
+      addBox(jfStatic, [39.5, 4.2, 0.95], [sx * 32.8, 2.1, 44.5], songPalaceWallWarm, null, 5.0);
+      addBox(jfStatic, [40.2, 0.36, 1.55], [sx * 32.8, 4.35, 44.5], songEmeraldGlaze);
+    }
+
+    // 3) 正南三间歇山彩门大牌楼「大宋教坊司」(local z = +44.5, world z = +34.5)
+    const jfPlaqueMain = makePlaqueMat(createSongPlaqueTexture({ bgRgb: [112, 22, 20], borderRgb: [242, 202, 92], glyphs: ['大', '宋', '教', '坊', '司'] }));
+    const jfPlaqueHall = makePlaqueMat(createSongPlaqueTexture({ bgRgb: [28, 44, 48], borderRgb: [238, 198, 90], glyphs: ['梨', '園', '正', '殿'] }));
+    const jfPlaqueStage = makePlaqueMat(createSongPlaqueTexture({ bgRgb: [108, 26, 36], borderRgb: [244, 204, 96], glyphs: ['霓', '裳', '露', '臺'] }));
+    const jfPlaqueEast1 = makePlaqueMat(createSongPlaqueTexture({ bgRgb: [32, 54, 48], borderRgb: [236, 196, 88], glyphs: ['大', '曲', '部'] }));
+    const jfPlaqueEast2 = makePlaqueMat(createSongPlaqueTexture({ bgRgb: [32, 54, 48], borderRgb: [236, 196, 88], glyphs: ['法', '曲', '部'] }));
+    const jfPlaqueWest1 = makePlaqueMat(createSongPlaqueTexture({ bgRgb: [78, 30, 34], borderRgb: [236, 196, 88], glyphs: ['龜', '茲', '部'] }));
+    const jfPlaqueWest2 = makePlaqueMat(createSongPlaqueTexture({ bgRgb: [78, 30, 34], borderRgb: [236, 196, 88], glyphs: ['鼓', '笛', '部'] }));
+
+    const gzGate = 44.5;
+    for (const [px, ph] of [[-12.2, 8.8], [-5.2, 11.4], [5.2, 11.4], [12.2, 8.8]]) {
+      addBox(jfStatic, [1.65, 1.15, 1.65], [px, 0.58, gzGate], km.marbleLight);
+      addCyl(jfStatic, 0.34, 0.40, ph, [px, 0.9 + ph * 0.5, gzGate], songPalaceTimber, 10);
+    }
+    // 碾玉青绿斗拱额枋与朱漆大横梁
+    addBox(jfStatic, [26.2, 0.85, 1.15], [0, 7.6, gzGate], songPalaceTimber);
+    addBox(jfStatic, [25.6, 0.62, 0.95], [0, 8.35, gzGate], songPalaceDougong);
+    addBox(jfStatic, [12.0, 0.92, 1.25], [0, 10.6, gzGate], songPalaceTimber);
+    addBox(jfStatic, [11.6, 0.68, 1.05], [0, 11.35, gzGate], songPalaceDougong);
+    // 醒目御赐金字巨匾「大宋教坊司」（正背双面清晰可读！）
+    addBox(jfStatic, [8.6, 2.22, 0.28], [0, 9.65, gzGate + 0.56], km.cypressDark);
+    const mainPlaqueMesh = addBox(jfStatic, [8.2, 1.92, 0.16], [0, 9.65, gzGate + 0.72], jfPlaqueMain);
+    mainPlaqueMesh.name = 'jiaofangsi-main-plaque';
+    addBox(jfStatic, [8.2, 1.92, 0.16], [0, 9.65, gzGate - 0.72], jfPlaqueMain);
+    // 三重宋式反宇飞檐歇山牌楼顶
+    roofBuilder(jfStatic, 14.8, 5.2, 3.0, [0, 11.75, gzGate], mats, songPalaceTile, songEmeraldGlaze);
+    roofBuilder(jfStatic, 8.4, 4.2, 2.1, [-8.8, 9.0, gzGate], mats, songPalaceTile, songEmeraldGlaze);
+    roofBuilder(jfStatic, 8.4, 4.2, 2.1, [8.8, 9.0, gzGate], mats, songPalaceTile, songEmeraldGlaze);
+    // 门前汉白玉抱鼓石 + 宫灯 + 高挑教坊丝竹大旗
+    addSongDrumStonePair(jfStatic, gzGate + 3.2, 6.2, 1.45, km.marbleLight);
+    for (const [lx, ly, lm] of [[-8.6, 7.2, nightLanternRed], [-2.8, 7.2, nightLanternGold], [2.8, 7.2, nightLanternGold], [8.6, 7.2, nightLanternRed]]) {
+      addMountedLantern(jfStatic, { x: lx, topY: ly, z: gzGate + 0.72, mat: lm, radius: 0.42, height: 0.82, cordLen: 0.34 });
+    }
+    for (const sx of [-1, 1]) {
+      addCyl(jfStatic, 0.06, 0.08, 12.6, [sx * 14.6, 6.3, gzGate + 1.8], km.cypressDark, 6);
+      addBox(jfStatic, [1.25, 3.6, 0.06], [sx * 15.35, 10.1, gzGate + 1.8], sx > 0 ? songBannerRed : songBannerOchre);
+      colliders.push({ type: 'box', min: [jx + sx * 32.8 - 19.8, jy, jz + gzGate - 1.0], max: [jx + sx * 32.8 + 19.8, jy + 5.2, jz + gzGate + 1.0] });
+    }
+
+    // 4) 中庭「霓裳露臺 · 莲池水榭八角重檐歌舞大戏台」(local z = +6, world z = -4)
+    const stZ = 6.0;
+    const poolW = 30.0, poolD = 26.0;
+    // 汉白玉雕栏莲池池底与实时 WebGPU 菲涅尔水镜（高程 y = 2.96，严守全城地形单一连通水系测试！）
+    addBox(jfStatic, [poolW, 0.14, poolD], [0, 0.14, stZ], ditchBedMat);
+    const jfPoolGeo = new THREE.PlaneGeometry(poolW - 0.6, poolD - 0.6, 2, 2);
+    jfPoolGeo.rotateX(-Math.PI / 2);
+    const jfPoolWater = new THREE.Mesh(jfPoolGeo, ditchWaterMat);
+    jfPoolWater.position.set(jx, jy + 0.36, jz + stZ);
+    jfPoolWater.userData.noConsolidate = true;
+    jfPoolWater.name = 'jiaofangsi-lotus-pool-water';
+    root.add(jfPoolWater);
+    // 莲池四圈汉白玉雕石池岸（南北留 5.6m 宽汉白玉石桥接通！）
+    for (const sx of [-1, 1]) {
+      addBox(jfStatic, [0.75, 0.62, poolD + 0.8], [sx * (poolW * 0.5), 0.38, stZ], km.marbleLight);
+    }
+    for (const sz of [-1, 1]) {
+      for (const sx of [-1, 1]) {
+        addBox(jfStatic, [11.6, 0.62, 0.75], [sx * 9.5, 0.38, stZ + sz * (poolD * 0.5)], km.marbleLight);
+      }
+    }
+    // 莲池浮水翠荷叶与粉白盛莲 (24 朵，复用已有宫苑青绿材质零新增合批开销！)
+    for (let li = 0; li < 24; li++) {
+      const ang = (li / 24) * Math.PI * 2 + 0.13;
+      const rad = 10.2 + (li % 3) * 1.15;
+      const lx = Math.cos(ang) * rad;
+      const lz = stZ + Math.sin(ang) * rad * 0.86;
+      if (Math.abs(lx) < 3.4) continue; // 留出南北玉桥净水通道
+      const padR = 0.52 + (li % 4) * 0.12;
+      addCyl(jfStatic, padR, padR, 0.04, [lx, 0.40, lz], gardenShrubMat, 9);
+      if (li % 2 === 0) {
+        addCyl(jfStatic, 0.20, 0.09, 0.24, [lx + 0.12, 0.52, lz - 0.08], li % 4 === 0 ? peonyPinkMat : km.whitePlaster, 7);
+      }
+    }
+    // 南北双跨汉白玉御桥（宽 5.4m，登台步梯无障碍可行走！）
+    for (const bSign of [-1, 1]) {
+      const bzMid = stZ + bSign * 10.6;
+      addBox(jfStatic, [5.4, 0.62, 6.2], [0, 0.66, bzMid], songYuDaoStone, [bSign * 0.11, 0, 0], 3.0);
+      for (const sx of [-1, 1]) {
+        addBox(jfStatic, [0.24, 0.85, 6.0], [sx * 2.55, 1.24, bzMid], km.marbleLight, [bSign * 0.11, 0, 0]);
+        addBox(jfStatic, [0.42, 1.32, 0.42], [sx * 2.55, 1.18, stZ + bSign * 13.2], km.marbleLight);
+        addCyl(jfStatic, 0.24, 0.20, 0.50, [sx * 2.55, 2.02, stZ + bSign * 13.2], nightLanternGold, 7);
+      }
+    }
+    // 八角汉白玉须弥座「霓裳露臺」主舞池（半径 8.8m，台面相对城基 +1.25m -> world y = 3.85m！）
+    addCyl(jfStatic, 9.2, 9.6, 0.72, [0, 0.48, stZ], km.ashlarDark, 8);
+    addCyl(jfStatic, 8.8, 9.0, 0.58, [0, 1.02, stZ], km.marbleLight, 8);
+    addCyl(jfStatic, 8.4, 8.4, 0.08, [0, 1.30, stZ], km.cedarWarm, 8); // 温润楠木响板舞池地板
+    const stageTopY = 1.34;
+    // 八角朱漆立柱 + 彩绸幔帐 + 宫灯 + 八角重檐翠绿琉璃亭顶（四面通透，舞姬乐工一览无余！）
+    for (let oct = 0; oct < 8; oct++) {
+      const ang = (oct / 8) * Math.PI * 2 + Math.PI / 8;
+      const cx = Math.cos(ang) * 7.65;
+      const cz = stZ + Math.sin(ang) * 7.65;
+      addBox(jfStatic, [0.85, 0.45, 0.85], [cx, stageTopY + 0.22, cz], km.marbleLight);
+      addCyl(jfStatic, 0.24, 0.28, 6.8, [cx, stageTopY + 3.6, cz], songPalaceTimber, 8);
+      // 柱间高悬绯红/翠绿绸幔与红金宫灯
+      addBox(jfStatic, [1.15, 2.35, 0.08], [Math.cos(ang) * 7.45, stageTopY + 5.35, stZ + Math.sin(ang) * 7.45], oct % 2 === 0 ? songBannerRed : songBannerCyan, [0, -ang + Math.PI * 0.5, 0]);
+      addMountedLantern(jfStatic, { x: Math.cos(ang) * 8.25, topY: stageTopY + 6.45, z: stZ + Math.sin(ang) * 8.25, mat: oct % 2 === 0 ? nightLanternRed : nightLanternGold, radius: 0.36, height: 0.70, cordLen: 0.28 });
+    }
+    // 八角亭额枋与「霓裳露臺」金匾
+    addCyl(jfStatic, 7.85, 7.85, 0.65, [0, stageTopY + 6.75, stZ], songPalaceDougong, 8);
+    addBox(jfStatic, [4.6, 1.18, 0.18], [0, stageTopY + 6.35, stZ + 7.75], jfPlaqueStage);
+    const lowerOctRoof = new THREE.Mesh(createOctagonalCurvedRoofGeometry(3.2, 10.8, 2.55, 0.55, 4, 6), songPalaceTile);
+    lowerOctRoof.position.set(0, stageTopY + 7.05, stZ);
+    lowerOctRoof.castShadow = true;
+    lowerOctRoof.receiveShadow = true;
+    jfStatic.add(lowerOctRoof);
+    addCyl(jfStatic, 3.6, 3.6, 1.55, [0, stageTopY + 9.45, stZ], songPalaceDougong, 8);
+    const upperOctRoof = new THREE.Mesh(createOctagonalCurvedRoofGeometry(0.18, 6.2, 3.35, 0.50, 4, 6), songEmeraldGlaze);
+    upperOctRoof.position.set(0, stageTopY + 10.15, stZ);
+    upperOctRoof.castShadow = true;
+    upperOctRoof.receiveShadow = true;
+    jfStatic.add(upperOctRoof);
+    addCyl(jfStatic, 0.08, 0.34, 1.9, [0, stageTopY + 14.1, stZ], gateBronzeStudMat, 8); // 鎏金宝顶刹柱
+
+    // ★ 霓裳露臺实时歌舞演艺班底（挂于 dynamicGroup，每帧丝滑旋转起舞 + 水袖飘飞 + 乐工奏乐！）
+    const stageDyn = new THREE.Group();
+    stageDyn.name = 'jiaofangsi-stage-performance';
+    stageDyn.position.set(jx, jy + stageTopY, jz + stZ);
+    dynamicGroup.add(stageDyn);
+
+    const ribbonMats = [
+      new THREE.MeshStandardMaterial({ color: 0xe64b6e, emissive: 0x3b0c18, roughness: 0.55, side: THREE.DoubleSide }),
+      new THREE.MeshStandardMaterial({ color: 0xf0a642, emissive: 0x382008, roughness: 0.55, side: THREE.DoubleSide }),
+      new THREE.MeshStandardMaterial({ color: 0x45a898, emissive: 0x0b2c26, roughness: 0.55, side: THREE.DoubleSide }),
+      new THREE.MeshStandardMaterial({ color: 0xd8749c, emissive: 0x331020, roughness: 0.55, side: THREE.DoubleSide }),
+    ];
+    for (let di = 0; di < 4; di++) {
+      const dancerPivot = new THREE.Group();
+      const fig = buildSongFigure({ role: 'lady', scale: 1.56, seed: 301 + di * 19 });
+      dancerPivot.add(fig);
+      // 舞姬双臂飘飞彩绸水袖（左右两条随旋舞律动！）
+      const ribGeo = new THREE.BoxGeometry(0.22, 0.05, 1.95);
+      const leftRib = new THREE.Mesh(ribGeo, ribbonMats[di]);
+      leftRib.position.set(-0.56, 1.72, 0.72);
+      const rightRib = new THREE.Mesh(ribGeo, ribbonMats[(di + 1) % 4]);
+      rightRib.position.set(0.56, 1.72, -0.72);
+      dancerPivot.add(leftRib, rightRib);
+      stageDyn.add(dancerPivot);
+      jiaofangDancers.push({
+        group: dancerPivot,
+        leftRib,
+        rightRib,
+        radius: 3.25,
+        angle: (di / 4) * Math.PI * 2,
+        speed: 0.78,
+        phase: di * 1.57,
+      });
+    }
+    // 舞台北缘四部乐工（古筝案、琵琶、横笛、朱漆大羯鼓！）
+    const musSpecs = [
+      { x: -3.6, z: -4.2, kind: 'guzheng', seed: 411 },
+      { x: -1.3, z: -4.8, kind: 'pipa', seed: 423 },
+      { x: 1.3, z: -4.8, kind: 'flute', seed: 437 },
+      { x: 3.6, z: -4.2, kind: 'drum', seed: 449 },
+    ];
+    for (const ms of musSpecs) {
+      const mPivot = new THREE.Group();
+      mPivot.position.set(ms.x, 0, ms.z);
+      const mFig = buildSongFigure({ role: ms.kind === 'drum' ? 'scholar' : 'lady', seated: ms.kind === 'guzheng', scale: 1.32, seed: ms.seed });
+      mPivot.add(mFig);
+      if (ms.kind === 'guzheng') {
+        addBox(mPivot, [1.85, 0.14, 0.44], [0, 0.72, 0.68], km.cedarWarm);
+        addBox(mPivot, [1.55, 0.04, 0.28], [0, 0.81, 0.68], gateBronzeStudMat);
+        for (const lx of [-0.72, 0.72]) addBox(mPivot, [0.10, 0.72, 0.36], [lx, 0.36, 0.68], km.cypressDark);
+      } else if (ms.kind === 'drum') {
+        addBox(mPivot, [0.95, 0.14, 0.75], [0, 0.07, 0.78], km.cypressDark);
+        addCyl(mPivot, 0.48, 0.48, 0.64, [0, 0.92, 0.78], songPalaceTimber, 12);
+        addCyl(mPivot, 0.44, 0.44, 0.68, [0, 0.92, 0.78], songYuDaoStone, 12);
+      } else if (ms.kind === 'pipa') {
+        const pipa = addCyl(mPivot, 0.22, 0.08, 0.92, [0.14, 1.35, 0.36], km.cedarWarm, 8);
+        pipa.rotation.set(0.35, 0, -0.52);
+      } else {
+        const flute = addCyl(mPivot, 0.03, 0.03, 0.88, [0.22, 1.72, 0.32], gateBronzeStudMat, 6);
+        flute.rotation.z = Math.PI * 0.48;
+      }
+      stageDyn.add(mPivot);
+      jiaofangMusicians.push({ group: mPivot, phase: ms.seed * 0.17 });
+    }
+
+    // 5) 北轴两层重檐主殿「梨園正殿 · 宣徽演乐堂」(world z = -38, local z = -28)
+    buildSongImperialHall({
+      x: jx, z: jz - 28,
+      width: 50, depth: 20, terraceH: 2.4, tiers: 2, wallH: 6.8,
+      doubleEave: true, tileMat: songPalaceTile, ridgeMat: songEmeraldGlaze, baseY: jy + 0.18,
+    });
+    // 正殿匾额「梨園正殿」+ 前庭宣徽铜鼎大香炉（锚定 Volumetric 檀香青烟！）
+    addBox(jfStatic, [6.2, 1.56, 0.22], [0, 8.75, -17.4], km.cypressDark);
+    addBox(jfStatic, [5.85, 1.32, 0.16], [0, 8.75, -17.26], jfPlaqueHall);
+    addBox(jfStatic, [2.6, 0.75, 2.6], [0, 0.52, -12.0], km.marbleLight);
+    addCyl(jfStatic, 0.92, 0.74, 1.55, [0, 1.68, -12.0], gateIronStrapMat, 10);
+    addCyl(jfStatic, 1.05, 0.95, 0.24, [0, 2.48, -12.0], gateBronzeStudMat, 10);
+
+    // 6) 东西两翼「四部习乐回廊」（东：大曲部 / 法曲部；西：龜茲部 / 鼓笛部）
+    for (const [side, p1, p2] of [[1, jfPlaqueEast1, jfPlaqueEast2], [-1, jfPlaqueWest1, jfPlaqueWest2]]) {
+      const wx = side * 41.0;
+      const faceInX = wx - side * 5.8;
+      const rotY = side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
+      addBox(jfStatic, [11.6, 0.72, 46.0], [wx, 0.36, 4.0], km.marbleLight, null, 4.0);
+      addBox(jfStatic, [10.2, 5.2, 44.0], [wx, 3.3, 4.0], songPalaceWallWarm, null, 5.0);
+      for (let kz = -15; kz <= 23; kz += 6.2) {
+        addCyl(jfStatic, 0.22, 0.25, 5.2, [faceInX, 3.3, kz], songPalaceTimber, 8);
+        addBox(jfStatic, [0.16, 2.8, 3.4], [wx - side * 5.15, 3.0, kz], nightWindowGlow);
+        addMountedLantern(jfStatic, { x: faceInX - side * 0.45, topY: 5.55, z: kz, mat: kz % 2 === 0 ? nightLanternGold : nightLanternRed, radius: 0.32, height: 0.64, cordLen: 0.26 });
+      }
+      addBox(jfStatic, [3.2, 0.88, 0.16], [faceInX - side * 0.22, 5.25, -5.5], p1, [0, rotY, 0]);
+      addBox(jfStatic, [3.2, 0.88, 0.16], [faceInX - side * 0.22, 5.25, 13.5], p2, [0, rotY, 0]);
+      roofBuilder(jfStatic, 13.8, 48.2, 3.2, [wx, 6.05, 4.0], mats, songPalaceTile, songEmeraldGlaze);
+      colliders.push({ type: 'box', min: [jx + wx - 6.2, jy, jz - 20], max: [jx + wx + 6.2, jy + 9.5, jz + 28] });
+    }
+
+    // 7) 满院古银杏、绯桃杏花与雕石宫灯
+    buildAncientGnarledGinkgo(staticGroup, jx - 28, jy + 0.16, jz - 16, 1.95, 71);
+    buildAncientGnarledGinkgo(staticGroup, jx + 28, jy + 0.16, jz - 16, 1.90, 73);
+    for (const [tx, tz, sc, pink] of [
+      [jx - 26, jz + 28, 1.24, true], [jx + 26, jz + 28, 1.22, false],
+      [jx - 24, jz + 50, 1.22, true], [jx + 24, jz + 50, 1.18, true],
+      [jx - 38, jz + 49, 1.16, false], [jx + 38, jz + 49, 1.16, false],
+    ]) {
+      addFloweringBlossomTree(tx, tz, sc, pink);
+    }
+    for (const [lx, lz] of [
+      [jx - 18, jz + 32], [jx + 18, jz + 32],
+      [jx - 20, jz + 6], [jx + 20, jz + 6],
+      [jx - 18, jz - 14], [jx + 18, jz - 14],
+    ]) {
+      addGardenLanternPost(lx, lz, (lx + lz) % 2 === 0);
+    }
+  }
+
+  // ★ (2) 大相国寺（东京最大佛寺与万人交易市场）— 历史真址在「州桥之东、汴河大街北」at (+265, +305)！
+  {
+    const tx = 265, tz = 305, ty = BIANLIANG_SPEC.cityGroundY;
+    reserveBox(tx, tz, 76, 66);
+    addBox(staticGroup, [144, 2.0, 124], [tx, ty - 0.6, tz], songStonePave, null, 6.0);
+    for (const sx of [-71, 71]) addBox(staticGroup, [1.1, 5.2, 122], [tx + sx, ty + 2.5, tz], songPalaceWallWarm, null, 6.0);
+    addBox(staticGroup, [142, 5.2, 1.1], [tx, ty + 2.5, tz - 61], songPalaceWallWarm, null, 6.0);
+    const hallBaseY = ty + 0.30;
+    buildSongImperialHall({ x: tx, z: tz + 42, width: 38, depth: 18, terraceH: 2.2, tiers: 2, wallH: 5.8, doubleEave: false, tileMat: km.greyTile, ridgeMat: km.ridgeDark, baseY: hallBaseY });
+    buildSongImperialHall({ x: tx, z: tz - 8, width: 64, depth: 34, terraceH: 4.6, tiers: 3, wallH: 9.0, doubleEave: true, tileMat: songPalaceTile, ridgeMat: songEmeraldGlaze, baseY: hallBaseY });
+    buildSongImperialHall({ x: tx - 56, z: tz + 8, width: 16, depth: 28, terraceH: 2.0, tiers: 2, wallH: 5.4, doubleEave: false, tileMat: songEmeraldGlaze, baseY: hallBaseY });
+    buildSongImperialHall({ x: tx + 56, z: tz + 8, width: 16, depth: 28, terraceH: 2.0, tiers: 2, wallH: 5.4, doubleEave: false, tileMat: songEmeraldGlaze, baseY: hallBaseY });
+    buildAncientGnarledGinkgo(staticGroup, tx - 38, ty, tz + 34, 2.2, 41);
+    buildAncientGnarledGinkgo(staticGroup, tx + 38, ty, tz + 34, 2.1, 47);
+    // ★ 《东京梦华录》大相国寺「万姓交易」庙会大集：前庭东西两列十座彩篷香药/书画/珍玩集市摊位！
+    {
+      const fairMats = [songBannerRed, songBannerCyan, songBannerOchre, songStrawAwning];
+      let fi = 0;
+      for (const fzOff of [14, 26]) {
+        for (const fxOff of [-42, -28, -16, 16, 28, 42]) {
+          const fg = new THREE.Group();
+          fg.position.set(tx + fxOff, ty + 0.32, tz + fzOff);
+          staticGroup.add(fg);
+          const fMat = fairMats[(fi++) % fairMats.length];
+          addBox(fg, [5.2, 0.85, 2.6], [0, 0.45, 0], km.cedarWarm);
+          for (const px of [-2.4, 2.4]) for (const pz of [-1.2, 1.2]) {
+            addCyl(fg, 0.07, 0.08, 2.9, [px, 1.48, pz], km.cypressDark, 5);
+          }
+          addBox(fg, [5.8, 0.12, 3.2], [0, 3.05, 0], fMat, [0.16 * (fzOff > 20 ? 1 : -1), 0, 0]);
+          addMountedLantern(fg, { x: 0, topY: 2.92, z: fzOff > 20 ? 1.3 : -1.3, mat: fi % 2 === 0 ? nightLanternGold : nightLanternRed, radius: 0.24, height: 0.46, cordLen: 0.20 });
+          colliders.push({ type: 'box', min: [tx + fxOff - 2.6, ty, tz + fzOff - 1.35], max: [tx + fxOff + 2.6, ty + 3.2, tz + fzOff + 1.35] });
+        }
+      }
+    }
+    const drumGroup = new THREE.Group();
+    drumGroup.position.set(tx, ty + 0.32, 0);
+    staticGroup.add(drumGroup);
+    addSongDrumStonePair(drumGroup, tz + 59, 8.5, 1.85, km.marbleLight);
+  }
+
+  // ★ (3) 开封府署（包拯府衙）— 历史真址在「州桥之西、浚仪桥西北」at (-255, +305)！
+  let kaifengYamenRef = null;
+  {
+    reserveBox(-255, 305, 50, 52);
+    kaifengYamenRef = buildSongYamenCompound({ parent: staticGroup, x: -255, z: 305, yaw: 0, scale: 1.85, mats, groundAt, colliders, builders: { roof: roofBuilder } });
+  }
+
+  // ★ (4) 左祖右社与准 T 字广场官署：景灵东宫/太庙 (+118, +295) & 景灵西宫/尚书省 (-118, +295)！
+  {
+    reserveBox(118, 295, 44, 48);
+    buildSongImperialHall({ x: 118, z: 295, width: 48, depth: 24, terraceH: 2.8, tiers: 2, wallH: 6.6, doubleEave: true, baseY: BIANLIANG_SPEC.cityGroundY });
+    reserveBox(-118, 295, 44, 48);
+    buildSongImperialHall({ x: -118, z: 295, width: 48, depth: 24, terraceH: 2.8, tiers: 2, wallH: 6.6, doubleEave: true, baseY: BIANLIANG_SPEC.cityGroundY });
+  }
+
+  // ★ (5) 潘楼、三大瓦肆勾栏（桑家瓦子/中瓦子/南城瓦肆）、青楼歌馆水巷、染坊大院与《清明上河图》商市！
+  {
+    const silkRoseMat = new THREE.MeshStandardMaterial({ color: 0xd44b66, roughness: 0.72, side: THREE.DoubleSide });
+    const silkJadeMat = new THREE.MeshStandardMaterial({ color: 0x3f8f7c, roughness: 0.74, side: THREE.DoubleSide });
+    const addCourtesanWaterfrontDecor = (cx, cz, yaw = 0) => {
+      const cy = BIANLIANG_SPEC.cityGroundY;
+      const cg = new THREE.Group();
+      cg.position.set(cx, cy, cz);
+      cg.rotation.y = yaw;
+      staticGroup.add(cg);
+      // 垂挂绛红/桃粉绮罗丝幔 + 朱漆雕花廊栏 + 满庭桃树红灯！
+      for (const sx of [-12, -4, 4, 12]) {
+        addBox(cg, [1.8, 3.6, 0.12], [sx, 5.2, 13.8], Math.abs(sx) > 8 ? silkRoseMat : songBannerRed);
+        addMountedLantern(cg, { x: sx, topY: 7.4, z: 14.5, mat: nightLanternRed, radius: 0.38, height: 0.74, cordLen: 0.30 });
+      }
+      addFloweringBlossomTree(cx - 18, cz + 14, 1.22, true);
+      addFloweringBlossomTree(cx + 18, cz + 14, 1.18, false);
+    };
+
+    // ① 潘楼（金融中心 + 醉花阴青楼歌馆）at (+325, +115) 临潘楼街 (z=185) + 彩楼欢门！
+    reserveBox(325, 115, 38, 38);
+    buildSongPleasurePavilion({ parent: staticGroup, figureParent: dynamicGroup, x: 325, z: 115, yaw: 0, scale: 1.68, mats, groundAt, colliders, seed: 817 });
+    buildSongCaiLouHuanMen(325, 154, { yaw: 0, scale: 1.15 });
+    addCourtesanWaterfrontDecor(325, 115, 0);
+
+    // ② 青楼水巷「翠红楼 / 碧桃轩」（临东内城青楼小河 x=+530！）at (+580, +105)
+    reserveBox(580, 105, 36, 36);
+    buildSongPleasurePavilion({ parent: staticGroup, figureParent: dynamicGroup, x: 580, z: 105, yaw: -Math.PI * 0.5, scale: 1.64, mats, groundAt, colliders, seed: 823 });
+    buildSongCaiLouHuanMen(546, 105, { yaw: Math.PI * 0.5, scale: 1.05 });
+    addCourtesanWaterfrontDecor(580, 105, -Math.PI * 0.5);
+
+    // ③ 汴河畔「水调歌头乐楼」（临汴河南岸与西御路！）at (-335, +595)
+    reserveBox(-335, 595, 36, 34);
+    buildSongPleasurePavilion({ parent: staticGroup, figureParent: dynamicGroup, x: -335, z: 595, yaw: Math.PI, scale: 1.60, mats, groundAt, colliders, seed: 839 });
+    buildSongCaiLouHuanMen(-335, 558, { yaw: Math.PI, scale: 1.05 });
+    addCourtesanWaterfrontDecor(-335, 595, Math.PI);
+
+    // ④ 三大瓦肆勾栏（桑家瓦子 +595,+295 / 中瓦子 -595,+635 / 南城大瓦肆 +295,+1270）！
+    for (const [wx, wz, sc, seed] of [
+      [595, 295, 1.76, 801],
+      [-595, 635, 1.66, 809],
+      [295, 1270, 1.68, 829],
+    ]) {
+      reserveBox(wx, wz, 38, 36);
+      buildSongWasheTheater({ parent: staticGroup, figureParent: dynamicGroup, x: wx, z: wz, yaw: 0, scale: sc, mats, groundAt, colliders, seed });
+      buildSongCaiLouHuanMen(wx, wz + 30, { yaw: 0, scale: 0.96 });
+    }
+    // ★ 青楼水巷 (x=530) 与桑家瓦子街区细部肌理：沿岸雕石灯柱、矮白墙青瓦花栏与盛开桃李，彻底消除素灰地面条带！
+    for (let cz = -30; cz <= 480; cz += 44) {
+      if (Math.abs(cz - 185) < 22 || Math.abs(cz - 412) < 22) continue;
+      for (const side of [-1, 1]) {
+        const lx = 530 + side * 7.2;
+        if (!groundAt.isWater(lx, cz, 1.5)) addGardenLanternPost(lx, cz, (cz % 88 === 0));
+      }
+    }
+    for (const [bx, bz] of [[562, 232], [634, 248], [634, 344], [556, 355], [562, 54], [614, 154]]) {
+      addFloweringBlossomTree(bx, bz, 1.15, (bx + bz) % 2 === 0);
+    }
+    // 桑家瓦子庭院素白花墙与彩灯围界
+    addBox(staticGroup, [0.55, 2.2, 62], [632, BIANLIANG_SPEC.cityGroundY + 1.1, 295], km.whitePlaster);
+    addBox(staticGroup, [0.95, 0.28, 62.6], [632, BIANLIANG_SPEC.cityGroundY + 2.3, 295], km.greyTile);
+    addBox(staticGroup, [72, 2.2, 0.55], [595, BIANLIANG_SPEC.cityGroundY + 1.1, 260], km.whitePlaster);
+    addBox(staticGroup, [72.6, 0.28, 0.95], [595, BIANLIANG_SPEC.cityGroundY + 2.3, 260], km.greyTile);
+
+    // ⑤ 孙羊正店 (+135,+392)、任店 (-140,+210)、赵太丞家香药铺 (+420,+295) 与东郊虹桥「十千脚店」(+1615,+998) 彩楼欢门！
+    buildSongCaiLouHuanMen(135, 392, { yaw: 0, scale: 1.02 });
+    buildSongCaiLouHuanMen(-140, 212, { yaw: 0, scale: 1.02 });
+    buildSongCaiLouHuanMen(428, 295, { yaw: Math.PI * 0.5, scale: 0.96 });
+    reserveBox(1612, 995, 24, 24);
+    buildSongGrandTower({ parent: staticGroup, x: 1612, y: BIANLIANG_SPEC.cityGroundY, z: 995, stories: 3, width: 17.5, depth: 14.5, style: 'northern', mats, colliders, seed: 47 });
+    buildSongCaiLouHuanMen(1624, 1012, { yaw: 0.4, scale: 1.08 });
+    reserveBox(1712, 1122, 24, 24);
+    buildSongGrandTower({ parent: staticGroup, x: 1712, y: BIANLIANG_SPEC.cityGroundY, z: 1122, stories: 3, width: 16.5, depth: 14.0, style: 'northern', mats, colliders, seed: 53 });
+    buildSongCaiLouHuanMen(1698, 1104, { yaw: Math.PI + 0.35, scale: 1.02 });
+
+    // ⑥ 《清明上河图》「大染坊晒布大院」（临西内城染坊小河 x=-560！）at (-612, +285)
+    {
+      const dx = -612, dz = 285, dy = BIANLIANG_SPEC.cityGroundY;
+      reserveBox(dx, dz, 32, 28);
+      addBox(staticGroup, [56, 0.32, 48], [dx, dy + 0.08, dz], songStonePave, null, 5.0);
+      const clothMats = [songBannerCyan, songBannerRed, songBannerOchre, silkRoseMat, silkJadeMat];
+      for (let ri = 0; ri < 5; ri++) {
+        const rz = dz - 16 + ri * 8;
+        for (const px of [-18, -6, 6, 18]) addCyl(staticGroup, 0.14, 0.18, 9.2, [dx + px, dy + 4.6, rz], km.cypressDark, 6);
+        addBox(staticGroup, [37, 0.18, 0.18], [dx, dy + 9.0, rz], km.cedarWarm);
+        for (let ci = 0; ci < 6; ci++) {
+          const cx = dx - 15 + ci * 6;
+          addBox(staticGroup, [2.2, 6.8, 0.08], [cx, dy + 5.4, rz + 0.15], clothMats[(ri + ci) % clothMats.length], [0.06 * ((ci % 2) ? 1 : -1), 0, 0]);
+        }
+      }
+      // 石染缸阵列
+      for (let vi = 0; vi < 6; vi++) {
+        addCyl(staticGroup, 1.05, 0.85, 1.25, [dx - 22, dy + 0.65, dz - 15 + vi * 6], km.ashlarDark, 10);
+      }
+    }
+
+    // ⑦ 六大「漕运木栈大码头」（汴河州桥/东角门/大虹桥、蔡河龙津桥、五丈河铁塔、金水河！）带吊货木架、粮袋垛、酒缸与系缆桩！
+    {
+      const sackMat = new THREE.MeshStandardMaterial({ color: 0xc2aa7c, roughness: 0.92 });
+      const jarMat = new THREE.MeshStandardMaterial({ color: 0x76482e, roughness: 0.58 });
+      const wharfSpecs = [
+        { wx: -165, wz: groundAt.bianRiverCenterZ(-165) - 24, yaw: 0, dirZ: 1 },
+        { wx: 645, wz: groundAt.bianRiverCenterZ(645) + 24, yaw: Math.PI, dirZ: -1 },
+        { wx: 1580, wz: groundAt.bianRiverCenterZ(1580) - 24, yaw: 0, dirZ: 1 },
+        { wx: 1742, wz: groundAt.bianRiverCenterZ(1742) + 24, yaw: Math.PI, dirZ: -1 },
+        { wx: -195, wz: 860 + 18, yaw: Math.PI, dirZ: -1 },
+        { wx: 320, wz: groundAt.wuzhangNorthCenterZ(320) + 18, yaw: Math.PI, dirZ: -1 },
+      ];
+      for (const wf of wharfSpecs) {
+        const wg = new THREE.Group();
+        wg.position.set(wf.wx, 0, wf.wz);
+        wg.rotation.y = wf.yaw;
+        staticGroup.add(wg);
+        // 伸入水面的坚固木栈道 + 桩柱 + 吊货木杆 + 粮袋酒缸堆垛
+        addBox(wg, [28, 0.36, 9.2], [0, 2.35, 3.6], km.cedarWarm, null, 3.0);
+        for (const px of [-12, -4, 4, 12]) for (const pz of [0.5, 7.2]) {
+          addCyl(wg, 0.24, 0.28, 5.2, [px, 0.0, pz], km.cypressDark, 6);
+        }
+        // 木质起吊货架
+        addCyl(wg, 0.16, 0.20, 6.8, [-8, 5.6, 5.8], km.cypressDark, 6);
+        addBeam(wg, [-8, 8.4, 5.8], [-4.5, 9.6, 8.2], 0.10, km.cedarWarm, 5);
+        // 堆叠粮食麻袋与陶土酒坛
+        for (let s = 0; s < 5; s++) {
+          addBox(wg, [2.1, 1.0, 1.3], [2 + s * 1.9, 3.0, 1.4], sackMat);
+          if (s < 3) addBox(wg, [1.9, 0.9, 1.2], [3 + s * 1.9, 3.9, 1.4], sackMat);
+        }
+        for (let j = 0; j < 4; j++) addCyl(wg, 0.42, 0.56, 1.15, [-3.5 + j * 1.35, 3.05, 2.2], jarMat, 8);
+      }
+    }
+
+    // 巡铺（世界最早城市消防望火楼！）
+    for (const [fx, fz] of [[-565, 265], [645, -185], [-210, 625], [620, 625]]) {
+      reserveBox(fx, fz, 12, 12);
+      const fy = BIANLIANG_SPEC.cityGroundY;
+      addBox(staticGroup, [7.5, 1.2, 7.5], [fx, fy + 0.6, fz], km.ashlarDark);
+      for (const sx of [-2.8, 2.8]) for (const sz of [-2.8, 2.8]) {
+        addCyl(staticGroup, 0.22, 0.28, 13.5, [fx + sx, fy + 7.4, fz + sz], km.cypressDark, 6);
+      }
+      addBox(staticGroup, [7.2, 0.35, 7.2], [fx, fy + 13.8, fz], km.cedarWarm);
+      roofBuilder(staticGroup, 8.8, 8.8, 2.4, [fx, fy + 16.6, fz], mats, km.greyTile, km.ridgeDark);
+    }
+  }
+
+  // ★ (6) 太学 / 国子监文庙 — 历史真址在「龙津桥南、御街之东」at (+220, +1045)（避开南城花柳小河 z=985！）
+  {
+    reserveBox(220, 1055, 48, 52);
+    buildSongConfucianTemple({ parent: staticGroup, x: 220, z: 1055, yaw: 0, scale: 1.80, mats, groundAt, colliders, builders: { roof: roofBuilder, pine: pineBuilder } });
+  }
+
+  // ★ (7) 开宝寺「天下第一塔」十三层褐紫铁色琉璃铁塔 — 历史真址在「东北外城、五丈河畔马行街东」at (+620, -1040)！
+  //       正统褐紫铁色琉璃砖外衣 + 巍峨直插云霄 (~110m 高！) + 开宝寺山门围墙、古银杏与铁塔碧波荷湾「接引水榭」！
+  {
+    const px = 620, pz = -1040, py = BIANLIANG_SPEC.cityGroundY;
+    reserveBox(px, pz, 68, 72);
+    // 二层汉白玉须弥座佛台 + 开宝寺素白花墙青瓦围界
+    addBox(staticGroup, [110, 5.2, 118], [px, py - 2.0, pz], km.ashlarDark, null, 5.0);
+    addBox(staticGroup, [106, 0.60, 114], [px, py + 0.55, pz], songStonePave, null, 6.0);
+    addBox(staticGroup, [0.95, 3.6, 112], [px - 53, py + 2.4, pz], songPalaceWallWarm, null, 5.0);
+    addBox(staticGroup, [1.45, 0.35, 112.6], [px - 53, py + 4.35, pz], km.greyTile);
+    addBox(staticGroup, [106, 3.6, 0.95], [px, py + 2.4, pz - 57], songPalaceWallWarm, null, 5.0);
+    addBox(staticGroup, [106.6, 0.35, 1.45], [px, py + 4.35, pz - 57], km.greyTile);
+    for (const [lx, lz] of [[px - 22, pz + 24], [px + 22, pz + 24], [px - 26, pz - 24], [px + 26, pz - 24], [px + 48, pz - 12], [px + 48, pz + 12]]) {
+      addGardenLanternPost(lx, lz, true);
+    }
+    addBox(staticGroup, [42, 2.2, 42], [px, py + 1.65, pz], km.marbleLight, null, 4.0);
+    addBox(staticGroup, [38, 1.4, 38], [px, py + 3.25, pz], songYuDaoStone, null, 4.0);
+    groundChecks.push({ name: 'kaibao-iron-pagoda-base', x: px, z: pz, baseY: py - 4.6 });
+    // 巍峨十三层褐紫琉璃铁塔（scale 4.10，全城天际线最高地标，正统褐铁琉璃釉面！）
+    buildSongCurvedOctagonalPagoda(staticGroup, px, py + 3.95, pz, {
+      tiers: 13,
+      scale: 4.10,
+      wallMat: ironPagodaGlaze,
+      trimMat: ironPagodaTrim,
+      roofMat: ironPagodaRoof,
+      railMat: ironPagodaTrim,
+    });
+    colliders.push({ type: 'box', min: [px - 16.0, py - 1.0, pz - 16.0], max: [px + 16.0, py + 135, pz + 16.0] });
+    // 开宝寺南山门大殿
+    buildSongImperialHall({ x: px, z: pz + 44, width: 34, depth: 16, terraceH: 2.0, tiers: 2, wallH: 5.4, doubleEave: false, tileMat: songPalaceTile, ridgeMat: songEmeraldGlaze, baseY: py + 0.6 });
+    buildAncientGnarledGinkgo(staticGroup, px - 34, py + 0.6, pz + 24, 2.4, 61);
+    buildAncientGnarledGinkgo(staticGroup, px + 34, py + 0.6, pz + 24, 2.3, 67);
+    addFloweringBlossomTree(px - 42, pz - 32, 1.24, true);
+    addFloweringBlossomTree(px + 38, pz - 34, 1.20, false);
+    // 铁塔东侧临湖「接引水榭」at (+710, -1040)
+    addSongGardenPavilion(710, -1040, { size: 11.5, tileMat: songEmeraldGlaze, overWater: true });
+    addBox(staticGroup, [32.0, 0.58, 5.4], [684, 3.05, -1040], songYuDaoStone, null, 4.0);
+  }
+
+  // ★ (8) 天清寺繁塔（六角九层古塔）— 历史真址在「东南外城蔡河东岸繁台高地」at (+645, +1310)！
+  {
+    const px = 645, pz = 1310;
+    const py = groundAt.meshGroundAt(px, pz);
+    reserveBox(px, pz, 52, 52);
+    addBox(staticGroup, [72, 6.0, 72], [px, py - 2.6, pz], km.ashlarDark, null, 5.0);
+    addBox(staticGroup, [70, 0.55, 70], [px, py + 0.40, pz], songStonePave, null, 5.0);
+    groundChecks.push({ name: 'tianqing-fanta-pagoda', x: px, z: pz, baseY: py - 5.6 });
+    buildSongCurvedOctagonalPagoda(staticGroup, px, py + 0.60, pz, { tiers: 9, scale: 2.75 });
+    colliders.push({ type: 'box', min: [px - 12.0, py - 1.0, pz - 12.0], max: [px + 12.0, py + 82, pz + 12.0] });
+  }
+
+  // ★ (9) 西郊「金明池」皇家水军演武大湖（自然曲岸非矩形！严居汴河以南 + 水心五殿 + 骆驼虹仙桥/仙桥牌楼 + 宝津楼 + 北湾「奥屋」战船坞 + 水军练兵校场点将台！）
+  //       & 道南自然曲湖「琼林苑」+ 城外三大御园（玉津园 / 宜春苑 / 瑞圣园）
+  {
+    const jx = -1710, jz = 385;
+    // 自然圆形叠石湖心仙岛底座（彻底告别方形仙岛！）
+    addCyl(staticGroup, 38, 42, 5.6, [jx, -0.25, jz], km.ashlarDark, 20);
+    addCyl(staticGroup, 38.5, 38.5, 0.42, [jx, 2.52, jz], songStonePave, 20);
+    // 《金明池争标图》中央「水心五殿」
+    buildSongGrandTower({ parent: staticGroup, x: jx, y: 2.65, z: jz, stories: 4, width: 21.0, depth: 18.0, style: 'northern', mats, colliders, seed: 6 });
+    buildSongGrandTower({ parent: staticGroup, x: jx, y: 2.65, z: jz - 26, stories: 2, width: 12.5, depth: 11.0, style: 'northern', mats, colliders, seed: 12 });
+    buildSongGrandTower({ parent: staticGroup, x: jx, y: 2.65, z: jz + 26, stories: 2, width: 12.5, depth: 11.0, style: 'northern', mats, colliders, seed: 15 });
+    buildSongGrandTower({ parent: staticGroup, x: jx - 20, y: 2.65, z: jz, stories: 2, width: 11.0, depth: 10.5, style: 'northern', mats, colliders, seed: 18 });
+    buildSongGrandTower({ parent: staticGroup, x: jx + 20, y: 2.65, z: jz, stories: 2, width: 11.0, depth: 10.5, style: 'northern', mats, colliders, seed: 21 });
+    groundChecks.push({ name: 'jinming-island-five-halls', x: jx, z: jz, baseY: -3.0 });
+    // ★ 《金明池争标图》灵魂建筑：十二节拱起朱栏「骆驼虹仙桥」+ 两端扎实落地青石桥台 + 桥顶三间翠瓦「仙桥牌楼」！
+    {
+      const brX0 = jx + 34, brX1 = jx + 184; // -1676 -> -1526，稳固落脚干爽东岸宝津楼前，绝不悬空断于水面！
+      const brSpan = brX1 - brX0;
+      const brSegs = 12;
+      const archRise = 5.2;
+      const brBaseY = 2.72;
+      // 两端扎实落地青石桥台驳岸（深深嵌入仙岛与东岸干地！）
+      for (const endX of [brX0 - 1.5, brX1 + 1.5]) {
+        addBox(staticGroup, [5.4, 6.2, 9.6], [endX, -0.35, jz], km.ashlarDark, null, 3.4);
+        addBox(staticGroup, [5.8, 0.42, 10.0], [endX, brBaseY + 0.04, jz], songYuDaoStone, null, 3.6);
+      }
+      for (let i = 0; i < brSegs; i++) {
+        const t0 = i / brSegs, t1 = (i + 1) / brSegs;
+        const x0 = brX0 + t0 * brSpan, x1 = brX0 + t1 * brSpan;
+        const y0 = brBaseY + Math.sin(t0 * Math.PI) * archRise;
+        const y1 = brBaseY + Math.sin(t1 * Math.PI) * archRise;
+        const mx = (x0 + x1) * 0.5, my = (y0 + y1) * 0.5;
+        const segLen = Math.hypot(x1 - x0, y1 - y0);
+        const tiltZ = Math.atan2(y1 - y0, x1 - x0);
+        addBox(staticGroup, [segLen + 0.16, 0.68, 7.8], [mx, my - 0.30, jz], songYuDaoStone, [0, 0, tiltZ], 4.2);
+        // 朱漆雕花「骆驼桥」长栏 + 望柱宫灯！
+        for (const sz of [-3.65, 3.65]) {
+          addBox(staticGroup, [segLen + 0.12, 0.96, 0.28], [mx, my + 0.56, jz + sz], songPalaceTimber, [0, 0, tiltZ]);
+          addBeam(staticGroup, [x0, y0 + 1.18, jz + sz], [x1, y1 + 1.18, jz + sz], 0.12, songRainbowTimber, 6);
+          if (i % 2 === 0) {
+            addBox(staticGroup, [0.42, 1.62, 0.42], [x0, y0 + 0.80, jz + sz], km.marbleLight);
+            if (i === 2 || i === 6 || i === 10) {
+              addMountedLantern(staticGroup, { x: x0, topY: y0 + 2.35, z: jz + sz, mat: nightLanternRed, radius: 0.30, height: 0.60, cordLen: 0.20 });
+            }
+          }
+        }
+        // 水下高墩石柱（桥拱中央留出 48m 宽敞航道供御龙舟穿过！）
+        if (i === 0 || i === 2 || i === 4 || i === 8 || i === 10) {
+          addBox(staticGroup, [2.4, y0 + 3.8, 6.8], [x0, (y0 - 3.8) * 0.5, jz], km.ashlarDark, null, 3.4);
+        }
+      }
+      // 桥拱正顶三间「仙桥牌楼」（四根朱漆冲天柱 + 碾玉斗拱 + 翠绿琉璃歇山顶 + 鎏金匾额 + 红宫灯！）
+      const pfx = (brX0 + brX1) * 0.5;
+      const pfy = brBaseY + archRise;
+      for (const pzOff of [-3.6, -1.6, 1.6, 3.6]) {
+        const colH = Math.abs(pzOff) < 2 ? 7.6 : 6.2;
+        addBox(staticGroup, [0.85, 0.65, 0.85], [pfx, pfy + 0.32, jz + pzOff], km.marbleLight);
+        addCyl(staticGroup, 0.22, 0.26, colH, [pfx, pfy + 0.5 + colH * 0.5, jz + pzOff], songPalaceTimber, 8);
+      }
+      addBox(staticGroup, [0.55, 0.55, 8.2], [pfx, pfy + 5.6, jz], songPalaceDougong);
+      addBox(staticGroup, [0.52, 0.95, 3.0], [pfx, pfy + 6.75, jz], km.towerPlaque);
+      roofBuilder(staticGroup, 3.4, 5.2, 2.2, [pfx, pfy + 7.75, jz], mats, songPalaceTile, songEmeraldGlaze);
+      roofBuilder(staticGroup, 2.8, 3.2, 1.6, [pfx, pfy + 6.35, jz - 2.65], mats, songEmeraldGlaze, songEmeraldGlaze);
+      roofBuilder(staticGroup, 2.8, 3.2, 1.6, [pfx, pfy + 6.35, jz + 2.65], mats, songEmeraldGlaze, songEmeraldGlaze);
+      for (const lzOff of [-2.5, 2.5]) {
+        addMountedLantern(staticGroup, { x: pfx + 0.55, topY: pfy + 5.5, z: jz + lzOff, mat: nightLanternGold, radius: 0.34, height: 0.68, cordLen: 0.24 });
+        addMountedLantern(staticGroup, { x: pfx - 0.55, topY: pfy + 5.5, z: jz + lzOff, mat: nightLanternGold, radius: 0.34, height: 0.68, cordLen: 0.24 });
+      }
+    }
+    buildSongGrandTower({ parent: staticGroup, x: -1536, y: 2.6, z: 432, stories: 3, width: 20.0, depth: 16.0, style: 'northern', mats, colliders, seed: 24 });
+
+    // ★ 金明池「神卫虎翼水军演武练兵校场」at (-1562, +482) & (-1710, +270)：点将台石护栏、战鼓、大纛旗阵、箭靶与五间「奥屋」战船坞！
+    {
+      const dx = -1562, dz = 472, dy = BIANLIANG_SPEC.cityGroundY;
+      // 点将石台 + 四周青白石护栏 + 宋军演武帅旗 + 巨型朱漆战鼓！
+      addBox(staticGroup, [28, 1.4, 22], [dx, dy + 0.5, dz], songStonePave, null, 4.0);
+      for (const sz of [-10.7, 10.7]) addBox(staticGroup, [28.2, 0.85, 0.36], [dx, dy + 1.55, dz + sz], km.marbleLight);
+      for (const sx of [-13.7, 13.7]) addBox(staticGroup, [0.36, 0.85, 21.6], [dx + sx, dy + 1.55, dz], km.marbleLight);
+      addBox(staticGroup, [10.0, 2.2, 8.0], [dx, dy + 1.8, dz - 5], km.marbleLight, null, 3.0);
+      for (const sx of [-11, -5, 5, 11]) {
+        addCyl(staticGroup, 0.08, 0.11, 10.5, [dx + sx, dy + 5.8, dz - 8], km.cypressDark, 6);
+        addBox(staticGroup, [1.8, 3.2, 0.08], [dx + sx + 0.9, dy + 9.2, dz - 8], sx < 0 ? songBannerRed : songBannerOchre);
+      }
+      // 两面演武大红战鼓
+      for (const gx of [-3.5, 3.5]) {
+        addCyl(staticGroup, 1.05, 1.05, 1.4, [dx + gx, dy + 3.6, dz - 4], songBannerRed, 12);
+        addBox(staticGroup, [0.22, 1.8, 0.22], [dx + gx - 0.9, dy + 3.1, dz - 4], km.cypressDark);
+        addBox(staticGroup, [0.22, 1.8, 0.22], [dx + gx + 0.9, dy + 3.1, dz - 4], km.cypressDark);
+      }
+      // 水军神射手箭靶阵列 (沿校场西缘排开！)
+      for (let ti = 0; ti < 6; ti++) {
+        const tx = -1625 - ti * 14, tz = 486;
+        if (groundAt.isWater(tx, tz, 2.0)) continue;
+        addBox(staticGroup, [0.16, 2.4, 0.16], [tx - 0.7, dy + 1.2, tz], km.cypressDark);
+        addBox(staticGroup, [0.16, 2.4, 0.16], [tx + 0.7, dy + 1.2, tz], km.cypressDark);
+        addCyl(staticGroup, 0.85, 0.85, 0.18, [tx, dy + 1.65, tz], songStrawAwning, 12);
+        addCyl(staticGroup, 0.34, 0.34, 0.22, [tx, dy + 1.65, tz], songBannerRed, 10);
+      }
+    }
+    // 北岸港湾「奥屋」五间巨型水军战船坞 at (-1710, +254)（严居汴河 z=192 与金明池北岸之间！）
+    for (let bi = -2; bi <= 2; bi++) {
+      const ox = jx + bi * 18;
+      addBox(staticGroup, [14.0, 6.4, 22.0], [ox, 4.8, 254], km.cedarWarm, null, 4.0);
+      roofBuilder(staticGroup, 16.2, 24.5, 3.4, [ox, 8.0, 254], mats, km.greyTile, km.ridgeDark);
+    }
+
+    // 琼林苑（新郑门外道南自然曲岸湖，进士御宴处！）at (-1690, +700)
+    const qx = -1690, qz = 700;
+    addCyl(staticGroup, 30, 33, 5.6, [qx, -0.25, qz], km.ashlarDark, 18);
+    addCyl(staticGroup, 30.5, 30.5, 0.4, [qx, 2.45, qz], songStonePave, 18);
+    buildSongGrandTower({ parent: staticGroup, x: qx, y: 2.55, z: qz, stories: 4, width: 19.5, depth: 16.5, style: 'northern', mats, colliders, seed: 22 });
+    groundChecks.push({ name: 'qionglin-island-hall', x: qx, z: qz, baseY: -3.0 });
+    // 琼林苑白玉长桥（由岛东 -1664 直抵干爽东岸 -1526，配水下石墩、两岸桥台与望柱宫灯，彻底消除悬空断桥！）
+    addBox(staticGroup, [138, 0.68, 6.8], [-1595, 2.55, qz], songYuDaoStone, null, 4.4);
+    for (const sz of [-3.1, 3.1]) addBox(staticGroup, [138, 0.80, 0.30], [-1595, 3.16, qz + sz], km.marbleLight);
+    for (const px of [-1662, -1636, -1608, -1580, -1552, -1528]) {
+      addBox(staticGroup, [2.6, 5.8, 6.2], [px, -0.35, qz], km.ashlarDark, null, 3.2);
+      for (const sz of [-3.1, 3.1]) {
+        addBox(staticGroup, [0.42, 1.48, 0.42], [px, 3.24, qz + sz], km.marbleLight);
+      }
+    }
+    addBox(staticGroup, [6.2, 6.0, 9.2], [-1525, -0.35, qz], km.ashlarDark, null, 3.4);
+    addBox(staticGroup, [6.6, 0.42, 9.6], [-1525, 2.66, qz], songYuDaoStone, null, 3.6);
+
+    // 城外三大御园（南薰门外「玉津园」、新宋门外「宜春苑」、陈桥门外「瑞圣园」！）
+    for (const [gx, gz, seed] of [[240, 1740, 31], [1690, 360, 37], [1060, -1740, 43]]) {
+      reserveBox(gx, gz, 34, 30);
+      const gy = groundAt.meshGroundAt(gx, gz);
+      addBox(staticGroup, [56, 1.2, 48], [gx, gy - 0.1, gz], songStonePave, null, 5.0);
+      buildSongGrandTower({ parent: staticGroup, x: gx, y: gy + 0.45, z: gz, stories: 3, width: 16.0, depth: 14.0, style: 'northern', mats, colliders, seed });
+      groundChecks.push({ name: `suburb-garden-${seed}`, x: gx, z: gz, baseY: gy - 0.7 });
+    }
+
+    // ★ (9b) 汴京三大实体官驿马厩 / 马坊（马行街官驿大马厩、州桥南官马坊、金明池校场军马厩！）
+    //        配五间敞轩灰瓦马棚、木隔栏、草料槽、石砌饮水马槽、金黄草垛、围栏与石拴马桩，彻底解决「城中无马厩 + 裸马游荡人行道」！
+    const buildSongCityStableCompound = ({ x, z, alongZ = true, seed = 1 }) => {
+      const yardW = alongZ ? 22.0 : 28.0;
+      const yardD = alongZ ? 28.0 : 22.0;
+      reserveBox(x, z, yardW * 0.5 + 3.5, yardD * 0.5 + 3.5);
+      const gy = BIANLIANG_SPEC.cityGroundY;
+      const sg = new THREE.Group();
+      sg.position.set(x, gy, z);
+      if (!alongZ) sg.rotation.y = Math.PI * 0.5;
+      staticGroup.add(sg);
+
+      // 1) 夯土草垫马院地坪与四周青石矮基
+      addBox(sg, [21.0, 0.24, 27.0], [0, 0.12, 0], km.ashlarDark, null, 4.0);
+      addBox(sg, [19.8, 0.14, 25.8], [0, 0.24, 0], km.cedarWarm, null, 4.0);
+
+      // 2) 西侧五开间宋式灰瓦木构敞棚马厩（长 25m × 深 6.4m，内置 5 间标准隔栏马位！）
+      const barnX = -5.6;
+      // 后山粉墙防风壁 + 底座青石裙墙
+      addBox(sg, [0.48, 3.6, 25.0], [barnX - 3.0, 2.0, 0], km.whitePlaster, null, 4.0);
+      addBox(sg, [0.62, 1.0, 25.2], [barnX - 3.0, 0.7, 0], km.ashlarDark, null, 4.0);
+      // 南北山墙
+      for (const endZ of [-12.4, 12.4]) {
+        addBox(sg, [6.2, 3.6, 0.44], [barnX, 2.0, endZ], km.whitePlaster, null, 3.0);
+        addBox(sg, [6.4, 1.0, 0.56], [barnX, 0.7, endZ], km.ashlarDark, null, 3.0);
+      }
+      // 6 根前檐实木大柱 + 额枋檩条 + 5 间木质马位隔栏与木质草料槽！
+      for (let bi = 0; bi <= 5; bi++) {
+        const bz = -12.0 + bi * 4.8;
+        addCyl(sg, 0.16, 0.18, 3.75, [barnX + 2.9, 2.1, bz], km.cypressDark, 6);
+        if (bi > 0 && bi < 5) {
+          addBox(sg, [4.6, 0.14, 0.14], [barnX + 0.4, 1.25, bz], km.cedarWarm);
+          addBox(sg, [4.6, 0.14, 0.14], [barnX + 0.4, 0.72, bz], km.cedarWarm);
+          addCyl(sg, 0.08, 0.09, 1.55, [barnX + 2.55, 0.95, bz], km.cypressDark, 5);
+        }
+        if (bi < 5) {
+          // 马槽内木制草料架与干草
+          const midZ = bz + 2.4;
+          addBox(sg, [0.78, 0.62, 3.2], [barnX - 2.15, 0.68, midZ], km.cedarWarm);
+          addBox(sg, [0.58, 0.34, 2.8], [barnX - 2.15, 1.06, midZ], km.marbleWarm);
+        }
+      }
+      addBox(sg, [0.24, 0.28, 25.4], [barnX + 2.9, 3.92, 0], km.cypressDark);
+      const barnRoof = new THREE.Mesh(createLightweightSongRoofGeo(7.8, 26.6, 2.05, true), km.greyTile);
+      barnRoof.position.set(barnX, 3.86, 0);
+      sg.add(barnRoof);
+      addMountedLantern(sg, { x: barnX + 3.25, topY: 3.72, z: -7.2, mat: nightLanternGold, radius: 0.24, height: 0.48, cordLen: 0.18 });
+      addMountedLantern(sg, { x: barnX + 3.25, topY: 3.72, z: 7.2, mat: nightLanternRed, radius: 0.24, height: 0.48, cordLen: 0.18 });
+
+      // 3) 院内青石饮水大马槽（蓄清澈溪水）、双草料大垛与东侧木栅栏拴马横杠！
+      addBox(sg, [1.55, 0.88, 6.2], [4.2, 0.68, 0], km.ashlarDark, null, 2.0);
+      const troughWater = new THREE.Mesh(new THREE.PlaneGeometry(1.02, 5.5), ditchWaterMat);
+      troughWater.rotation.x = -Math.PI * 0.5;
+      troughWater.position.set(x + (alongZ ? 4.2 : 0), gy + 1.12, z + (alongZ ? 0 : -4.2));
+      if (!alongZ) troughWater.rotation.z = Math.PI * 0.5;
+      troughWater.userData.noConsolidate = true;
+      root.add(troughWater);
+
+      // 干草料垛 × 2（使用已跨象限复用材质，零增加合批块！）
+      addCyl(sg, 0.82, 1.95, 2.75, [6.2, 1.55, -8.8], km.cedarWarm, 10);
+      addCyl(sg, 0.72, 1.68, 2.35, [6.6, 1.35, 8.6], km.cedarWarm, 10);
+
+      // 东侧拴马桩横杠 + 马院低矮木栅栏（北/南留宽敞马匹出入通道！）
+      for (const hz of [-7.5, -2.5, 2.5, 7.5]) {
+        addBox(sg, [0.24, 1.48, 0.24], [7.8, 0.96, hz], km.marbleLight);
+      }
+      addBox(sg, [0.12, 0.12, 15.4], [7.8, 1.24, 0], km.cypressDark);
+      for (const endZ of [-12.6, 12.6]) {
+        addBox(sg, [10.6, 0.14, 0.14], [3.6, 1.18, endZ], km.cedarWarm);
+        addBox(sg, [10.6, 0.14, 0.14], [3.6, 0.68, endZ], km.cedarWarm);
+        for (const px of [-1.2, 2.0, 5.2, 8.6]) {
+          addCyl(sg, 0.08, 0.09, 1.48, [px, 0.92, endZ], km.cypressDark, 5);
+        }
+      }
+      // 马厩建筑防穿模碰撞体
+      const cw = alongZ ? 3.8 : 13.0;
+      const cd = alongZ ? 13.0 : 3.8;
+      const cxOff = alongZ ? -5.6 : 0;
+      const czOff = alongZ ? 0 : -5.6;
+      colliders.push({ type: 'box', min: [x + cxOff - cw, gy, z + czOff - cd], max: [x + cxOff + cw, gy + 5.6, z + czOff + cd] });
+      buildings.push({ x, z, width: yardW, depth: yardD, kind: `bianliang-city-stable-${seed}` });
+    };
+
+    buildSongCityStableCompound({ x: 506, z: -224, alongZ: true, seed: 1 });   // ① 马行街官驿大马厩
+    buildSongCityStableCompound({ x: -300, z: 636, alongZ: false, seed: 2 });  // ② 州桥南官马坊
+    buildSongCityStableCompound({ x: -1522, z: 492, alongZ: true, seed: 3 });  // ③ 金明池校场军马厩
+  }
+
+  // ★ (10) 十二座王公官宦甲第（吴越王钱俶宅 / 尚书府第 / 枢密使府 / 翰林学士府）+ 州桥/大虹桥/马行街彩棚食肆长街！
+  {
+    for (const [idx, [mx, mz]] of [
+      [-645, -240], [-645, 58], [-645, -455], [-510, -240],
+      [645, -260], [645, 58], [645, -455], [335, -310],
+      [-955, 760], [955, 290], [955, -520], [-210, -955],
+    ].entries()) {
+      reserveBox(mx, mz, 48, 38);
+      buildUrbanAristocratMansion({ parent: staticGroup, figureParent: dynamicGroup, x: mx, z: mz, yaw: 0, scale: 1.38, titleVariant: idx % 2, mats, groundAt, colliders, seed: 910 + idx * 17 });
+    }
+
+    // 州桥汴河两岸 + 东郊大虹桥桥头 + 蔡河龙津桥头《清明上河图》彩棚食肆茶摊与遮阳草棚！
+    const stallCanopyMats = [songBannerRed, songBannerCyan, songStrawAwning, songBannerOchre];
+    const ceramicJarMat = new THREE.MeshStandardMaterial({ color: 0x7a4a2e, roughness: 0.56 });
+    const steamerMat = new THREE.MeshStandardMaterial({ color: 0xd4b982, roughness: 0.82 });
+    const pennantMat = new THREE.MeshStandardMaterial({ color: 0xe6d4a8, roughness: 0.85, side: THREE.DoubleSide });
+    let stallIdx = 0;
+    const stallXs = [];
+    for (let bx = -360; bx <= 360; bx += 24) { if (Math.abs(bx) >= 44) stallXs.push(bx); }
+    for (let bx = 1550; bx <= 1770; bx += 22) { if (Math.abs(bx - 1660) >= 26) stallXs.push(bx); }
+    for (const bx of stallXs) {
+      const cz = groundAt.bianRiverCenterZ(bx);
+      const czAhead = groundAt.bianRiverCenterZ(bx + 3.0);
+      const hw = groundAt.bianRiverHalfWAt(bx);
+      const riverYaw = -Math.atan2(czAhead - cz, 3.0);
+      for (const side of [-1, 1]) {
+        const sz = cz + side * (hw + 9.4);
+        if (groundAt.isWater(bx, sz, 2.5) || groundAt.isInUrbanCreek(bx, sz, 2.5)) continue;
+        if (Math.abs(sz - 412) < 16 || Math.abs(sz - 520) < 16) continue;
+        const py = BIANLIANG_SPEC.cityGroundY;
+        const sg = new THREE.Group();
+        sg.position.set(bx, py, sz);
+        sg.rotation.y = riverYaw + (side > 0 ? Math.PI : 0);
+        staticGroup.add(sg);
+
+        const canopyMat = stallCanopyMats[(stallIdx++) % stallCanopyMats.length];
+        addBox(sg, [6.4, 0.28, 3.8], [0, 0.14, 0], km.ashlarDark, null, 3.0);
+        addBox(sg, [6.1, 0.08, 3.5], [0, 0.30, 0], km.cedarWarm, null, 3.0);
+        for (const pxOff of [-2.9, 2.9]) for (const pzOff of [-1.6, 1.6]) addCyl(sg, 0.10, 0.11, 3.0, [pxOff, 1.80, pzOff], km.cypressDark, 6);
+        addBox(sg, [6.1, 0.15, 0.15], [0, 3.22, 1.6], km.cypressDark);
+        addBox(sg, [6.1, 0.15, 0.15], [0, 3.22, -1.6], km.cypressDark);
+        addBox(sg, [7.0, 0.12, 2.5], [0, 3.66, 1.0], canopyMat, [0.34, 0, 0]);
+        addBox(sg, [7.0, 0.12, 2.5], [0, 3.66, -1.0], canopyMat, [-0.34, 0, 0]);
+        addBox(sg, [7.15, 0.16, 0.22], [0, 4.08, 0], km.cypressDark);
+        addBox(sg, [4.5, 0.94, 0.82], [-0.4, 0.78, 0.62], km.cedarWarm);
+        addBox(sg, [4.66, 0.08, 0.94], [-0.4, 1.28, 0.62], km.darkWalnut);
+        for (const jx of [-2.0, -1.35, 0.7]) addCyl(sg, 0.16, 0.22, 0.46, [jx, 1.54, 0.62], ceramicJarMat, 7);
+        addCyl(sg, 0.25, 0.25, 0.54, [-0.35, 1.58, 0.62], steamerMat, 8);
+        addBox(sg, [1.22, 0.74, 1.08], [2.0, 0.68, 0.35], km.darkWalnut);
+        const lMat = stallIdx % 2 === 0 ? nightLanternGold : nightLanternRed;
+        addMountedLantern(sg, { x: -2.2, topY: 3.14, z: 1.68, mat: lMat, radius: 0.26, height: 0.52, cordLen: 0.22 });
+        addMountedLantern(sg, { x: 2.2, topY: 3.14, z: 1.68, mat: lMat === nightLanternGold ? nightLanternRed : nightLanternGold, radius: 0.26, height: 0.52, cordLen: 0.22 });
+        addCyl(sg, 0.04, 0.05, 4.4, [-3.2, 2.25, 1.75], km.cypressDark, 5);
+        addBox(sg, [0.66, 1.25, 0.04], [-3.64, 3.62, 1.75], pennantMat);
+      }
+    }
+  }
+  return {
+    reservedLandmarks,
+    reserveBox,
+    buildSongCaiLouHuanMen,
+    fanlouPlinthH,
+    jiaofangDancers,
+    jiaofangMusicians,
+    kaifengYamenRef,
+  };
+}

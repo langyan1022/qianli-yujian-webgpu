@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { LANDMARKS } from './config.js';
 import {
   createGoldenMistAuraMaterial,

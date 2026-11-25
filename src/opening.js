@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { INTRO_TIMING } from './config.js';
 import { createOpeningPigmentSprite } from './tsl/vfx-world-node.js';
 

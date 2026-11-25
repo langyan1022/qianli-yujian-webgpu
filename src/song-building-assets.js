@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createSongGLTFLoader } from './gltf-loader-factory.js';
 import { SongStandardNodeMaterial } from './tsl/material-base.js';
 import { waitForAsyncBootGate, yieldMacro } from './instanced-morph-pipeline.js';
 
@@ -269,7 +269,7 @@ export function loadRealSongBuildingPack(manifestUrl = './assets/buildings/manif
   }
   if (cachedBuildingPackPromise) return cachedBuildingPackPromise;
 
-  const gltfLoader = new GLTFLoader();
+  const gltfLoader = createSongGLTFLoader();
   const loadOne = (url) => new Promise((resolve, reject) => {
     gltfLoader.load(url, resolve, undefined, reject);
   });

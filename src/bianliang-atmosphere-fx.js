@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { getGlobalWindState } from './wind-field.js';
 import { createVolumetricSmokePlumeSprite } from './tsl/vfx-world-node.js';

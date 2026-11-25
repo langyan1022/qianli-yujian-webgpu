@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { createTreasureShipSailTSLMaterial } from './tsl/terrain-foliage-node.js';
 import { createBoatWakeTSLMaterial } from './tsl/vfx-world-node.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';

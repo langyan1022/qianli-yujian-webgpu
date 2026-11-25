@@ -10,6 +10,7 @@ import { createBianliangUIKit } from './bianliang-ui-kit.js';
 import { createXianxiaTouringController } from './xianxia-touring-modes.js';
 import { BianliangTimeSystem } from './bianliang-time-system.js';
 import { createSongInteriorGuide } from './song-interior-guide.js';
+import { createEventScope } from './lifecycle.js';
 import {
   createSongWebGPURenderer,
   createSongRenderPipeline,
@@ -20,6 +21,7 @@ import {
 const params = new URLSearchParams(location.search);
 const isPreview = params.get('preview') === '1';
 const isEmbedded = window.self !== window.top;
+const events = createEventScope();
 
 const bootEl = document.getElementById('bl-boot');
 const bootFillEl = document.getElementById('bl-boot-fill');
@@ -902,7 +904,7 @@ async function initBianliangRealm() {
     audio.unlock();
     measureTopHud();
     uiKit.toggleMap(sim.state.player);
-  });
+  }, { signal: events.signal });
   const interiorGuide = createSongInteriorGuide({
     scene,
     appEl,
@@ -935,39 +937,39 @@ async function initBianliangRealm() {
     if (uiKit.isPhotoOpen) uiKit.setPhotoOpen(false);
     if (paused) setPaused(false);
     interiorGuide.togglePanel(sim.state.player.position);
-  });
+  }, { signal: events.signal });
   document.getElementById('bl-open-halls').addEventListener('click', () => {
     audio.unlock();
     setPaused(false);
     interiorGuide.openPanel(sim.state.player.position);
-  });
-  walkBtnEl.addEventListener('click', () => { audio.unlock(); toggleWalkingMode(); });
-  carriageBtnEl.addEventListener('click', () => { audio.unlock(); toggleCarriageMode(); });
-  boatBtnEl.addEventListener('click', () => { audio.unlock(); toggleBoatingMode(); });
+  }, { signal: events.signal });
+  walkBtnEl.addEventListener('click', () => { audio.unlock(); toggleWalkingMode(); }, { signal: events.signal });
+  carriageBtnEl.addEventListener('click', () => { audio.unlock(); toggleCarriageMode(); }, { signal: events.signal });
+  boatBtnEl.addEventListener('click', () => { audio.unlock(); toggleBoatingMode(); }, { signal: events.signal });
   document.getElementById('bl-photo-btn').addEventListener('click', () => {
     audio.unlock();
     if (uiKit.isMapOpen) uiKit.setMapOpen(false);
     if (paused && !uiKit.isPhotoOpen) setPaused(false);
     uiKit.togglePhoto();
-  });
-  document.getElementById('bl-audio-btn').addEventListener('click', toggleAudioMute);
-  document.getElementById('bl-speed-btn').addEventListener('click', () => { audio.unlock(); cycleSpeedScale(); });
-  document.getElementById('bl-quality-btn').addEventListener('click', cycleQuality);
-  document.getElementById('bl-cam-btn').addEventListener('click', cycleCameraMode);
-  document.getElementById('bl-time-btn').addEventListener('click', cycleTimeOfDay);
-  document.getElementById('bl-clock-btn').addEventListener('click', cycleTimeFlowSpeed);
-  document.getElementById('bl-weather-btn').addEventListener('click', cycleWeather);
-  document.getElementById('bl-teleport-btn').addEventListener('click', openMainTeleportPicker);
-  document.getElementById('bl-return-btn').addEventListener('click', exitToMainWorld);
-  document.getElementById('bl-pause-btn').addEventListener('click', e => { e.stopPropagation(); setPaused(!paused); });
-  document.getElementById('bl-resume-btn').addEventListener('click', () => setPaused(false));
-  document.getElementById('bl-pause-return').addEventListener('click', exitToMainWorld);
-  document.getElementById('bl-skip-intro-btn').addEventListener('click', () => finishOpeningIntro());
-  document.getElementById('bl-replay-intro').addEventListener('click', () => startOpeningIntro());
-  portalBannerEl.addEventListener('click', openMainTeleportPicker);
-  document.getElementById('bl-jump-fourrivers').addEventListener('click', () => teleportLocal([0, 980, 2120], 0, '九天俯瞰 · 四河贯都全城水网与五大分区', -0.66));
-  document.getElementById('bl-jump-market').addEventListener('click', () => teleportLocal([0, 15, 530], 0, '州桥夜市彩棚食肆与十里御街御廊', -0.10));
-  document.getElementById('bl-jump-commercial-street').addEventListener('click', () => teleportLocal([62, 5.8, 612], Math.PI * 0.5, '州桥东市 · 宋韵繁华商业步行长街', -0.06));
+  }, { signal: events.signal });
+  document.getElementById('bl-audio-btn').addEventListener('click', toggleAudioMute, { signal: events.signal });
+  document.getElementById('bl-speed-btn').addEventListener('click', () => { audio.unlock(); cycleSpeedScale(); }, { signal: events.signal });
+  document.getElementById('bl-quality-btn').addEventListener('click', cycleQuality, { signal: events.signal });
+  document.getElementById('bl-cam-btn').addEventListener('click', cycleCameraMode, { signal: events.signal });
+  document.getElementById('bl-time-btn').addEventListener('click', cycleTimeOfDay, { signal: events.signal });
+  document.getElementById('bl-clock-btn').addEventListener('click', cycleTimeFlowSpeed, { signal: events.signal });
+  document.getElementById('bl-weather-btn').addEventListener('click', cycleWeather, { signal: events.signal });
+  document.getElementById('bl-teleport-btn').addEventListener('click', openMainTeleportPicker, { signal: events.signal });
+  document.getElementById('bl-return-btn').addEventListener('click', exitToMainWorld, { signal: events.signal });
+  document.getElementById('bl-pause-btn').addEventListener('click', e => { e.stopPropagation(); setPaused(!paused); }, { signal: events.signal });
+  document.getElementById('bl-resume-btn').addEventListener('click', () => setPaused(false), { signal: events.signal });
+  document.getElementById('bl-pause-return').addEventListener('click', exitToMainWorld, { signal: events.signal });
+  document.getElementById('bl-skip-intro-btn').addEventListener('click', () => finishOpeningIntro(), { signal: events.signal });
+  document.getElementById('bl-replay-intro').addEventListener('click', () => startOpeningIntro(), { signal: events.signal });
+  portalBannerEl.addEventListener('click', openMainTeleportPicker, { signal: events.signal });
+  document.getElementById('bl-jump-fourrivers').addEventListener('click', () => teleportLocal([0, 980, 2120], 0, '九天俯瞰 · 四河贯都全城水网与五大分区', -0.66), { signal: events.signal });
+  document.getElementById('bl-jump-market').addEventListener('click', () => teleportLocal([0, 15, 530], 0, '州桥夜市彩棚食肆与十里御街御廊', -0.10), { signal: events.signal });
+  document.getElementById('bl-jump-commercial-street').addEventListener('click', () => teleportLocal([62, 5.8, 612], Math.PI * 0.5, '州桥东市 · 宋韵繁华商业步行长街', -0.06), { signal: events.signal });
   document.getElementById('bl-jump-procession').addEventListener('click', () => {
     const snapBefore = timeSystem.getSnapshot();
     if (snapBefore.nightFactor >= 0.45 || snapBefore.hour < 8.0 || snapBefore.hour >= 17.0) {
@@ -977,18 +979,18 @@ async function initBianliangRealm() {
     }
     world.imperialProcession?.summonNearZhouqiao?.();
     teleportLocal([16, 11.5, 492], -0.34, '大驾卤簿 · 官家玉辇与皇后凤辇正巡幸过州桥！', -0.14);
-  });
-  document.getElementById('bl-jump-washe').addEventListener('click', () => teleportLocal([512, 28, 378], 0.28, '商业街 · 桑家瓦子勾栏与青楼水巷小河', -0.18));
-  document.getElementById('bl-jump-palace').addEventListener('click', () => teleportLocal([26, 22, 218], -0.36, '北宋宫城 · 宣德门五门禁军与大庆殿', -0.14));
-  document.getElementById('bl-jump-daqing').addEventListener('click', () => teleportLocal([24, 17, 46], -0.36, '大庆殿三层青白石须弥座勾栏与三出陛', -0.10));
-  document.getElementById('bl-jump-ironlake').addEventListener('click', () => teleportLocal([540, 56, -910], 0.55, '东北外城 · 开宝寺十三层琉璃铁塔与五丈河', -0.10));
-  document.getElementById('bl-jump-genyue').addEventListener('click', () => teleportLocal([58, 52, -432], -0.16, '大内后苑 · 延福宫 · 景龙门复道与东北艮岳', -0.22));
-  document.getElementById('bl-jump-fanlou').addEventListener('click', () => teleportLocal([335, 26, -62], 0, '东华门外景明坊 · 樊楼五阁与竹木彩楼欢门', -0.14));
-  document.getElementById('bl-jump-jiaofang').addEventListener('click', () => teleportLocal([314, 24, 48], 0.36, '宣徽院教坊司 · 梨园正殿与霓裳露台歌舞', -0.25));
-  document.getElementById('bl-jump-rainbow').addEventListener('click', () => teleportLocal([1602, 22, 1118], 0.78, '《清明上河图》经典编木无柱大虹桥与倒桅大漕船', -0.16));
-  document.getElementById('bl-jump-jinming').addEventListener('click', () => teleportLocal([-1495, 52, 515], -0.98, '西郊自然曲岸金明池 · 虎翼水军演武练兵', -0.22));
-  document.getElementById('bl-jump-poor').addEventListener('click', () => teleportLocal([525, 38, 1410], 0.83, '东南外城蔡河 · 繁塔与贫民茅舍区', -0.20));
-  document.getElementById('bl-jump-nanxun').addEventListener('click', () => teleportLocal([28, 15, 1612], -0.30, '外城正南 · 南薰门砖券圆弧拱门洞、瓮城与绿堤守军', -0.06));
+  }, { signal: events.signal });
+  document.getElementById('bl-jump-washe').addEventListener('click', () => teleportLocal([512, 28, 378], 0.28, '商业街 · 桑家瓦子勾栏与青楼水巷小河', -0.18), { signal: events.signal });
+  document.getElementById('bl-jump-palace').addEventListener('click', () => teleportLocal([26, 22, 218], -0.36, '北宋宫城 · 宣德门五门禁军与大庆殿', -0.14), { signal: events.signal });
+  document.getElementById('bl-jump-daqing').addEventListener('click', () => teleportLocal([24, 17, 46], -0.36, '大庆殿三层青白石须弥座勾栏与三出陛', -0.10), { signal: events.signal });
+  document.getElementById('bl-jump-ironlake').addEventListener('click', () => teleportLocal([540, 56, -910], 0.55, '东北外城 · 开宝寺十三层琉璃铁塔与五丈河', -0.10), { signal: events.signal });
+  document.getElementById('bl-jump-genyue').addEventListener('click', () => teleportLocal([58, 52, -432], -0.16, '大内后苑 · 延福宫 · 景龙门复道与东北艮岳', -0.22), { signal: events.signal });
+  document.getElementById('bl-jump-fanlou').addEventListener('click', () => teleportLocal([335, 26, -62], 0, '东华门外景明坊 · 樊楼五阁与竹木彩楼欢门', -0.14), { signal: events.signal });
+  document.getElementById('bl-jump-jiaofang').addEventListener('click', () => teleportLocal([314, 24, 48], 0.36, '宣徽院教坊司 · 梨园正殿与霓裳露台歌舞', -0.25), { signal: events.signal });
+  document.getElementById('bl-jump-rainbow').addEventListener('click', () => teleportLocal([1602, 22, 1118], 0.78, '《清明上河图》经典编木无柱大虹桥与倒桅大漕船', -0.16), { signal: events.signal });
+  document.getElementById('bl-jump-jinming').addEventListener('click', () => teleportLocal([-1495, 52, 515], -0.98, '西郊自然曲岸金明池 · 虎翼水军演武练兵', -0.22), { signal: events.signal });
+  document.getElementById('bl-jump-poor').addEventListener('click', () => teleportLocal([525, 38, 1410], 0.83, '东南外城蔡河 · 繁塔与贫民茅舍区', -0.20), { signal: events.signal });
+  document.getElementById('bl-jump-nanxun').addEventListener('click', () => teleportLocal([28, 15, 1612], -0.30, '外城正南 · 南薰门砖券圆弧拱门洞、瓮城与绿堤守军', -0.06), { signal: events.signal });
   document.getElementById('bl-jump-night').addEventListener('click', () => {
     timeSystem.jumpToKeyframe(4); // 东京夜市 21:00
     applyAtmosphere(false, true);
@@ -996,7 +998,7 @@ async function initBianliangRealm() {
     syncClockHud(snap);
     setPaused(false);
     showToast('戌亥东京夜市 · 暮鼓闭门，州桥樊楼万家灯火璀璨绽放！', 3.2);
-  });
+  }, { signal: events.signal });
 
   // 键盘与鼠标事件（100% 同步千里江山丝滑手感：零鼠标锁定冲突 + 中键 360° 环绕 + Tab 舆图 + F 漫步踏水 + B 泛舟 + O 取景 + U 隐藏 UI + M 静音！）
   addEventListener('keydown', e => {
@@ -1067,9 +1069,9 @@ async function initBianliangRealm() {
     if (e.code === 'KeyT') { cycleWeather(); return; }
     if (e.code === 'KeyW') { endOrbitDrag(); orbit.active = false; pointer.x = pointer.y = 0; }
     keys.add(e.code);
-  });
-  addEventListener('keyup', e => keys.delete(e.code));
-  addEventListener('blur', () => { keys.clear(); pointer.x = pointer.y = 0; endOrbitDrag(); endSteerDrag(); });
+  }, { signal: events.signal });
+  addEventListener('keyup', e => keys.delete(e.code), { signal: events.signal });
+  addEventListener('blur', () => { keys.clear(); pointer.x = pointer.y = 0; endOrbitDrag(); endSteerDrag(); }, { signal: events.signal });
 
   addEventListener('mousemove', e => {
     if (paused || introActive || uiKit.isPhotoOpen || interiorGuide.isPanelOpen) return;
@@ -1102,8 +1104,8 @@ async function initBianliangRealm() {
     pointer.x = (e.clientX / Math.max(1, innerWidth) - 0.5) * 2;
     pointer.y = (0.5 - e.clientY / Math.max(1, innerHeight)) * 2;
     pointerActiveUntil = performance.now() + 2500;
-  });
-  renderer.domElement.addEventListener('pointerleave', () => { pointer.x = pointer.y = 0; });
+  }, { signal: events.signal });
+  renderer.domElement.addEventListener('pointerleave', () => { pointer.x = pointer.y = 0; }, { signal: events.signal });
   renderer.domElement.addEventListener('pointerdown', e => {
     audio.unlock();
     if (paused || introActive || uiKit.isPhotoOpen || interiorGuide.isPanelOpen) return;
@@ -1129,24 +1131,24 @@ async function initBianliangRealm() {
       steerDrag.btnMask = e.button === 2 ? 2 : 1;
       renderer.domElement.setPointerCapture?.(e.pointerId);
     }
-  });
-  renderer.domElement.addEventListener('contextmenu', e => { if (touring.mode !== 'flight') e.preventDefault(); });
+  }, { signal: events.signal });
+  renderer.domElement.addEventListener('contextmenu', e => { if (touring.mode !== 'flight') e.preventDefault(); }, { signal: events.signal });
   addEventListener('pointerup', e => {
     if (!(e.buttons & 4)) endOrbitDrag();
     if (steerDrag.active && !(e.buttons & steerDrag.btnMask)) endSteerDrag();
-  });
-  renderer.domElement.addEventListener('pointercancel', () => { endOrbitDrag(); endSteerDrag(); });
-  renderer.domElement.addEventListener('lostpointercapture', () => { endOrbitDrag(); endSteerDrag(); });
-  renderer.domElement.addEventListener('auxclick', e => { if (e.button === 1) e.preventDefault(); });
+  }, { signal: events.signal });
+  renderer.domElement.addEventListener('pointercancel', () => { endOrbitDrag(); endSteerDrag(); }, { signal: events.signal });
+  renderer.domElement.addEventListener('lostpointercapture', () => { endOrbitDrag(); endSteerDrag(); }, { signal: events.signal });
+  renderer.domElement.addEventListener('auxclick', e => { if (e.button === 1) e.preventDefault(); }, { signal: events.signal });
   renderer.domElement.addEventListener('wheel', e => {
     if (paused || introActive || interiorGuide.isPanelOpen || !orbit.active) return;
     e.preventDefault();
     const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1);
     orbit.distance = THREE.MathUtils.clamp(orbit.distance * Math.exp(delta * 0.0015), 2.4, 24);
-  }, { passive: false });
+  }, { passive: false, signal: events.signal });
   renderer.domElement.addEventListener('click', () => {
     if (introActive) finishOpeningIntro();
-  });
+  }, { signal: events.signal });
 
   // 监听主世界发来的指令（卸载/切回/跨框键位转发）
   let disposedRealm = false;
@@ -1158,6 +1160,8 @@ async function initBianliangRealm() {
       disposedRealm = true;
       if (rafId) cancelAnimationFrame(rafId);
       try {
+        events.dispose();
+        uiKit.dispose();
         interiorGuide.dispose();
         if (envRT) envRT.dispose();
         pipeline.dispose();
@@ -1180,7 +1184,7 @@ async function initBianliangRealm() {
       keys.clear();
       pointer.x = pointer.y = 0;
     }
-  });
+  }, { signal: events.signal });
 
   // 视口自适应（杜绝窄屏拉伸）
   const syncSize = () => {
@@ -1191,7 +1195,8 @@ async function initBianliangRealm() {
     renderer.setSize(w, h, false);
     measureTopHud();
   };
-  addEventListener('resize', syncSize);
+  addEventListener('resize', syncSize, { signal: events.signal });
+  addEventListener('pagehide', () => { disposedRealm = true; if (rafId) cancelAnimationFrame(rafId); events.dispose(); uiKit.dispose(); interiorGuide.dispose(); }, { once: true });
   syncSize();
 
   // 地标名称实时播报（严格对应孟凡人考古版北宋东京城坐标！）

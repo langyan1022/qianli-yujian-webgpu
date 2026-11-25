@@ -23,8 +23,8 @@ import {
   vertexColor,
   instanceColor,
 } from 'three/tsl';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
+import { createSongGLTFLoader } from './gltf-loader-factory.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { SongStandardNodeMaterial, makeClothMaskDiffuseResolver } from './tsl/material-base.js';
 import {
@@ -980,7 +980,7 @@ export function loadRealCreatureAssetPack(manifestUrl = './assets/creatures/mani
   }
   if (cachedPackPromise) return cachedPackPromise;
 
-  const gltfLoader = new GLTFLoader();
+  const gltfLoader = createSongGLTFLoader();
   const fbxLoader = new FBXLoader();
 
   const loadModelFile = (url) => new Promise((resolve, reject) => {
@@ -1633,7 +1633,7 @@ export function loadRealSongHumanPack(manifestUrl = './assets/humans/manifest.js
   }
   if (cachedHumanPackPromise) return cachedHumanPackPromise;
 
-  const gltfLoader = new GLTFLoader();
+  const gltfLoader = createSongGLTFLoader();
   cachedHumanPackPromise = waitForAsyncBootGate()
     .then(() => fetch(manifestUrl))
     .then(res => (res.ok ? res.json() : null))
@@ -2493,7 +2493,7 @@ export function loadRealSongCarriagePack(manifestUrl = './assets/carriages/manif
   }
   if (cachedCarriagePackPromise) return cachedCarriagePackPromise;
 
-  const gltfLoader = new GLTFLoader();
+  const gltfLoader = createSongGLTFLoader();
   cachedCarriagePackPromise = waitForAsyncBootGate()
     .then(() => fetch(manifestUrl))
     .then(res => (res.ok ? res.json() : null))

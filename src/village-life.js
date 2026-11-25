@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { createVillagePlantWindTSLMaterial } from './tsl/terrain-foliage-node.js';
 import { createVillagerClothTSLMaterial } from './tsl/crowd-fauna-node.js';
 import { createChimneySmokeSprite } from './tsl/vfx-world-node.js';

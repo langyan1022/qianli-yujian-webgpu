@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 
 // ============================================================================
 // 宋韵可步入精装殿宇 · 双轨导引系统 (src/song-interior-guide.js)

@@ -1,8 +1,8 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SCENIC_RIVERSIDE_KNOLLS } from './plains-and-basins.js';
 import { buildSongFigure } from './song-creatures.js';
-import { registerWalkablePlatform, registerWalkableRamp } from './song-architecture-kit.js';
+import { registerWalkablePlatform, registerWalkableRamp } from './walkable-surfaces.js';
 
 const TAU = Math.PI * 2;
 const OCT = 8;

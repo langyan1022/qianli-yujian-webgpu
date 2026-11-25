@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { worldToScrollX } from './scroll-world.js';
 import { buildAuthenticThatchRoof, buildAuthenticHaystack } from './song-homestead.js';
 import { buildSongFigure } from './song-creatures.js';

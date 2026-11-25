@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createWorld } from '../src/world.js';
-import { auditProceduralWorldIntegrity } from '../src/world-integrity-linter.js';
+import { auditProceduralWorldIntegrity } from './helpers/world-integrity-linter.js';
 
 test('Automated Procedural World Integrity Linter passes with zero clipping, sky-fin, stair-slope, or cross-layer violations', () => {
   const scene = new THREE.Scene();

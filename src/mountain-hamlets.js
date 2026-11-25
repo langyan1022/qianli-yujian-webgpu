@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 
 const lerp=THREE.MathUtils.lerp;
 const HOUSE_SITES=[

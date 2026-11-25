@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { createWoodlandWindTSLMaterial } from './tsl/terrain-foliage-node.js';
 import { createPeachPetalSprite } from './tsl/vfx-world-node.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';

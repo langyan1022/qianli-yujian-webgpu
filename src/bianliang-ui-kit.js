@@ -1,3 +1,4 @@
+import { createEventScope } from './lifecycle.js';
 // ============================================================================
 // 《东京开封府城坊舆图》交互小地图 / Tab 全城舆图 + 拍照取景 (O) + 隐去界面 (U) + 《东京梦华录》风物图鉴
 // - 依据真实 world.groundAt 采样生成宋刻古卷风格全城水网城郭底图（四河贯都/三重城郭/有机曲湖一眼尽览）
@@ -222,6 +223,7 @@ export function createBianliangUIKit({
   onPauseChange,
   onMapOpenChange,
 }) {
+  const events = createEventScope();
   const storageKey = 'bianliang-codex-v1';
   const discovered = new Set();
   try {
@@ -588,7 +590,7 @@ export function createBianliangUIKit({
       btn.addEventListener('click', e => {
         e.currentTarget.blur();
         onTeleport(site.jump, site.yaw, site.name, site.pitch);
-      });
+      }, { signal: events.signal });
       codexPane.appendChild(btn);
     }
   }
@@ -732,7 +734,7 @@ export function createBianliangUIKit({
   codexToggleBtn.addEventListener('click', e => {
     e.currentTarget.blur();
     setCodexOpen(!codexOpen);
-  });
+  }, { signal: events.signal });
 
   mapCanvas.addEventListener('click', e => {
     const rect = mapCanvas.getBoundingClientRect();
@@ -756,11 +758,11 @@ export function createBianliangUIKit({
       const gy = Math.max(2.6, world.groundAt(wx, wz));
       onTeleport([wx, gy + 38, wz], 0, `舆图点选 (${Math.round(wx)}, ${Math.round(wz)})`, -0.22);
     }
-  });
+  }, { signal: events.signal });
   mapPanel.querySelector('#bl-map-close-btn').addEventListener('click', e => {
     e.currentTarget.blur();
     setMapOpen(false);
-  });
+  }, { signal: events.signal });
 
   // 拍照取景控制
   const FILTER_CSS = {
@@ -796,18 +798,18 @@ export function createBianliangUIKit({
     }
   }
   photoBarEl.querySelectorAll('[data-filter]').forEach(btn => {
-    btn.addEventListener('click', () => applyPhotoFilter(btn.dataset.filter));
+    btn.addEventListener('click', () => applyPhotoFilter(btn.dataset.filter), { signal: events.signal });
   });
   photoBarEl.querySelector('#bl-photo-fov').addEventListener('input', e => {
     camera.fov = Number(e.target.value) || 60;
     camera.updateProjectionMatrix();
-  });
+  }, { signal: events.signal });
   photoBarEl.querySelector('#bl-photo-grid-btn').addEventListener('click', e => {
     gridVisible = !gridVisible;
     e.currentTarget.classList.toggle('active', gridVisible);
     photoGridEl.classList.toggle('open', photoOpen && gridVisible);
-  });
-  photoBarEl.querySelector('#bl-photo-exit-btn').addEventListener('click', () => setPhotoOpen(false));
+  }, { signal: events.signal });
+  photoBarEl.querySelector('#bl-photo-exit-btn').addEventListener('click', () => setPhotoOpen(false), { signal: events.signal });
   photoBarEl.querySelector('#bl-photo-save-btn').addEventListener('click', () => {
     try {
       const link = document.createElement('a');
@@ -818,13 +820,13 @@ export function createBianliangUIKit({
     } catch {
       onShowToast?.('当前浏览器限制直接导出画布，请使用系统截图', 2.6);
     }
-  });
+  }, { signal: events.signal });
 
   function toggleUIHidden(force = null) {
     uiHidden = force === null ? !uiHidden : Boolean(force);
     document.body.classList.toggle('bl-ui-hidden', uiHidden || photoOpen);
   }
-  restoreBtn.addEventListener('click', () => toggleUIHidden(false));
+  restoreBtn.addEventListener('click', () => toggleUIHidden(false), { signal: events.signal });
 
   // 自动寻访解锁《东京梦华录》地标风物笺
   function checkDiscovery(px, pz) {
@@ -857,5 +859,12 @@ export function createBianliangUIKit({
     toggleUIHidden,
     redrawMap,
     checkDiscovery,
+    dispose() {
+      events.dispose();
+      mapPanel.remove();
+      photoBarEl.remove();
+      photoGridEl.remove();
+      restoreBtn.remove();
+    },
   };
 }

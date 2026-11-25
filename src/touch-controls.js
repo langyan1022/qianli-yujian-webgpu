@@ -1,3 +1,4 @@
+import { createEventScope } from './lifecycle.js';
 const DEAD_ZONE = 0.15;
 const BASE_TURN_GAIN = 0.54;
 const BASE_PITCH_GAIN = 0.45;
@@ -33,6 +34,7 @@ export function createTouchControls({
   onCycleCamera,
   isOrbitActive,
 }) {
+  const events = createEventScope();
   const forced = new URLSearchParams(location.search).has('touch');
   const coarse = matchMedia('(pointer: coarse)').matches;
   let stored = false;
@@ -177,11 +179,11 @@ export function createTouchControls({
       button.classList.remove('is-active');
       apply(false);
     };
-    button.addEventListener('pointerdown', start);
-    button.addEventListener('pointerup', stop);
-    button.addEventListener('pointercancel', stop);
-    button.addEventListener('lostpointercapture', stop);
-    button.addEventListener('contextmenu', event => event.preventDefault());
+    button.addEventListener('pointerdown', start, { signal: events.signal });
+    button.addEventListener('pointerup', stop, { signal: events.signal });
+    button.addEventListener('pointercancel', stop, { signal: events.signal });
+    button.addEventListener('lostpointercapture', stop, { signal: events.signal });
+    button.addEventListener('contextmenu', event => event.preventDefault(), { signal: events.signal });
   }
 
   function onStickDown(event) {
@@ -252,12 +254,12 @@ export function createTouchControls({
   };
 
   for (const el of [stickZone, stick]) {
-    el.addEventListener('pointerdown', onStickDown);
-    el.addEventListener('pointermove', onStickMove);
-    el.addEventListener('pointerup', onStickEnd);
-    el.addEventListener('pointercancel', onStickEnd);
-    el.addEventListener('lostpointercapture', onStickEnd);
-    el.addEventListener('contextmenu', event => event.preventDefault());
+    el.addEventListener('pointerdown', onStickDown, { signal: events.signal });
+    el.addEventListener('pointermove', onStickMove, { signal: events.signal });
+    el.addEventListener('pointerup', onStickEnd, { signal: events.signal });
+    el.addEventListener('pointercancel', onStickEnd, { signal: events.signal });
+    el.addEventListener('lostpointercapture', onStickEnd, { signal: events.signal });
+    el.addEventListener('contextmenu', event => event.preventDefault(), { signal: events.signal });
   }
 
   const refreshLift = () => { state.lift = liftHeld ? 1 : lowerHeld ? -1 : 0; };
@@ -280,7 +282,7 @@ export function createTouchControls({
     haptic(10);
     thrust = !thrust;
     refreshThrust();
-  });
+  }, { signal: events.signal });
 
   camButton.addEventListener('click', event => {
     event.preventDefault();
@@ -294,7 +296,7 @@ export function createTouchControls({
     } else {
       onPause?.();
     }
-  });
+  }, { signal: events.signal });
 
   // --------------------------------------------------------------------------
   // 画布多点触控手势：支持「单指划屏 360° 环视山水」+「双指捏合缩放远近」+「轻点画面一键回正跟随」
@@ -326,7 +328,7 @@ export function createTouchControls({
       singleDragOrigin = { x: event.clientX, y: event.clientY, lastX: event.clientX, lastY: event.clientY };
       tapCandidate = { x: event.clientX, y: event.clientY, time: performance.now() };
     }
-  }, { passive: false });
+  }, { passive: false, signal: events.signal });
 
   canvas.addEventListener('pointermove', event => {
     if (!active || !pointers.has(event.pointerId)) return;
@@ -360,7 +362,7 @@ export function createTouchControls({
       singleDragOrigin.lastX = event.clientX;
       singleDragOrigin.lastY = event.clientY;
     }
-  }, { passive: false });
+  }, { passive: false, signal: events.signal });
 
   function endPointer(event) {
     if (!active || !pointers.has(event.pointerId)) return;
@@ -390,8 +392,8 @@ export function createTouchControls({
       tapCandidate = null;
     }
   }
-  canvas.addEventListener('pointerup', endPointer, { passive: false });
-  canvas.addEventListener('pointercancel', endPointer, { passive: false });
+  canvas.addEventListener('pointerup', endPointer, { passive: false, signal: events.signal });
+  canvas.addEventListener('pointercancel', endPointer, { passive: false, signal: events.signal });
 
   let visible = false;
   function setVisible(next) {
@@ -478,6 +480,11 @@ export function createTouchControls({
     updateHud,
     setThrust(next) { thrust = Boolean(next); refreshThrust(); },
     get element() { return root; },
+    dispose() {
+      reset();
+      events.dispose();
+      root.remove();
+    },
   };
 }
 

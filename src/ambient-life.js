@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { createBoatWakeTSLMaterial } from './tsl/vfx-world-node.js';
 import { createCraneGeometries } from './song-creatures.js';
 import { getGlobalWindState } from './wind-field.js';
