@@ -45,6 +45,7 @@ import { createWorldCollisionGuard } from './world-collision-guard.js';
 import { createRoadCorridorGuard } from './road-corridor-guard.js';
 import { createSongLivingWorld } from './song-living-world.js';
 import { createSongTransportSystem } from './song-transport-system.js';
+import { planMainWorldSongBuildings, createSongBuildingInstancer } from './song-building-assets.js';
 import {
   getSongArchTextures,
   getSongArchKitMaterials,
@@ -3906,6 +3907,22 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     }
   }
 
+  // 提前同步全部官道与城街路权走廊，供 15 类 Blender 实雕宋代建筑全域防穿模规划使用（先于林木生成，树木自动绕开建筑！）
+  roadCorridorGuard.ingestWorldRoads(roads, 1.0);
+  const mainWorldSongBuildingPlacements = planMainWorldSongBuildings({
+    groundAt,
+    collisionGuard,
+    roadCorridorGuard,
+    colliders,
+    buildings,
+  });
+  const songBuildingInstancer = createSongBuildingInstancer(root, mainWorldSongBuildingPlacements, {
+    namePrefix: 'world-sculpted-bldg',
+    castShadowLod0: true,
+    streetNearScale: 0.92,
+    streetFarScale: 0.85,
+  });
+
   // 全卷苍翠混交林、万竿潇湘竹海、十里绯桃林、农家硕果园与山野水岸灌木丛（并环抱每处林间高脚屋与竹篱小院）
   const woodlands = createSongWoodlands({
     root,
@@ -4922,6 +4939,10 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     woodlands.update(dt);
     fisherfolk.update?.(dt);
     paintedMeadows.update(dt, viewerPosition);
+    songBuildingInstancer.update(activeViewer, {
+      isFastFlight: viewerSpeed > 22,
+      isStreetLevel: hasViewer ? (viewerPosition.y - Math.max(0, groundAt(viewerPosition.x, viewerPosition.z))) < 22 : false,
+    });
 
     const wLive = getGlobalWindState();
     const wBoost = 0.75 + wLive.strength * 2.2;
@@ -5166,7 +5187,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     southShuttles, southWalkers, southBuoys, southVillageCenters,
     songVignettes, countyTown, marketTowns, pagodas, mountainSanctuaries, treasureShips, northernFrontier,
     waterCity, wuxiaWonders, farmlandsAndSuburbs, transportSystem, waterfalls,
-    woodlandStilts, woodlands, fisherfolk, paintedMeadows,
+    woodlandStilts, woodlands, fisherfolk, paintedMeadows, songBuildingInstancer,
     planDistrictAt: value => districtAt(value),
     waterScaleAt,
     setWaterMirrorWarmupDefer,

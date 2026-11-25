@@ -61,11 +61,11 @@ export function releaseAsyncAssetPacksAfterBoot() {
     fn();
   }
 }
-function waitForAsyncBootGate() {
+export function waitForAsyncBootGate() {
   return _bootGatePromise || Promise.resolve();
 }
 // 每次后台 CPU 蒙皮烘焙之间必须跨越一次真实 requestAnimationFrame 帧绘制，绝不阻塞主渲染循环导致 0 FPS 假死！
-const yieldMacro = () => (typeof requestAnimationFrame === 'function'
+export const yieldMacro = () => (typeof requestAnimationFrame === 'function'
   ? new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 10)))
   : new Promise(resolve => setTimeout(resolve, 0)));
 

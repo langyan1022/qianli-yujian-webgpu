@@ -55,6 +55,7 @@ import {
   createImperialLotusDrifts,
 } from './bianliang-realism-kit.js';
 import { getGlobalWindState } from './wind-field.js';
+import { SONG_BUILDING_BY_ID, createSongBuildingInstancer } from './song-building-assets.js';
 
 export { BIANLIANG_SPEC, createBianliangGroundAt, createBianliangBridgeSpecs };
 
@@ -3919,6 +3920,187 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
   let blockSeed = 3001;
   const placedMainWards = [];
 
+  // =========================================================================
+  // 8B. 15 类 Blender 实雕宋代建筑精品地标与街坊融合布局（零侵道、零入水、零与程序化里坊叠模！）
+  //     先通过 reserveBox() 预留精品单栋用地，再由双档 LOD InstancedMesh 异步流式接管。
+  // =========================================================================
+  const sculptedBuildingPlacements = [];
+  const sculptedCircles = [];
+  const tryReserveSculptedBuilding = ({
+    id,
+    x,
+    z,
+    yaw = 0,
+    scale = 1.0,
+    scaleXZ = null,
+    scaleY = null,
+    allowWaterBridge = false,
+    yOverride = null,
+    skipReserve = false,
+    waterPad = 3.5,
+  }) => {
+    const spec = SONG_BUILDING_BY_ID[id];
+    if (!spec) return false;
+    const sXZ = scaleXZ ?? scale;
+    const sY = scaleY ?? scale;
+    const hw = spec.width * 0.5 * sXZ;
+    const hd = spec.depth * 0.5 * sXZ;
+    const ca = Math.abs(Math.cos(yaw)), sa = Math.abs(Math.sin(yaw));
+    const extX = hw * ca + hd * sa;
+    const extZ = hw * sa + hd * ca;
+    const rad = Math.hypot(hw, hd);
+
+    if (!allowWaterBridge) {
+      if (groundAt.isWater(x, z, Math.max(waterPad, rad * 0.48)) || groundAt.isInUrbanCreek(x, z, Math.max(2.5, rad * 0.45)) || groundAt.isInPalaceCanal(x, z, 2.5)) {
+        return false;
+      }
+      if (groundAt.meshGroundAt(x, z) < 2.15) return false;
+      if (roadCorridorGuard.isBlocked(x, z, Math.max(2.2, rad * 0.68))) return false;
+      // 严禁叠压既有地标与大内皇宫核心建筑
+      for (let i = 0; i < reservedLandmarks.length; i++) {
+        const r = reservedLandmarks[i];
+        if (x + extX + 1.5 >= r.x0 && x - extX - 1.5 <= r.x1 && z + extZ + 1.5 >= r.z0 && z - extZ - 1.5 <= r.z1) {
+          return false;
+        }
+      }
+      // 严禁叠压已放置的其他实雕建筑
+      for (let i = 0; i < sculptedCircles.length; i++) {
+        const c = sculptedCircles[i];
+        const minD = rad * 0.78 + c.r + 1.8;
+        if ((x - c.x) ** 2 + (z - c.z) ** 2 < minD * minD) return false;
+      }
+    }
+
+    const gy = yOverride ?? (groundAt(x, z) - 0.08);
+    sculptedBuildingPlacements.push({
+      id,
+      x,
+      y: gy,
+      z,
+      yaw,
+      scaleXZ: sXZ,
+      scaleY: sY,
+      nearR: spec.nearR,
+      farR: spec.farR,
+    });
+    sculptedCircles.push({ x, z, r: rad * 0.78 });
+    if (!skipReserve && !allowWaterBridge) {
+      reserveBox(x, z, extX + 2.0, extZ + 2.0);
+    }
+    if (!allowWaterBridge && id !== 'song-celadon-archway') {
+      colliders.push({
+        type: 'box',
+        min: [x - extX * 0.88, gy - 0.4, z - extZ * 0.88],
+        max: [x + extX * 0.88, gy + spec.height * sY * 0.92, z + extZ * 0.88],
+      });
+    }
+    if (!allowWaterBridge) {
+      buildings.push({ x, z, width: extX * 2, depth: extZ * 2, kind: `bianliang-sculpted-${id}` });
+    }
+    return true;
+  };
+
+  // ① 御街两侧、州桥商市、相国寺周边、瓦肆戏台、重檐大殿、七层古塔、临水曲廊水榭、城内小河实雕拱桥/廊桥及四郊农庄
+  const bianZAt = x => groundAt.bianRiverCenterZ(x);
+  const curatedBianliangBuildings = [
+    // 御街及州桥近景临街二层酒楼茶肆 (b15) — 出生即见精致实雕宋代街市！
+    { id: 'song-two-story-shop',     x: -64,  z: 590,  yaw: Math.PI * 0.5,  scale: 1.05 },
+    { id: 'song-two-story-shop',     x: 64,   z: 590,  yaw: -Math.PI * 0.5, scale: 1.05 },
+    { id: 'song-two-story-shop',     x: -64,  z: 650,  yaw: Math.PI * 0.5,  scale: 1.04 },
+    { id: 'song-two-story-shop',     x: 64,   z: 650,  yaw: -Math.PI * 0.5, scale: 1.04 },
+    { id: 'song-two-story-shop',     x: -64,  z: 255,  yaw: Math.PI * 0.5,  scale: 1.06 },
+    { id: 'song-two-story-shop',     x: 64,   z: 255,  yaw: -Math.PI * 0.5, scale: 1.06 },
+    { id: 'song-two-story-shop',     x: -64,  z: 335,  yaw: Math.PI * 0.5,  scale: 1.04 },
+    { id: 'song-two-story-shop',     x: 64,   z: 335,  yaw: -Math.PI * 0.5, scale: 1.04 },
+    // 青碧琉璃三间牌坊 (b04) — 御街广场侧坊、相国寺东/西、太学、金明池、琼林苑、潘楼商坊入口！
+    { id: 'song-celadon-archway',    x: -70,  z: 620,  yaw: Math.PI * 0.5,  scale: 1.10 },
+    { id: 'song-celadon-archway',    x: 70,   z: 620,  yaw: -Math.PI * 0.5, scale: 1.10 },
+    { id: 'song-celadon-archway',    x: 265,  z: 388,  yaw: 0,              scale: 1.15 },
+    { id: 'song-celadon-archway',    x: 220,  z: 1126, yaw: 0,              scale: 1.12 },
+    { id: 'song-celadon-archway',    x: -1536,z: 325,  yaw: -Math.PI * 0.5, scale: 1.12 },
+    { id: 'song-celadon-archway',    x: -1536,z: 645,  yaw: -Math.PI * 0.5, scale: 1.10 },
+    { id: 'song-celadon-archway',    x: 1580, z: 952,  yaw: 0,              scale: 1.08 },
+    // 宋式青碧歇山古戏台 (b08) — 瓦肆勾栏与繁华商市露天戏场！
+    { id: 'song-opera-stage',        x: -120, z: 620,  yaw: Math.PI * 0.5,  scale: 1.08 },
+    { id: 'song-opera-stage',        x: 120,  z: 620,  yaw: -Math.PI * 0.5, scale: 1.08 },
+    { id: 'song-opera-stage',        x: 672,  z: 295,  yaw: -Math.PI * 0.5, scale: 1.12 },
+    { id: 'song-opera-stage',        x: -672, z: 635,  yaw: Math.PI * 0.5,  scale: 1.10 },
+    { id: 'song-opera-stage',        x: 372,  z: 1270, yaw: -Math.PI * 0.5, scale: 1.10 },
+    { id: 'song-opera-stage',        x: -220, z: 1260, yaw: 0,              scale: 1.06 },
+    // 宋式重檐朱柱大殿 (b12) — 内外城殿宇、书院大成殿、御苑主殿与佛寺大雄宝殿！
+    { id: 'song-double-eave-hall',   x: -175, z: 595,  yaw: 0,              scale: 1.08 },
+    { id: 'song-double-eave-hall',   x: 430,  z: 295,  yaw: 0,              scale: 1.10 },
+    { id: 'song-double-eave-hall',   x: -440, z: 295,  yaw: 0,              scale: 1.08 },
+    { id: 'song-double-eave-hall',   x: 440,  z: -1040,yaw: 0,              scale: 1.12 },
+    { id: 'song-double-eave-hall',   x: -440, z: -1040,yaw: 0,              scale: 1.12 },
+    { id: 'song-double-eave-hall',   x: -1685,z: 225,  yaw: 0,              scale: 1.08 },
+    { id: 'song-double-eave-hall',   x: -1685,z: 842,  yaw: Math.PI,        scale: 1.08 },
+    // 宋式歇山大殿雅堂 (b01) — 官署偏殿、国子监讲堂、士绅雅堂！
+    { id: 'song-xieshan-hall',       x: 175,  z: 595,  yaw: 0,              scale: 1.08 },
+    { id: 'song-xieshan-hall',       x: -360, z: 105,  yaw: Math.PI * 0.5,  scale: 1.06 },
+    { id: 'song-xieshan-hall',       x: 420,  z: -245, yaw: 0,              scale: 1.06 },
+    { id: 'song-xieshan-hall',       x: 132,  z: 1055, yaw: 0,              scale: 1.05 },
+    { id: 'song-xieshan-hall',       x: -220, z: 1055, yaw: 0,              scale: 1.05 },
+    { id: 'song-xieshan-hall',       x: 685,  z: -325, yaw: -Math.PI * 0.5, scale: 1.08 },
+    { id: 'song-xieshan-hall',       x: -685, z: -325, yaw: Math.PI * 0.5,  scale: 1.08 },
+    // 宋式七层八角砖木古塔 (b05) — 四隅名刹古塔（与东北铁塔遥相呼应，天际线层次更丰满！）
+    { id: 'song-seven-tier-pagoda',  x: -1120,z: 1085, yaw: 0,              scale: 1.18 },
+    { id: 'song-seven-tier-pagoda',  x: -1120,z: -955, yaw: 0,              scale: 1.18 },
+    { id: 'song-seven-tier-pagoda',  x: 1140, z: 1085, yaw: 0,              scale: 1.18 },
+    { id: 'song-seven-tier-pagoda',  x: -1830,z: 550,  yaw: 0.4,            scale: 1.15 },
+    { id: 'song-seven-tier-pagoda',  x: 1765, z: 890,  yaw: -0.3,           scale: 1.12 },
+    // 宋式临水曲廊水榭 (b02) — 汴河、蔡河、金明池、琼林苑、铁塔湖干爽驳岸临水观景！
+    { id: 'song-waterside-pavilion', x: -120, z: bianZAt(-120) + 46, yaw: Math.PI, scale: 1.06, waterPad: 2.0 },
+    { id: 'song-waterside-pavilion', x: 140,  z: bianZAt(140) + 46,  yaw: Math.PI, scale: 1.06, waterPad: 2.0 },
+    { id: 'song-waterside-pavilion', x: -240, z: bianZAt(-240) - 46, yaw: 0,       scale: 1.06, waterPad: 2.0 },
+    { id: 'song-waterside-pavilion', x: 350,  z: bianZAt(350) - 46,  yaw: 0,       scale: 1.06, waterPad: 2.0 },
+    { id: 'song-waterside-pavilion', x: 640,  z: bianZAt(640) - 46,  yaw: 0,       scale: 1.05, waterPad: 2.0 },
+    { id: 'song-waterside-pavilion', x: -280, z: 816,  yaw: 0,       scale: 1.05, waterPad: 2.0 },
+    { id: 'song-waterside-pavilion', x: 280,  z: 904,  yaw: Math.PI, scale: 1.05, waterPad: 2.0 },
+    { id: 'song-waterside-pavilion', x: -1555,z: 278,  yaw: -0.6,    scale: 1.08, waterPad: 2.0 },
+    { id: 'song-waterside-pavilion', x: -1555,z: 582,  yaw: -0.5,    scale: 1.08, waterPad: 2.0 },
+    { id: 'song-waterside-pavilion', x: 688,  z: -955, yaw: -0.6,    scale: 1.06, waterPad: 2.0 },
+    // 宋式七间长廊院厅 (b03)、青瓦粉墙府门照壁 (b11)、粉墙黛瓦四合院落 (b14) — 内城官宦与商贾宅第！
+    { id: 'song-corridor-hall',      x: -175, z: 655,  yaw: 0,              scale: 1.04 },
+    { id: 'song-corridor-hall',      x: 175,  z: 655,  yaw: 0,              scale: 1.04 },
+    { id: 'song-corridor-hall',      x: -510, z: -260, yaw: 0,              scale: 1.05 },
+    { id: 'song-corridor-hall',      x: 510,  z: -260, yaw: 0,              scale: 1.05 },
+    { id: 'song-courtyard-gate-wall',x: -115, z: 670,  yaw: 0,              scale: 1.02 },
+    { id: 'song-courtyard-gate-wall',x: 115,  z: 670,  yaw: 0,              scale: 1.02 },
+    { id: 'song-courtyard-gate-wall',x: -440, z: -180, yaw: 0,              scale: 1.04 },
+    { id: 'song-courtyard-gate-wall',x: 440,  z: -180, yaw: 0,              scale: 1.04 },
+    { id: 'song-whitewall-courtyard',x: -235, z: 655,  yaw: 0,              scale: 1.05 },
+    { id: 'song-whitewall-courtyard',x: 235,  z: 655,  yaw: 0,              scale: 1.05 },
+    { id: 'song-whitewall-courtyard',x: 485,  z: 65,   yaw: -Math.PI * 0.5, scale: 1.05 },
+    { id: 'song-whitewall-courtyard',x: -485, z: 65,   yaw: Math.PI * 0.5,  scale: 1.05 },
+    // 宋式驿站马厩小院 (b06)、茅草农舍竹篱小院 (b09)、三合茅草农家大院 (b13) — 东/南/西城郊与外城坊巷！
+    { id: 'song-inn-stable-yard',    x: 1568, z: 932,  yaw: 0.2,            scale: 1.05 },
+    { id: 'song-inn-stable-yard',    x: 1745, z: 1185, yaw: -0.4,           scale: 1.04 },
+    { id: 'song-inn-stable-yard',    x: -162, z: 1705, yaw: Math.PI * 0.5,  scale: 1.04 },
+    { id: 'song-inn-stable-yard',    x: 162,  z: 1705, yaw: -Math.PI * 0.5, scale: 1.04 },
+    { id: 'song-thatch-cottage-yard',x: 1625, z: 1190, yaw: -0.2,           scale: 1.05 },
+    { id: 'song-thatch-cottage-yard',x: 265,  z: 1735, yaw: 0.3,            scale: 1.05 },
+    { id: 'song-thatch-cottage-yard',x: -265, z: 1735, yaw: -0.3,           scale: 1.05 },
+    { id: 'song-thatch-cottage-yard',x: -1645,z: -75,  yaw: 0.2,            scale: 1.04 },
+    { id: 'song-thatch-homestead',   x: 1785, z: 995,  yaw: -0.3,           scale: 1.05 },
+    { id: 'song-thatch-homestead',   x: 345,  z: 1745, yaw: 0.15,           scale: 1.05 },
+    { id: 'song-thatch-homestead',   x: -345, z: 1745, yaw: -0.15,          scale: 1.05 },
+    { id: 'song-thatch-homestead',   x: -1755,z: -45,  yaw: 0.35,           scale: 1.05 },
+    // 宋式青绿琉璃风雨廊桥 (b07) & 青石单孔拱桥 (b10) — 跨城内三条清韵水巷小河（宽 11.2m，桥头紧贴 y=2.6m 驳岸！）
+    { id: 'song-covered-arch-bridge', x: 530,  z: 62,   yaw: 0,              scaleXZ: 1.52, scaleY: 1.28, allowWaterBridge: true, yOverride: 0.35 },
+    { id: 'song-covered-arch-bridge', x: 530,  z: 278,  yaw: 0,              scaleXZ: 1.52, scaleY: 1.28, allowWaterBridge: true, yOverride: 0.35 },
+    { id: 'song-covered-arch-bridge', x: -560, z: 105,  yaw: 0,              scaleXZ: 1.52, scaleY: 1.28, allowWaterBridge: true, yOverride: 0.35 },
+    { id: 'song-covered-arch-bridge', x: 285,  z: 985,  yaw: Math.PI * 0.5,  scaleXZ: 1.52, scaleY: 1.28, allowWaterBridge: true, yOverride: 0.35 },
+    { id: 'song-stone-arch-bridge',   x: 530,  z: 350,  yaw: 0,              scaleXZ: 1.06, scaleY: 1.06, allowWaterBridge: true, yOverride: 1.25 },
+    { id: 'song-stone-arch-bridge',   x: -560, z: 292,  yaw: 0,              scaleXZ: 1.06, scaleY: 1.06, allowWaterBridge: true, yOverride: 1.25 },
+    { id: 'song-stone-arch-bridge',   x: -295, z: 985,  yaw: Math.PI * 0.5,  scaleXZ: 1.06, scaleY: 1.06, allowWaterBridge: true, yOverride: 1.25 },
+    { id: 'song-stone-arch-bridge',   x: -120, z: 985,  yaw: Math.PI * 0.5,  scaleXZ: 1.06, scaleY: 1.06, allowWaterBridge: true, yOverride: 1.25 },
+  ];
+
+  for (const cfg of curatedBianliangBuildings) {
+    tryReserveSculptedBuilding(cfg);
+  }
+
   for (let gx = -1820; gx <= 1820; gx += 42.0) {
     for (let gz = -1444; gz <= 1820; gz += 38.0) {
       if (isWardBlocked(gx, gz)) continue;
@@ -4029,8 +4211,53 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
       if (isPocketBlocked(px, pz)) continue;
       const idx = blockSeed++;
       const gy = groundAt(px, pz);
+      const yaw = (idx % 4) * (Math.PI * 0.5);
+      // 约 35% 合规街角小地块升级为 Blender 实雕宋代建筑（直接替代程序化 pocket 块，零重叠穿模！）
+      if (idx % 3 === 0) {
+        const ax = Math.abs(px), az = Math.abs(pz);
+        const isInner = ax < 785 && az < 705;
+        const isCommercial = isInner && (ax < 240 || Math.abs(px - 460) < 130 || Math.abs(pz - 185) < 95 || Math.abs(pz - 412) < 90 || Math.abs(pz - 520) < 90);
+        const isOfficial = isInner && pz < 260 && (px < -340 || (px > 235 && pz < -150));
+        const isOuterRural = (ax > 960 && az > 920) || (px < -960 && pz > 580) || (px > 960 && pz < -460);
+        let pickId = 'song-whitewall-courtyard';
+        let pickScale = 0.96;
+        if (isCommercial) {
+          const pool = ['song-two-story-shop', 'song-two-story-shop', 'song-opera-stage', 'song-whitewall-courtyard'];
+          pickId = pool[idx % pool.length];
+          pickScale = 0.94;
+        } else if (isOfficial) {
+          const pool = ['song-xieshan-hall', 'song-corridor-hall', 'song-courtyard-gate-wall', 'song-whitewall-courtyard'];
+          pickId = pool[idx % pool.length];
+          pickScale = pickId === 'song-corridor-hall' ? 0.86 : 0.94;
+        } else if (isOuterRural) {
+          const pool = ['song-thatch-cottage-yard', 'song-thatch-homestead', 'song-inn-stable-yard'];
+          pickId = pool[idx % pool.length];
+          pickScale = 0.90;
+        } else {
+          const pool = ['song-whitewall-courtyard', 'song-two-story-shop', 'song-corridor-hall', 'song-xieshan-hall', 'song-inn-stable-yard', 'song-courtyard-gate-wall'];
+          pickId = pool[idx % pool.length];
+          pickScale = (pickId === 'song-corridor-hall' || pickId === 'song-inn-stable-yard') ? 0.86 : 0.94;
+        }
+        const spec = SONG_BUILDING_BY_ID[pickId];
+        sculptedBuildingPlacements.push({
+          id: pickId,
+          x: px,
+          y: gy - 0.08,
+          z: pz,
+          yaw,
+          scaleXZ: pickScale,
+          scaleY: pickScale,
+          nearR: spec.nearR,
+          farR: spec.farR,
+        });
+        colliders.push({ type: 'box', min: [px - 8.2, gy - 0.5, pz - 8.2], max: [px + 8.2, gy + spec.height * pickScale * 0.9, pz + 8.2] });
+        wardBlockCount++;
+        urbanHouseCount += wardProtos[7].housesPerBlock;
+        buildings.push({ x: px, z: pz, width: 17, depth: 17, kind: `bianliang-sculpted-${pickId}` });
+        continue;
+      }
       dummy.position.set(px, gy, pz);
-      dummy.rotation.set(0, (idx % 4) * (Math.PI * 0.5), 0);
+      dummy.rotation.set(0, yaw, 0);
       dummy.scale.set(1.0, 0.94 + rng() * 0.14, 1.0);
       dummy.updateMatrix();
       protoMatrices[7].push(dummy.matrix.clone());
@@ -4187,6 +4414,13 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
   }
 
   const lotusDrifts = createImperialLotusDrifts({ parent: instancedGroup, groundAt });
+  const songBuildingInstancer = createSongBuildingInstancer(instancedGroup, sculptedBuildingPlacements, {
+    namePrefix: 'bianliang-sculpted-bldg',
+    castShadowLod0: false, // 与全城 wardProtos 一致（receiveShadow=true，省 250k+ 阴影通道三角面！）
+    streetNearScale: 0.48, // 街面 95~115m 内高清 8.5k LOD0，之外平滑切换 1.9k 极速 LOD1！
+    streetFarScale: 0.56,
+    initialCamPos: { x: 0, y: 48, z: 635 },
+  });
 
   // P0 GPU 视锥剔除：将 11 类里坊建筑与林木 InstancedMesh 按 2×2 空间象限 (NW/NE/SW/SE) 分区并计算包围球，
   // 让镜头视野外的 65%~75% 民居、古树与庭院零开销跳过 GPU 顶点着色器！
@@ -5811,6 +6045,10 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
       }
     }
     livingCrowd.update(dt, time, nf, gateControllers, camPos, timeState, imperialProcession.state);
+    songBuildingInstancer.update(camPos, {
+      isStreetLevel: hasCam ? (camPos.y ?? 20) < 24 : false,
+      isFastFlight: false,
+    });
     // 炊烟与纤夫按 20Hz 节流刷新 GPU 粒子缓冲，零肉眼差异并省去每帧 4 次 GPU Staging 拷贝！
     fxTick++;
     fxDtAccum += dt;
@@ -5870,6 +6108,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     imperialProcession,
     trafficGraph: livingCrowd.trafficGraph ?? null,
     roadCorridorGuard,
+    songBuildingInstancer,
     returnPortal: portalPos,
     syncAtmosphere,
     updateWaterWake,
@@ -5885,6 +6124,11 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
       lotusCount: lotusDrifts.padCount + lotusDrifts.bloomCount,
       livingCrowd: livingCrowd.stats,
       atmosphereFX: atmosphereFX.stats,
+      sculptedBuildings: {
+        placedCount: sculptedBuildingPlacements.length,
+        distinctTypes: songBuildingInstancer.distinctIds.length,
+        distinctIds: songBuildingInstancer.distinctIds,
+      },
       jiaofangsi: { x: 335, z: -10, dancers: jiaofangDancers.length, musicians: jiaofangMusicians.length },
     },
   };
