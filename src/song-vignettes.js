@@ -970,15 +970,31 @@ export function createSongVignettes({
   };
 
   // --------------------------------------------------------------------------
-  // 小景构建器 G：宋式高架竹筒提水大筒车（3.05m 巨轮 + 16 斜挂青竹筒 + 筒口银练泻水 + 高架竹枧槽）& 踏水龙骨水车
+  // 小景构建器 G：宋式高架竹筒提水大筒车（2.86m 浸水巨轮 + 沉水青石礅立架 + 青石受水蓄池与引水石槽 + 柔透水帘！）
   // --------------------------------------------------------------------------
-  const waterCurtainMat = new THREE.MeshBasicMaterial({
-    color: 0xdff1ed,
+  const waterCurtainMat = new THREE.MeshStandardMaterial({
+    color: 0x8cc6be,
+    emissive: 0x16383a,
+    emissiveIntensity: 0.14,
+    roughness: 0.18,
+    metalness: 0.08,
     transparent: true,
-    opacity: 0.62,
+    opacity: 0.56,
     side: THREE.DoubleSide,
+    depthWrite: false,
   });
   waterCurtainMat.userData.noCastShadow = true;
+
+  const waterFoamRingMat = new THREE.MeshStandardMaterial({
+    color: 0xbde0da,
+    roughness: 0.34,
+    metalness: 0.04,
+    transparent: true,
+    opacity: 0.46,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  waterFoamRingMat.userData.noCastShadow = true;
 
   const addRiverBambooWaterwheel = (bankX, bankZ, waterX, waterZ, seed = 1) => {
     const bankG = groundAt(bankX, bankZ);
@@ -990,26 +1006,39 @@ export function createSongVignettes({
     const alongX = -toWaterZ, alongZ = toWaterX;
     const wheelX = bankX + toWaterX * (d * 0.68);
     const wheelZ = bankZ + toWaterZ * (d * 0.68);
-    if (groundAt(wheelX, wheelZ) > -0.18) return false;
+    const wheelBedG = groundAt(wheelX, wheelZ);
+    if (wheelBedG > -0.18) return false;
 
     const timber = mats.timber ?? mats.darkWood;
-    const radius = 3.05;
-    const hubY = 2.48;
-    // 水中双 A 字重木立架 + 剪刀斜撑
-    for (const side of [-1.05, 1.05]) {
+    const stone = mats.stone ?? mats.stoneDark ?? mats.cliff ?? timber;
+    const radius = 2.86;
+    // 轮轴压低至 2.12m -> 轮底深入水面下 0.74m，真正破水汲水旋转而非悬空干转！
+    const hubY = 2.12;
+    const pierFootY = Math.min(-3.6, wheelBedG - 1.6);
+
+    // 水中双 A 字重木立架 + 水面沉水青石礅墩基础 + 水平拉枋与剪刀斜撑（绝不截断浮空！）
+    for (const side of [-1.06, 1.06]) {
       const px = wheelX + alongX * side, pz = wheelZ + alongZ * side;
-      beam(root, [px - toWaterX * 1.08, -1.8, pz - toWaterZ * 1.08], [px, hubY + 0.22, pz], 0.105, timber, 6);
-      beam(root, [px + toWaterX * 1.08, -1.8, pz + toWaterZ * 1.08], [px, hubY + 0.22, pz], 0.105, timber, 6);
-      beam(root, [px - toWaterX * 0.68, 0.65, pz - toWaterZ * 0.68], [px + toWaterX * 0.68, 0.65, pz + toWaterZ * 0.68], 0.068, timber, 5);
+      for (const legS of [-1.05, 1.05]) {
+        const fx = px + toWaterX * legS, fz = pz + toWaterZ * legS;
+        beam(root, [fx, pierFootY, fz], [px, hubY + 0.24, pz], 0.115, timber, 7);
+        // 水线青石桩礅基础（深插河床至水面 +0.26m，视觉扎实落地！）
+        box(root, [0.46, Math.max(1.8, 0.30 - pierFootY), 0.46], [fx, (0.30 + pierFootY) * 0.5, fz], stone);
+      }
+      beam(root, [px - toWaterX * 0.78, 0.52, pz - toWaterZ * 0.78], [px + toWaterX * 0.78, 0.52, pz + toWaterZ * 0.78], 0.082, timber, 6);
+      beam(root, [px - toWaterX * 0.44, 1.38, pz - toWaterZ * 0.44], [px + toWaterX * 0.44, 1.38, pz + toWaterZ * 0.44], 0.070, timber, 6);
     }
-    const landAnchorX = bankX - toWaterX * 2.2;
-    const landAnchorZ = bankZ - toWaterZ * 2.2;
+    // 轮轴两端横木枕梁
+    beam(root, [wheelX - alongX * 1.18, hubY - 0.12, wheelZ - alongZ * 1.18], [wheelX + alongX * 1.18, hubY - 0.12, wheelZ + alongZ * 1.18], 0.085, timber, 6);
+
+    const landAnchorX = bankX - toWaterX * 2.05;
+    const landAnchorZ = bankZ - toWaterZ * 2.05;
     const landAnchorG = Math.max(bankG, groundAt(landAnchorX, landAnchorZ));
-    const startX = wheelX - toWaterX * 0.42, startZ = wheelZ - toWaterZ * 0.42;
-    const startY = hubY + radius - 0.36;
-    const endY = Math.min(startY - 0.34, Math.max(landAnchorG + 1.15, hubY + 1.25));
+    const startX = wheelX - toWaterX * 0.36, startZ = wheelZ - toWaterZ * 0.36;
+    const startY = hubY + radius - 0.32;
+    const endY = Math.min(startY - 0.36, Math.max(landAnchorG + 1.12, hubY + 1.15));
     const flumeHoriz = Math.hypot(landAnchorX - startX, landAnchorZ - startZ);
-    const flumeLen = Math.hypot(flumeHoriz, startY - endY) + 0.6;
+    const flumeLen = Math.hypot(flumeHoriz, startY - endY) + 0.55;
     const flumeMidX = (startX + landAnchorX) * 0.5;
     const flumeMidY = (startY + endY) * 0.5;
     const flumeMidZ = (startZ + landAnchorZ) * 0.5;
@@ -1019,30 +1048,63 @@ export function createSongVignettes({
     flumeGrp.rotation.y = Math.atan2(toWaterZ, -toWaterX);
     flumeGrp.rotation.z = -Math.atan2(startY - endY, Math.max(0.5, flumeHoriz));
     root.add(flumeGrp);
-    box(flumeGrp, [flumeLen, 0.08, 0.52], [0, 0, 0], mats.woodLight);
-    box(flumeGrp, [flumeLen, 0.24, 0.06], [0, 0.12, -0.24], mats.wood);
-    box(flumeGrp, [flumeLen, 0.24, 0.06], [0, 0.12, 0.24], mats.wood);
-    box(flumeGrp, [flumeLen - 0.16, 0.045, 0.38], [0, 0.065, 0], flumeWaterMat);
+    box(flumeGrp, [flumeLen, 0.10, 0.58], [0, 0, 0], mats.woodLight);
+    box(flumeGrp, [flumeLen, 0.28, 0.075], [0, 0.14, -0.26], mats.wood);
+    box(flumeGrp, [flumeLen, 0.28, 0.075], [0, 0.14, 0.26], mats.wood);
+    box(flumeGrp, [flumeLen - 0.14, 0.06, 0.42], [0, 0.08, 0], flumeWaterMat);
 
-    // 筒口倾泻入槽的白练水帘 + 岸田落水白沫（体现筒车高提水灌溉原理！）
-    const pourCurtain = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.28, 0.58, 7, 1, true), waterCurtainMat);
+    // 岸畔扎实落地的「青石蓄水承水池 + 石砌引水灌溉水渠」（取代直接白水冲向干草野花！）
+    const basinGrp = new THREE.Group();
+    basinGrp.position.set(landAnchorX, landAnchorG, landAnchorZ);
+    basinGrp.rotation.y = Math.atan2(alongX, alongZ);
+    root.add(basinGrp);
+    // 沉地石基座 + 四周青石池帮 + 碧波蓄水面
+    box(basinGrp, [1.85, 0.95, 1.85], [0, -0.26, 0], stone);
+    box(basinGrp, [1.56, 0.14, 1.56], [0, 0.28, 0], flumeWaterMat);
+    box(basinGrp, [1.85, 0.44, 0.22], [0, 0.22, -0.82], stone);
+    box(basinGrp, [1.85, 0.44, 0.22], [0, 0.22, 0.82], stone);
+    box(basinGrp, [0.22, 0.44, 1.44], [-0.82, 0.22, 0], stone);
+    box(basinGrp, [0.22, 0.44, 1.44], [0.82, 0.22, 0], stone);
+    // 向岸内延伸 2.6m 的青石引水灌溉浅渠（清晰展现水车提水入田的真实宋代水利结构！）
+    box(basinGrp, [0.92, 0.52, 2.6], [0, -0.10, -2.05], stone);
+    box(basinGrp, [0.54, 0.10, 2.55], [0, 0.18, -2.05], flumeWaterMat);
+    box(basinGrp, [0.16, 0.28, 2.6], [-0.38, 0.14, -2.05], stone);
+    box(basinGrp, [0.16, 0.28, 2.6], [0.38, 0.14, -2.05], stone);
+
+    // 柔和半透明青碧溪流落水柱（自然注入石池水面，零刺眼惨白纸条！）
+    const basinWaterY = landAnchorG + 0.30;
+    const pourCurtain = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.19, 0.52, 9, 1, true), waterCurtainMat);
     pourCurtain.castShadow = false;
-    pourCurtain.position.set(startX, startY + 0.22, startZ);
+    pourCurtain.position.set(startX, startY + 0.20, startZ);
     root.add(pourCurtain);
-    const tailPour = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.22, Math.max(0.6, endY - landAnchorG), 7, 1, true), waterCurtainMat);
+
+    const dropH = Math.max(0.42, endY - basinWaterY);
+    const tailPour = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.15, dropH, 10, 1, true), waterCurtainMat);
     tailPour.castShadow = false;
-    tailPour.position.set(landAnchorX, (endY + landAnchorG) * 0.5, landAnchorZ);
+    tailPour.position.set(landAnchorX, basinWaterY + dropH * 0.5, landAnchorZ);
     root.add(tailPour);
 
-    // 水陆过渡双 A 字支枧木架
-    for (const frac of [0.46, 0.92]) {
+    // 石池落水涟漪与车轮入水激浪环（动态呼吸缩放）
+    const basinSplash = new THREE.Mesh(new THREE.RingGeometry(0.14, 0.48, 16), waterFoamRingMat);
+    basinSplash.rotation.x = -Math.PI * 0.5;
+    basinSplash.position.set(landAnchorX, basinWaterY + 0.03, landAnchorZ);
+    root.add(basinSplash);
+
+    const wheelChurn = new THREE.Mesh(new THREE.RingGeometry(0.45, 1.38, 20), waterFoamRingMat);
+    wheelChurn.rotation.x = -Math.PI * 0.5;
+    wheelChurn.position.set(wheelX, 0.06, wheelZ);
+    root.add(wheelChurn);
+
+    // 水陆过渡双 A 字支枧木架（深扎河床/岸土 -2.6m，带横枕与底部石礅，零浮空截断！）
+    for (const frac of [0.38, 0.72, 0.96]) {
       const tx = THREE.MathUtils.lerp(startX, landAnchorX, frac);
-      const ty = THREE.MathUtils.lerp(startY, endY, frac) - 0.04;
+      const ty = THREE.MathUtils.lerp(startY, endY, frac) - 0.05;
       const tz = THREE.MathUtils.lerp(startZ, landAnchorZ, frac);
-      const baseG = Math.min(ty - 0.6, Math.max(-1.8, groundAt(tx, tz) - 0.2));
-      beam(root, [tx + alongX * 0.48, baseG, tz + alongZ * 0.48], [tx + alongX * 0.20, ty, tz + alongZ * 0.20], 0.076, timber, 5);
-      beam(root, [tx - alongX * 0.48, baseG, tz - alongZ * 0.48], [tx - alongX * 0.20, ty, tz - alongZ * 0.20], 0.076, timber, 5);
-      beam(root, [tx - alongX * 0.38, ty - 0.04, tz - alongZ * 0.38], [tx + alongX * 0.38, ty - 0.04, tz + alongZ * 0.38], 0.068, timber, 5);
+      const localG = groundAt(tx, tz);
+      const baseG = Math.min(ty - 0.65, Math.min(localG - 0.65, localG < 0.15 ? -2.8 : localG - 0.65));
+      beam(root, [tx + alongX * 0.50, baseG, tz + alongZ * 0.50], [tx + alongX * 0.22, ty, tz + alongZ * 0.22], 0.082, timber, 6);
+      beam(root, [tx - alongX * 0.50, baseG, tz - alongZ * 0.50], [tx - alongX * 0.22, ty, tz - alongZ * 0.22], 0.082, timber, 6);
+      beam(root, [tx - alongX * 0.44, ty - 0.04, tz - alongZ * 0.44], [tx + alongX * 0.44, ty - 0.04, tz + alongZ * 0.44], 0.072, timber, 6);
     }
 
     const holder = new THREE.Group();
@@ -1060,20 +1122,24 @@ export function createSongVignettes({
       arr.push(g);
     };
     const tmpObj = new THREE.Object3D();
-    for (const sx of [-0.68, 0.68]) {
+    for (const sx of [-0.66, 0.66]) {
       tmpObj.position.set(sx, 0, 0);
       tmpObj.rotation.set(0, Math.PI * 0.5, 0);
       tmpObj.updateMatrix();
-      addBaked(reedGeoms, new THREE.TorusGeometry(radius, 0.082, 6, 28), tmpObj.matrix);
+      addBaked(reedGeoms, new THREE.TorusGeometry(radius, 0.098, 9, 32), tmpObj.matrix);
       tmpObj.position.set(sx, 0, 0);
       tmpObj.rotation.set(0, Math.PI * 0.5, 0);
       tmpObj.updateMatrix();
-      addBaked(lightWoodGeoms, new THREE.TorusGeometry(radius * 0.66, 0.045, 5, 22), tmpObj.matrix);
+      addBaked(lightWoodGeoms, new THREE.TorusGeometry(radius * 0.66, 0.056, 7, 26), tmpObj.matrix);
+      tmpObj.position.set(sx, 0, 0);
+      tmpObj.rotation.set(0, Math.PI * 0.5, 0);
+      tmpObj.updateMatrix();
+      addBaked(timberGeoms, new THREE.TorusGeometry(radius * 0.30, 0.052, 6, 18), tmpObj.matrix);
     }
     tmpObj.position.set(0, 0, 0);
     tmpObj.rotation.set(0, 0, Math.PI * 0.5);
     tmpObj.updateMatrix();
-    addBaked(timberGeoms, new THREE.CylinderGeometry(0.14, 0.14, 2.25, 7), tmpObj.matrix);
+    addBaked(timberGeoms, new THREE.CylinderGeometry(0.17, 0.17, 2.38, 10), tmpObj.matrix);
 
     const spokeCount = 16;
     for (let k = 0; k < spokeCount; k++) {
@@ -1083,19 +1149,19 @@ export function createSongVignettes({
         tmpObj.position.set(sx, 0, 0);
         tmpObj.rotation.set(a, 0, 0);
         tmpObj.updateMatrix();
-        addBaked(lightWoodGeoms, new THREE.CylinderGeometry(0.030, 0.036, radius * 2, 5), tmpObj.matrix);
+        addBaked(lightWoodGeoms, new THREE.CylinderGeometry(0.036, 0.042, radius * 2, 6), tmpObj.matrix);
       }
       // 受水竹编刮板（推动轮子旋转）
       tmpObj.position.set(0, sa * radius, ca * radius);
       tmpObj.rotation.set(-a, 0, 0);
       tmpObj.updateMatrix();
-      addBaked(woodGeoms, new THREE.BoxGeometry(1.28, 0.46, 0.055), tmpObj.matrix);
+      addBaked(woodGeoms, new THREE.BoxGeometry(1.30, 0.48, 0.062), tmpObj.matrix);
 
       // 斜绑青竹汲水长筒（王祯《农书》标准斜缚角度：入水舀满、升顶倾注入枧！）
       tmpObj.position.set(0, sa * (radius - 0.18), ca * (radius - 0.18));
       tmpObj.rotation.set(-a + 0.35, 0.28, Math.PI * 0.38);
       tmpObj.updateMatrix();
-      addBaked(reedGeoms, new THREE.CylinderGeometry(0.082, 0.076, 1.18, 7), tmpObj.matrix);
+      addBaked(reedGeoms, new THREE.CylinderGeometry(0.088, 0.082, 1.18, 8), tmpObj.matrix);
     }
     for (const [arr, mat] of [[reedGeoms, mats.reed], [lightWoodGeoms, mats.woodLight], [woodGeoms, mats.wood], [timberGeoms, timber]]) {
       const merged = mergeGeometries(arr, false);
@@ -1107,7 +1173,7 @@ export function createSongVignettes({
         spinner.add(m);
       }
     }
-    bambooWaterwheels.push({ holder, spinner, speed: 0.26 + (seed % 3) * 0.045 });
+    bambooWaterwheels.push({ holder, spinner, basinSplash, wheelChurn, seed, speed: 0.26 + (seed % 3) * 0.045 });
     dynamic.push(holder);
     return true;
   };
@@ -2054,6 +2120,14 @@ export function createSongVignettes({
     vignetteTime.value += dt;
     for (const wheel of bambooWaterwheels) {
       wheel.spinner.rotation.x += dt * wheel.speed;
+      if (wheel.basinSplash) {
+        const pulse = 0.86 + 0.24 * Math.sin(vignetteTime.value * 4.2 + (wheel.seed || 0));
+        wheel.basinSplash.scale.setScalar(pulse);
+      }
+      if (wheel.wheelChurn) {
+        const churn = 0.90 + 0.16 * Math.sin(vignetteTime.value * 3.1 + (wheel.seed || 0) * 1.7);
+        wheel.wheelChurn.scale.set(churn, churn * 0.72, 1);
+      }
     }
     for (const mill of donkeyMills) {
       mill.rotor.rotation.y += dt * mill.angularSpeed;

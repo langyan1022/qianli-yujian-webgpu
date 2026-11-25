@@ -2660,26 +2660,39 @@ function buildSongMilitaryCamp({
       hb.halberdGrp.rotation.x = -0.35 + c * 0.68;
       hb.halberdGrp.rotation.z = s * 0.45;
     }
-    // 7) 两名督操都头沿阵侧迈步巡视 + 4名辕门卫队沿御道整齐巡逻
+    // 7) 两名督操都头沿阵侧平滑半圆回转巡视 + 4名辕门卫队沿御道平滑环路齐步巡逻（杜绝 180° 瞬间硬翻！）
+    const sampleZStadium = (cx, cz, halfSpan, laneR, dist) => {
+      const straight = Math.max(2.0, halfSpan * 2);
+      const arc = Math.PI * laneR;
+      const loop = straight * 2 + arc * 2;
+      const s = ((dist % loop) + loop) % loop;
+      if (s <= straight) {
+        return { x: cx + laneR, z: cz - halfSpan + s, yaw: 0 };
+      }
+      if (s <= straight + arc) {
+        const th = ((s - straight) / arc) * Math.PI;
+        return { x: cx + laneR * Math.cos(th), z: cz + halfSpan + laneR * Math.sin(th), yaw: -th };
+      }
+      if (s <= straight * 2 + arc) {
+        return { x: cx - laneR, z: cz + halfSpan - (s - straight - arc), yaw: Math.PI };
+      }
+      const th = ((s - straight * 2 - arc) / arc) * Math.PI;
+      return { x: cx - laneR * Math.cos(th), z: cz - halfSpan - laneR * Math.sin(th), yaw: Math.PI - th };
+    };
     for (const dm of drillMasters) {
-      const wPhase = t * 0.48 + dm.phase;
-      const zNow = dm.baseZ + Math.sin(wPhase) * dm.spanZ;
-      const dir = Math.cos(wPhase) >= 0 ? 1 : -1;
-      dm.group.position.set(dm.baseX, 0.18, zNow);
-      dm.group.rotation.y = dir > 0 ? 0 : Math.PI;
+      const p = sampleZStadium(dm.baseX, dm.baseZ, dm.spanZ, 0.72, t * 1.35 + dm.phase * 8.0);
+      dm.group.position.set(p.x, 0.18, p.z);
+      dm.group.rotation.y = p.yaw;
       const swing = Math.sin(t * 4.2 + dm.phase) * 0.36;
       dm.leftLeg.rotation.x = swing;
       dm.rightLeg.rotation.x = -swing;
       dm.leftArm.rotation.x = -swing * 0.6;
       dm.rightArm.rotation.x = -0.28 + swing * 0.2;
     }
-    const patrolPhase = t * 0.24;
-    const patrolCenterZ = 19.0 + Math.sin(patrolPhase) * 32.0;
-    const patrolDir = Math.cos(patrolPhase) >= 0 ? 1 : -1;
     campPatrol.forEach((pw, idx) => {
-      const pz = patrolCenterZ - patrolDir * pw.zOffset;
-      pw.group.position.set(pw.laneX, 0.18, pz);
-      pw.group.rotation.y = patrolDir > 0 ? 0 : Math.PI;
+      const p = sampleZStadium(pw.laneX, 19.0, 31.0, 0.85, t * 1.48 - pw.zOffset);
+      pw.group.position.set(p.x, 0.18, p.z);
+      pw.group.rotation.y = p.yaw;
       const swing = Math.sin(t * 4.6 + idx * 0.8) * 0.38;
       pw.leftLeg.rotation.x = swing;
       pw.rightLeg.rotation.x = -swing;

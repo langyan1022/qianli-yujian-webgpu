@@ -2977,34 +2977,84 @@ export function createCityPatrolController({
     });
   });
 
-  function update(dt) {
-    const cycle = Math.max(0, dt);
-    for (const u of squads) {
-      const twoWay = u.totalLen * 2;
-      if (cycle > 0) {
-        u.progress = (u.progress + cycle * u.speed) % twoWay;
-        u.walkDist += cycle * u.speed;
-      }
-      const forward = u.progress <= u.totalLen;
-      const d = forward ? u.progress : (twoWay - u.progress);
-      let seg = u.segs[u.segs.length - 1];
-      for (let i = 0; i < u.segs.length; i++) {
-        if (d <= u.segs[i].start + u.segs[i].len || i === u.segs.length - 1) {
-          seg = u.segs[i];
+  function sampleSmoothStadiumPolyline(segs, totalLen, dist, laneHalfW, isRampart) {
+    const turnArcLen = Math.PI * laneHalfW;
+    const loopLen = totalLen * 2 + turnArcLen * 2;
+    const s = ((dist % loopLen) + loopLen) % loopLen;
+
+    const sampleSeg = (d, dir) => {
+      let seg = segs[segs.length - 1];
+      for (let i = 0; i < segs.length; i++) {
+        if (d <= segs[i].start + segs[i].len || i === segs.length - 1) {
+          seg = segs[i];
           break;
         }
       }
       const t = clamp((d - seg.start) / Math.max(0.01, seg.len), 0, 1);
-      const wx = THREE.MathUtils.lerp(seg.ax, seg.bx, t);
-      const wz = THREE.MathUtils.lerp(seg.az, seg.bz, t);
-      const wy = u.isRampart
-        ? THREE.MathUtils.lerp(seg.ay, seg.by, t)
-        : (u.heightAt ? u.heightAt(wx, wz) : Math.max(0.85, groundAt(wx, wz)));
-      const dx = (seg.bx - seg.ax) * (forward ? 1 : -1);
-      const dz = (seg.bz - seg.az) * (forward ? 1 : -1);
+      const bx = THREE.MathUtils.lerp(seg.ax, seg.bx, t);
+      const bz = THREE.MathUtils.lerp(seg.az, seg.bz, t);
+      const by = isRampart ? THREE.MathUtils.lerp(seg.ay, seg.by, t) : 0;
+      const ux = ((seg.bx - seg.ax) / Math.max(0.01, seg.len)) * dir;
+      const uz = ((seg.bz - seg.az) / Math.max(0.01, seg.len)) * dir;
+      // 右侧法向 (rx, rz) = (-uz, ux) -> 去程靠右 +laneHalfW，回程自然靠对侧 -laneHalfW，双列错肩零互穿！
+      return { bx, by, bz, ux, uz, rx: -uz, rz: ux };
+    };
 
-      u.group.position.set(wx, wy, wz);
-      u.group.rotation.y = Math.atan2(dx, dz);
+    if (s <= totalLen) {
+      const p = sampleSeg(s, 1);
+      return {
+        wx: p.bx + p.rx * laneHalfW,
+        wy: p.by,
+        wz: p.bz + p.rz * laneHalfW,
+        yaw: Math.atan2(p.ux, p.uz),
+      };
+    }
+    if (s <= totalLen + turnArcLen) {
+      // 终点平滑 180° 半圆弧调头（C1 连续转角，绝无瞬间后转！）
+      const theta = ((s - totalLen) / turnArcLen) * Math.PI;
+      const p = sampleSeg(totalLen, 1);
+      const wx = p.bx + p.rx * (laneHalfW * Math.cos(theta)) + p.ux * (laneHalfW * Math.sin(theta));
+      const wz = p.bz + p.rz * (laneHalfW * Math.cos(theta)) + p.uz * (laneHalfW * Math.sin(theta));
+      const tx = -p.rx * Math.sin(theta) + p.ux * Math.cos(theta);
+      const tz = -p.rz * Math.sin(theta) + p.uz * Math.cos(theta);
+      return { wx, wy: p.by, wz, yaw: Math.atan2(tx, tz) };
+    }
+    if (s <= totalLen * 2 + turnArcLen) {
+      const dBack = totalLen - (s - (totalLen + turnArcLen));
+      const p = sampleSeg(dBack, -1);
+      return {
+        wx: p.bx + p.rx * laneHalfW,
+        wy: p.by,
+        wz: p.bz + p.rz * laneHalfW,
+        yaw: Math.atan2(p.ux, p.uz),
+      };
+    }
+    // 起点平滑 180° 半圆弧调头回归去程！
+    const theta = ((s - (totalLen * 2 + turnArcLen)) / turnArcLen) * Math.PI;
+    const p = sampleSeg(0, -1);
+    const wx = p.bx + p.rx * (laneHalfW * Math.cos(theta)) + p.ux * (laneHalfW * Math.sin(theta));
+    const wz = p.bz + p.rz * (laneHalfW * Math.cos(theta)) + p.uz * (laneHalfW * Math.sin(theta));
+    const tx = -p.rx * Math.sin(theta) + p.ux * Math.cos(theta);
+    const tz = -p.rz * Math.sin(theta) + p.uz * Math.cos(theta);
+    return { wx, wy: p.by, wz, yaw: Math.atan2(tx, tz) };
+  }
+
+  function update(dt) {
+    const cycle = Math.max(0, dt);
+    for (const u of squads) {
+      const laneHalfW = u.isRampart ? 0.52 : 0.78;
+      const loopLen = u.totalLen * 2 + Math.PI * laneHalfW * 2;
+      if (cycle > 0) {
+        u.progress = (u.progress + cycle * u.speed) % loopLen;
+        u.walkDist += cycle * u.speed;
+      }
+      const pose = sampleSmoothStadiumPolyline(u.segs, u.totalLen, u.progress, laneHalfW, u.isRampart);
+      const wy = u.isRampart
+        ? pose.wy
+        : (u.heightAt ? u.heightAt(pose.wx, pose.wz) : Math.max(0.85, groundAt(pose.wx, pose.wz)));
+
+      u.group.position.set(pose.wx, wy, pose.wz);
+      u.group.rotation.y = pose.yaw;
 
       const stride = u.walkDist * 3.1;
       const swing = Math.sin(stride) * 0.34;

@@ -1382,6 +1382,15 @@ export function createSongLivingWorld({
   let morphPigeonDriver = null;
   let carriageHorseMorphMesh = null;
   let carriageHorseMorphDriver = null;
+  let carriageCoachmanMesh = null;
+  let pendingMwCarriageBuckets = null;
+  const activateMwCarriagesIfReady = () => {
+    if (!pendingMwCarriageBuckets || !carriageHorseMorphMesh) return;
+    mwCarriageBuckets = pendingMwCarriageBuckets;
+    pendingMwCarriageBuckets = null;
+    if (carriageMesh) carriageMesh.visible = false;
+    needsFullMorphSync = true;
+  };
   let riderHorseMorphMesh = null;
   let riderHorseMorphDriver = null;
   let mwRiderBuckets = null;
@@ -1460,6 +1469,19 @@ export function createSongLivingWorld({
           if (carriageHorseMorphMesh.instanceColor) carriageHorseMorphMesh.instanceColor.needsUpdate = true;
           carriageHorseMorphDriver = createInstancedMorphDriver(carriageHorseMorphMesh);
           root.add(carriageHorseMorphMesh);
+          // 1:1 配套宋代坐姿马车夫 + 双股牛皮缰绳 + 竹鞭（彻底根除主世界空马车奔跑！）
+          if (dynAssets.carriageCoachman && !carriageCoachmanMesh) {
+            const cmMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.74, metalness: 0.04 });
+            carriageCoachmanMesh = new THREE.InstancedMesh(dynAssets.carriageCoachman.clone(), cmMat, carriageList.length);
+            carriageCoachmanMesh.name = 'song-urban-carriage-coachmen';
+            carriageCoachmanMesh.frustumCulled = false;
+            carriageCoachmanMesh.receiveShadow = true;
+            carriageCoachmanMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+            carriageCoachmanMesh.count = 0;
+            carriageCoachmanMesh.visible = false;
+            root.add(carriageCoachmanMesh);
+          }
+          activateMwCarriagesIfReady();
         }
 
         if (riderMesh && riderList.length > 0 && dynAssets.riderTop) {
@@ -1634,9 +1656,8 @@ export function createSongLivingWorld({
         buckets.push({ id: sid, idxs, mesh: inst, animAttr, wheelRadius: cEntry.wheelRadius ?? 0.62 });
       }
       if (buckets.length > 0) {
-        if (carriageMesh) carriageMesh.visible = false;
-        mwCarriageBuckets = buckets;
-        needsFullMorphSync = true;
+        pendingMwCarriageBuckets = buckets;
+        activateMwCarriagesIfReady();
       }
     });
   }
@@ -2226,14 +2247,25 @@ export function createSongLivingWorld({
       }
     }
 
-    // 2. 更新城池彩棚马车（支持 6 款不同形制 Blender 精雕北宋马车视距紧凑剔除 + 写实 Horse.glb 奔马！）
+    // 2. 更新城池彩棚马车（6 款 Blender 精雕北宋马车 + 1:1 紧缩同步 Horse.glb 奔马 + 坐姿宋代执缰车夫，绝无空车/脱马！）
     if (mwCarriageBuckets) {
-      let horseDirty = false;
       const CAR_CULL_R2 = 320 * 320;
+      const hColArr = carriageHorseMorphMesh?.instanceColor?.array;
+      const COACHMAN_SEAT_BY_STYLE = {
+        'carriage-wood-cabin':       [0.64, 0.98],
+        'carriage-noble-pavilion':   [0.34, 0.98],
+        'carriage-lacquer-noble':    [0.62, 0.98],
+        'carriage-vermilion-canopy': [0.46, 1.00],
+        'carriage-freight-cart':     [0.64, 0.96],
+        'carriage-folk-covered':     [0.64, 0.94],
+      };
+      let activeHorse = 0;
+      let activeCoachman = 0;
       for (let bi = 0; bi < mwCarriageBuckets.length; bi++) {
         const bk = mwCarriageBuckets[bi];
         const cArr = bk.animAttr?.array;
         const cColArr = bk.mesh.instanceColor?.array;
+        const [seatZ, seatY] = COACHMAN_SEAT_BY_STYLE[bk.id] || [0.88, 0.74];
         let activeCar = 0;
         for (let j = 0; j < bk.idxs.length; j++) {
           const i = bk.idxs[j];
@@ -2268,18 +2300,37 @@ export function createSongLivingWorld({
             cArr[activeCar * 4 + 3] = item.wheelAngle;
           }
           activeCar++;
-          if (carriageHorseMorphMesh && carriageHorseMorphDriver) {
-            horseDirty = true;
+          const sinY = Math.sin(yaw), cosY = Math.cos(yaw);
+          if (carriageHorseMorphMesh && carriageHorseMorphDriver && activeHorse < carriageHorseMorphMesh.instanceMatrix.count) {
             const fwdOff = (item._horseOffZ ?? 1.85) * item.scale;
-            const hx = wx + Math.sin(yaw) * fwdOff;
-            const hz = wz + Math.cos(yaw) * fwdOff;
+            const hx = wx + sinY * fwdOff;
+            const hz = wz + cosY * fwdOff;
             const hy = item.heightFn(hx, hz) + 0.02;
             dummy.position.set(hx, hy, hz);
             dummy.rotation.set(pitch, yaw, 0);
             dummy.scale.setScalar(item.scale * 1.00);
             dummy.updateMatrix();
-            carriageHorseMorphMesh.setMatrixAt(i, dummy.matrix);
-            carriageHorseMorphDriver.setPhase(i, elapsed * 0.92 + item.phase * 0.35, 0.85);
+            carriageHorseMorphMesh.setMatrixAt(activeHorse, dummy.matrix);
+            if (hColArr) {
+              tmpColor.setHex(HORSE_COAT_PALETTE[i % HORSE_COAT_PALETTE.length]);
+              hColArr[activeHorse * 3] = tmpColor.r;
+              hColArr[activeHorse * 3 + 1] = tmpColor.g;
+              hColArr[activeHorse * 3 + 2] = tmpColor.b;
+            }
+            carriageHorseMorphDriver.setPhase(activeHorse, elapsed * 0.92 + item.phase * 0.35, 0.85);
+            activeHorse++;
+          }
+          if (carriageCoachmanMesh && activeCoachman < carriageCoachmanMesh.instanceMatrix.count) {
+            const cmOff = seatZ * item.scale;
+            const cx = wx + sinY * cmOff;
+            const cz = wz + cosY * cmOff;
+            const cy = wy + seatY * item.scale;
+            dummy.position.set(cx, cy, cz);
+            dummy.rotation.set(pitch, yaw, 0);
+            dummy.scale.setScalar(item.scale * 1.14);
+            dummy.updateMatrix();
+            carriageCoachmanMesh.setMatrixAt(activeCoachman, dummy.matrix);
+            activeCoachman++;
           }
         }
         const allowCar = activeCar > 0 && canActivateGpuMesh(bk.mesh, true);
@@ -2291,9 +2342,19 @@ export function createSongLivingWorld({
           if (bk.animAttr) markBufRange(bk.animAttr, activeCar, 4);
         }
       }
-      if (horseDirty && carriageHorseMorphMesh && carriageHorseMorphDriver) {
-        carriageHorseMorphMesh.instanceMatrix.needsUpdate = true;
-        if ((morphCommitTick & 1) === 0 || morphCommitTick < 3 || forceSyncAll) carriageHorseMorphDriver.commit();
+      if (carriageHorseMorphMesh && carriageHorseMorphDriver) {
+        carriageHorseMorphMesh.count = activeHorse;
+        carriageHorseMorphMesh.visible = activeHorse > 0;
+        if (activeHorse > 0) {
+          markBufRange(carriageHorseMorphMesh.instanceMatrix, activeHorse, 16);
+          if (carriageHorseMorphMesh.instanceColor) markBufRange(carriageHorseMorphMesh.instanceColor, activeHorse, 3);
+          if ((morphCommitTick & 1) === 0 || morphCommitTick < 3 || forceSyncAll) carriageHorseMorphDriver.commit();
+        }
+      }
+      if (carriageCoachmanMesh) {
+        carriageCoachmanMesh.count = activeCoachman;
+        carriageCoachmanMesh.visible = activeCoachman > 0;
+        if (activeCoachman > 0) markBufRange(carriageCoachmanMesh.instanceMatrix, activeCoachman, 16);
       }
     } else if (carriageMesh) {
       let dirty = false;

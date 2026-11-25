@@ -201,11 +201,12 @@ export function createBianliangGroundAt() {
 
   // 西郊「金明池」（自然多弯有机大湖 + 弯曲水心五殿仙岛 + 北湾「奥屋」船坞 + 东岸演武水军校场！严居汴河以南 65m，绝不矩形！）
   const isInJinmingLake = (x, z, pad = 0) => {
-    // 东岸引水入湖清溪连通西护龙河 (z=385, x∈[-1595..-1440])
-    if (x >= -1595 - pad && x <= -1438 + pad && Math.abs(z - 385) <= 18.0 + pad) return true;
+    // 东岸引水入湖清溪连通西护龙河（改道北移至北湾船坞口 z=316，深入湖湾至 x=-1668 确保单连通水系，彻底让开 z=385 东岸骆驼虹仙桥落脚干岸！）
+    if (x >= -1668 - pad && x <= -1438 + pad && Math.abs(z - 316) <= 16.0 + pad) return true;
     const cx = -1710, cz = 385;
     const mod = organicLakeRadius(x, z, cx, cz, 1.35, 1.48);
-    const dx = (x - cx) / ((148 + pad) * mod);
+    // 东岸收缩至 rx=124（同琼林苑对称），在金明池与西护龙河之间留出 48m 宽敞干爽东岸堤坪，令骆驼虹仙桥东端与宝津楼稳坐陆岸！
+    const dx = (x - cx) / ((124 + pad) * mod);
     const dz = (z - cz) / ((92 + pad) * mod);
     // 北岸柔和弧形「奥屋」船坞港湾 (-1710, 294) + 西南柔和荷湾 (-1785, 452)
     const inNorthCove = Math.hypot((x - cx) / (68 + pad), (z - 294) / (26 + pad)) <= 1.0;
@@ -221,7 +222,8 @@ export function createBianliangGroundAt() {
 
   // 新郑门外道南「琼林苑」皇家进士御宴自然曲岸大湖 (X∈[-1830,-1555], Z∈[590,810]，连通西护龙河！)
   const isInQionglinLake = (x, z, pad = 0) => {
-    if (x >= -1590 - pad && x <= -1438 + pad && Math.abs(z - 700) <= 16.5 + pad) return true;
+    // 东岸引水入湖清溪北移至 z=636（深入东岸至 x=-1624 确保单连通水系），彻底让开 z=700 东岸仙桥桥头稳落干岸！
+    if (x >= -1624 - pad && x <= -1438 + pad && Math.abs(z - 636) <= 15.0 + pad) return true;
     const mod = organicLakeRadius(x, z, -1690, 700, 1.85, 1.05);
     const dx = (x - (-1690)) / ((124 + pad) * mod);
     const dz = (z - 700) / ((104 + pad) * mod);

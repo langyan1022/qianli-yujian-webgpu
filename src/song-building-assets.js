@@ -137,11 +137,11 @@ export const SONG_BUILDING_CATALOG = Object.freeze([
   {
     id: 'song-courtyard-gate-wall',
     tag: 'b11',
-    label: '宋式青瓦粉墙府门照壁',
+    label: '宋式青瓦粉墙府门合院',
     category: 'gatewall',
-    width: 16.68,
-    height: 5.4,
-    depth: 3.67,
+    width: 17.98,
+    height: 6.78,
+    depth: 13.93,
     roles: ['gatewall', 'mansion', 'official', 'watercity'],
     nearR: 195,
     farR: 740,
@@ -175,9 +175,9 @@ export const SONG_BUILDING_CATALOG = Object.freeze([
     tag: 'b14',
     label: '宋式粉墙黛瓦四合院落',
     category: 'courtyard',
-    width: 9.55,
-    height: 7.6,
-    depth: 11.04,
+    width: 10.11,
+    height: 7.58,
+    depth: 12.0,
     roles: ['courtyard', 'watercity', 'urban', 'residential'],
     nearR: 195,
     farR: 760,
@@ -200,6 +200,38 @@ export const SONG_BUILDING_BY_ID = Object.freeze(
   Object.fromEntries(SONG_BUILDING_CATALOG.map(entry => [entry.id, entry])),
 );
 
+// ============================================================================
+// 宋代建筑参数化微调引擎（同人物 DNA 参数微雕！零额外 Draw Call，每栋实雕建筑各具比例/朝向/风化色调差异！）
+// ============================================================================
+const BUILDING_REGIONAL_TINTS = Object.freeze({
+  imperial: [0xffffff, 0xfcf4e8, 0xf7eee0, 0xf4f0e8, 0xfff8ee],
+  urban:    [0xffffff, 0xf6efe4, 0xedece6, 0xf4e9dc, 0xeaeef0, 0xf2ede0, 0xe8e4dc],
+  water:    [0xffffff, 0xf2f5f4, 0xecefe8, 0xf6f2e8, 0xe8eeee],
+  rural:    [0xffffff, 0xf5ebd8, 0xeee2cc, 0xe6dcc8, 0xf0e8da],
+  temple:   [0xffffff, 0xfaf0e2, 0xf0ece4, 0xf4e6d8],
+});
+
+export function computeBuildingParametricDNA(id, x, z, region = 'urban') {
+  // 确定性空间哈希，确保同栋建筑每次启动呈现稳定独特的形体微雕与风化色温
+  let h = (Math.imul(Math.round(x * 7.3), 73856093) ^ Math.imul(Math.round(z * 7.3), 19349663) ^ id.length * 83492791) >>> 0;
+  const next01 = () => {
+    h = (Math.imul(h, 1664525) + 1013904223) >>> 0;
+    return h / 4294967296;
+  };
+  const isBridge = id === 'song-covered-arch-bridge' || id === 'song-stone-arch-bridge';
+  const isPagoda = id === 'song-seven-tier-pagoda';
+  // 开间面阔 (scaleXMul)、进深 (scaleZMul)、屋脊举折高度 (scaleYMul) 独立参数化微调，告别千屋一面复制粘贴感！
+  const wSpread = isBridge ? 0.03 : (isPagoda ? 0.04 : 0.11);
+  const dSpread = isBridge ? 0.03 : (isPagoda ? 0.04 : 0.09);
+  const hSpread = isBridge ? 0.04 : (isPagoda ? 0.07 : 0.09);
+  const scaleXMul = 1.0 + (next01() * 2 - 1) * wSpread;
+  const scaleYMul = 1.0 + (next01() * 2 - 1) * hSpread;
+  const scaleZMul = isPagoda ? scaleXMul : (1.0 + (next01() * 2 - 1) * dSpread);
+  const palette = BUILDING_REGIONAL_TINTS[region] || BUILDING_REGIONAL_TINTS.urban;
+  const tintHex = palette[Math.floor(next01() * palette.length)];
+  return { scaleXMul, scaleYMul, scaleZMul, tintHex };
+}
+
 export function createSongBuildingPBRMaterial(srcMaterial, { isLod1 = false } = {}) {
   const srcMap = srcMaterial?.map || null;
   if (srcMap) {
@@ -221,10 +253,11 @@ export function createSongBuildingPBRMaterial(srcMaterial, { isLod1 = false } = 
     normalScale: normalMap ? new THREE.Vector2(0.60, 0.60) : undefined,
     roughness: isLod1 ? 0.88 : 0.85,
     metalness: 0.04,
-    side: THREE.FrontSide,
+    // DoubleSide 杜绝任何单面薄瓦屋檐在低仰角或远处产生漏空穿透！
+    side: THREE.DoubleSide,
   });
   // 全部 15 栋宋代建筑仅共享 2 套 WGSL 管线（LOD0 含法线，LOD1 纯底色并共享 LOD0 BaseColor 零重复显存！）
-  mat.customProgramCacheKey = () => (isLod1 ? 'song-bldg-lod1' : (normalMap ? 'song-bldg-lod0-nrm' : 'song-bldg-lod0'));
+  mat.customProgramCacheKey = () => (isLod1 ? 'song-bldg-lod1-ds' : (normalMap ? 'song-bldg-lod0-nrm-ds' : 'song-bldg-lod0-ds'));
   return mat;
 }
 
@@ -323,15 +356,21 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
     if (!p || !SONG_BUILDING_BY_ID[p.id]) continue;
     if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue;
     const spec = SONG_BUILDING_BY_ID[p.id];
+    const dna = computeBuildingParametricDNA(p.id, p.x, p.z, p.region || 'urban');
+    const baseSX = p.scaleX ?? p.scaleXZ ?? p.scale ?? 1.0;
+    const baseSY = p.scaleY ?? p.scale ?? 1.0;
+    const baseSZ = p.scaleZ ?? p.scaleXZ ?? p.scale ?? 1.0;
+    const useDNA = p.disableDNA !== true;
     const rec = {
       id: p.id,
       x: p.x,
       y: p.y,
       z: p.z,
       yaw: p.yaw || 0,
-      scaleX: (p.scaleXZ ?? p.scale ?? 1.0),
-      scaleY: (p.scaleY ?? p.scale ?? 1.0),
-      scaleZ: (p.scaleXZ ?? p.scale ?? 1.0),
+      scaleX: baseSX * (useDNA ? dna.scaleXMul : 1.0),
+      scaleY: baseSY * (useDNA ? dna.scaleYMul : 1.0),
+      scaleZ: baseSZ * (useDNA ? dna.scaleZMul : 1.0),
+      tintHex: p.tintHex ?? (useDNA ? dna.tintHex : 0xffffff),
       nearR: p.nearR ?? spec.nearR ?? 200,
       farR: p.farR ?? spec.farR ?? 780,
     };
@@ -386,9 +425,11 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
 
     for (let bi = 0; bi < buckets.length; bi++) {
       const b = buckets[bi];
-      const { lod0Mesh, lod1Mesh, baseMatrices, xs, zs, nearRs, farRs, total } = b;
+      const { lod0Mesh, lod1Mesh, baseMatrices, baseColors, xs, zs, nearRs, farRs, total } = b;
       const dst0 = lod0Mesh.instanceMatrix.array;
       const dst1 = lod1Mesh.instanceMatrix.array;
+      const col0 = lod0Mesh.instanceColor?.array;
+      const col1 = lod1Mesh.instanceColor?.array;
       let c0 = 0;
       let c1 = 0;
 
@@ -396,6 +437,7 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
         // 无相机参数时全部以 LOD1 展示（适合全局静态快照）
         for (let i = 0; i < total; i++) {
           dst1.set(baseMatrices.subarray(i * 16, i * 16 + 16), c1 * 16);
+          if (col1) { col1[c1 * 3] = baseColors[i * 3]; col1[c1 * 3 + 1] = baseColors[i * 3 + 1]; col1[c1 * 3 + 2] = baseColors[i * 3 + 2]; }
           c1++;
         }
       } else {
@@ -409,9 +451,11 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
           const srcOff = i * 16;
           if (nearLim > 1 && d2 <= nearLim * nearLim) {
             dst0.set(baseMatrices.subarray(srcOff, srcOff + 16), c0 * 16);
+            if (col0) { col0[c0 * 3] = baseColors[i * 3]; col0[c0 * 3 + 1] = baseColors[i * 3 + 1]; col0[c0 * 3 + 2] = baseColors[i * 3 + 2]; }
             c0++;
           } else {
             dst1.set(baseMatrices.subarray(srcOff, srcOff + 16), c1 * 16);
+            if (col1) { col1[c1 * 3] = baseColors[i * 3]; col1[c1 * 3 + 1] = baseColors[i * 3 + 1]; col1[c1 * 3 + 2] = baseColors[i * 3 + 2]; }
             c1++;
           }
         }
@@ -422,6 +466,7 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
       lod0Mesh.castShadow = castShadowLod0 && !isFastFlight && c0 > 0;
       if (c0 > 0) {
         lod0Mesh.instanceMatrix.needsUpdate = true;
+        if (lod0Mesh.instanceColor) lod0Mesh.instanceColor.needsUpdate = true;
         if (lod0Mesh.boundingSphere) {
           lod0Mesh.boundingSphere.center.set(camX, 16, camZ);
           lod0Mesh.boundingSphere.radius = b.maxNearR + 60;
@@ -432,6 +477,7 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
       lod1Mesh.visible = c1 > 0;
       if (c1 > 0) {
         lod1Mesh.instanceMatrix.needsUpdate = true;
+        if (lod1Mesh.instanceColor) lod1Mesh.instanceColor.needsUpdate = true;
         if (lod1Mesh.boundingSphere) {
           lod1Mesh.boundingSphere.center.set(camX, 16, camZ);
           lod1Mesh.boundingSphere.radius = b.maxFarR + 80;
@@ -451,6 +497,7 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
     loadRealSongBuildingPack(manifestUrl).then(async pack => {
       if (!pack) return;
       const dummy = new THREE.Object3D();
+      const tmpTint = new THREE.Color();
       const ids = Array.from(grouped.keys());
       for (let idx = 0; idx < ids.length; idx++) {
         const id = ids[idx];
@@ -460,6 +507,7 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
 
         const total = list.length;
         const baseMatrices = new Float32Array(total * 16);
+        const baseColors = new Float32Array(total * 3);
         const xs = new Float32Array(total);
         const zs = new Float32Array(total);
         const nearRs = new Float32Array(total);
@@ -474,6 +522,10 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
           dummy.scale.set(r.scaleX, r.scaleY, r.scaleZ);
           dummy.updateMatrix();
           baseMatrices.set(dummy.matrix.elements, i * 16);
+          tmpTint.setHex(r.tintHex ?? 0xffffff);
+          baseColors[i * 3] = tmpTint.r;
+          baseColors[i * 3 + 1] = tmpTint.g;
+          baseColors[i * 3 + 2] = tmpTint.b;
           xs[i] = r.x;
           zs[i] = r.z;
           nearRs[i] = r.nearR;
@@ -487,6 +539,11 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
         lod0Mesh.castShadow = castShadowLod0;
         lod0Mesh.receiveShadow = true;
         lod0Mesh.frustumCulled = true;
+        for (let i = 0; i < total; i++) {
+          tmpTint.setRGB(baseColors[i * 3], baseColors[i * 3 + 1], baseColors[i * 3 + 2]);
+          lod0Mesh.setColorAt(i, tmpTint);
+        }
+        if (lod0Mesh.instanceColor) lod0Mesh.instanceColor.needsUpdate = true;
         lod0Mesh.count = 0;
         lod0Mesh.visible = false;
         lod0Mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 16, 0), maxNearR + 60);
@@ -496,6 +553,11 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
         lod1Mesh.castShadow = false;
         lod1Mesh.receiveShadow = true;
         lod1Mesh.frustumCulled = true;
+        for (let i = 0; i < total; i++) {
+          tmpTint.setRGB(baseColors[i * 3], baseColors[i * 3 + 1], baseColors[i * 3 + 2]);
+          lod1Mesh.setColorAt(i, tmpTint);
+        }
+        if (lod1Mesh.instanceColor) lod1Mesh.instanceColor.needsUpdate = true;
         lod1Mesh.count = 0;
         lod1Mesh.visible = false;
         lod1Mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 16, 0), maxFarR + 80);
@@ -506,6 +568,7 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
           lod0Mesh,
           lod1Mesh,
           baseMatrices,
+          baseColors,
           xs,
           zs,
           nearRs,
@@ -726,28 +789,44 @@ export function planMainWorldSongBuildings({
       if (best) break;
     }
 
-    // 兜底：若目标区域无窄水沟，则置于滨水低坡景观位置（两桥头均踏实干地、零悬空）
+    // 绝不将桥梁落于旱地干草上！若目标半径内无真实跨溪/水口，再扩搜附近水岸浅湾，否则严拒落位！
     if (!best) {
-      return tryPlaceLand({
-        id,
-        tx,
-        tz,
-        yaw,
-        scale,
-        searchR: searchR + 24,
-        maxSlope: 0.95,
-        minElev: 0.55,
-        maxElev: 8.5,
-      });
+      for (let ring = searchR + 6; ring <= searchR + 96; ring += 8) {
+        const steps = Math.max(16, Math.round((Math.PI * 2 * ring) / 10));
+        for (let k = 0; k < steps; k++) {
+          const ang = (k / steps) * Math.PI * 2;
+          const px = tx + Math.cos(ang) * ring;
+          const pz = tz + Math.sin(ang) * ring;
+          if (roadCorridorGuard?.isBlocked(px, pz, rad * 0.65)) continue;
+          if (overlapsExistingObstacle(px, pz, rad * 0.72)) continue;
+          const gCenter = groundAt(px, pz);
+          if (gCenter >= 0.28) continue;
+          // 自动测试 4 个跨水朝向（0, 45°, 90°, 135°），确保左右桥头双双踏实落于两岸干土！
+          for (const testYaw of [yaw, yaw + Math.PI * 0.25, yaw + Math.PI * 0.5, yaw + Math.PI * 0.75]) {
+            const cT = Math.cos(testYaw), sT = Math.sin(testYaw);
+            const gL = groundAt(px - halfSpan * cT, pz + halfSpan * sT);
+            const gR = groundAt(px + halfSpan * cT, pz - halfSpan * sT);
+            if (gL >= 0.42 && gR >= 0.42 && Math.abs(gL - gR) <= 1.25) {
+              best = { x: px, z: pz, yaw: testYaw, y: Math.min(gL, gR) - (id === 'song-covered-arch-bridge' ? 1.55 : 0.45), score: ring };
+              break;
+            }
+          }
+          if (best) break;
+        }
+        if (best) break;
+      }
+      if (!best) return null;
     }
 
+    const finalYaw = best.yaw ?? yaw;
     const rec = {
       id,
       x: best.x,
       y: best.y,
       z: best.z,
-      yaw,
+      yaw: finalYaw,
       scale,
+      region: 'water',
       nearR: spec.nearR,
       farR: spec.farR,
     };
@@ -758,7 +837,7 @@ export function planMainWorldSongBuildings({
       z: best.z,
       width: spec.width * scale,
       depth: spec.depth * scale,
-      yaw,
+      yaw: finalYaw,
       kind: `sculpted-${spec.category}`,
     });
     return rec;

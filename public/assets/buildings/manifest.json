@@ -19,10 +19,10 @@
       "width": 12.54,
       "height": 8.6,
       "depth": 10.15,
-      "tris": 8500,
-      "lod1Tris": 3436,
-      "sizeKB": 809.3,
-      "lod1SizeKB": 317.9
+      "tris": 11600,
+      "lod1Tris": 3599,
+      "sizeKB": 1005.8,
+      "lod1SizeKB": 319.8
     },
     "song-waterside-pavilion": {
       "id": "song-waterside-pavilion",
@@ -41,9 +41,9 @@
       "height": 6.6,
       "depth": 13.67,
       "tris": 8500,
-      "lod1Tris": 3247,
+      "lod1Tris": 3100,
       "sizeKB": 717.4,
-      "lod1SizeKB": 277.2
+      "lod1SizeKB": 251.8
     },
     "song-corridor-hall": {
       "id": "song-corridor-hall",
@@ -63,9 +63,9 @@
       "height": 5.8,
       "depth": 10.82,
       "tris": 8500,
-      "lod1Tris": 2300,
+      "lod1Tris": 3100,
       "sizeKB": 651.1,
-      "lod1SizeKB": 195.9
+      "lod1SizeKB": 247.2
     },
     "song-celadon-archway": {
       "id": "song-celadon-archway",
@@ -85,9 +85,9 @@
       "height": 9.8,
       "depth": 5.3,
       "tris": 8500,
-      "lod1Tris": 2631,
+      "lod1Tris": 3100,
       "sizeKB": 752.7,
-      "lod1SizeKB": 242.1
+      "lod1SizeKB": 262.1
     },
     "song-seven-tier-pagoda": {
       "id": "song-seven-tier-pagoda",
@@ -106,9 +106,9 @@
       "height": 26.5,
       "depth": 11.82,
       "tris": 8500,
-      "lod1Tris": 1899,
+      "lod1Tris": 3100,
       "sizeKB": 689.2,
-      "lod1SizeKB": 168.4
+      "lod1SizeKB": 249.0
     },
     "song-inn-stable-yard": {
       "id": "song-inn-stable-yard",
@@ -128,9 +128,9 @@
       "height": 6.0,
       "depth": 14.75,
       "tris": 8500,
-      "lod1Tris": 2682,
+      "lod1Tris": 3100,
       "sizeKB": 723.9,
-      "lod1SizeKB": 231.7
+      "lod1SizeKB": 256.4
     },
     "song-covered-arch-bridge": {
       "id": "song-covered-arch-bridge",
@@ -150,9 +150,9 @@
       "height": 7.4,
       "depth": 9.83,
       "tris": 8499,
-      "lod1Tris": 3782,
+      "lod1Tris": 3100,
       "sizeKB": 718.4,
-      "lod1SizeKB": 325.5
+      "lod1SizeKB": 259.7
     },
     "song-opera-stage": {
       "id": "song-opera-stage",
@@ -171,10 +171,10 @@
       "width": 10.04,
       "height": 7.8,
       "depth": 9.68,
-      "tris": 8500,
-      "lod1Tris": 2249,
-      "sizeKB": 728.0,
-      "lod1SizeKB": 203.5
+      "tris": 11600,
+      "lod1Tris": 3599,
+      "sizeKB": 898.6,
+      "lod1SizeKB": 290.4
     },
     "song-thatch-cottage-yard": {
       "id": "song-thatch-cottage-yard",
@@ -194,9 +194,9 @@
       "height": 5.4,
       "depth": 16.23,
       "tris": 8500,
-      "lod1Tris": 2634,
+      "lod1Tris": 3100,
       "sizeKB": 631.9,
-      "lod1SizeKB": 216.1
+      "lod1SizeKB": 221.7
     },
     "song-stone-arch-bridge": {
       "id": "song-stone-arch-bridge",
@@ -216,9 +216,9 @@
       "height": 4.8,
       "depth": 4.98,
       "tris": 8500,
-      "lod1Tris": 2587,
+      "lod1Tris": 3100,
       "sizeKB": 598.0,
-      "lod1SizeKB": 208.6
+      "lod1SizeKB": 229.0
     },
     "song-courtyard-gate-wall": {
       "id": "song-courtyard-gate-wall",
@@ -234,13 +234,13 @@
       ],
       "url": "./assets/buildings/song-courtyard-gate-wall.glb",
       "lod1Url": "./assets/buildings/song-courtyard-gate-wall-lod1.glb",
-      "width": 16.68,
-      "height": 5.4,
-      "depth": 3.67,
-      "tris": 8500,
-      "lod1Tris": 1897,
-      "sizeKB": 589.2,
-      "lod1SizeKB": 157.0
+      "width": 17.98,
+      "height": 6.78,
+      "depth": 13.93,
+      "tris": 8368,
+      "lod1Tris": 3100,
+      "sizeKB": 575.3,
+      "lod1SizeKB": 228.8
     },
     "song-double-eave-hall": {
       "id": "song-double-eave-hall",
@@ -260,9 +260,9 @@
       "height": 12.6,
       "depth": 13.77,
       "tris": 8500,
-      "lod1Tris": 3132,
+      "lod1Tris": 3100,
       "sizeKB": 803.7,
-      "lod1SizeKB": 284.0
+      "lod1SizeKB": 266.1
     },
     "song-thatch-homestead": {
       "id": "song-thatch-homestead",
@@ -282,9 +282,9 @@
       "height": 5.5,
       "depth": 13.97,
       "tris": 8500,
-      "lod1Tris": 2546,
+      "lod1Tris": 3100,
       "sizeKB": 633.8,
-      "lod1SizeKB": 207.1
+      "lod1SizeKB": 232.5
     },
     "song-whitewall-courtyard": {
       "id": "song-whitewall-courtyard",
@@ -300,13 +300,13 @@
       ],
       "url": "./assets/buildings/song-whitewall-courtyard.glb",
       "lod1Url": "./assets/buildings/song-whitewall-courtyard-lod1.glb",
-      "width": 9.55,
-      "height": 7.6,
-      "depth": 11.04,
-      "tris": 8500,
-      "lod1Tris": 3167,
-      "sizeKB": 704.0,
-      "lod1SizeKB": 274.1
+      "width": 10.11,
+      "height": 7.58,
+      "depth": 12.0,
+      "tris": 8544,
+      "lod1Tris": 3600,
+      "sizeKB": 688.1,
+      "lod1SizeKB": 288.4
     },
     "song-two-story-shop": {
       "id": "song-two-story-shop",
@@ -326,9 +326,9 @@
       "height": 9.2,
       "depth": 10.88,
       "tris": 8500,
-      "lod1Tris": 3298,
+      "lod1Tris": 3100,
       "sizeKB": 706.8,
-      "lod1SizeKB": 282.5
+      "lod1SizeKB": 243.5
     }
   }
 }

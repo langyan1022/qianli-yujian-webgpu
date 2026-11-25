@@ -229,11 +229,11 @@ document.head.appendChild(styleEl);
 // 2. 五时辰与五天象方案 + 跟随相机像素对齐阴影系统（彻底根除墙面/屋檐/路面锯齿黑三角！）
 // ---------------------------------------------------------------------------
 const TIME_PRESETS = [
-  { name: '辰巳晴翠', sky: 0x9fc2cc, skyTop: 0x4b87ad, skyHorizon: 0xcbe0e3, cloudTint: 0xfbf9f3, cloudOpacity: 0.56, fog: 0xb6d0d4, fogDensity: 0.00018, sunColor: 0xfff0d4, sunInt: 2.25, hemiInt: 0.88, sunPos: [860, 1180, 740], night: 0.0, exposure: 1.08 },
-  { name: '正阳盛景', sky: 0x8ab8d0, skyTop: 0x3b7fb4, skyHorizon: 0xbfd9e8, cloudTint: 0xffffff, cloudOpacity: 0.52, fog: 0xaec8d6, fogDensity: 0.00015, sunColor: 0xfff8ea, sunInt: 2.45, hemiInt: 0.92, sunPos: [360, 1420, 440], night: 0.0, exposure: 1.10 },
-  { name: '落霞金辉', sky: 0xd89368, skyTop: 0x454f7a, skyHorizon: 0xe69766, cloudTint: 0xffc694, cloudOpacity: 0.62, fog: 0xd8a27c, fogDensity: 0.00023, sunColor: 0xffa65c, sunInt: 2.10, hemiInt: 0.68, sunPos: [-1100, 420, 620], night: 0.45, exposure: 1.06 },
-  { name: '东京夜市', sky: 0x101927, skyTop: 0x070d1a, skyHorizon: 0x162236, cloudTint: 0x26354d, cloudOpacity: 0.30, fog: 0x162030, fogDensity: 0.00024, sunColor: 0x8db0dc, sunInt: 0.85, hemiInt: 0.56, sunPos: [-640, 880, -520], night: 1.0, exposure: 1.08 },
-  { name: '破晓晨曦', sky: 0xc2b2b8, skyTop: 0x5c7192, skyHorizon: 0xe2c3b4, cloudTint: 0xffe4d0, cloudOpacity: 0.58, fog: 0xd2c4c0, fogDensity: 0.00022, sunColor: 0xffcf9e, sunInt: 1.75, hemiInt: 0.74, sunPos: [1120, 400, -520], night: 0.25, exposure: 1.06 },
+  { name: '辰巳晴翠', sky: 0x9fc2cc, skyTop: 0x4b87ad, skyHorizon: 0xcbe0e3, cloudTint: 0xfbf9f3, cloudOpacity: 0.56, fog: 0xb6d0d4, fogDensity: 0.00044, sunColor: 0xfff0d4, sunInt: 2.25, hemiInt: 0.88, sunPos: [860, 1180, 740], night: 0.0, exposure: 1.08 },
+  { name: '正阳盛景', sky: 0x8ab8d0, skyTop: 0x3b7fb4, skyHorizon: 0xbfd9e8, cloudTint: 0xffffff, cloudOpacity: 0.52, fog: 0xaec8d6, fogDensity: 0.00038, sunColor: 0xfff8ea, sunInt: 2.45, hemiInt: 0.92, sunPos: [360, 1420, 440], night: 0.0, exposure: 1.10 },
+  { name: '落霞金辉', sky: 0xd89368, skyTop: 0x454f7a, skyHorizon: 0xe69766, cloudTint: 0xffc694, cloudOpacity: 0.62, fog: 0xd8a27c, fogDensity: 0.00054, sunColor: 0xffa65c, sunInt: 2.10, hemiInt: 0.68, sunPos: [-1100, 420, 620], night: 0.45, exposure: 1.06 },
+  { name: '东京夜市', sky: 0x101927, skyTop: 0x070d1a, skyHorizon: 0x162236, cloudTint: 0x26354d, cloudOpacity: 0.30, fog: 0x141e2e, fogDensity: 0.00068, sunColor: 0x8db0dc, sunInt: 0.85, hemiInt: 0.56, sunPos: [-640, 880, -520], night: 1.0, exposure: 1.08 },
+  { name: '破晓晨曦', sky: 0xc2b2b8, skyTop: 0x5c7192, skyHorizon: 0xe2c3b4, cloudTint: 0xffe4d0, cloudOpacity: 0.58, fog: 0xd2c4c0, fogDensity: 0.00056, sunColor: 0xffcf9e, sunInt: 1.75, hemiInt: 0.74, sunPos: [1120, 400, -520], night: 0.25, exposure: 1.06 },
 ];
 const WEATHER_PRESETS = [
   { name: '晴空微风', fogMul: 1.0, wind: 0.22, rain: 0.0, sunMul: 1.0, windTag: '2级风' },

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { uniform } from 'three/tsl';
 import { BIANLIANG_SPEC, createBianliangBridgeSpecs } from './song-imperial-bianliang.js';
 import {
@@ -285,11 +286,47 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
   const craneMat = createBirdFlockTSLMaterial(timeUniform, { roughness: 0.70 });
 
   const handLanternMat = new THREE.MeshStandardMaterial({
-    color: 0xff6828,
-    emissive: 0xff9026,
-    emissiveIntensity: 0.4,
-    roughness: 0.42,
+    color: 0xffffff,
+    vertexColors: true,
+    emissive: 0xff9228,
+    emissiveIntensity: 0.0,
+    roughness: 0.48,
   });
+
+  // 精雕北宋「竹柄手提纸宫灯」合批几何体（细竹挑杆 + 悬绳 + 黑漆上下灯盖 + 温润小灯笼，彻底取代刺眼浮空大黄球！）
+  const buildMiniHandLanternGeo = () => {
+    const parts = [];
+    const pushPart = (geo, hex, tx = 0, ty = 0, tz = 0, rx = 0, ry = 0, rz = 0) => {
+      const g = geo.index ? geo.toNonIndexed() : geo;
+      if (rx || ry || rz) {
+        const m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, rz));
+        g.applyMatrix4(m);
+      }
+      if (tx || ty || tz) g.translate(tx, ty, tz);
+      const count = g.attributes.position.count;
+      const col = new Float32Array(count * 3);
+      const c = new THREE.Color(hex);
+      for (let i = 0; i < count; i++) {
+        col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      if (!g.attributes.normal) g.computeVertexNormals();
+      if (g.attributes.uv) g.deleteAttribute('uv');
+      parts.push(g);
+    };
+    // 手持前倾细竹挑杆 (z: 0 -> +0.26, y: 0 -> +0.16)
+    pushPart(new THREE.CylinderGeometry(0.009, 0.011, 0.30, 5), 0x4d3720, 0, 0.08, 0.13, 1.02, 0, 0);
+    // 挑杆尖垂挂细绳
+    pushPart(new THREE.CylinderGeometry(0.004, 0.004, 0.09, 4), 0x2c2016, 0, 0.11, 0.25, 0, 0, 0);
+    // 上下深漆木灯盖与提环
+    pushPart(new THREE.CylinderGeometry(0.042, 0.048, 0.018, 6), 0x2a1d14, 0, 0.062, 0.25, 0, 0, 0);
+    pushPart(new THREE.CylinderGeometry(0.046, 0.036, 0.018, 6), 0x2a1d14, 0, -0.072, 0.25, 0, 0, 0);
+    // 紧致暖色宣纸小灯体（半径仅 0.056m、高 0.125m）
+    pushPart(new THREE.CylinderGeometry(0.054, 0.056, 0.124, 7), 0xffc66e, 0, -0.005, 0.25, 0, 0, 0);
+    const merged = mergeGeometries(parts, false);
+    for (const p of parts) p.dispose();
+    return merged;
+  };
 
   const isLaneDry = (x0, z0, x1, z1, pad = 0.45) => {
     const len = Math.hypot(x1 - x0, z1 - z0);
@@ -661,25 +698,30 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
   const addSentry = (role, x, y, z, yaw, scale = 1.38) => {
     if (y < 10 && waterGuard.isOnForbiddenWater(x, z, 0.45)) return;
     roleBuckets[role].push({
-      mode: 'idle', x, z, y, yaw, scale, tint: pickRoleTint(role), phase: rng() * TAU, carryLantern: true,
+      mode: 'idle', x, z, y, yaw, scale, tint: pickRoleTint(role), phase: rng() * TAU, carryLantern: false,
     });
   };
   const addPatrolSquad = (role, x0, z0, x1, z1, { fixedY = null, squadSize = 4, speed = 1.48, scale = 1.38 } = {}) => {
     const len = Math.hypot(x1 - x0, z1 - z0);
     if (len < 14) return;
     if (fixedY == null && !isLaneDry(x0, z0, x1, z1, 0.5)) return;
-    const spacingT = 2.6 / len;
-    const baseT = 0.25 + rng() * 0.5;
-    const dir = rng() > 0.5 ? 1 : -1;
+    const laneHalfW = fixedY != null ? 0.52 : 0.88;
+    const turnArcLen = Math.PI * laneHalfW;
+    const loopLen = len * 2 + turnArcLen * 2;
+    const baseDist = (0.18 + rng() * 0.60) * len;
     const tint = pickRoleTint(role);
     const ux = (x1 - x0) / len, uz = (z1 - z0) / len;
+    // 右侧法向 (rx, rz) = (-uz, ux)：去程沿 +laneHalfW，端头做平滑 180° 半圆弧调头，回程沿 -laneHalfW，绝无瞬间后转与同队互穿！
+    const rx = -uz, rz = ux;
     for (let m = 0; m < squadSize; m++) {
-      const t = THREE.MathUtils.clamp(baseT - dir * m * spacingT, 0.03, 0.97);
+      const loopDist = ((baseDist - m * 2.55) % loopLen + loopLen) % loopLen;
       roleBuckets[role].push({
         id: walkerIdSeq++, mode: 'walk', loop: false, isPatrol: true,
-        x0, z0, x1, z1, len, ux, uz, baseYaw: Math.atan2(x1 - x0, z1 - z0),
-        t, dir, speed: speed / len, fixedY, scale, tint, phase: m * 0.65,
-        riverSide: 0, riverOffset: 0, carryLantern: true,
+        x0, z0, x1, z1, len, ux, uz, rx, rz, laneHalfW, turnArcLen, loopLen, loopDist,
+        baseYaw: Math.atan2(x1 - x0, z1 - z0),
+        t: THREE.MathUtils.clamp(loopDist / len, 0.02, 0.98), dir: 1,
+        speed: speed / len, patrolSpeedMps: speed, fixedY, scale, tint, phase: m * 0.65,
+        riverSide: 0, riverOffset: 0, carryLantern: false,
       });
     }
   };
@@ -992,6 +1034,9 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
   const tmpColor = new THREE.Color();
   let totalPeople = 0;
 
+  // 仅允许空手行进的普通百姓（书生/商贾/仕女/市民）在深夜执竹柄小宫灯，严禁给持枪士兵、挑担货郎、打伞仕女、朝官与宫女配黄球！
+  const LANTERN_ELIGIBLE_ROLES = new Set(['scholar', 'merchant', 'lady', 'townsfolk']);
+
   for (const role of crowdRoles) {
     const list = roleBuckets[role];
     if (!list.length || !crowdGeos[role]) continue;
@@ -1042,6 +1087,12 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
         item.curY = surfaceYAt(item.curX, item.curZ);
         item.curYaw = item.baseYaw;
         allWalkers.push(item);
+      } else if (item.isPatrol && item.loopLen > 0) {
+        item.curX = THREE.MathUtils.lerp(item.x0, item.x1, item.t) + item.rx * item.laneHalfW;
+        item.curZ = THREE.MathUtils.lerp(item.z0, item.z1, item.t) + item.rz * item.laneHalfW;
+        item.curY = item.fixedY != null ? item.fixedY : surfaceYAt(item.curX, item.curZ);
+        item.curYaw = item.baseYaw;
+        allWalkers.push(item);
       } else {
         item.curX = THREE.MathUtils.lerp(item.x0, item.x1, item.t);
         item.curZ = THREE.MathUtils.lerp(item.z0, item.z1, item.t);
@@ -1053,7 +1104,9 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
         item.curYaw = item.baseYaw;
         allWalkers.push(item);
       }
-      if (item.carryLantern) lanternBearers.push(item);
+      if (item.carryLantern && item.mode === 'walk' && LANTERN_ELIGIBLE_ROLES.has(role) && (i % 4 === 0)) {
+        lanternBearers.push(item);
+      }
     }
     if (inst.instanceColor) {
       inst.instanceColor.setUsage(THREE.DynamicDrawUsage);
@@ -1064,9 +1117,11 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
     crowdGroups.push({ role, mesh: inst, cap: instCap, list, animAttr, morphDriver, accumDt: 0 });
   }
 
-  const handLanternGeo = new THREE.SphereGeometry(0.14, 6, 5);
+  const handLanternGeo = buildMiniHandLanternGeo();
   const handLanternInst = new THREE.InstancedMesh(handLanternGeo, handLanternMat, Math.max(1, lanternBearers.length));
   handLanternInst.frustumCulled = false;
+  handLanternInst.count = 0;
+  handLanternInst.visible = false;
   crowdRoot.add(handLanternInst);
 
   // =========================================================================
@@ -1499,17 +1554,36 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
   // 5) 驮粮毛驴商队 + 马行街/金明池校场系桩骏马！
   const donkeyGroup = spawnAnimalGroup({ key: 'donkey', geo: beasts.donkey, matOpts: { legTopY: 0.58 }, entries: donkeyEntries, tints: [0xffffff, 0xe4dcd0, 0xc8bfb2] });
 
+  // 全城三座宋式实体马厩 + 东郊驿站马坊静立备鞍骏马（四蹄稳踏干地、零人行道穿模、零腾空奔跑僵姿！）
   const horseEntries = [];
-  for (const [hx, hz] of [
-    [-1545, 488], [-1538, 492], [-1531, 488], [-1524, 492], [-1517, 488], // 金明池校场战马马厩！
-    [486, -240], [486, -232], [486, -224], [486, 120], [486, 128],        // 马行街名马市！
-    [1602, 982], [1608, 986], [1724, 1138], [1730, 1142],                  // 大虹桥客栈系马桩！
-    [-272, 355], [-266, 355], [358, -112], [364, -112],                    // 开封府与樊楼拴马桩！
+  for (const [hx, hz, hYaw] of [
+    // ① 马行街官驿大马厩 (中心 x=506, z=-224，南北向五间马棚槽位 + 围栏拴马桩！)
+    [502.5, -234, Math.PI * 0.5], [502.5, -229, Math.PI * 0.5], [502.5, -224, Math.PI * 0.5],
+    [502.5, -219, Math.PI * 0.5], [502.5, -214, Math.PI * 0.5],
+    [512.0, -230, -Math.PI * 0.45], [512.0, -218, -Math.PI * 0.55],
+    // ② 州桥南官马坊 (中心 x=-300, z=636，东西向五间马棚槽位 + 围栏拴马桩！)
+    [-310, 632.5, Math.PI], [-305, 632.5, Math.PI], [-300, 632.5, Math.PI],
+    [-295, 632.5, Math.PI], [-290, 632.5, Math.PI],
+    [-306, 642.0, 0.15], [-294, 642.0, -0.18],
+    // ③ 金明池水军校场战马马厩 (中心 x=-1522, z=492，五间军马马棚！)
+    [-1526.0, 482, Math.PI * 0.5], [-1526.0, 487, Math.PI * 0.5], [-1526.0, 492, Math.PI * 0.5],
+    [-1526.0, 497, Math.PI * 0.5], [-1526.0, 502, Math.PI * 0.5],
+    // ④ 东郊大虹桥客栈驿马院 (避开街道！)
+    [1568, 926, 0.4], [1574, 926, -0.3], [1746, 1180, -0.8],
   ]) {
     if (waterGuard.isOnForbiddenWater(hx, hz, 2.5)) continue;
-    horseEntries.push({ motion: 'static', x: hx, y: surfaceYAt(hx, hz), z: hz, yaw: rng() * TAU, scale: 1.28, phase: rng() * TAU, rate: 3.2, gaitAmp: 0.0, nodAmp: 0.10 });
+    horseEntries.push({
+      motion: 'static', x: hx, y: surfaceYAt(hx, hz), z: hz,
+      yaw: hYaw, scale: 1.16, phase: rng() * TAU, rate: 2.2, gaitAmp: 0.0, nodAmp: 0.08,
+    });
   }
-  spawnAnimalGroup({ key: 'horse', geo: beasts.horse, matOpts: { legTopY: 0.65 }, entries: horseEntries, tints: [0xffffff, 0xe6d4bc, 0x8a6448, 0x3b3532] });
+  spawnAnimalGroup({
+    key: 'horse',
+    geo: dynAssets.saddledStandingHorse || beasts.horse,
+    matOpts: { legTopY: 0.65 },
+    entries: horseEntries,
+    tints: [0xffffff, 0xead8be, 0xbfa282, 0xd8d0c4],
+  });
 
   // 6) 坊巷中华田园犬（半数接入路网节点图沿坊巷/集市步行街自主游走，半数于市井广场嬉戏！）& 夜市狸猫 & 农家公鸡 & 大虹桥白鹅 & 城外水牛 & 野兔！
   const dogEntries = [];
@@ -1629,6 +1703,14 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
   let morphCraneDriver = null;
   let carriageHorseMorphMesh = null;
   let carriageHorseMorphDriver = null;
+  let carriageCoachmanMesh = null;
+  let pendingSculptedCarriageBuckets = null;
+  const activateBianliangCarriagesIfReady = () => {
+    if (!pendingSculptedCarriageBuckets || !carriageHorseMorphMesh) return;
+    sculptedCarriageBuckets = pendingSculptedCarriageBuckets;
+    pendingSculptedCarriageBuckets = null;
+    carriageMesh.visible = false;
+  };
   let riderHorseMorphMesh = null;
   let riderHorseMorphDriver = null;
   let sculptedRiderBuckets = null;
@@ -1691,7 +1773,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
           carriageMesh.geometry = boxGeo;
           oldGeo?.dispose?.();
 
-          const cHorseCap = Math.min(carriageList.length, 96);
+          const cHorseCap = carriageList.length;
           carriageHorseMorphMesh = new THREE.InstancedMesh(pack.horse.geometry.clone(), hMat, cHorseCap);
           carriageHorseMorphMesh.name = 'bianliang-carriage-horses-morph';
           carriageHorseMorphMesh.frustumCulled = false;
@@ -1700,7 +1782,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
           for (let i = 0; i < carriageList.length; i++) {
             tmpColor.setHex(HORSE_COAT_PALETTE[i % HORSE_COAT_PALETTE.length]);
             carriageList[i]._hr = tmpColor.r; carriageList[i]._hg = tmpColor.g; carriageList[i]._hb = tmpColor.b;
-            if (i < cHorseCap) carriageHorseMorphMesh.setColorAt(i, tmpColor);
+            carriageHorseMorphMesh.setColorAt(i, tmpColor);
           }
           if (carriageHorseMorphMesh.instanceColor) {
             carriageHorseMorphMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
@@ -1708,6 +1790,19 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
           }
           carriageHorseMorphDriver = createInstancedMorphDriver(carriageHorseMorphMesh);
           crowdRoot.add(carriageHorseMorphMesh);
+          // 1:1 配套宋代坐姿马车夫 + 双股牛皮缰绳 + 竹鞭（彻底根除全城空马车奔跑！）
+          if (dynAssets.carriageCoachman && !carriageCoachmanMesh) {
+            const cmMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.74, metalness: 0.04 });
+            carriageCoachmanMesh = new THREE.InstancedMesh(dynAssets.carriageCoachman.clone(), cmMat, cHorseCap);
+            carriageCoachmanMesh.name = 'bianliang-carriage-coachmen';
+            carriageCoachmanMesh.frustumCulled = false;
+            carriageCoachmanMesh.receiveShadow = true;
+            carriageCoachmanMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+            carriageCoachmanMesh.count = 0;
+            carriageCoachmanMesh.visible = false;
+            crowdRoot.add(carriageCoachmanMesh);
+          }
+          activateBianliangCarriagesIfReady();
         }
 
         // (b) 100 名驰骋骑士战马（按 Horse.glb 全帧抬蹄归一化后真实背高严密落鞍 +0.02m，紧贴马背零悬空零陷背！）
@@ -1740,30 +1835,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
           swapRiderMeshToSaddleOnly();
         }
 
-        // (c) 马行街 / 金明池拴马桩战马
-        const horseGrp = dynamicAnimalGroups.find(g => g.key === 'horse');
-        if (horseGrp) {
-          const mInst = new THREE.InstancedMesh(pack.horse.geometry.clone(), hMat, horseGrp.entries.length);
-          mInst.name = 'bianliang-fauna-horse-morph';
-          mInst.frustumCulled = false;
-          mInst.receiveShadow = true;
-          mInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-          for (let i = 0; i < horseGrp.entries.length; i++) {
-            tmpColor.setHex(HORSE_COAT_PALETTE[i % HORSE_COAT_PALETTE.length]);
-            mInst.setColorAt(i, tmpColor);
-          }
-          if (mInst.instanceColor) {
-            mInst.instanceColor.setUsage(THREE.DynamicDrawUsage);
-            mInst.instanceColor.needsUpdate = true;
-          }
-          const mDriver = createInstancedMorphDriver(mInst);
-          horseGrp.mesh.visible = false;
-          horseGrp.mesh = mInst;
-          horseGrp.animAttr = null;
-          horseGrp.morphDriver = mDriver;
-          horseGrp.morphSpeedMul = 0.25;
-          crowdRoot.add(mInst);
-        }
+        // (c) 马厩静立备鞍骏马保留四蹄稳踏地面的 saddledStandingHorse（绝不替换为腾空奔跑姿 Horse.glb！）
 
         // (d) 72 匹驮粮毛驴商队 -> 升级为 Horse.glb 派生写实长耳四蹄着地 Morph 毛驴 + 严密贴背双侧竹编驮篓（彻底告别低模灰肉肠与浮空大蛋！）
         if (donkeyGroup && pack.donkey?.geometry) {
@@ -1914,16 +1986,28 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
         styleGroups.get(sid).push(carriageList[i]);
       }
 
+      // 按 6 款 Blender 宋式马车前辕踏板与车厢敞口实测定位车夫座（严避马臀 z>0.95 且高出前栏板清晰可见！）
+      const BL_COACHMAN_SEAT = {
+        'carriage-wood-cabin':       [0.64, 0.98],
+        'carriage-noble-pavilion':   [0.34, 0.98],
+        'carriage-lacquer-noble':    [0.62, 0.98],
+        'carriage-vermilion-canopy': [0.46, 1.00],
+        'carriage-freight-cart':     [0.64, 0.96],
+        'carriage-folk-covered':     [0.64, 0.94],
+      };
       const buckets = [];
       for (const [sid, subList] of styleGroups.entries()) {
         if (!subList.length) continue;
         const cEntry = cPack[sid];
+        const [seatZ, seatY] = BL_COACHMAN_SEAT[sid] || [0.88, 0.74];
         const cap = Math.max(1, subList.length);
         const geo = cEntry.geometry.clone();
         const animArr = new Float32Array(cap * 4);
         for (let i = 0; i < subList.length; i++) {
           const vc = subList[i];
           vc._horseOffZ = cEntry.horseOffsetZ ?? 1.85;
+          vc._seatZ = seatZ;
+          vc._seatY = seatY;
           vc._wheelR = cEntry.wheelRadius ?? 0.62;
           animArr[i * 4] = vc._a0 ?? vc.phase;
           animArr[i * 4 + 1] = vc._a1 ?? 9.6;
@@ -1959,12 +2043,14 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
           inst.instanceColor.needsUpdate = true;
         }
         inst.userData._animAttr = animAttr;
+        inst.count = 0;
+        inst.visible = false;
         crowdRoot.add(inst);
         buckets.push({ id: sid, list: subList, mesh: inst, scaleMul: 0.96 });
       }
       if (buckets.length > 0) {
-        carriageMesh.visible = false;
-        sculptedCarriageBuckets = buckets;
+        pendingSculptedCarriageBuckets = buckets;
+        activateBianliangCarriagesIfReady();
       }
     });
   }
@@ -2673,7 +2759,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
     timeUniform.value = time;
     const nf = THREE.MathUtils.clamp(nightFactor, 0, 1);
     const timeState = resolveTimeState(nf, timeStateArg);
-    handLanternMat.emissiveIntensity = THREE.MathUtils.lerp(0.28, 3.0, nf);
+    handLanternMat.emissiveIntensity = nf < 0.52 ? 0.0 : THREE.MathUtils.lerp(0.6, 2.2, (nf - 0.52) / 0.48);
     const signalPhase = Math.floor(time / 2.5) & 3;
     const nsGreen = (signalPhase & 1) === 0;
 
@@ -2982,13 +3068,16 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
       }
     }
 
-    // 同步写实 Horse.glb 15 帧奔行 Morph 实例至视距内马车辕马与骑士坐骑（停车时 animBlend 平滑归零 -> 四蹄稳踏地面！）
+    // 同步写实 Horse.glb 15 帧奔行 Morph 辕马 + 1:1 坐姿宋代执缰车夫（绝无空车/脱马，停车稳立四蹄！）
     if (carriageHorseMorphMesh && carriageHorseMorphDriver) {
       const hCap = carriageHorseMorphMesh.instanceMatrix.count;
       const hArr = carriageHorseMorphMesh.instanceMatrix.array;
       const hColAttr = carriageHorseMorphMesh.instanceColor;
       const hColArr = hColAttr?.array;
+      const cmArr = (sculptedCarriageBuckets && carriageCoachmanMesh) ? carriageCoachmanMesh.instanceMatrix.array : null;
+      const cmCap = carriageCoachmanMesh ? carriageCoachmanMesh.instanceMatrix.count : 0;
       let active = 0;
+      let activeCm = 0;
       for (let i = 0; i < carriageList.length && active < hCap; i++) {
         const vc = carriageList[i];
         if (compactVehicles) {
@@ -3001,11 +3090,13 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
         const hy = surfaceYAt(hx, hz);
         const hyAhead = surfaceYAt(hx + vc.ux * 2.0, hz + vc.uz * 2.0);
         const hScale = vc.scale * 1.00;
-        if (Math.abs(hyAhead - hy) < 0.015) {
+        const flatRoad = Math.abs(hyAhead - hy) < 0.015;
+        const roadPitch = flatRoad ? 0 : -Math.atan2(hyAhead - hy, 2.0);
+        if (flatRoad) {
           writeFlatMatrix(hArr, active, hx, hy, hz, vc.yaw, hScale);
         } else {
           mPos.set(hx, hy, hz);
-          mEuler.set(-Math.atan2(hyAhead - hy, 2.0), vc.yaw, 0);
+          mEuler.set(roadPitch, vc.yaw, 0);
           mQuat.setFromEuler(mEuler);
           mScale.setScalar(hScale);
           mMat.compose(mPos, mQuat, mScale);
@@ -3017,6 +3108,27 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
         }
         carriageHorseMorphDriver.setPhase(active, vc.animPhase ?? 0, vc.animBlend ?? 0);
         active++;
+
+        if (cmArr && activeCm < cmCap) {
+          const seatZ = (vc._seatZ ?? 0.56) * vc.scale;
+          const seatY = (vc._seatY ?? 0.98) * vc.scale;
+          const cyBase = surfaceYAt(vc.curX, vc.curZ);
+          const cmX = vc.curX + vc.ux * seatZ;
+          const cmZ = vc.curZ + vc.uz * seatZ;
+          const cmY = cyBase + seatY;
+          const cmScale = vc.scale * 1.14;
+          if (flatRoad) {
+            writeFlatMatrix(cmArr, activeCm, cmX, cmY, cmZ, vc.yaw, cmScale);
+          } else {
+            mPos.set(cmX, cmY, cmZ);
+            mEuler.set(roadPitch, vc.yaw, 0);
+            mQuat.setFromEuler(mEuler);
+            mScale.setScalar(cmScale);
+            mMat.compose(mPos, mQuat, mScale);
+            carriageCoachmanMesh.setMatrixAt(activeCm, mMat);
+          }
+          activeCm++;
+        }
       }
       carriageHorseMorphMesh.count = active;
       carriageHorseMorphMesh.visible = active > 0;
@@ -3024,6 +3136,11 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
         markBufRange(carriageHorseMorphMesh.instanceMatrix, active, 16);
         if (compactVehicles && hColAttr) markBufRange(hColAttr, active, 3);
         if (commitHorseMorph || updateFrameTick < 3) carriageHorseMorphDriver.commit();
+      }
+      if (carriageCoachmanMesh) {
+        carriageCoachmanMesh.count = activeCm;
+        carriageCoachmanMesh.visible = activeCm > 0;
+        if (activeCm > 0) markBufRange(carriageCoachmanMesh.instanceMatrix, activeCm, 16);
       }
     }
     if (riderHorseMorphMesh && riderHorseMorphDriver) {
@@ -3345,6 +3462,52 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
           continue;
         }
 
+        // 城防与御街巡逻兵队：采用 C1 连续闭合跑道双列循环（去程 +laneHalfW -> 端头半圆弧平滑调头 -> 回程 -laneHalfW），彻底根除瞬间后转与队员互穿！
+        if (p.isPatrol && p.loopLen > 0) {
+          const mps = (p.patrolSpeedMps || 1.48) * speedMul;
+          const nextDist = (p.loopDist + mps * stepDt) % p.loopLen;
+          const L = p.len, R = p.laneHalfW, A = p.turnArcLen;
+          let nx, nz, tx, tz;
+          if (nextDist <= L) {
+            const frac = nextDist / L;
+            nx = p.x0 + (p.x1 - p.x0) * frac + p.rx * R;
+            nz = p.z0 + (p.z1 - p.z0) * frac + p.rz * R;
+            tx = p.ux; tz = p.uz;
+          } else if (nextDist <= L + A) {
+            const th = ((nextDist - L) / A) * Math.PI;
+            const c = Math.cos(th), s = Math.sin(th);
+            nx = p.x1 + p.rx * (R * c) + p.ux * (R * s);
+            nz = p.z1 + p.rz * (R * c) + p.uz * (R * s);
+            tx = -p.rx * s + p.ux * c;
+            tz = -p.rz * s + p.uz * c;
+          } else if (nextDist <= L * 2 + A) {
+            const frac = 1 - (nextDist - L - A) / L;
+            nx = p.x0 + (p.x1 - p.x0) * frac - p.rx * R;
+            nz = p.z0 + (p.z1 - p.z0) * frac - p.rz * R;
+            tx = -p.ux; tz = -p.uz;
+          } else {
+            const th = ((nextDist - L * 2 - A) / A) * Math.PI;
+            const c = Math.cos(th), s = Math.sin(th);
+            nx = p.x0 - p.rx * (R * c) - p.ux * (R * s);
+            nz = p.z0 - p.rz * (R * c) - p.uz * (R * s);
+            tx = p.rx * s - p.ux * c;
+            tz = p.rz * s - p.uz * c;
+          }
+          const blocked = p.fixedY == null && (
+            (activeClosedGates.length > 0 && isPointInClosedGate(nx, nz, 1.6))
+            || isBlockedByImperialCordon(p.curX, p.curZ, nx, nz, 0.8)
+            || isPedBlockedByVehicle(p, nx, nz)
+          );
+          if (!blocked) {
+            p.loopDist = nextDist;
+            p.curX = nx; p.curZ = nz;
+            p.curY = p.fixedY != null ? p.fixedY : surfaceYAt(nx, nz);
+            p.curYaw = Math.atan2(tx, tz);
+          }
+          emitPerson(p, p.curX, p.curY, p.curZ, p.curYaw, !blocked, !blocked ? mps : 0);
+          continue;
+        }
+
         let nt = p.t + p.dir * p.speed * speedMul * stepDt;
         let ndir = p.dir;
         if (nt > 1) { nt = 1; ndir = -1; }
@@ -3445,13 +3608,13 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
       updateSkinnedShowcaseActors(safeDt, camPos, 32);
     }
 
-    // 白昼彻底关闭 3,411 盏手提灯笼绘制，入夜仅紧缩渲染 260m 内近景提灯！
-    if (nf <= 0.15) {
+    // 白昼/黄昏（nf < 0.52）彻底隐藏所有手提灯笼，仅在深宵夜色（nf >= 0.52）于 240m 内为少量空手夜行百姓展现宋式竹柄小宫灯！
+    if (nf < 0.52) {
       handLanternInst.count = 0;
       handLanternInst.visible = false;
     } else {
       const lArr = handLanternInst.instanceMatrix.array;
-      const LANTERN_R2 = 260 * 260;
+      const LANTERN_R2 = 240 * 240;
       let lActive = 0;
       for (let i = 0; i < lanternBearers.length; i++) {
         const p = lanternBearers[i];
@@ -3463,7 +3626,10 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
         }
         const by = p.mode === 'walk' ? (p.curY ?? BIANLIANG_SPEC.cityGroundY) : p.y;
         const yaw = p.mode === 'walk' ? (p.curYaw ?? 0) : p.yaw;
-        writeFlatMatrix(lArr, lActive++, bx + Math.sin(yaw + 0.55) * 0.52, by + 1.25, bz + Math.cos(yaw + 0.55) * 0.52, 0, 1.0);
+        const handR = 0.28 * (p.scale || 1.25);
+        const hx = bx + Math.cos(yaw) * handR + Math.sin(yaw) * 0.14;
+        const hz = bz - Math.sin(yaw) * handR + Math.cos(yaw) * 0.14;
+        writeFlatMatrix(lArr, lActive++, hx, by + 0.96 * (p.scale || 1.25) / 1.25, hz, yaw, 1.0);
       }
       handLanternInst.count = lActive;
       handLanternInst.visible = lActive > 0;

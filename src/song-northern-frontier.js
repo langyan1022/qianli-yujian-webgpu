@@ -2840,7 +2840,7 @@ export function createSongNorthernFrontier({
     {
       const wx = tx + 47.0;
       const millWaterMat = paddyMaterial ?? new THREE.MeshStandardMaterial({ color: 0x3b7d86, roughness: 0.16, metalness: 0.14 });
-      const foamMat = new THREE.MeshStandardMaterial({ color: 0xeaf6f4, transparent: true, opacity: 0.78, roughness: 0.35 });
+      const foamMat = new THREE.MeshStandardMaterial({ color: 0x8cc6be, emissive: 0x16383a, emissiveIntensity: 0.12, transparent: true, opacity: 0.56, roughness: 0.20, depthWrite: false, side: THREE.DoubleSide });
       groundAt.addPavedZone?.(wx - 7.5, wx + 11.5, -1655, -1610);
 
       // 1) 山坡引泉青石溪渠（z: -1652 -> -1614）与水车底部下卧青石受水潭
