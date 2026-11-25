@@ -541,6 +541,7 @@ async function initBianliangRealm() {
       <button class="bl-pause-btn primary" id="bl-resume-btn">继续御剑游览</button>
       <button class="bl-pause-btn" id="bl-jump-fourrivers">九天俯瞰 · 四河贯都全城水网 <small>汴河 / 蔡河 / 金水河 / 五丈河</small></button>
       <button class="bl-pause-btn" id="bl-jump-market">低空穿行 · 州桥夜市与十里御街御廊 <small>桃李垂柳 / 莲荷御沟 / 行人车马</small></button>
+      <button class="bl-pause-btn" id="bl-jump-commercial-street">直飞商业长街 · 州桥东市十里繁华商街 <small>临街酒楼店铺 / 彩灯长廊 / 古戏台水巷</small></button>
       <button class="bl-pause-btn" id="bl-jump-procession">直飞御街 · 偶遇「官家与皇后圣驾出巡」 <small>大驾卤簿 / 八抬玉辇 / 六抬凤辇过州桥</small></button>
       <button class="bl-pause-btn" id="bl-jump-washe">直飞商业街 · 瓦肆勾栏与青楼水巷 <small>桑家瓦子 / 翠红楼 / 小河流画舫</small></button>
       <button class="bl-pause-btn" id="bl-jump-rainbow">直飞经典《清明上河图》编木大虹桥 <small>桥面彩伞商摊 / 桥下倒桅大漕船</small></button>
@@ -924,6 +925,7 @@ async function initBianliangRealm() {
   portalBannerEl.addEventListener('click', openMainTeleportPicker);
   document.getElementById('bl-jump-fourrivers').addEventListener('click', () => teleportLocal([0, 980, 2120], 0, '九天俯瞰 · 四河贯都全城水网与五大分区', -0.66));
   document.getElementById('bl-jump-market').addEventListener('click', () => teleportLocal([0, 15, 530], 0, '州桥夜市彩棚食肆与十里御街御廊', -0.10));
+  document.getElementById('bl-jump-commercial-street').addEventListener('click', () => teleportLocal([62, 5.8, 612], Math.PI * 0.5, '州桥东市 · 宋韵繁华商业步行长街', -0.06));
   document.getElementById('bl-jump-procession').addEventListener('click', () => {
     const snapBefore = timeSystem.getSnapshot();
     if (snapBefore.nightFactor >= 0.45 || snapBefore.hour < 8.0 || snapBefore.hour >= 17.0) {

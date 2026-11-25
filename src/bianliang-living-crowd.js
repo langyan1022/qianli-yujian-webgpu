@@ -443,6 +443,12 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
   addPedLane(386, 48.0, 284, 48.0, 11, { speed: 1.70, socialClass: 'scholar' });
   addPedLane(299.5, 22, 299.5, -26, 7, { speed: 1.55, socialClass: 'scholar' });
   addPedLane(370.5, -26, 370.5, 22, 7, { speed: 1.55, socialClass: 'lady' });
+  // 州桥东市「宋韵繁华商业步行长街」(z=612, x∈[76..428]) 与北向「临河茶肆水巷」(x=248, z∈[536..608]) 摩肩接踵双向人潮！
+  addPedLane(76, 610.0, 426, 610.0, 18, { speed: 1.44, socialClass: 'scholar' });
+  addPedLane(426, 614.0, 76, 614.0, 18, { speed: 1.40, socialClass: 'lady' });
+  addPedLane(96, 611.8, 382, 611.8, 12, { speed: 1.32, socialClass: 'porter' });
+  addPedLane(246.4, 608, 246.4, 536, 9, { speed: 1.38, socialClass: 'scholar' });
+  addPedLane(249.6, 536, 249.6, 608, 9, { speed: 1.36, socialClass: 'lady' });
   // 景龙门大街 (+120) 与青楼水巷小河两岸 (x=530±8.5) + 蔡河龙津桥两岸 + 金明池东岸观赛步道！
   addPedLane(113.5, -552, 113.5, -1440, 7, { speed: 1.48 });
   addPedLane(126.5, -1440, 126.5, -552, 7, { speed: 1.48 });
@@ -621,6 +627,9 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
     { cx: 552, cz: 105, rx: 14, rz: 24 },    // 青楼水巷「翠红楼 / 碧桃轩」门前雅客
     { cx: -335, cz: 552, rx: 32, rz: 10 },   // 汴河畔「水调歌头乐楼」雅客
     { cx: 595, cz: 332, rx: 36, rz: 14 },    // 桑家瓦子勾栏戏场看戏人群！
+    { cx: 156, cz: 612, rx: 46, rz: 4.2 },   // 州桥东市商业长街西段挑货逛店百姓！
+    { cx: 248, cz: 612, rx: 14, rz: 6.5 },   // 商业长街中段古井水巷茶市客流！
+    { cx: 398, cz: 611, rx: 14, rz: 7.5 },   // 商业长街东端古戏台听戏茶客！
     { cx: -595, cz: 672, rx: 34, rz: 12 },   // 中瓦子勾栏看戏人群！
     { cx: 295, cz: 1308, rx: 34, rz: 12 },   // 南城大瓦肆看戏人群！
     { cx: -612, cz: 314, rx: 28, rz: 10 },   // 大染坊晒布大院染工与布商
@@ -1337,6 +1346,19 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
       const bx = sx * 29.4;
       if (roadCorridorGuard?.isBlocked(bx, bz, 0.9)) continue;
       bannerSpecs.push({ x: bx, y: BIANLIANG_SPEC.cityGroundY + 0.2, z: bz, yaw: sx > 0 ? Math.PI : 0, scale: 1.32, tint: BANNER_PALETTE[Math.abs(Math.round(bz)) % BANNER_PALETTE.length] });
+    }
+  }
+  // 州桥东市宋韵商业步行长街两侧迎风招展酒幌商旗（严居门廊外沿 z = 612 ± 6.2m，绝不挡中央步行道！）
+  for (const bx of [106, 120, 148, 162, 198, 212, 280, 294, 308, 342, 356, 370]) {
+    for (const side of [-1, 1]) {
+      bannerSpecs.push({
+        x: bx,
+        y: BIANLIANG_SPEC.cityGroundY + 1.8,
+        z: 612 + side * 6.25,
+        yaw: side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5,
+        scale: 1.08,
+        tint: BANNER_PALETTE[(bx + (side > 0 ? 1 : 0)) % BANNER_PALETTE.length],
+      });
     }
   }
   // 金明池水军演武场迎风猎猎战旗
