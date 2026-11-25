@@ -119,6 +119,247 @@ export async function createSongWebGPURenderer({
   return { renderer, isWebGPU, backendLabel, gpu };
 }
 
+// ============================================================================
+// WebGPU 零卡顿异步着色器管线预编译注册器（彻底根除疾飞途中同步 DXIL 编译 200~2900ms 冻结！）
+// ============================================================================
+let _activeCompileCtx = null;
+const _precompiledMatKeys = new Set();
+let _precompileQueue = Promise.resolve();
+
+export function registerActiveWebGPUContext(renderer, scene, camera) {
+  if (!renderer || !scene || !camera) return;
+  _activeCompileCtx = { renderer, scene, camera };
+  _precompiledMatKeys.clear();
+}
+
+function getMatCompileTag(mat) {
+  if (!mat) return null;
+  // 仅当材质显式声明了自身 customProgramCacheKey（而非继承 Material/NodeMaterial 原型默认方法！）时才按共享 key 归并！
+  if (Object.prototype.hasOwnProperty.call(mat, 'customProgramCacheKey') && typeof mat.customProgramCacheKey === 'function') {
+    try {
+      const k = mat.customProgramCacheKey();
+      if (k) return `key:${mat.type}:${k}`;
+    } catch { /* ignore */ }
+  }
+  return `uuid:${mat.uuid}`;
+}
+
+function getObjCompileTag(obj, mat) {
+  const mTag = getMatCompileTag(mat);
+  if (!mTag) return null;
+  const geo = obj?.geometry;
+  const attrNames = geo?.attributes ? Object.keys(geo.attributes).sort().join(',') : '';
+  const idxBits = geo?.index ? (geo.index.array instanceof Uint32Array ? 32 : 16) : 0;
+  const morphCnt = geo?.morphAttributes?.position?.length || 0;
+  const hasMorphTex = Boolean(obj?.morphTexture);
+  // Three.js WebGPU MorphNode 将几何顶点数编入 WGSL 顶点着色器常量，需按顶点数区分不同 Morph 原型！
+  const morphVerts = hasMorphTex ? (geo?.attributes?.position?.count || 0) : 0;
+  const hasInstCol = Boolean(obj?.instanceColor);
+  const instKind = obj?.isInstancedMesh
+    ? (obj.instanceMatrix?.isStorageInstancedBufferAttribute ? 's' : 'a')
+    : '-';
+  const bones = obj?.skeleton?.bones?.length || 0;
+  const recvSh = obj?.receiveShadow ? 1 : 0;
+  const texSamp = mat.map ? `${mat.map.minFilter}:${mat.map.magFilter}:${mat.map.wrapS}:${mat.map.wrapT}` : '0';
+  const mapSig = `${mat.map ? 1 : 0}${mat.normalMap ? 1 : 0}${mat.roughnessMap ? 1 : 0}${mat.metalnessMap ? 1 : 0}${mat.bumpMap ? 1 : 0}${mat.alphaMap ? 1 : 0}${mat.vertexColors ? 1 : 0}${mat.transparent ? 1 : 0}${mat.side ?? 0}`;
+  return `${mTag}|${mapSig}|T:${texSamp}|A:${attrNames}|X:${idxBits}|M:${morphCnt}:${morphVerts}|I:${instKind}|IC:${hasInstCol ? 1 : 0}|S:${obj?.isSkinnedMesh ? 1 : 0}:${bones}|R:${recvSh}|L:${obj?.isLine ? 1 : 0}|P:${obj?.isPoints ? 1 : 0}`;
+}
+
+/**
+ * 启动期统一异步预编译全场景 + 全特效 + 阴影通道管线（修复旧版 drawRange=0、视锥外漏编与远距 castShadow=false 漏编译问题！）
+ */
+export async function precompileSceneMaterialsAsync(renderer, scene, camera, roots = [], { warmupShadows = false } = {}) {
+  if (!renderer || typeof renderer.compileAsync !== 'function' || !scene || !camera) return;
+  const seenMats = new Set();
+  const seenShadowKeys = new Set();
+  const touchedVis = new Map();
+  const touchedCount = new Map();
+  const touchedDrawRange = new Map();
+  const touchedShadow = new Map();
+  const touchedCull = new Map();
+
+  const ensureVisibleChain = node => {
+    let cur = node;
+    while (cur && cur !== scene) {
+      if (!cur.visible) {
+        if (!touchedVis.has(cur)) touchedVis.set(cur, false);
+        cur.visible = true;
+      }
+      cur = cur.parent;
+    }
+  };
+
+  const scanList = roots.length > 0 ? roots : [scene];
+  for (let ri = 0; ri < scanList.length; ri++) {
+    const rootNode = scanList[ri];
+    if (!rootNode?.traverse) continue;
+    rootNode.traverse(obj => {
+      if (!(obj.isMesh || obj.isInstancedMesh || obj.isSprite || obj.isPoints || obj.isLine)) return;
+      if (obj.isWater) return;
+      const ms = Array.isArray(obj.material) ? obj.material : [obj.material];
+      let hasNew = false;
+      let needsShadowCompile = false;
+      const mayCastShadow = Boolean(obj.castShadow || obj.userData?.willCastShadow);
+      for (let i = 0; i < ms.length; i++) {
+        const m = ms[i];
+        if (!m) continue;
+        const tag = getObjCompileTag(obj, m);
+        if (tag && !seenMats.has(tag)) {
+          seenMats.add(tag);
+          _precompiledMatKeys.add(tag);
+          hasNew = true;
+        }
+        if (tag && mayCastShadow && !m.transparent && !seenShadowKeys.has(tag)) {
+          seenShadowKeys.add(tag);
+          _precompiledMatKeys.add(`${tag}|SH:1`);
+          if (!obj.castShadow) needsShadowCompile = true;
+        }
+      }
+      const isSwordVfx = typeof obj.name === 'string' && obj.name.startsWith('sword-');
+      if (!hasNew && !isSwordVfx && !needsShadowCompile) return;
+      ensureVisibleChain(obj);
+      if (obj.frustumCulled) {
+        if (!touchedCull.has(obj)) touchedCull.set(obj, true);
+        obj.frustumCulled = false;
+      }
+      if (obj.isInstancedMesh && obj.count === 0 && (obj.instanceMatrix?.count || 0) > 0) {
+        if (!touchedCount.has(obj)) touchedCount.set(obj, 0);
+        obj.count = 1;
+      }
+      if (obj.geometry && obj.geometry.drawRange && obj.geometry.drawRange.count === 0) {
+        const maxVerts = obj.geometry.index ? obj.geometry.index.count : (obj.geometry.attributes?.position?.count || 0);
+        if (maxVerts >= 2) {
+          if (!touchedDrawRange.has(obj.geometry)) touchedDrawRange.set(obj.geometry, { ...obj.geometry.drawRange });
+          obj.geometry.setDrawRange(0, Math.min(maxVerts, 6));
+        }
+      }
+      if (needsShadowCompile && !obj.castShadow && !isSwordVfx) {
+        touchedShadow.set(obj, false);
+        obj.castShadow = true;
+      }
+    });
+  }
+
+  try {
+    await renderer.compileAsync(scene, camera);
+    // WebGPU compileAsync 仅编译主相机管线，不执行阴影通道；若启用 warmupShadows，则在还原远距阴影状态前执行一次轻量阴影预热渲染，
+    // 让远距竹林/桃林/静态地形块的 ShadowMaterial 管线在 96% 载入期一次编译完毕，彻底杜绝疾飞途中首次触发阴影同步编译！
+    if (warmupShadows && touchedShadow.size > 0) {
+      const shadowLights = [];
+      scene.traverse(l => {
+        if (l.isLight && l.castShadow && l.shadow) {
+          shadowLights.push([l, l.shadow.autoUpdate]);
+          l.shadow.needsUpdate = true;
+        }
+      });
+      renderer.render(scene, camera);
+      for (let i = 0; i < shadowLights.length; i++) {
+        shadowLights[i][0].shadow.needsUpdate = true;
+      }
+    }
+  } catch (err) {
+    console.warn('[WebGPU precompileSceneMaterialsAsync] 降级为按需编译:', err?.message || err);
+  } finally {
+    for (const [obj, prevSh] of touchedShadow.entries()) obj.castShadow = prevSh;
+    for (const [geo, prevDr] of touchedDrawRange.entries()) geo.setDrawRange(prevDr.start, prevDr.count);
+    for (const [obj, prevCnt] of touchedCount.entries()) obj.count = prevCnt;
+    for (const [obj, prevCull] of touchedCull.entries()) obj.frustumCulled = prevCull;
+    for (const [obj, prevVis] of touchedVis.entries()) obj.visible = prevVis;
+  }
+}
+
+/**
+ * 异步后台预编译后挂载的懒加载 GLB 建筑/人物/马车对象（通过 WebGPU 原生 createRenderPipelineAsync 在后台线程编译，
+ * 在对象真正切入画卷前离屏完成编译，彻底杜绝疾飞途中偶发 300~2400ms 同步编译冻屏！）
+ */
+export function precompileObjectAsync(obj) {
+  if (!obj || !_activeCompileCtx) return Promise.resolve();
+  const { renderer, scene, camera } = _activeCompileCtx;
+  if (!renderer || typeof renderer.compileAsync !== 'function') return Promise.resolve();
+
+  let hasNewMat = false;
+  obj.traverse?.(o => {
+    if (!(o.isMesh || o.isInstancedMesh || o.isSprite || o.isLine)) return;
+    const ms = Array.isArray(o.material) ? o.material : [o.material];
+    for (let i = 0; i < ms.length; i++) {
+      const tag = getObjCompileTag(o, ms[i]);
+      if (tag && !_precompiledMatKeys.has(tag)) hasNewMat = true;
+      if (tag && o.castShadow && !_precompiledMatKeys.has(`${tag}|SH:1`)) hasNewMat = true;
+    }
+  });
+  if (!hasNewMat) return Promise.resolve();
+
+  _precompileQueue = _precompileQueue.then(async () => {
+    if (!_activeCompileCtx || _activeCompileCtx.renderer !== renderer) return;
+    let stillNew = false;
+    obj.traverse?.(o => {
+      if (!(o.isMesh || o.isInstancedMesh || o.isSprite || o.isLine)) return;
+      const ms = Array.isArray(o.material) ? o.material : [o.material];
+      for (let i = 0; i < ms.length; i++) {
+        const tag = getObjCompileTag(o, ms[i]);
+        if (tag && !_precompiledMatKeys.has(tag)) stillNew = true;
+        if (tag && o.castShadow && !_precompiledMatKeys.has(`${tag}|SH:1`)) stillNew = true;
+      }
+    });
+    if (!stillNew) return;
+
+    const touchedVis = new Map();
+    const touchedCount = [];
+    const touchedCull = [];
+    const origParent = obj.parent;
+    const detachedForCompile = Boolean(origParent && !obj.visible);
+    if (detachedForCompile) origParent.remove(obj);
+
+    const ensureLocalVisibleChain = node => {
+      let cur = node;
+      while (cur) {
+        if (!cur.visible && !touchedVis.has(cur)) {
+          touchedVis.set(cur, false);
+          cur.visible = true;
+        }
+        if (cur === obj) break;
+        cur = cur.parent;
+      }
+    };
+
+    obj.traverse?.(o => {
+      if (!(o.isMesh || o.isInstancedMesh || o.isSprite || o.isLine)) return;
+      const ms = Array.isArray(o.material) ? o.material : [o.material];
+      for (let i = 0; i < ms.length; i++) {
+        const tag = getObjCompileTag(o, ms[i]);
+        if (tag) {
+          _precompiledMatKeys.add(tag);
+          if (o.castShadow) _precompiledMatKeys.add(`${tag}|SH:1`);
+        }
+      }
+      ensureLocalVisibleChain(o);
+      if (o.frustumCulled) {
+        touchedCull.push([o, true]);
+        o.frustumCulled = false;
+      }
+      if (o.isInstancedMesh && o.count === 0 && (o.instanceMatrix?.count || 0) > 0) {
+        touchedCount.push([o, 0]);
+        o.count = 1;
+      }
+    });
+    ensureLocalVisibleChain(obj);
+    try {
+      await renderer.compileAsync(obj, camera, scene);
+    } catch {
+      /* ignore */
+    } finally {
+      for (let i = 0; i < touchedCount.length; i++) touchedCount[i][0].count = touchedCount[i][1];
+      for (let i = 0; i < touchedCull.length; i++) touchedCull[i][0].frustumCulled = touchedCull[i][1];
+      for (const [node, prevVis] of touchedVis.entries()) node.visible = prevVis;
+      if (detachedForCompile && !obj.parent) origParent.add(obj);
+    }
+    if (typeof requestAnimationFrame === 'function') {
+      await new Promise(r => requestAnimationFrame(r));
+    }
+  });
+  return _precompileQueue;
+}
+
 /**
  * Builds a Three.js r188dev `THREE.RenderPipeline` with HDR Scene Pass +
  * Selective High-Threshold Bloom (makes lanterns, sunlit water glints,

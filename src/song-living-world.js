@@ -28,6 +28,7 @@ import {
   loadRealSongCarriagePack,
 } from './instanced-morph-pipeline.js';
 import { computeCitizenParametricDNA } from './song-character-parametric.js';
+import { precompileObjectAsync } from './tsl/webgpu-core.js';
 
 const TAU = Math.PI * 2;
 
@@ -1426,7 +1427,7 @@ export function createSongLivingWorld({
   let needsFullMorphSync = false;
 
   if (useBrowserMorph && crowdPBR) {
-    loadRealCreatureAssetPack().then(pack => {
+    loadRealCreatureAssetPack().then(async pack => {
       if (!pack) return;
       creaturePackRef = pack;
 
@@ -1445,6 +1446,7 @@ export function createSongLivingWorld({
         morphPigeonMesh.frustumCulled = false;
         morphPigeonMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         morphPigeonDriver = createInstancedMorphDriver(morphPigeonMesh);
+        await precompileObjectAsync(morphPigeonMesh);
         pigeonMesh.visible = false;
         root.add(morphPigeonMesh);
       }
@@ -1478,6 +1480,7 @@ export function createSongLivingWorld({
           }
           if (carriageHorseMorphMesh.instanceColor) carriageHorseMorphMesh.instanceColor.needsUpdate = true;
           carriageHorseMorphDriver = createInstancedMorphDriver(carriageHorseMorphMesh);
+          await precompileObjectAsync(carriageHorseMorphMesh);
           root.add(carriageHorseMorphMesh);
           // 1:1 配套宋代坐姿马车夫 + 双股牛皮缰绳 + 竹鞭（彻底根除主世界空马车奔跑！）
           if (dynAssets.carriageCoachman && !carriageCoachmanMesh) {
@@ -1514,6 +1517,7 @@ export function createSongLivingWorld({
           }
           if (riderHorseMorphMesh.instanceColor) riderHorseMorphMesh.instanceColor.needsUpdate = true;
           riderHorseMorphDriver = createInstancedMorphDriver(riderHorseMorphMesh);
+          await precompileObjectAsync(riderHorseMorphMesh);
           root.add(riderHorseMorphMesh);
           swapMwRiderMeshToSaddleOnly();
         }
@@ -1604,7 +1608,7 @@ export function createSongLivingWorld({
 
   // 主世界城池与驿道同步接入 6 套 Blender 5.2 不同形制北宋精雕马车 GLB（匹配真实 Horse.glb + GPU 车轮滚动！）
   if (useBrowserMorph && carriageList.length > 0) {
-    loadRealSongCarriagePack().then(cPack => {
+    loadRealSongCarriagePack().then(async cPack => {
       if (!cPack) return;
       const styles = [
         'carriage-wood-cabin',
@@ -1660,9 +1664,10 @@ export function createSongLivingWorld({
           inst.setColorAt(j, tmpColor);
         }
         if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-        root.add(inst);
         inst.count = 0;
         inst.visible = false;
+        await precompileObjectAsync(inst);
+        root.add(inst);
         buckets.push({ id: sid, idxs, mesh: inst, animAttr, wheelRadius: cEntry.wheelRadius ?? 0.62 });
       }
       if (buckets.length > 0) {
@@ -1774,7 +1779,7 @@ export function createSongLivingWorld({
   const mwHumanOccupied = new Set();
 
   if (useBrowserMorph) {
-    loadRealSongHumanPack().then(humanPack => {
+    loadRealSongHumanPack().then(async humanPack => {
       if (!humanPack) return;
       const sharedMats = new Map();
       const getMat = (archId, tintStrength, srcMat) => {
@@ -1866,11 +1871,12 @@ export function createSongLivingWorld({
           }
           hInst.instanceMatrix.array.set(subMat);
           hInst.instanceMatrix.needsUpdate = true;
-          root.add(hInst);
 
           const driver = createInstancedMorphDriver(hInst);
           hInst.count = 0;
           hInst.visible = false;
+          await precompileObjectAsync(hInst);
+          root.add(hInst);
           if (si === 0) {
             entry.mesh = hInst;
             entry.list = subList;

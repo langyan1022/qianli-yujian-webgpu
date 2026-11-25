@@ -2663,6 +2663,8 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     const origUpdateBefore = reflBase.updateBefore;
     let reflFrameTick = 0;
     let cachedPooledHumansRoot = null;
+    let cachedSceneVfxSkips = null;
+    let lastSceneChildCount = -1;
     let lastReflCamX = NaN, lastReflCamY = NaN, lastReflCamZ = NaN, lastReflQuatDot = 0;
     const lastReflQuat = new THREE.Quaternion();
     reflBase.updateBefore = function (frame) {
@@ -2690,9 +2692,25 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       if (!cachedPooledHumansRoot || !cachedPooledHumansRoot.parent) {
         cachedPooledHumansRoot = scene.getObjectByName('pooled-world-humans-lod') || null;
       }
+      if (!cachedSceneVfxSkips || scene.children.length !== lastSceneChildCount) {
+        lastSceneChildCount = scene.children.length;
+        cachedSceneVfxSkips = [];
+        for (let i = 0; i < scene.children.length; i++) {
+          const ch = scene.children[i];
+          const nm = ch?.name || '';
+          if (nm.startsWith('sword-') || nm.startsWith('wind-gust') || nm.startsWith('compact-rain')) {
+            cachedSceneVfxSkips.push(ch);
+          }
+        }
+      }
       const pooledHumansRoot = cachedPooledHumansRoot;
       const prevPooledVis = pooledHumansRoot ? pooledHumansRoot.visible : false;
       if (pooledHumansRoot) pooledHumansRoot.visible = false;
+      const prevVfxVis = new Array(cachedSceneVfxSkips.length);
+      for (let i = 0; i < cachedSceneVfxSkips.length; i++) {
+        prevVfxVis[i] = cachedSceneVfxSkips[i].visible;
+        cachedSceneVfxSkips[i].visible = false;
+      }
       const prevVis = new Array(skipInWaterMirror.length);
       for (let i = 0; i < skipInWaterMirror.length; i++) {
         prevVis[i] = skipInWaterMirror[i].visible;
@@ -2718,6 +2736,9 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
           cam.updateProjectionMatrix();
         }
         if (pooledHumansRoot) pooledHumansRoot.visible = prevPooledVis;
+        for (let i = 0; i < cachedSceneVfxSkips.length; i++) {
+          cachedSceneVfxSkips[i].visible = prevVfxVis[i];
+        }
         for (let i = 0; i < skipInWaterMirror.length; i++) {
           skipInWaterMirror[i].visible = prevVis[i];
         }
@@ -2847,6 +2868,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       if (!isFineFoliage && !isTreeChunk && !isMergedPropChunk && !obj.castShadow) return;
       if (!Number.isFinite(tmpSphere.radius) || tmpSphere.radius <= 0) return;
       const isFisherProp = nm === 'song-fisherfolk-props-merged' || nm === 'song-fishing-nets-merged';
+      if (obj.castShadow) obj.userData.willCastShadow = true;
       list.push({
         obj,
         cx: tmpSphere.center.x,
@@ -2912,7 +2934,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
         }
       }
       if (!instCullTable) instCullTable = buildInstCullTable();
-      const cullThreshSq = fastFlightLod ? (55 * 55) : (18 * 18);
+      const cullThreshSq = fastFlightLod ? (90 * 90) : (18 * 18);
       if (fastFlightLod !== lastFastLodState || (vx - lastCullX) * (vx - lastCullX) + (vz - lastCullZ) * (vz - lastCullZ) > cullThreshSq) {
         lastCullX = vx;
         lastCullZ = vz;
@@ -2929,7 +2951,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
           }
         }
       }
-      const compactThreshSq = fastFlightLod ? (72 * 72) : (32 * 32);
+      const compactThreshSq = fastFlightLod ? (110 * 110) : (32 * 32);
       if (staticInstCompactors && (compactQueueIdx < 0) && ((vx - lastCompactX) * (vx - lastCompactX) + (vz - lastCompactZ) * (vz - lastCompactZ) > compactThreshSq)) {
         lastCompactX = vx;
         lastCompactZ = vz;
@@ -2939,8 +2961,8 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
         compactQueueIdx = 0;
       }
       if (staticInstCompactors && compactQueueIdx >= 0) {
-        // 分帧紧凑刷新（首帧全清，运行期每帧最多 3 组 + addUpdateRange 局部上传），彻底消除高速疾飞时的 13.5ms CPU/总线尖峰！
-        const maxPerFrame = dt === 0 ? staticInstCompactors.length : 3;
+        // 分帧紧凑刷新（首帧全清，运行期每帧最多 2~3 组 + addUpdateRange 局部上传），彻底消除高速疾飞时的 CPU/总线尖峰！
+        const maxPerFrame = dt === 0 ? staticInstCompactors.length : (fastFlightLod ? 2 : 3);
         const endCi = Math.min(staticInstCompactors.length, compactQueueIdx + maxPerFrame);
         const cvx = compactTargetX, cvz = compactTargetZ;
         const rScaleSq = compactFastScale * compactFastScale;

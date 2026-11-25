@@ -32,6 +32,7 @@ import {
   updateSkinnedShowcaseActors,
 } from './instanced-morph-pipeline.js';
 import { computeCitizenParametricDNA } from './song-character-parametric.js';
+import { precompileObjectAsync } from './tsl/webgpu-core.js';
 
 // ============================================================================
 // 《东京梦华录》×《清明上河图》×《瑞鹤图》北宋开封府活态众生与重兵城防系统 (Native WebGPU TSL)
@@ -117,6 +118,8 @@ export function createBianliangWaterGuard(groundAt) {
       || (z >= 883.4 && z <= 1516.6);
     if (!inZ) return false;
     if (Math.abs(Math.abs(x) - 11.2) > 2.45 + pad) return false;
+    // 排除州桥 (z∈[424..496]) 与龙津桥 (z∈[830..890]) 主桥拱坡范围，彻底根除桥坡两端禁军/行人陷入桥面！
+    if (isOnMainBridge(x, z, 0)) return false;
     if (isOnDitchCrossBridge(x, z, Math.max(0.2, pad * 0.4))) return false;
     return true;
   };
@@ -1754,7 +1757,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
   const HORSE_COAT_PALETTE = [0x9e582c, 0x7a3d1c, 0xc9b89c, 0x4b3324, 0xb87644, 0xd8d2c6];
 
   if (useBrowserMorph) {
-    loadRealCreatureAssetPack().then(pack => {
+    loadRealCreatureAssetPack().then(async pack => {
       if (!pack) return;
       // 1) 210 只盘旋《瑞鹤图》仙鹤 -> 真实 Stork.glb 13 帧扇翅 Morph InstancedMesh！
       if (pack.crane?.geometry) {
@@ -1772,6 +1775,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
         morphCraneMesh.frustumCulled = false;
         morphCraneMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         morphCraneDriver = createInstancedMorphDriver(morphCraneMesh);
+        await precompileObjectAsync(morphCraneMesh);
         birdMesh.visible = false;
         crowdRoot.add(morphCraneMesh);
       }
@@ -1811,6 +1815,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
             carriageHorseMorphMesh.instanceColor.needsUpdate = true;
           }
           carriageHorseMorphDriver = createInstancedMorphDriver(carriageHorseMorphMesh);
+          await precompileObjectAsync(carriageHorseMorphMesh);
           crowdRoot.add(carriageHorseMorphMesh);
           // 1:1 配套宋代坐姿马车夫 + 双股牛皮缰绳 + 竹鞭（彻底根除全城空马车奔跑！）
           if (dynAssets.carriageCoachman && !carriageCoachmanMesh) {
@@ -1978,7 +1983,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
     'carriage-folk-covered',
   ];
   if (useBrowserMorph && carriageList.length > 0) {
-    loadRealSongCarriagePack().then(cPack => {
+    loadRealSongCarriagePack().then(async cPack => {
       if (!cPack) return;
       const avail = CARRIAGE_STYLE_ORDER.filter(id => cPack[id]?.geometry);
       if (!avail.length) return;
@@ -2067,6 +2072,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
         inst.userData._animAttr = animAttr;
         inst.count = 0;
         inst.visible = false;
+        await precompileObjectAsync(inst);
         crowdRoot.add(inst);
         buckets.push({ id: sid, list: subList, mesh: inst, scaleMul: 0.96 });
       }
@@ -2203,7 +2209,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
   const humanNearOccupied = new Set();
 
   if (useBrowserMorph) {
-    loadRealSongHumanPack().then(humanPack => {
+    loadRealSongHumanPack().then(async humanPack => {
       if (!humanPack) return;
       const sharedMorphMats = new Map();
       const getMorphMat = (archId, tintStrength, srcMat) => {
@@ -2219,7 +2225,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
         }
         return hMat;
       };
-      const buildMorphInst = (roleLabel, origRole, spec, listSlice, capSlice) => {
+      const buildMorphInst = async (roleLabel, origRole, spec, listSlice, capSlice) => {
         const entry = humanPack[spec.id];
         if (!entry?.geometry) return null;
         const hMat = getMorphMat(spec.id, spec.tintStrength, entry.srcMaterial);
@@ -2241,12 +2247,16 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
           hInst.instanceColor.setUsage(THREE.DynamicDrawUsage);
           hInst.instanceColor.needsUpdate = true;
         }
+        const hDriver = createInstancedMorphDriver(hInst);
+        hInst.count = 0;
+        hInst.visible = false;
+        await precompileObjectAsync(hInst);
         crowdRoot.add(hInst);
         const speedMul =
           (spec.id === 'song-lady' || spec.id === 'song-lady-cloak' || spec.id === 'song-elder-woman' || spec.id === 'song-monk') ? 0.88
             : (spec.id === 'song-boy' || spec.id === 'song-girl' || spec.id === 'song-kid-straw') ? 1.15
               : (spec.id === 'song-guard' || spec.id === 'song-patrol') ? 1.06 : 0.98;
-        return { hInst, hDriver: createInstancedMorphDriver(hInst), speedMul };
+        return { hInst, hDriver, speedMul };
       };
 
       const origLen = crowdGroups.length;
@@ -2269,7 +2279,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
             const subList = buckets[si];
             if (!subList.length) continue;
             const subCap = Math.max(1, Math.min(grp.cap, subList.length));
-            const built = buildMorphInst(`${origRole}-${spec.id}-${si}`, origRole, spec, subList, subCap);
+            const built = await buildMorphInst(`${origRole}-${spec.id}-${si}`, origRole, spec, subList, subCap);
             if (!built) continue;
             if (si === 0) {
               grp.list = subList;
@@ -2300,7 +2310,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
           continue;
         }
 
-        const built = buildMorphInst(origRole, origRole, cfg, grp.list, grp.cap);
+        const built = await buildMorphInst(origRole, origRole, cfg, grp.list, grp.cap);
         if (!built) continue;
         grp.mesh.visible = false;
         grp.mesh = built.hInst;

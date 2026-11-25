@@ -606,7 +606,12 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
         const gRoof = new THREE.Mesh(createLightweightSongRoofGeo(6.4, gLen + 1.2, 1.55, true), km.greyTile);
         gRoof.position.set(gx, 6.22, gm);
         staticGroup.add(gRoof);
-        colliders.push({ type: 'box', min: [gx - 2.6, 2.4, gA], max: [gx + 2.6, 8.0, gB] });
+        // 开放十里御街青灰瓦「御廊」步入漫游：注册 2.88m 青石廊台为可通行台面，两端畅通无阻，
+        // 仅保留顶部瓦檐防飞穿与两侧 0.58m 低矮红黑杈子栏杆（亦可按空格轻功一跃入廊！）
+        registerWalkablePlatform(staticGroup, { x: gx, z: gm, width: 5.0, depth: gLen, topY: 2.88 });
+        colliders.push({ type: 'box', min: [gx - 3.1, 5.95, gA - 0.6], max: [gx + 3.1, 7.9, gB + 0.6] });
+        colliders.push({ type: 'box', min: [gx - sx * 2.35 - 0.14, 2.88, gA], max: [gx - sx * 2.35 + 0.14, 3.46, gB] });
+        colliders.push({ type: 'box', min: [gx + sx * 2.35 - 0.14, 2.88, gA], max: [gx + sx * 2.35 + 0.14, 3.46, gB] });
       }
     }
   }
@@ -2259,7 +2264,9 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
   });
 
   // WebGPU TSL 汴河/金明池平面水镜反射加速包装器：
-  // 镜像通道跳过万级行人/车马/舟楫/细碎荷莲与阴影二次更新，并收束反射视距至 820m、每 3 帧刷新！
+  // 镜像通道跳过万级行人/车马/舟楫/御剑气浪特效/主角/细碎荷莲与阴影二次更新，并收束反射视距至 820m、每 3 帧刷新！
+  let blWaterMirrorWarmupDefer = 0;
+  const setWaterMirrorWarmupDefer = (frames = 0) => { blWaterMirrorWarmupDefer = Math.max(0, frames | 0); };
   const blReflBase = waterMat.userData?.reflector?._reflectorBaseNode;
   if (blReflBase && typeof blReflBase.updateBefore === 'function') {
     const skipInBianliangMirror = [
@@ -2274,8 +2281,30 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     ].filter(Boolean);
     const origBlUpdateBefore = blReflBase.updateBefore;
     let blReflTick = 0;
+    let blSceneVfxSkips = null;
+    let blLastSceneChildren = -1;
     blReflBase.updateBefore = function (frame) {
-      if (blReflTick++ > 1 && (blReflTick % 3) !== 0) return;
+      if (blWaterMirrorWarmupDefer > 0) {
+        blWaterMirrorWarmupDefer--;
+        return;
+      }
+      if (blReflTick++ > 1 && (blReflTick % 4) !== 0) return;
+      if (!blSceneVfxSkips || scene.children.length !== blLastSceneChildren) {
+        blLastSceneChildren = scene.children.length;
+        blSceneVfxSkips = [];
+        for (let i = 0; i < scene.children.length; i++) {
+          const ch = scene.children[i];
+          const nm = ch?.name || '';
+          if (nm.startsWith('sword-') || nm.startsWith('wind-gust') || nm.startsWith('compact-rain') || ch?.userData?.hero) {
+            blSceneVfxSkips.push(ch);
+          }
+        }
+      }
+      const prevVfxVis = new Array(blSceneVfxSkips.length);
+      for (let i = 0; i < blSceneVfxSkips.length; i++) {
+        prevVfxVis[i] = blSceneVfxSkips[i].visible;
+        blSceneVfxSkips[i].visible = false;
+      }
       const prevVis = new Array(skipInBianliangMirror.length);
       for (let i = 0; i < skipInBianliangMirror.length; i++) {
         prevVis[i] = skipInBianliangMirror[i].visible;
@@ -2298,6 +2327,9 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
         if (clampedFar) {
           cam.far = prevFar;
           cam.updateProjectionMatrix();
+        }
+        for (let i = 0; i < blSceneVfxSkips.length; i++) {
+          blSceneVfxSkips[i].visible = prevVfxVis[i];
         }
         for (let i = 0; i < skipInBianliangMirror.length; i++) {
           skipInBianliangMirror[i].visible = prevVis[i];
@@ -2349,6 +2381,10 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
   let lastWardCamX = Infinity;
   let lastWardCamZ = Infinity;
   let lastWardStreet = null;
+  let wardQueueIdx = -1;
+  let wardTargetX = 0;
+  let wardTargetZ = 0;
+  let wardTargetStreet = false;
   let lastShadowCamX = Infinity;
   let lastShadowCamZ = Infinity;
   let fxTick = 0;
@@ -2678,22 +2714,34 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
         farWardSilhouetteMeshes.wallMat.emissiveIntensity = nf > 0.25 ? THREE.MathUtils.lerp(0.0, 0.18, (nf - 0.25) / 0.75) : 0.0;
       }
       const isStreetLevel = (camPos.y ?? 20) < 24;
-      if (!wardCompacted || isStreetLevel !== lastWardStreet || (camX - lastWardCamX) ** 2 + (camZ - lastWardCamZ) ** 2 > 784) {
+      const wardMoveThreshSq = isStreetLevel ? (28 * 28) : (48 * 48);
+      if (!wardCompacted || isStreetLevel !== lastWardStreet || (wardQueueIdx < 0 && (camX - lastWardCamX) ** 2 + (camZ - lastWardCamZ) ** 2 > wardMoveThreshSq)) {
         lastWardCamX = camX;
         lastWardCamZ = camZ;
         lastWardStreet = isStreetLevel;
-        wardCompacted = true;
-        for (let wi = 0; wi < wardCompactors.length; wi++) {
+        wardTargetX = camX;
+        wardTargetZ = camZ;
+        wardTargetStreet = isStreetLevel;
+        wardQueueIdx = 0;
+      }
+      if (wardQueueIdx >= 0) {
+        // 首帧全刷，运行期每帧分片处理 6 组里坊紧凑器 + 局部 addUpdateRange 上传，彻底消除高空疾飞 286ms CPU/总线尖峰！
+        const maxPerFrame = !wardCompacted ? (wardCompactors.length + 1) : 6;
+        const endWi = Math.min(wardCompactors.length, wardQueueIdx + maxPerFrame);
+        const wcx = wardTargetX;
+        const wcz = wardTargetZ;
+        const wStreet = wardTargetStreet;
+        for (let wi = wardQueueIdx; wi < endWi; wi++) {
           const wc = wardCompactors[wi];
           const { mesh, total, baseMat, baseCol, xs, zs, aerialR, streetR } = wc;
-          const cullR = isStreetLevel ? streetR : aerialR;
+          const cullR = wStreet ? streetR : aerialR;
           const cullR2 = cullR * cullR;
           const dstMat = mesh.instanceMatrix.array;
           const dstCol = baseCol && mesh.instanceColor ? mesh.instanceColor.array : null;
           let active = 0;
           for (let i = 0; i < total; i++) {
-            const dx = xs[i] - camX;
-            const dz = zs[i] - camZ;
+            const dx = xs[i] - wcx;
+            const dz = zs[i] - wcz;
             if (dx * dx + dz * dz <= cullR2) {
               const srcOff = i * 16;
               const dstOff = active * 16;
@@ -2710,43 +2758,61 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
           }
           mesh.count = active;
           mesh.visible = active > 0;
-          mesh.instanceMatrix.needsUpdate = true;
-          if (dstCol && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+          if (active > 0) {
+            mesh.instanceMatrix.clearUpdateRanges?.();
+            mesh.instanceMatrix.addUpdateRange?.(0, active * 16);
+            mesh.instanceMatrix.needsUpdate = true;
+            if (dstCol && mesh.instanceColor) {
+              mesh.instanceColor.clearUpdateRanges?.();
+              mesh.instanceColor.addUpdateRange?.(0, active * 3);
+              mesh.instanceColor.needsUpdate = true;
+            }
+          }
           if (mesh.boundingSphere) {
-            mesh.boundingSphere.center.set(camX, 18, camZ);
+            mesh.boundingSphere.center.set(wcx, 18, wcz);
             mesh.boundingSphere.radius = cullR + 55;
           }
         }
-        // 同步更新远景万户剪影 LOD（在细节坊块截断半径附近无缝接棒，绵延覆盖至 2850m 外城全境！）
-        if (farWardSilhouetteMeshes) {
-          const fw = farWardSilhouetteMeshes;
-          const minR = isStreetLevel ? 340 : 640;
-          const maxR = 2850;
-          const minR2 = minR * minR;
-          const maxR2 = maxR * maxR;
-          const wDst = fw.wallInst.instanceMatrix.array;
-          const rDst = fw.roofInst.instanceMatrix.array;
-          let farActive = 0;
-          for (let i = 0; i < fw.total; i++) {
-            const dx = fw.xs[i] - camX;
-            const dz = fw.zs[i] - camZ;
-            const d2 = dx * dx + dz * dz;
-            if (d2 >= minR2 && d2 <= maxR2) {
-              const slice = fw.baseMat.subarray(i * 16, i * 16 + 16);
-              const dstOff = farActive * 16;
-              wDst.set(slice, dstOff);
-              rDst.set(slice, dstOff);
-              farActive++;
+        if (endWi >= wardCompactors.length) {
+          // 同步更新远景万户剪影 LOD（在细节坊块截断半径附近无缝接棒，绵延覆盖至 2850m 外城全境！）
+          if (farWardSilhouetteMeshes) {
+            const fw = farWardSilhouetteMeshes;
+            const minR = wStreet ? 340 : 640;
+            const maxR = 2850;
+            const minR2 = minR * minR;
+            const maxR2 = maxR * maxR;
+            const wDst = fw.wallInst.instanceMatrix.array;
+            const rDst = fw.roofInst.instanceMatrix.array;
+            let farActive = 0;
+            for (let i = 0; i < fw.total; i++) {
+              const dx = fw.xs[i] - wcx;
+              const dz = fw.zs[i] - wcz;
+              const d2 = dx * dx + dz * dz;
+              if (d2 >= minR2 && d2 <= maxR2) {
+                const slice = fw.baseMat.subarray(i * 16, i * 16 + 16);
+                const dstOff = farActive * 16;
+                wDst.set(slice, dstOff);
+                rDst.set(slice, dstOff);
+                farActive++;
+              }
+            }
+            fw.wallInst.count = farActive;
+            fw.wallInst.visible = farActive > 0;
+            fw.roofInst.count = farActive;
+            fw.roofInst.visible = farActive > 0;
+            if (farActive > 0) {
+              fw.wallInst.instanceMatrix.clearUpdateRanges?.();
+              fw.wallInst.instanceMatrix.addUpdateRange?.(0, farActive * 16);
+              fw.wallInst.instanceMatrix.needsUpdate = true;
+              fw.roofInst.instanceMatrix.clearUpdateRanges?.();
+              fw.roofInst.instanceMatrix.addUpdateRange?.(0, farActive * 16);
+              fw.roofInst.instanceMatrix.needsUpdate = true;
             }
           }
-          fw.wallInst.count = farActive;
-          fw.wallInst.visible = farActive > 0;
-          fw.roofInst.count = farActive;
-          fw.roofInst.visible = farActive > 0;
-          if (farActive > 0) {
-            fw.wallInst.instanceMatrix.needsUpdate = true;
-            fw.roofInst.instanceMatrix.needsUpdate = true;
-          }
+          wardCompacted = true;
+          wardQueueIdx = -1;
+        } else {
+          wardQueueIdx = endWi;
         }
       }
     } else if (wardCompacted) {
@@ -2896,6 +2962,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     enterableHalls,
     returnPortal: portalPos,
     syncAtmosphere,
+    setWaterMirrorWarmupDefer,
     updateWaterWake,
     update,
     spec: BIANLIANG_SPEC,

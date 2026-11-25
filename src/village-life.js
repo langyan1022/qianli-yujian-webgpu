@@ -11,6 +11,7 @@ import {
   createHumanNearSkinnedLODPool,
 } from './instanced-morph-pipeline.js';
 import { computeCitizenParametricDNA } from './song-character-parametric.js';
+import { precompileObjectAsync } from './tsl/webgpu-core.js';
 
 const TAU=Math.PI*2;
 const tint=(geometry,color)=>{
@@ -397,7 +398,7 @@ export function createVillageLife(parent,{groundAt,buildings,roads,surfaces,coll
   const vDummy=new THREE.Object3D(),vColor=new THREE.Color();
   let vMorphTick=0;
   if(typeof window!=='undefined'&&villagers.length>0){
-    loadRealSongHumanPack().then(humanPack=>{
+    loadRealSongHumanPack().then(async humanPack=>{
       if(!humanPack)return;
       const avail=VILLAGE_ARCHETYPES.filter(s=>humanPack[s.id]?.geometry&&humanPack[s.id]?.sourceScene);
       if(!avail.length)return;
@@ -441,10 +442,11 @@ export function createVillageLife(parent,{groundAt,buildings,roads,surfaces,coll
           inst.instanceColor.setUsage(THREE.DynamicDrawUsage);
           inst.instanceColor.needsUpdate=true;
         }
-        root.add(inst);
         const driver=createInstancedMorphDriver(inst);
         inst.count=0;
         inst.visible=false;
+        await precompileObjectAsync(inst);
+        root.add(inst);
         // 近景真骨骼池改为首次进入 <=38m 近景时按需懒创建，零启动期 SkeletonUtils.clone 卡顿！
         buckets.push({id:spec.id,ts:spec.ts,hEntry,items,inst,driver,nearPool:null,nearCands:[],occupied:new Set()});
       }
@@ -479,9 +481,14 @@ export function createVillageLife(parent,{groundAt,buildings,roads,surfaces,coll
     part.position.set(x,y,z);part.rotation.set(rx,0,rz);part.scale.set(sx,sy,sz);part.updateMatrix();
     matrix.multiplyMatrices(actor.matrix,part.matrix);mesh.setMatrixAt(index,matrix);
   }
+  let lastVillageVx=Infinity,lastVillageVz=Infinity;
   function render(dt,viewerPos=null){
     const hasViewer=Boolean(viewerPos&&Number.isFinite(viewerPos.x)&&Number.isFinite(viewerPos.z));
     const vx=hasViewer?viewerPos.x:0,vz=hasViewer?viewerPos.z:0;
+    const estSpd=hasViewer&&Number.isFinite(lastVillageVx)&&dt>1e-4?(Math.hypot(vx-lastVillageVx,vz-lastVillageVz)/dt):0;
+    const isFastVillageFlight=hasViewer&&((viewerPos.y??0)>24||estSpd>26);
+    if(hasViewer){lastVillageVx=vx;lastVillageVz=vz;}
+    let villageLazyPoolsThisFrame=0;
     const VILLAGER_R2=260*260,SMOKE_R2=700*700;
     if(sculptedVillagerBuckets){
       vMorphTick++;
@@ -540,7 +547,8 @@ export function createVillageLife(parent,{groundAt,buildings,roads,surfaces,coll
           if(bk.inst.instanceColor)bk.inst.instanceColor.needsUpdate=true;
           if(bk.driver&&((bi%3)===(vMorphTick%3)||vMorphTick<4))bk.driver.commit();
         }
-        if(hasViewer&&bk.nearCands.length>0&&!bk.nearPool&&bk.hEntry?.sourceScene){
+        if(hasViewer&&!isFastVillageFlight&&bk.nearCands.length>0&&!bk.nearPool&&villageLazyPoolsThisFrame<1&&bk.hEntry?.sourceScene){
+          villageLazyPoolsThisFrame++;
           bk.nearPool=createHumanNearSkinnedLODPool({
             parent:root,
             sourceScene:bk.hEntry.sourceScene,
@@ -556,7 +564,7 @@ export function createVillageLife(parent,{groundAt,buildings,roads,surfaces,coll
             name:`village-human-skinned-${bk.id}`,
           });
         }
-        bk.occupied=(hasViewer&&bk.nearPool)?bk.nearPool.update(dt,bk.nearCands):new Set();
+        bk.occupied=(hasViewer&&!isFastVillageFlight&&bk.nearPool)?bk.nearPool.update(dt,bk.nearCands):new Set();
       }
       actorMeshes.forEach(mesh=>{mesh.visible=false;});
     }else{

@@ -27,6 +27,7 @@ import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { createSongGLTFLoader } from './gltf-loader-factory.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { SongStandardNodeMaterial, makeClothMaskDiffuseResolver } from './tsl/material-base.js';
+import { precompileObjectAsync } from './tsl/webgpu-core.js';
 import {
   computeCitizenParametricDNA,
   attachParametricRigKit,
@@ -863,7 +864,7 @@ export function createNearSkinnedLODPool({
 }) {
   const poolGroup = new THREE.Group();
   poolGroup.name = name;
-  parent.add(poolGroup);
+  let poolAttached = false;
 
   const slots = [];
   for (let i = 0; i < maxSlots; i++) {
@@ -906,11 +907,19 @@ export function createNearSkinnedLODPool({
     slots.push({ holder, mixer, act, runAct, runWeight: 0, slotMats, lastTint: 0xffffff, entryIdx: -1 });
   }
 
+  precompileObjectAsync(poolGroup).then(() => {
+    if (!poolAttached) {
+      poolAttached = true;
+      parent.add(poolGroup);
+    }
+  });
+
   const occupiedIndices = new Set();
   const candBuf = [];
 
   const update = (dt, entries, camPos, getPoseFn) => {
     occupiedIndices.clear();
+    if (!poolAttached) return occupiedIndices;
     if (!camPos || !entries || !entries.length) {
       for (let s = 0; s < slots.length; s++) slots[s].holder.visible = false;
       return occupiedIndices;
@@ -1167,7 +1176,13 @@ export function createSongHumanPBRMaterial(srcMat, {
 } = {}) {
   void archetypeKey;
   const srcMap = srcMat?.map || null;
-  if (srcMap) srcMap.colorSpace = THREE.SRGBColorSpace;
+  if (srcMap) {
+    srcMap.colorSpace = THREE.SRGBColorSpace;
+    srcMap.wrapS = THREE.RepeatWrapping;
+    srcMap.wrapT = THREE.RepeatWrapping;
+    srcMap.minFilter = THREE.LinearMipmapLinearFilter;
+    srcMap.magFilter = THREE.LinearFilter;
+  }
   // 25 套人物全场景严格共享 3 条 WGSL 管线（'song-human-p2-skin' 骨骼 + 'song-human-p2-inst' 实例化 Morph + 'song-human-p2-static-inst' 跨鞍骑手），
   // 彻底根除原先按 srcMap.id 拆出 25×3=75 条独立 WGSL 管线导致的数十秒编译卡死！
   const useInstColor = isInstancedMorph || isStaticInstanced;
@@ -1441,7 +1456,7 @@ export function createHumanNearSkinnedLODPool({
 }) {
   const poolGroup = new THREE.Group();
   poolGroup.name = name;
-  parent.add(poolGroup);
+  let poolAttached = false;
 
   const archTag = name.replace(/^.*?(song-[a-z-]+)$/, '$1');
   const slots = [];
@@ -1499,6 +1514,14 @@ export function createHumanNearSkinnedLODPool({
     });
   }
 
+  // 离屏异步预编译 SkinnedMesh WebGPU 管线后再挂入场景，疾飞低掠靠近人群零同步冻屏！
+  precompileObjectAsync(poolGroup).then(() => {
+    if (!poolAttached) {
+      poolAttached = true;
+      parent.add(poolGroup);
+    }
+  });
+
   const occupiedRefs = new Set();
   const candBuf = [];
   const chosenSet = new Set();
@@ -1507,6 +1530,7 @@ export function createHumanNearSkinnedLODPool({
   const update = (dt, candidates) => {
     occupiedRefs.clear();
     chosenSet.clear();
+    if (!poolAttached) return occupiedRefs;
     if (!candidates || !candidates.length) {
       for (let s = 0; s < slots.length; s++) {
         slots[s].holder.visible = false;
@@ -1925,11 +1949,13 @@ function ensurePooledBucket(archId, pack) {
     inst.instanceColor.setUsage(THREE.DynamicDrawUsage);
     inst.instanceColor.needsUpdate = true;
   }
-  pooledGroupRoot.add(inst);
-  // 必须在 inst.count === cap 时初始化 morphTexture，随后再归零隐藏！
+  // 必须在 inst.count === cap 时初始化 morphTexture，随后归零隐藏并异步预编译管线后再挂入场景！
   const driver = createInstancedMorphDriver(inst);
   inst.count = 0;
   inst.visible = false;
+  precompileObjectAsync(inst).then(() => {
+    if (pooledGroupRoot && !inst.parent) pooledGroupRoot.add(inst);
+  });
 
   // 近景真骨骼池（SkeletonUtils.clone）改为首次进入 <=40m 近景时按需懒创建，启动瞬间零多余骨骼克隆开销！
   const bk = {
@@ -2488,7 +2514,13 @@ export function createSongCarriagePBRMaterial(srcMat, {
   carriageKey = '',
 } = {}) {
   const srcMap = srcMat?.map || null;
-  if (srcMap) srcMap.colorSpace = THREE.SRGBColorSpace;
+  if (srcMap) {
+    srcMap.colorSpace = THREE.SRGBColorSpace;
+    srcMap.wrapS = THREE.RepeatWrapping;
+    srcMap.wrapT = THREE.RepeatWrapping;
+    srcMap.minFilter = THREE.LinearMipmapLinearFilter;
+    srcMap.magFilter = THREE.LinearFilter;
+  }
   const uTime = timeUniform?.isNode ? timeUniform : uniform(timeUniform?.value ?? 0.0);
   const uWheelAngle = uniform(0.0);
   const uMoveAmp = uniform(0.0);

@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { createSongGLTFLoader } from './gltf-loader-factory.js';
 import { SongStandardNodeMaterial } from './tsl/material-base.js';
 import { waitForAsyncBootGate, yieldMacro } from './instanced-morph-pipeline.js';
+import { precompileObjectAsync } from './tsl/webgpu-core.js';
 
 // ============================================================================
 // 北宋 15 类实雕建筑 GLB 资产库 + WebGPU 双档 LOD (LOD0 / LOD1) 距离紧凑实例化管线
@@ -403,7 +404,7 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
     const hasCam = Boolean(camPos && Number.isFinite(camPos.x) && Number.isFinite(camPos.z));
     const camX = hasCam ? camPos.x : 0;
     const camZ = hasCam ? camPos.z : 0;
-    const moveThreshSq = isFastFlight ? (42 * 42) : (18 * 18);
+    const moveThreshSq = isFastFlight ? (78 * 78) : (18 * 18);
     if (
       !force
       && hasCam
@@ -466,8 +467,18 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
       lod0Mesh.visible = c0 > 0;
       lod0Mesh.castShadow = castShadowLod0 && !isFastFlight && c0 > 0;
       if (c0 > 0) {
+        if (typeof lod0Mesh.instanceMatrix.clearUpdateRanges === 'function') {
+          lod0Mesh.instanceMatrix.clearUpdateRanges();
+          lod0Mesh.instanceMatrix.addUpdateRange(0, c0 * 16);
+        }
         lod0Mesh.instanceMatrix.needsUpdate = true;
-        if (lod0Mesh.instanceColor) lod0Mesh.instanceColor.needsUpdate = true;
+        if (lod0Mesh.instanceColor) {
+          if (typeof lod0Mesh.instanceColor.clearUpdateRanges === 'function') {
+            lod0Mesh.instanceColor.clearUpdateRanges();
+            lod0Mesh.instanceColor.addUpdateRange(0, c0 * 3);
+          }
+          lod0Mesh.instanceColor.needsUpdate = true;
+        }
         if (lod0Mesh.boundingSphere) {
           lod0Mesh.boundingSphere.center.set(camX, 16, camZ);
           lod0Mesh.boundingSphere.radius = b.maxNearR + 60;
@@ -477,8 +488,18 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
       lod1Mesh.count = c1;
       lod1Mesh.visible = c1 > 0;
       if (c1 > 0) {
+        if (typeof lod1Mesh.instanceMatrix.clearUpdateRanges === 'function') {
+          lod1Mesh.instanceMatrix.clearUpdateRanges();
+          lod1Mesh.instanceMatrix.addUpdateRange(0, c1 * 16);
+        }
         lod1Mesh.instanceMatrix.needsUpdate = true;
-        if (lod1Mesh.instanceColor) lod1Mesh.instanceColor.needsUpdate = true;
+        if (lod1Mesh.instanceColor) {
+          if (typeof lod1Mesh.instanceColor.clearUpdateRanges === 'function') {
+            lod1Mesh.instanceColor.clearUpdateRanges();
+            lod1Mesh.instanceColor.addUpdateRange(0, c1 * 3);
+          }
+          lod1Mesh.instanceColor.needsUpdate = true;
+        }
         if (lod1Mesh.boundingSphere) {
           lod1Mesh.boundingSphere.center.set(camX, 16, camZ);
           lod1Mesh.boundingSphere.radius = b.maxFarR + 80;
@@ -563,6 +584,9 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
         lod1Mesh.visible = false;
         lod1Mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 16, 0), maxFarR + 80);
 
+        // 离屏异步编译 WebGPU 管线后再挂入场景（确保首栋 LOD0/LOD1 零同步编译卡顿，后续同管线建筑 0ms 跳过！）
+        await precompileObjectAsync(lod0Mesh);
+        await precompileObjectAsync(lod1Mesh);
         root.add(lod0Mesh, lod1Mesh);
         buckets.push({
           id,

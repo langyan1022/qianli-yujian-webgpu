@@ -56,6 +56,20 @@ import {
 // 1. Flight Effects (`effects.js`)
 // ----------------------------------------------------------------------------
 
+const _scalarRef = (mat, prop) => ({
+  isNode: true,
+  get value() { return mat[prop]; },
+  set value(v) { mat[prop] = v; },
+});
+const _vecOrColorRef = (mat, prop) => ({
+  isNode: true,
+  get value() { return mat[prop]; },
+  set value(v) {
+    if (v && mat[prop] && typeof mat[prop].copy === 'function') mat[prop].copy(v);
+    else mat[prop] = v;
+  },
+});
+
 export function createAirRibbonTSLMaterial({
   origin,
   direction,
@@ -74,9 +88,9 @@ export function createAirRibbonTSLMaterial({
   const uDirection = sharedUniforms?.uDirection ?? uniform(direction);
   const uRight = sharedUniforms?.uRight ?? uniform(right);
   const uUp = sharedUniforms?.uUp ?? uniform(up);
-  const uWidthScale = uniform(widthScale);
-  const uAlphaScale = uniform(alphaScale);
-  const uColor = uniform(new THREE.Color(colorHex));
+  const uWidthScale = materialReference('_uWidthScale', 'float');
+  const uAlphaScale = materialReference('_uAlphaScale', 'float');
+  const uColor = materialReference('_uColor', 'color');
 
   const aSide = attribute('aSide', 'float');
   const aSeed = attribute('aSeed', 'float');
@@ -118,10 +132,19 @@ export function createAirRibbonTSLMaterial({
     side: THREE.DoubleSide,
     fog: false,
   });
+  mat._uWidthScale = widthScale;
+  mat._uAlphaScale = alphaScale;
+  mat._uColor = new THREE.Color(colorHex);
+  mat.customProgramCacheKey = () => 'song-air-ribbon-v1';
   mat.positionNode = posNode;
   mat.colorNode = uColor;
   mat.opacityNode = vAlpha.mul(float(0.35).add(float(1.0).sub(abs(vSide)).mul(0.65)));
-  mat.uniforms = { uTime, uSpeed, uStrength, uBank, uWidthScale, uAlphaScale, uColor, uOrigin, uDirection, uRight, uUp };
+  mat.uniforms = {
+    uTime, uSpeed, uStrength, uBank, uOrigin, uDirection, uRight, uUp,
+    uWidthScale: _scalarRef(mat, '_uWidthScale'),
+    uAlphaScale: _scalarRef(mat, '_uAlphaScale'),
+    uColor: _vecOrColorRef(mat, '_uColor'),
+  };
   return mat;
 }
 
@@ -335,20 +358,6 @@ export function createWaterMistSprite(count) {
 // ----------------------------------------------------------------------------
 // 2. Flight Challenge Gates (`gates.js`)
 // ----------------------------------------------------------------------------
-
-const _scalarRef = (mat, prop) => ({
-  isNode: true,
-  get value() { return mat[prop]; },
-  set value(v) { mat[prop] = v; },
-});
-const _vecOrColorRef = (mat, prop) => ({
-  isNode: true,
-  get value() { return mat[prop]; },
-  set value(v) {
-    if (v && mat[prop] && typeof mat[prop].copy === 'function') mat[prop].copy(v);
-    else mat[prop] = v;
-  },
-});
 
 export function createGateRingTSLMaterial(radius, tube, halo, seed) {
   const uRadius = materialReference('_uRadius', 'vec2');
@@ -1255,9 +1264,9 @@ export function createProtectiveQiShieldTSLMaterial() {
 }
 
 export function createQiShockRingTSLMaterial() {
-  const uTime = uniform(0.0);
-  const uAltFactor = uniform(0.0);
-  const uOpacity = uniform(0.0);
+  const uTime = materialReference('_uTime', 'float');
+  const uAltFactor = materialReference('_uAltFactor', 'float');
+  const uOpacity = materialReference('_uOpacity', 'float');
 
   const rgbaNode = Fn(() => {
     const p = uv().mul(2.0).sub(1.0);
@@ -1288,8 +1297,16 @@ export function createQiShockRingTSLMaterial() {
     blending: THREE.NormalBlending,
     fog: true,
   });
+  mat._uTime = 0.0;
+  mat._uAltFactor = 0.0;
+  mat._uOpacity = 0.0;
+  mat.customProgramCacheKey = () => 'song-qi-shock-ring-v1';
   mat.colorNode = rgbaNode.rgb;
   mat.opacityNode = rgbaNode.a;
-  mat.uniforms = { uTime, uAltFactor, uOpacity };
+  mat.uniforms = {
+    uTime: _scalarRef(mat, '_uTime'),
+    uAltFactor: _scalarRef(mat, '_uAltFactor'),
+    uOpacity: _scalarRef(mat, '_uOpacity'),
+  };
   return mat;
 }

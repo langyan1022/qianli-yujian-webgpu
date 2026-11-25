@@ -17,6 +17,8 @@ import {
   createSongRenderPipeline,
   bakeSkyPMREM,
   mountWebGPUBadge,
+  registerActiveWebGPUContext,
+  precompileSceneMaterialsAsync,
 } from './tsl/webgpu-core.js';
 
 const params = new URLSearchParams(location.search);
@@ -272,6 +274,7 @@ async function initBianliangRealm() {
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(62, innerWidth / Math.max(1, innerHeight), isPreview ? 18 : 0.22, 6800);
+  if (!isPreview) registerActiveWebGPUContext(renderer, scene, camera);
   const pipeline = createSongRenderPipeline(renderer, scene, camera, {
     bloomStrength: 0.20,
     bloomRadius: 0.42,
@@ -332,9 +335,9 @@ async function initBianliangRealm() {
     }
   }
 
-  function updateFollowingSunShadow(fx, fy, fz, force = false) {
+  function updateFollowingSunShadow(fx, fy, fz, force = false, speed = 0) {
     if (isPreview) return;
-    // 光空间纹素网格对齐（Texel Snapping），移动飞行时阴影丝滑无抖动且智能节流重绘！
+    // 光空间纹素网格对齐（Texel Snapping），移动飞行时阴影丝滑无抖动且高速疾飞自动降频重绘！
     shadowFocus.set(fx, Math.min(fy, 40), fz);
     const lx = shadowFocus.dot(lightRight);
     const ly = shadowFocus.dot(lightUp);
@@ -342,7 +345,11 @@ async function initBianliangRealm() {
     shadowFocus.addScaledVector(lightUp, Math.round(ly / SHADOW_TEXEL) * SHADOW_TEXEL - ly);
     shadowFrameTick++;
     const movedSq = (shadowFocus.x - lastShadowFx) ** 2 + (shadowFocus.z - lastShadowFz) ** 2;
-    if (force || movedSq >= 4.0 || (movedSq > 0.04 && (shadowFrameTick % 6 === 0)) || (shadowFrameTick % 45 === 0)) {
+    const isFastBoost = speed > 34;
+    const shadowInterval = isFastBoost ? 6 : 3;
+    const bigJump = movedSq >= 900.0;
+    const needsMoveRefresh = movedSq >= 4.0 && (shadowFrameTick % shadowInterval === 1);
+    if (force || bigJump || needsMoveRefresh || (movedSq > 0.04 && (shadowFrameTick % 6 === 1)) || (shadowFrameTick % 45 === 1)) {
       lastShadowFx = shadowFocus.x;
       lastShadowFz = shadowFocus.z;
       sunLight.target.position.copy(shadowFocus);
@@ -1243,6 +1250,22 @@ async function initBianliangRealm() {
   skySystem.update(0, 0, camera.position);
   scene.updateMatrixWorld(true);
   scene.matrixAutoUpdate = false;
+  world.setWaterMirrorWarmupDefer?.(2);
+  setBootProgress(94, '多核并行预热 WebGPU 皇都与御剑管线…');
+  await nextPaint();
+  await precompileSceneMaterialsAsync(renderer, scene, camera, [
+    world.root,
+    heroPlayer,
+    effects?.air,
+    effects?.airOuter,
+    effects?.qiShield,
+    effects?.qiRings?.[0]?.mesh,
+    effects?.trace,
+    effects?.rippleMesh,
+    effects?.waterWake,
+    effects?.sprayWings,
+    effects?.mist,
+  ].filter(Boolean));
   pipeline.render();
 
   setBootProgress(100, '画卷已展 · 御剑入京！');
@@ -1487,8 +1510,8 @@ async function initBianliangRealm() {
           lastFov = camera.fov;
         }
 
-        // 实时让阴影视锥以玩家前方 38m 为中心纹素对齐跟随！
-        updateFollowingSunShadow(p.position[0] + fx * 38, p.position[1], p.position[2] + fz * 38);
+        // 实时让阴影视锥以玩家前方 38m 为中心纹素对齐跟随（高速破空时自动降频避免每帧重绘阴影贴图！）
+        updateFollowingSunShadow(p.position[0] + fx * 38, p.position[1], p.position[2] + fz * 38, false, p.speed);
 
         discoveryTimer += dt;
         if (discoveryTimer >= 0.35) {

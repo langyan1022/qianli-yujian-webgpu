@@ -153,8 +153,13 @@ export function createRendering(renderer, scene, camera, options = {}) {
     focus.addScaledVector(lightUp, Math.round(y / shadowTexel) * shadowTexel - y);
     shadowTick++;
     const movedSq = (focus.x - lastShadowX) ** 2 + (focus.z - lastShadowZ) ** 2;
-    // 瞬移 (>8m) 立即刷新阴影；高速御剑每 4 帧刷新；低速每 8 帧刷新；静止每 45 帧微刷一次，立省 85% 冗余阴影贴图光栅化！
-    if (movedSq >= 64 || (movedSq >= 3.2 && (shadowTick % 4 === 0)) || (movedSq > 0.04 && (shadowTick % 8 === 0)) || (shadowTick % 45 === 0)) {
+    const fastBoost = (player?.speed ?? 0) > 34 || Boolean(player?.boosting);
+    // 瞬移 (>30m) 立即刷新阴影；疾飞破空每 6 帧错峰刷新（避开每 4 帧水镜通道防同帧共振！）；常规飞行每 4~8 帧，静止每 45 帧微刷！
+    const wantShadow = movedSq >= 900
+      || (fastBoost ? (movedSq >= 16 && (shadowTick % 6 === 1)) : (movedSq >= 3.2 && (shadowTick % 4 === 1)))
+      || (movedSq > 0.04 && (shadowTick % 8 === 1))
+      || (shadowTick % 45 === 1);
+    if (wantShadow) {
       lastShadowX = focus.x;
       lastShadowZ = focus.z;
       sun.target.position.copy(focus);

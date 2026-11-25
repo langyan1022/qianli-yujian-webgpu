@@ -22,7 +22,12 @@ import {createViewpoints} from './viewpoints.js';
 import {loadGallery, addGalleryEntry, clearGallery, removeGalleryEntry, loadVisited, addVisited} from './photo-gallery.js';
 import {applyBladeTint, bladeColorForRealmIndex} from './realm-visuals.js';
 import {realmIndex} from './progression.js';
-import {createSongWebGPURenderer, mountWebGPUBadge} from './tsl/webgpu-core.js';
+import {
+  createSongWebGPURenderer,
+  mountWebGPUBadge,
+  registerActiveWebGPUContext,
+  precompileSceneMaterialsAsync,
+} from './tsl/webgpu-core.js';
 import {createWeatherSystem} from './weather-system.js';
 import {createDayNightSystem} from './day-night-system.js';
 import {createTeleportFormations} from './teleport-formations.js';
@@ -222,6 +227,7 @@ const scene=new THREE.Scene();
 scene.background=new THREE.Color(0xdcd3b6);
 scene.fog=new THREE.Fog(0xdcd3b6,420,3500);
 const camera=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,.15,6800);
+registerActiveWebGPUContext(renderer,scene,camera);
 bootMark('renderer-ready');
 const defaultQualityByGpu=(gpuInfo?.isIntegrated||gpuInfo?.isSoftware)?'medium':'high';
 const initialQuality=(()=>{try{const value=safeStorage.getItem('qianli-quality');return ['high','medium','low'].includes(value)?value:defaultQualityByGpu;}catch(error){return defaultQualityByGpu;}})();
@@ -1790,63 +1796,19 @@ updateBootProgress({percent:96,label:'拂袖入画 · 多核并行预热 WebGPU 
 await nextPaintFrame();
 // 严格保持阴影状态与完整视距一致，利用 WebGPU 原生 compileAsync（多核并行 createRenderPipelineAsync）一次预热全卷所有唯一材质管线
 // （含已被远距裁剪的林木/花草/荷塘与初始隐藏的御剑罡气/水花/流光特效），彻底根除飞行途中首次入镜的同步管线编译卡顿（1~9 FPS 掉帧）！
-world.setWaterMirrorWarmupDefer?.(2);
-if (typeof renderer.compileAsync === 'function') {
-  const seenMats = new Set();
-  const touchedVis = new Map();
-  const touchedCount = new Map();
-  const ensureVisibleChain = node => {
-    let cur = node;
-    while (cur && cur !== scene) {
-      if (!cur.visible) {
-        if (!touchedVis.has(cur)) touchedVis.set(cur, false);
-        cur.visible = true;
-      }
-      cur = cur.parent;
-    }
-  };
-  const warmupRoots = [
-    world.root,
-    effects?.air,
-    effects?.airOuter,
-    effects?.qiShield,
-    ...(effects?.qiRings?.map(r => r?.mesh) ?? []),
-    effects?.trace,
-    effects?.rippleMesh,
-    effects?.wakeMesh,
-    effects?.sprayMesh,
-    effects?.mistSprite,
-  ].filter(Boolean);
-  for (let ri = 0; ri < warmupRoots.length; ri++) {
-    warmupRoots[ri].traverse(obj => {
-      if (!(obj.isMesh || obj.isInstancedMesh || obj.isSprite || obj.isPoints || obj.isLine)) return;
-      if (obj.isWater) return;
-      const ms = Array.isArray(obj.material) ? obj.material : [obj.material];
-      let hasNew = false;
-      for (let i = 0; i < ms.length; i++) {
-        const m = ms[i];
-        if (m && !seenMats.has(m)) {
-          seenMats.add(m);
-          hasNew = true;
-        }
-      }
-      if (!hasNew) return;
-      ensureVisibleChain(obj);
-      if (obj.isInstancedMesh && obj.count === 0 && (obj.instanceMatrix?.count || 0) > 0) {
-        touchedCount.set(obj, 0);
-        obj.count = 1;
-      }
-    });
-  }
-  try {
-    await renderer.compileAsync(scene, camera);
-  } catch (err) {
-    console.warn('[boot] compileAsync 降级为首帧编译:', err?.message || err);
-  } finally {
-    for (const [obj, prevCnt] of touchedCount.entries()) obj.count = prevCnt;
-    for (const [obj, prevVis] of touchedVis.entries()) obj.visible = prevVis;
-  }
-}
+world.setWaterMirrorWarmupDefer?.(3);
+await precompileSceneMaterialsAsync(renderer, scene, camera, [
+  world.root,
+  effects?.air,
+  effects?.airOuter,
+  effects?.qiShield,
+  effects?.qiRings?.[0]?.mesh,
+  effects?.trace,
+  effects?.rippleMesh,
+  effects?.waterWake,
+  effects?.sprayWings,
+  effects?.mist,
+].filter(Boolean), { warmupShadows: true });
 rendering.render(.016);
 if(renderer.info?.reset)renderer.info.reset();
 // 冻结 scene 根节点自动矩阵更新（防止 scene.updateMatrixWorld() 每帧向下游 3 万节点强制广播 force=true 触发矩阵乘法风暴！）

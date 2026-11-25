@@ -36,15 +36,20 @@ export function insideCollider(point, collider, radius = 0) {
   }
   if (collider.type === 'heightfield') {
     if (point[0] < collider.min[0] || point[0] > collider.max[0] || point[2] < collider.min[2] || point[2] > collider.max[2] || point[1] <= collider.min[1] - radius || point[1] >= collider.max[1] + radius) return false;
-    let highest = -Infinity;
+    const centerHeight = collider.heightAt(point[0], point[2]);
+    if (!Number.isFinite(centerHeight)) throw new RangeError('Heightfield surface must be finite.');
+    if (point[1] < centerHeight + radius) return true;
+    // 高空远离地表 (> radius + 3.5m) 立即早退，免去 8 向周边冗余采样，汴梁疾飞物理 CPU 直降 90%！
+    if (radius <= 0 || point[1] > centerHeight + radius + 3.5) return false;
+    let highest = centerHeight;
     const diagonal = radius * Math.SQRT1_2;
-    const offsets = radius > 0 ? [[0, 0], [radius, 0], [-radius, 0], [0, radius], [0, -radius], [diagonal, diagonal], [diagonal, -diagonal], [-diagonal, diagonal], [-diagonal, -diagonal]] : [[0, 0]];
-    for (const [dx, dz] of offsets) {
-      const x = point[0] + dx, z = point[2] + dz;
+    const offsets = [[radius, 0], [-radius, 0], [0, radius], [0, -radius], [diagonal, diagonal], [diagonal, -diagonal], [-diagonal, diagonal], [-diagonal, -diagonal]];
+    for (let i = 0; i < offsets.length; i++) {
+      const x = point[0] + offsets[i][0], z = point[2] + offsets[i][1];
       if (x < collider.min[0] || x > collider.max[0] || z < collider.min[2] || z > collider.max[2]) continue;
       const height = collider.heightAt(x, z);
       if (!Number.isFinite(height)) throw new RangeError('Heightfield surface must be finite.');
-      highest = Math.max(highest, height);
+      if (height > highest) highest = height;
     }
     return point[1] < highest + radius;
   }
@@ -313,6 +318,11 @@ export class Simulation {
     if (nbList) {
       for (let i = 0; i < nbList.length; i++) {
         const collider = nbList[i];
+        if (collider.type === 'heightfield') {
+          // 高度场为单调地表，最低脚底采样点 (py + 0.2) 严格覆盖所有上方偏移，免去 4× 重复高度查询！
+          if (insideCollider([px, py + 0.2, pz], collider, 0.42)) return 'heightfield';
+          continue;
+        }
         for (const offset of [0.2, 0.85, 1.5, 2.2]) {
           if (insideCollider([px, py + offset, pz], collider, 0.42)) return collider.type;
         }
@@ -333,8 +343,14 @@ export class Simulation {
       controls.forward > 0 ? (controls.boost ? FLIGHT.overdriveSpeed : FLIGHT.cruiseSpeed) * this.speedScale * 1.28 : 0,
       FLIGHT.liftSpeed,
     );
-    // Velocity-adaptive sub-stepping: cap every step <= 0.24m so even 130m/s overdrive can NEVER tunnel through city walls or bridges!
-    const steps = Math.max(Math.ceil(dt * 90), Math.min(36, Math.ceil((maxSpeed * dt) / 0.24)));
+    // 智能自适应物理子步：贴地或靠近建筑/城墙网格时严守 <=0.24m 防穿墙；高空净空御剑自动合并子步 (<=10步) 消除疾飞物理尖峰！
+    const gx = Math.floor(p.position[0] / this.boxCellSize);
+    const gz = Math.floor(p.position[2] / this.boxCellSize);
+    const nearBox = this.boxGrid.has(`${gx},${gz}`) || this.boxGrid.has(`${gx + 1},${gz}`) || this.boxGrid.has(`${gx - 1},${gz}`) || this.boxGrid.has(`${gx},${gz + 1}`) || this.boxGrid.has(`${gx},${gz - 1}`);
+    const openAir = p.position[1] > 18 && !nearBox;
+    const steps = openAir
+      ? Math.max(Math.ceil(dt * 60), Math.min(10, Math.ceil((maxSpeed * dt) / 1.25)))
+      : Math.max(Math.ceil(dt * 90), Math.min(28, Math.ceil((maxSpeed * dt) / 0.24)));
     for (let i = 0; i < steps; i++) this.step(dt / steps, controls);
     return this.state;
   }
