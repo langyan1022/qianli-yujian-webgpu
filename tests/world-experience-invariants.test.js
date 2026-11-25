@@ -283,3 +283,25 @@ test('红线 7：主角 GLB 资产具备标准人形骨架与 Idle/Walk/Run/Jump
     assert.ok(animNames.has(req), `主角 GLB 缺少必备动画剪辑: ${req}（实际: ${[...animNames].join(', ')}）`);
   }
 });
+
+test('红线 8：五尊佛道 3D PBR 神像（真武大帝、皇家/名山三清、释迦牟尼一佛二弟子与单尊）合规压缩且完整挂载', () => {
+  const statueFiles = [
+    'statue-zhenwu.glb',
+    'statue-sanqing-imperial.glb',
+    'statue-sanqing-mountain.glb',
+    'statue-shakyamuni-triad.glb',
+    'statue-shakyamuni-solo.glb',
+  ];
+  for (const fname of statueFiles) {
+    const fp = path.resolve(process.cwd(), 'public', 'assets', 'statues', fname);
+    assert.ok(fs.existsSync(fp), `缺少神像 GLB 资产: ${fname}`);
+    const size = fs.statSync(fp).size;
+    assert.ok(size > 50_000 && size < 2_000_000, `神像 ${fname} 体积异常 (${(size / 1024).toFixed(1)} KB)，须经减面与 WebP+Draco 优化`);
+    const buf = fs.readFileSync(fp);
+    assert.equal(buf.toString('ascii', 0, 4), 'glTF', `${fname} 文件头必须为合法 GLB`);
+    const jsonLen = buf.readUInt32LE(12);
+    const doc = JSON.parse(buf.slice(20, 20 + jsonLen).toString('utf8'));
+    assert.ok((doc.meshes || []).length >= 1, `${fname} 必须包含网格`);
+    assert.ok((doc.images || []).length >= 2, `${fname} 必须包含完整 PBR 贴图`);
+  }
+});

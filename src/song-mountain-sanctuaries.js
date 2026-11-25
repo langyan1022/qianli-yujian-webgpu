@@ -1740,9 +1740,10 @@ export function createSongMountainSanctuaries({
       width: hallW - 0.4,
       depth: hallD - 0.4,
       height: hallH,
-      plaqueMat: getPlaqueMaterial('道法自然'),
+      plaqueMat: getPlaqueMaterial(spec.id === 'yunshuo-beiji-abbey' ? '玄天上帝' : '道法自然'),
       withPointLight: aIdx < 4,
       statueScale: 1.05,
+      sanqingVariant: spec.id === 'yunshuo-beiji-abbey' ? 'zhenwu' : (aIdx % 2 === 0 ? 'imperial' : 'mountain'),
       colliders,
       colliderTransform: colTx,
     });

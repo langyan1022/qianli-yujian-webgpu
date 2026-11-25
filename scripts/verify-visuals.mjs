@@ -89,7 +89,15 @@ try {
   const revDist = Math.hypot(afterRev[0] - afterFwd[0], afterRev[2] - afterFwd[2]);
   check('bianliang.carriageReverseEscape', revDist >= 2.0, `revDist=${revDist.toFixed(2)}m`);
 
-  // 2) 大相国寺 & 上清宝箓宫三进大殿 + 供案防穿模
+  // 2) 等待全部 3D PBR 神像 GLB 加载并挂载完毕，巡检大相国寺 & 上清宝箓宫三进大殿 + 供案防穿模
+  await pBl.waitForFunction(() => {
+    const s = window.__songStatueStats?.();
+    return Boolean(s && s.requested > 0 && (s.mounted + s.failed) >= s.requested);
+  }, null, { timeout: 30000 });
+  const blStatues = await pBl.evaluate(() => window.__songStatueStats?.() || null);
+  report.bianliangStatues = blStatues;
+  check('bianliang.statuesMounted', Boolean(blStatues && blStatues.mounted >= 5 && blStatues.failed === 0), JSON.stringify(blStatues));
+
   await pBl.evaluate(() => {
     const bl = window.__bianliang;
     bl.touring.setMode('walk', { silent: true });
@@ -97,7 +105,7 @@ try {
     bl.sim.state.player.position = [265, fy, 308.2];
     bl.sim.state.player.yaw = 0;
   });
-  await pBl.waitForTimeout(800);
+  await pBl.waitForTimeout(900);
   await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_daxiangguosi.png') });
   await pBl.keyboard.down('KeyW');
   await pBl.waitForTimeout(1500);
@@ -111,8 +119,18 @@ try {
     bl.sim.state.player.position = [190, fy, -660.4];
     bl.sim.state.player.yaw = 0;
   });
-  await pBl.waitForTimeout(800);
+  await pBl.waitForTimeout(900);
   await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_shangqing.png') });
+
+  // 2b) 上清宝箓宫第三进后阁「真武大帝 · 荡魔天尊」实景核验 (x=190, z=-700, 门前 z=-695.5)
+  await pBl.evaluate(() => {
+    const bl = window.__bianliang;
+    const fy = bl.world.surfaceYAt(190, -695.5);
+    bl.sim.state.player.position = [190, fy, -695.5];
+    bl.sim.state.player.yaw = 0;
+  });
+  await pBl.waitForTimeout(900);
+  await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_shangqing_zhenwu.png') });
 
   // 3) 主角疾跑（Shift + W）近景双相位核验
   await pBl.evaluate(() => {
@@ -181,7 +199,15 @@ try {
   await pM.waitForTimeout(700);
   await pM.screenshot({ path: path.join(OUT_DIR, 'main_yamen_xitang.png') });
 
-  // 5) 青城玄真道宫 · 三清宝殿实景 & 炊烟时段
+  // 5) 等待主世界全部 3D PBR 神像挂载完毕，核验青城玄真道宫（皇家三清）& 太虚紫霞观（名山古朴三清）实景 & 炊烟时段
+  await pM.waitForFunction(() => {
+    const s = window.__songStatueStats?.();
+    return Boolean(s && s.requested > 0 && (s.mounted + s.failed) >= s.requested);
+  }, null, { timeout: 30000 });
+  const mainStatues = await pM.evaluate(() => window.__songStatueStats?.() || null);
+  report.mainStatues = mainStatues;
+  check('main.statuesMounted', Boolean(mainStatues && mainStatues.mounted >= 5 && mainStatues.failed === 0), JSON.stringify(mainStatues));
+
   await pM.evaluate(() => {
     const g = window.__game;
     const qc = g.world.mountainSanctuaries.abbeys.find(a => a.id === 'qingcheng-abbey');
@@ -194,8 +220,25 @@ try {
       g.camera.lookAt(qc.x, fy + 2.2, qc.z - 12.0);
     }
   });
-  await pM.waitForTimeout(1400);
+  await pM.waitForTimeout(900);
   await pM.screenshot({ path: path.join(OUT_DIR, 'main_daoist_abbey.png') });
+
+  // 5b) 太虚紫霞观（名山古朴三清尊神坛 `statue-sanqing-mountain.glb`）实景核验
+  await pM.evaluate(() => {
+    const g = window.__game;
+    const zx = g.world.mountainSanctuaries.abbeys.find(a => a.id === 'zixia-abbey') || g.world.mountainSanctuaries.abbeys[1];
+    if (!zx) return;
+    const insideZ = zx.z - 5.2;
+    const fy = g.world.surfaceYAt(zx.x, insideZ);
+    g.sim.state.player.position = [zx.x, fy, insideZ];
+    g.sim.state.player.yaw = 0;
+    if (g.camera) {
+      g.camera.position.set(zx.x, fy + 2.6, insideZ + 4.4);
+      g.camera.lookAt(zx.x, fy + 2.2, zx.z - 12.0);
+    }
+  });
+  await pM.waitForTimeout(900);
+  await pM.screenshot({ path: path.join(OUT_DIR, 'main_daoist_abbey_mountain.png') });
 
   const smokeOk = await pM.evaluate(() => {
     const g = window.__game;

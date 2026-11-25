@@ -4,6 +4,7 @@ import { getSongArchKitMaterials, getSongArchTextures } from './song-architectur
 import { buildParametricSongFigure } from './song-human-parametric.js';
 import { registerSkinnedShowcaseActor } from './instanced-morph-pipeline.js';
 import { pushAlignedOrObbCollider } from './song-metrics.js';
+import { mountSongSculptedStatue } from './song-statue-assets.js';
 
 function makeInteriorColliderHelper(colliders, transform) {
   if (!colliders || !transform) return () => {};
@@ -723,18 +724,22 @@ export function furnishTempleBuddhaHall(parent, {
     }
   }
 
-  // 2) 中央汉白玉须弥仰莲佛座 + 博物馆级精雕鎏金坐佛（大殿支持「横三世佛」三尊宏伟并供！）
-  const budZ = cz - depth * 0.24;
+  // 2) 中央汉白玉须弥仰莲佛座 + 3A 精雕 PBR 释迦牟尼一佛二弟子 / 横三世佛（浏览器端自动无缝替换占位程序化佛像！）
+  const budZ = cz - depth * (depth >= 12 ? 0.27 : 0.25);
   const sSc = Math.max(0.95, Math.min(1.65, statueScale));
   const useTriple = tripleBuddha || width >= 17.0;
+  const buddhaFallback = new THREE.Group();
+  buddhaFallback.name = 'temple-buddha-procedural-fallback';
+  g.add(buddhaFallback);
+  const buddhaFallbackCraft = createCraftCollector(buddhaFallback, 'temple-buddha-fallback-craft');
   const mountBuddhaAt = (bx, sc) => {
     if (Math.abs(sc - 1.0) < 0.02) {
-      buildSculptedShakyamuniBuddha(g, craft, bx, floorY, budZ);
+      buildSculptedShakyamuniBuddha(buddhaFallback, buddhaFallbackCraft, bx, floorY, budZ);
     } else {
       const holder = new THREE.Group();
       holder.position.set(bx, floorY, budZ);
       holder.scale.setScalar(sc);
-      g.add(holder);
+      buddhaFallback.add(holder);
       const subCraft = createCraftCollector(holder, 'temple-buddha-scaled-craft');
       buildSculptedShakyamuniBuddha(holder, subCraft, 0, 0, 0);
       subCraft.flush();
@@ -742,15 +747,41 @@ export function furnishTempleBuddhaHall(parent, {
     pushCol(bx, floorY, budZ, 4.1 * sc, 4.4 * sc, 2.55 * sc);
   };
   mountBuddhaAt(cx, sSc);
-  const sideOff = useTriple ? Math.min(width * 0.27, 4.8 * sSc) : 0;
+  const sideOff = useTriple
+    ? (width >= 30 ? width * 0.255 : Math.min(width * 0.27, 4.8 * sSc))
+    : 0;
   if (useTriple) {
     const sideSc = sSc * 0.86;
     mountBuddhaAt(cx - sideOff, sideSc);
     mountBuddhaAt(cx + sideOff, sideSc);
   }
+  buddhaFallbackCraft.flush();
+
+  // 浏览器端挂载博物馆级 3D PBR 释迦牟尼大佛（主尊：一佛二弟子；横三世佛左右胁侍：释迦牟尼单尊坐佛！）
+  mountSongSculptedStatue(g, {
+    key: 'shakyamuni-triad',
+    pos: [cx, floorY + 0.04, budZ],
+    rotY: 0,
+    targetHeight: Math.min(height - 0.55, 3.85 * sSc),
+    maxWidth: useTriple ? (sideOff * 1.42) : (width * 0.62),
+    maxDepth: depth * 0.34,
+    fallbackGroup: buddhaFallback,
+  });
+  if (useTriple) {
+    for (const sx of [-sideOff, sideOff]) {
+      mountSongSculptedStatue(g, {
+        key: 'shakyamuni-solo',
+        pos: [cx + sx, floorY + 0.04, budZ + 0.15],
+        rotY: 0,
+        targetHeight: Math.min(height - 0.80, 3.40 * sSc * 0.88),
+        maxWidth: sideOff * 0.82,
+        maxDepth: depth * 0.30,
+      });
+    }
+  }
 
   // 3) 佛前红木须弥长供案（博山鎏金香炉燃三炷清香 + 双红烛高台 + 青瓷莲花宝瓶 + 经卷木鱼！）
-  const altarZ = cz + depth * 0.04;
+  const altarZ = cz + depth * (depth >= 12 ? 0.07 : 0.05);
   const altarW = Math.min(8.4, Math.max(4.4, width * 0.32));
   addPart(g, new THREE.BoxGeometry(altarW, 0.94, 0.98), im.vermilion, [cx, floorY + 0.47, altarZ]);
   craft.box([altarW - 0.45, 0.68, 0.06], [cx, floorY + 0.48, altarZ + 0.51], 0xd9a83e);
@@ -893,6 +924,7 @@ export function furnishDaoistSanqingHall(parent, {
   plaqueMat = null,
   withPointLight = true,
   statueScale = 1.0,
+  sanqingVariant = 'imperial', // 'imperial' 皇家彩塑三清 | 'mountain' 名山古朴三清 | 'zhenwu' 真武大帝主殿
   colliders = null,
   colliderTransform = null,
 } = {}) {
@@ -929,14 +961,32 @@ export function furnishDaoistSanqingHall(parent, {
     }
   }
 
-  // 2) 北坛「三清尊神」（中：玉清元始天尊 · 东：上清灵宝天尊 · 西：太清道德天尊！）
-  const deityZ = cz - depth * 0.25;
+  // 2) 北坛「三清尊神 / 真武大帝」（浏览器端自动无缝升级为 3D PBR 精雕彩塑神像！）
+  const deityZ = cz - depth * 0.27;
   const sSc = Math.max(0.95, Math.min(1.55, statueScale));
   const spacing = Math.min(width * 0.24, 3.6 * sSc);
-  buildSculptedDaoistDeity(g, craft, cx, floorY, deityZ, { robeHex: 0x204d5c, sashHex: 0xe2b444, scale: sSc * 1.06, emblem: 'pearl' });
-  buildSculptedDaoistDeity(g, craft, cx - spacing, floorY, deityZ + 0.15, { robeHex: 0x2d6452, sashHex: 0xd8a83c, scale: sSc * 0.96, emblem: 'ruyi' });
-  buildSculptedDaoistDeity(g, craft, cx + spacing, floorY, deityZ + 0.15, { robeHex: 0x7c2d24, sashHex: 0xd8a83c, scale: sSc * 0.96, emblem: 'whisk' });
+  const daoFallback = new THREE.Group();
+  daoFallback.name = 'daoist-sanqing-procedural-fallback';
+  g.add(daoFallback);
+  const daoFallbackCraft = createCraftCollector(daoFallback, 'daoist-sanqing-fallback-craft');
+  buildSculptedDaoistDeity(daoFallback, daoFallbackCraft, cx, floorY, deityZ, { robeHex: 0x204d5c, sashHex: 0xe2b444, scale: sSc * 1.06, emblem: 'pearl' });
+  buildSculptedDaoistDeity(daoFallback, daoFallbackCraft, cx - spacing, floorY, deityZ + 0.15, { robeHex: 0x2d6452, sashHex: 0xd8a83c, scale: sSc * 0.96, emblem: 'ruyi' });
+  buildSculptedDaoistDeity(daoFallback, daoFallbackCraft, cx + spacing, floorY, deityZ + 0.15, { robeHex: 0x7c2d24, sashHex: 0xd8a83c, scale: sSc * 0.96, emblem: 'whisk' });
+  daoFallbackCraft.flush();
   pushCol(cx, floorY, deityZ + 0.08, spacing * 2 + 2.8 * sSc, 3.6 * sSc, 2.2 * sSc);
+
+  const daoStatueKey = sanqingVariant === 'mountain'
+    ? 'sanqing-mountain'
+    : (sanqingVariant === 'zhenwu' ? 'zhenwu' : 'sanqing-imperial');
+  mountSongSculptedStatue(g, {
+    key: daoStatueKey,
+    pos: [cx, floorY + 0.04, deityZ + 0.08],
+    rotY: 0,
+    targetHeight: Math.min(height - 0.50, (daoStatueKey === 'zhenwu' ? 3.85 : 3.55) * sSc),
+    maxWidth: Math.min(width * 0.72, spacing * 2.55 + 2.4),
+    maxDepth: depth * 0.43,
+    fallbackGroup: daoFallback,
+  });
 
   if (plaqueMat) {
     addPart(g, new THREE.BoxGeometry(3.2, 0.72, 0.14), im.wood, [cx, floorY + Math.min(height - 0.65, 3.85), deityZ + 1.2], [0.14, 0, 0]);
@@ -944,7 +994,7 @@ export function furnishDaoistSanqingHall(parent, {
   }
 
   // 3) 玄门长供案（七星长明油灯 + 三足青铜八卦丹鼎 + 灵签筒 + 道藏经匣！）
-  const altarZ = cz - depth * 0.01;
+  const altarZ = cz + depth * 0.03;
   const altarW = Math.min(7.8, Math.max(4.8, width * 0.34));
   addPart(g, new THREE.BoxGeometry(altarW, 0.94, 0.98), im.vermilion, [cx, floorY + 0.47, altarZ]);
   craft.box([altarW - 0.45, 0.70, 0.06], [cx, floorY + 0.48, altarZ + 0.51], 0x255a58); // 翠青道坛桌围
@@ -1102,16 +1152,31 @@ export function furnishRearSanctumHall(parent, {
   craft.box([2.4, 0.03, depth - 1.4], [cx, floorY + 0.055, cz + 0.5], isYuhuang ? 0x24565c : 0x8e241c);
   addCofferedCeiling(g, cx, floorY + height - 0.16, cz, width, depth, true);
 
-  // 北侧主尊（玉皇大帝金座 / 慈航观音像）
-  const deityZ = cz - depth * 0.24;
+  // 北侧主尊（道观后殿供奉 3D PBR「真武大帝 · 荡魔天尊」，佛寺藏经阁供奉 3D PBR「释迦牟尼坐佛」！）
+  const deityZ = cz - depth * 0.26;
   const sc = width >= 22 ? 1.28 : 0.98;
-  buildSculptedDaoistDeity(g, craft, cx, floorY, deityZ, {
+  const rearFallback = new THREE.Group();
+  rearFallback.name = isYuhuang ? 'daoist-zhenwu-procedural-fallback' : 'temple-sutra-procedural-fallback';
+  g.add(rearFallback);
+  const rearFallbackCraft = createCraftCollector(rearFallback, `${rearFallback.name}-craft`);
+  buildSculptedDaoistDeity(rearFallback, rearFallbackCraft, cx, floorY, deityZ, {
     robeHex: isYuhuang ? 0xc9962c : 0xe4dcd0,
     sashHex: isYuhuang ? 0x9b241e : 0xd8a83c,
     scale: sc,
     emblem: isYuhuang ? 'emperor' : 'pearl',
   });
+  rearFallbackCraft.flush();
   pushCol(cx, floorY, deityZ, 2.8 * sc, 3.4 * sc, 2.0 * sc);
+
+  mountSongSculptedStatue(g, {
+    key: isYuhuang ? 'zhenwu' : 'shakyamuni-solo',
+    pos: [cx, floorY + 0.04, deityZ],
+    rotY: 0,
+    targetHeight: Math.min(height - 0.48, (isYuhuang ? 3.55 : 3.30) * sc),
+    maxWidth: width * 0.54,
+    maxDepth: depth * 0.36,
+    fallbackGroup: rearFallback,
+  });
 
   // 东西两侧顶天立地北宋雕木经橱书架（《大藏经》/《万寿道藏》满架金卷！）
   const shelfX = width * 0.5 - 1.15;
