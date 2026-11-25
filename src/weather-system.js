@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { updateGlobalWind, createWindGustRibbons, getGlobalWindState } from './wind-field.js';
 import { createWeatherRainTSLMaterial, createWeatherSplashTSLMaterial } from './tsl/vfx-world-node.js';
+import { SONG_MOUNTAIN_LIGHT_UNIFORMS } from './song-shaders.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -226,10 +227,14 @@ export function createWeatherSystem({
   let baseSunIntensity = rendering?.sun?.intensity ?? 1.52;
   let baseHemiIntensity = null;
   let hemiLight = null;
+  const fogSyncedWaters = [];
   scene.traverse(obj => {
     if (obj.isHemisphereLight && !hemiLight) {
       hemiLight = obj;
       baseHemiIntensity = obj.intensity;
+    }
+    if (obj.isWater && obj.material?.uniforms?.uFogColor) {
+      fogSyncedWaters.push(obj.material.uniforms);
     }
   });
 
@@ -628,6 +633,15 @@ export function createWeatherSystem({
       const farMul = THREE.MathUtils.lerp(1.0, preset.fogFarScale, Math.max(localAtmosphereWeight, smoothMist * 0.5));
       scene.fog.near = baseFog.near * nearMul;
       scene.fog.far = baseFog.far * farMul;
+      SONG_MOUNTAIN_LIGHT_UNIFORMS.uFogColor.value.copy(scene.fog.color);
+      SONG_MOUNTAIN_LIGHT_UNIFORMS.uFogNear.value = scene.fog.near;
+      SONG_MOUNTAIN_LIGHT_UNIFORMS.uFogFar.value = scene.fog.far;
+      for (let i = 0; i < fogSyncedWaters.length; i++) {
+        const wu = fogSyncedWaters[i];
+        wu.uFogColor.value.copy(scene.fog.color);
+        wu.uFogNear.value = scene.fog.near;
+        wu.uFogFar.value = scene.fog.far;
+      }
     }
     if (rendering?.sun) {
       const sunMul = THREE.MathUtils.lerp(1.0, preset.sunScale, clamp(lastFocusIntensity * 0.85 + smoothMist * 0.35, 0, 1));

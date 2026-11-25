@@ -52,11 +52,14 @@ export function createSongSkyDome({ radius = 420 } = {}) {
     const elev = clamp(dir.y, 0.0, 1.0);
     const belowH = clamp(dir.y.negate(), 0.0, 1.0);
 
-    // 3-stop Northern Song silk & mineral pigment sky gradient
-    const horizonToMid = mix(uSkyHorizon, uSkyMid, smoothstep(0.0, 0.24, elev));
-    const upperSky = mix(horizonToMid, uSkyZenith, smoothstep(0.22, 0.72, elev));
-    const lowerSky = mix(uSkyHorizon, uSkyHorizon.mul(0.76), pow(belowH, 0.55));
+    // 3-stop Northern Song silk & mineral pigment sky gradient with soft horizon haze cushion
+    const horizonToMid = mix(uSkyHorizon, uSkyMid, smoothstep(0.0, 0.26, elev));
+    const upperSky = mix(horizonToMid, uSkyZenith, smoothstep(0.22, 0.74, elev));
+    const lowerSky = mix(uSkyHorizon, uSkyHorizon.mul(0.84), pow(belowH, 0.55));
     const baseSky = select(dir.y.greaterThanEqual(0.0), upperSky, lowerSky).toVar();
+    // Soft aged-silk horizon veil so distant water & peaks dissolve seamlessly into the sky band
+    const horizonVeil = exp(abs(dir.y).mul(-14.0)).mul(0.18);
+    baseSky.assign(mix(baseSky, uSkyHorizon, horizonVeil));
 
     // Physical Mie forward scatter + solar aureole + warm horizon silk glow
     const sunDirN = normalize(uSunDir);
@@ -90,8 +93,13 @@ export function createSongSkyDome({ radius = 420 } = {}) {
     fog: false,
   });
   material.colorNode = skyColorNode;
-  // 顶点始终以当前活跃相机（主相机 / 平面水镜虚像相机 / PMREM 立方体相机）为中心投影，半径 420m 严格小于一切 camera.far，彻底消除天空穹顶被远裁切面切出的巨大浅黄多边形圆洞！
-  material.vertexNode = cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(positionGeometry.add(cameraPosition), 1.0));
+  // 顶点以当前活跃相机为中心投影并将裁剪深度固定为 0.9995*w：
+  // 1) 彻底免疫 camera.far 远裁切面（绝不出现浅黄多边形空洞）；
+  // 2) 彻底免疫 reflector() 平面水镜的斜近裁切面（根除江面 420m 处天空倒影突断成黑绿锯齿阶梯带！）
+  material.vertexNode = Fn(() => {
+    const clipPos = cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(positionGeometry.add(cameraPosition), 1.0));
+    return vec4(clipPos.x, clipPos.y, clipPos.w.mul(0.9995), clipPos.w);
+  })();
 
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 36, 22), material);
   mesh.name = 'qinglv-morning-sky';
@@ -215,7 +223,10 @@ export function createBianliangSkyDome({ radius = 420 } = {}) {
     fog: false,
   });
   material.colorNode = skyNode;
-  material.vertexNode = cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(positionGeometry.add(cameraPosition), 1.0));
+  material.vertexNode = Fn(() => {
+    const clipPos = cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(positionGeometry.add(cameraPosition), 1.0));
+    return vec4(clipPos.x, clipPos.y, clipPos.w.mul(0.9995), clipPos.w);
+  })();
 
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 36, 20), material);
   mesh.name = 'bianliang-sky-dome';

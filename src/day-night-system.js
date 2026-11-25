@@ -60,8 +60,8 @@ const KEYFRAMES = [
     sunGlow: [0.04, 0.07, 0.13],
     scatter: 0.0,
     fogHex: 0x132235,
-    fogNear: 560,
-    fogFar: 5200,
+    fogNear: 380,
+    fogFar: 3250,
     sunHex: 0x8fb8e8,
     waterSunHex: 0x9ec8f5,
     sunIntensity: 0.20,
@@ -84,8 +84,8 @@ const KEYFRAMES = [
     sunGlow: [0.08, 0.09, 0.14],
     scatter: 0.02,
     fogHex: 0x1f2f44,
-    fogNear: 560,
-    fogFar: 5200,
+    fogNear: 380,
+    fogFar: 3250,
     sunHex: 0x9ec0e8,
     waterSunHex: 0xaad0f5,
     sunIntensity: 0.21,
@@ -108,8 +108,8 @@ const KEYFRAMES = [
     sunGlow: [0.34, 0.16, 0.07],
     scatter: 0.08,
     fogHex: 0xcab6af,
-    fogNear: 540,
-    fogFar: 5200,
+    fogNear: 360,
+    fogFar: 3300,
     sunHex: 0xffb98a,
     waterSunHex: 0xffc89e,
     sunIntensity: 1.05,
@@ -132,8 +132,8 @@ const KEYFRAMES = [
     sunGlow: [0.18, 0.12, 0.04],
     scatter: 0.13,
     fogHex: 0xdcd3b6,
-    fogNear: 640,
-    fogFar: 5800,
+    fogNear: 420,
+    fogFar: 3500,
     sunHex: 0xffeacc,
     waterSunHex: 0xffedcc,
     sunIntensity: 1.52,
@@ -156,8 +156,8 @@ const KEYFRAMES = [
     sunGlow: [0.15, 0.13, 0.06],
     scatter: 0.15,
     fogHex: 0xdadbc6,
-    fogNear: 680,
-    fogFar: 6000,
+    fogNear: 450,
+    fogFar: 3650,
     sunHex: 0xfff3dc,
     waterSunHex: 0xfff5e0,
     sunIntensity: 1.66,
@@ -180,8 +180,8 @@ const KEYFRAMES = [
     sunGlow: [0.28, 0.15, 0.04],
     scatter: 0.12,
     fogHex: 0xdec49c,
-    fogNear: 610,
-    fogFar: 5600,
+    fogNear: 400,
+    fogFar: 3450,
     sunHex: 0xffd29a,
     waterSunHex: 0xffd8a6,
     sunIntensity: 1.42,
@@ -204,8 +204,8 @@ const KEYFRAMES = [
     sunGlow: [0.58, 0.21, 0.04],
     scatter: 0.07,
     fogHex: 0xd89668,
-    fogNear: 540,
-    fogFar: 5200,
+    fogNear: 360,
+    fogFar: 3300,
     sunHex: 0xff9248,
     waterSunHex: 0xffa458,
     sunIntensity: 1.18,
@@ -228,8 +228,8 @@ const KEYFRAMES = [
     sunGlow: [0.10, 0.08, 0.12],
     scatter: 0.01,
     fogHex: 0x1d2b40,
-    fogNear: 550,
-    fogFar: 5200,
+    fogNear: 370,
+    fogFar: 3250,
     sunHex: 0x9abde6,
     waterSunHex: 0xa6caf2,
     sunIntensity: 0.22,
@@ -252,8 +252,8 @@ const KEYFRAMES = [
     sunGlow: [0.04, 0.07, 0.13],
     scatter: 0.0,
     fogHex: 0x132235,
-    fogNear: 560,
-    fogFar: 5200,
+    fogNear: 380,
+    fogFar: 3250,
     sunHex: 0x8fb8e8,
     waterSunHex: 0x9ec8f5,
     sunIntensity: 0.20,
@@ -863,14 +863,38 @@ export function createDayNightSystem({
     // 同步雾效基准与光照基准给天气系统，使晴雨烟岚与昼夜晨昏完美叠加！
     if (!photoMode) {
       if (scene.fog) {
+        const fogBounds = scene.userData?.fogBounds;
+        const maxFar = fogBounds?.far ?? 3650;
+        const nearScale = fogBounds?.near ? (fogBounds.near / 420) : 1.0;
         scene.fog.color.setHex(sample.fogHex);
-        scene.fog.near = sample.fogNear;
-        scene.fog.far = sample.fogFar;
+        scene.fog.near = Math.min(maxFar * 0.35, sample.fogNear * nearScale);
+        scene.fog.far = Math.min(maxFar, sample.fogFar);
       }
       if (rendering?.sun) rendering.sun.intensity = sample.sunIntensity;
       if (rendering?.hemisphere) rendering.hemisphere.intensity = sample.hemiIntensity;
       if (renderer) renderer.toneMappingExposure = sample.exposure;
       weather?.syncBaseFog?.();
+    }
+
+    // 同步青绿远山与大江水面的远景雾色/天际色，确保晨昏晴夜水天一色无断层！
+    if (scene.fog) {
+      SONG_MOUNTAIN_LIGHT_UNIFORMS.uFogColor.value.copy(scene.fog.color);
+      SONG_MOUNTAIN_LIGHT_UNIFORMS.uFogNear.value = scene.fog.near;
+      SONG_MOUNTAIN_LIGHT_UNIFORMS.uFogFar.value = scene.fog.far;
+    }
+    const waterList = world?.waterMeshes;
+    if (Array.isArray(waterList)) {
+      for (let i = 0; i < waterList.length; i++) {
+        const u = waterList[i]?.material?.uniforms;
+        if (!u) continue;
+        if (u.uSkyHorizon) u.uSkyHorizon.value.setRGB(...sample.skyHorizon);
+        if (u.uSkyMid) u.uSkyMid.value.setRGB(...sample.skyMid);
+        if (scene.fog) {
+          if (u.uFogColor) u.uFogColor.value.copy(scene.fog.color);
+          if (u.uFogNear) u.uFogNear.value = scene.fog.near;
+          if (u.uFogFar) u.uFogFar.value = scene.fog.far;
+        }
+      }
     }
 
     // 星空、皓月与晨昏金乌位置

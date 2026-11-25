@@ -220,7 +220,7 @@ renderer.setSize(innerWidth,innerHeight,false);
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 const scene=new THREE.Scene();
 scene.background=new THREE.Color(0xdcd3b6);
-scene.fog=new THREE.Fog(0xdcd3b6,640,5800);
+scene.fog=new THREE.Fog(0xdcd3b6,420,3500);
 const camera=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,.15,6800);
 bootMark('renderer-ready');
 const defaultQualityByGpu=(gpuInfo?.isIntegrated||gpuInfo?.isSoftware)?'medium':'high';
@@ -1703,9 +1703,9 @@ function frame(now){
   requestAnimationFrame(frame);
 }
 const qualityPresets={
-  high:{pixelRatio:1.25,shadows:true,shadowSize:1536,far:4400,fogFar:3900,moss:true,mist:true},
-  medium:{pixelRatio:1.0,shadows:true,shadowSize:1024,far:3800,fogFar:3400,moss:true,mist:true},
-  low:{pixelRatio:0.85,shadows:false,shadowSize:512,far:3100,fogFar:2800,moss:false,mist:false},
+  high:{pixelRatio:1.25,shadows:true,shadowSize:1536,far:4600,fogNear:420,fogFar:3500,moss:true,mist:true},
+  medium:{pixelRatio:1.0,shadows:true,shadowSize:1024,far:4000,fogNear:380,fogFar:3100,moss:true,mist:true},
+  low:{pixelRatio:0.85,shadows:false,shadowSize:512,far:3200,fogNear:340,fogFar:2550,moss:false,mist:false},
 };
 const savedQuality=initialQuality;
 function applyQuality(level,persist=true){
@@ -1719,8 +1719,9 @@ function applyQuality(level,persist=true){
     if(rendering.sun.shadow.map){rendering.sun.shadow.map.dispose();rendering.sun.shadow.map=null;}
   }
   camera.far=preset.far;camera.updateProjectionMatrix();
-  if(scene.fog&&!photoMode)scene.fog.far=preset.fogFar;
-  if(photoDefaults.fog)photoDefaults.fog.far=preset.fogFar;
+  scene.userData.fogBounds={near:preset.fogNear,far:preset.fogFar};
+  if(scene.fog&&!photoMode){scene.fog.near=preset.fogNear;scene.fog.far=preset.fogFar;}
+  if(photoDefaults.fog){photoDefaults.fog.near=preset.fogNear;photoDefaults.fog.far=preset.fogFar;}
   weather.syncBaseFog();
   scene.traverse(object=>{
     if(object.name==='painted-moss-dots')object.visible=preset.moss;

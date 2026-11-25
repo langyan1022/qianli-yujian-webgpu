@@ -50,6 +50,9 @@ export const SONG_MOUNTAIN_LIGHT_UNIFORMS = {
   uNightFactor: uniform(0.0),
   uMistColor: uniform(new THREE.Color(0.74, 0.72, 0.59)),
   uSunDir: uniform(new THREE.Vector3(-0.66, 0.62, 0.43).normalize()),
+  uFogColor: uniform(new THREE.Color(0xdcd3b6)),
+  uFogNear: uniform(420.0),
+  uFogFar: uniform(3500.0),
 };
 
 export const SONG_TERRAIN_TIME_UNIFORM = uniform(0.0);
@@ -75,6 +78,9 @@ export function applySongMountainTSL(material, { timeUniform = null, isEarth = f
   const uNightFactor = SONG_MOUNTAIN_LIGHT_UNIFORMS.uNightFactor;
   const uMistColor = SONG_MOUNTAIN_LIGHT_UNIFORMS.uMistColor;
   const uSunDir = SONG_MOUNTAIN_LIGHT_UNIFORMS.uSunDir;
+  const uFogColor = SONG_MOUNTAIN_LIGHT_UNIFORMS.uFogColor;
+  const uFogNear = SONG_MOUNTAIN_LIGHT_UNIFORMS.uFogNear;
+  const uFogFar = SONG_MOUNTAIN_LIGHT_UNIFORMS.uFogFar;
 
   if (isEarth) {
     target.postDiffuseColorNode = Fn(() => {
@@ -154,7 +160,13 @@ export function applySongMountainTSL(material, { timeUniform = null, isEarth = f
       const earthPigment = mix(mix(wetSilt, ochreSand, shoreT), grassPigment, meadowT)
         .mul(float(0.90).add(sweepStroke.mul(0.14)).add(mossGrain.mul(0.06)));
 
-      return mix(diffuseColor.rgb, earthPigment, 0.84);
+      // 远景平远青霭渐融（远洲与远岸低坡随距离柔和淡化对比，与江水烟波自然衔接，杜绝远岛生硬剪纸感）
+      const aerialDist = smoothstep(340.0, 1950.0, viewDist);
+      const riverShoreMist = exp(max(0.0, h).div(-7.5)).mul(0.32);
+      const aerialWash = clamp(aerialDist.mul(float(0.34).add(riverShoreMist)), 0.0, 0.56).mul(mix(1.0, 0.35, uNightFactor));
+      const earthHazeCol = mix(uMistColor, uFogColor, 0.52);
+      const shadedEarth = mix(diffuseColor.rgb, earthPigment, 0.84);
+      return mix(shadedEarth, earthHazeCol, aerialWash);
     });
   } else {
     // Five-tier Northern Song Blue-Green Mineral Mountain Pigments + 披麻皴 / 斧劈皴 + 金碧山脊 + 山腰烟岚
@@ -225,15 +237,18 @@ export function applySongMountainTSL(material, { timeUniform = null, isEarth = f
       const waistCenter = float(48.0).add(cloudWave.mul(36.0));
       const waistArg = wp.y.sub(waistCenter).div(26.0);
       const waistBand = exp(waistArg.mul(waistArg).negate());
-      const waterMist = exp(pow(max(0.0, wp.y.add(1.0)).div(13.0), 1.6).negate());
-      const distMask = smoothstep(280.0, 1380.0, viewDist);
+      const waterMist = exp(pow(max(0.0, wp.y.add(1.0)).div(15.0), 1.5).negate());
+      const distMask = smoothstep(260.0, 1380.0, viewDist);
+      // 远山三远层次烟岚：近山青翠明朗 -> 中山青灰烟腰 -> 远山柔和化入绢素远空
+      const farDepthVeil = smoothstep(520.0, 2250.0, viewDist).mul(float(0.24).add(waterMist.mul(0.22)));
       const mistAmount = clamp(
-        waistBand.mul(0.32).add(waterMist.mul(0.22)).mul(float(0.55).add(cloudWave.mul(0.75))).mul(distMask),
+        waistBand.mul(0.34).add(waterMist.mul(0.26)).mul(float(0.55).add(cloudWave.mul(0.75))).mul(distMask).add(farDepthVeil),
         0.0,
-        0.40,
-      ).mul(mix(1.0, 0.25, uNightFactor));
+        0.52,
+      ).mul(mix(1.0, 0.24, uNightFactor));
+      const layeredMistTint = mix(uMistColor, uFogColor, smoothstep(700.0, 2200.0, viewDist).mul(0.55));
 
-      return goldGlow.add(uMistColor.mul(mistAmount.mul(0.65)));
+      return goldGlow.add(layeredMistTint.mul(mistAmount.mul(0.68)));
     })();
   }
 

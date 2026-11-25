@@ -177,7 +177,7 @@ export function createRiver({ usePlanarReflection = true } = {}) {
     sunColorHex: 0xfff0c8,
     waterColorHex: 0x29685e,
     usePlanarReflection,
-    reflectionScale: 0.24,
+    reflectionScale: 0.36,
   });
 
   const geometry = new THREE.PlaneGeometry(52000, 36000, 520, 190);

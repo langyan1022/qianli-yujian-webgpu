@@ -15,6 +15,7 @@ import {
 } from './song-creatures.js';
 import { compilePlainWater } from './plains-and-basins.js';
 import { createRealisticLotusSystem } from './waterfront-kit.js';
+import { createWaterwheelStreamTSLMaterial, createWaterwheelFoamRingTSLMaterial } from './tsl/water-node.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -970,31 +971,25 @@ export function createSongVignettes({
   };
 
   // --------------------------------------------------------------------------
-  // 小景构建器 G：宋式高架竹筒提水大筒车（2.86m 浸水巨轮 + 沉水青石礅立架 + 青石受水蓄池与引水石槽 + 柔透水帘！）
+  // 小景构建器 G：宋式高架竹筒提水大筒车（2.86m 浸水巨轮 + 沉水青石礅立架 + 活水枧槽 + 飞瀑水珠 + 涟漪蓄池 + 流动引水石渠！）
   // --------------------------------------------------------------------------
-  const waterCurtainMat = new THREE.MeshStandardMaterial({
-    color: 0x8cc6be,
-    emissive: 0x16383a,
-    emissiveIntensity: 0.14,
-    roughness: 0.18,
-    metalness: 0.08,
+  const chuteWaterMat = createWaterwheelStreamTSLMaterial({ timeUniform: vignetteTime, mode: 'chute', speed: 2.85, flowAxis: 'u', flowSign: 1, repeatAlong: 3.8 });
+  const basinWaterMat = createWaterwheelStreamTSLMaterial({ timeUniform: vignetteTime, mode: 'basin', speed: 2.4, repeatAlong: 2.6 });
+  const ditchWaterMat = createWaterwheelStreamTSLMaterial({ timeUniform: vignetteTime, mode: 'ditch', speed: 2.35, flowAxis: 'v', flowSign: 1, repeatAlong: 3.2 });
+  const topPourMat = createWaterwheelStreamTSLMaterial({ timeUniform: vignetteTime, mode: 'cascade', speed: 3.2, repeatAlong: 3.0, pulseRate: 4.4 });
+  const spoutCascadeMat = createWaterwheelStreamTSLMaterial({ timeUniform: vignetteTime, mode: 'cascade', speed: 3.9, repeatAlong: 3.6 });
+  const scoopDripMat = createWaterwheelStreamTSLMaterial({ timeUniform: vignetteTime, mode: 'drip', speed: 3.1, repeatAlong: 4.5 });
+  const basinSplashMat = createWaterwheelFoamRingTSLMaterial({ timeUniform: vignetteTime, isRiverChurn: false });
+  const riverChurnMat = createWaterwheelFoamRingTSLMaterial({ timeUniform: vignetteTime, isRiverChurn: true });
+  const splashDropMat = new THREE.MeshBasicMaterial({
+    color: 0xe6f8f5,
     transparent: true,
-    opacity: 0.56,
-    side: THREE.DoubleSide,
+    opacity: 0.78,
     depthWrite: false,
   });
-  waterCurtainMat.userData.noCastShadow = true;
-
-  const waterFoamRingMat = new THREE.MeshStandardMaterial({
-    color: 0xbde0da,
-    roughness: 0.34,
-    metalness: 0.04,
-    transparent: true,
-    opacity: 0.46,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-  waterFoamRingMat.userData.noCastShadow = true;
+  splashDropMat.userData.noCastShadow = true;
+  splashDropMat.userData.noConsolidate = true;
+  const sharedDropGeo = new THREE.SphereGeometry(0.055, 6, 5);
 
   const addRiverBambooWaterwheel = (bankX, bankZ, waterX, waterZ, seed = 1) => {
     const bankG = groundAt(bankX, bankZ);
@@ -1051,49 +1046,119 @@ export function createSongVignettes({
     box(flumeGrp, [flumeLen, 0.10, 0.58], [0, 0, 0], mats.woodLight);
     box(flumeGrp, [flumeLen, 0.28, 0.075], [0, 0.14, -0.26], mats.wood);
     box(flumeGrp, [flumeLen, 0.28, 0.075], [0, 0.14, 0.26], mats.wood);
-    box(flumeGrp, [flumeLen - 0.14, 0.06, 0.42], [0, 0.08, 0], flumeWaterMat);
+    // 槽内深碧底层 + 高细分 TSL 顺坡奔流活水面（uv.x=0 筒车端 -> uv.x=1 槽口端，水纹与白沫沿槽疾流而下！）
+    box(flumeGrp, [flumeLen - 0.16, 0.045, 0.42], [0, 0.068, 0], flumeWaterMat);
+    const chuteWater = new THREE.Mesh(new THREE.PlaneGeometry(flumeLen - 0.08, 0.43, 24, 4), chuteWaterMat);
+    chuteWater.rotation.x = -Math.PI * 0.5;
+    chuteWater.position.set(0.02, 0.118, 0);
+    chuteWater.castShadow = false;
+    chuteWater.receiveShadow = true;
+    flumeGrp.add(chuteWater);
+    dynamic.push(chuteWater);
 
-    // 岸畔扎实落地的「青石蓄水承水池 + 石砌引水灌溉水渠」（取代直接白水冲向干草野花！）
+    // 岸畔扎实落地的「青石蓄水承水池 + 石砌引水灌溉水渠」（蓄池动态同心涟漪 + 石渠活水长流！）
     const basinGrp = new THREE.Group();
     basinGrp.position.set(landAnchorX, landAnchorG, landAnchorZ);
     basinGrp.rotation.y = Math.atan2(alongX, alongZ);
     root.add(basinGrp);
-    // 沉地石基座 + 四周青石池帮 + 碧波蓄水面
+    // 沉地石基座 + 四周青石池帮 + 动态同心涟漪蓄水面
     box(basinGrp, [1.85, 0.95, 1.85], [0, -0.26, 0], stone);
-    box(basinGrp, [1.56, 0.14, 1.56], [0, 0.28, 0], flumeWaterMat);
+    box(basinGrp, [1.56, 0.10, 1.56], [0, 0.25, 0], flumeWaterMat);
+    const basinWater = new THREE.Mesh(new THREE.PlaneGeometry(1.56, 1.56, 12, 12), basinWaterMat);
+    basinWater.rotation.x = -Math.PI * 0.5;
+    basinWater.position.set(0, 0.345, 0);
+    basinWater.castShadow = false;
+    basinWater.receiveShadow = true;
+    basinGrp.add(basinWater);
+    dynamic.push(basinWater);
     box(basinGrp, [1.85, 0.44, 0.22], [0, 0.22, -0.82], stone);
     box(basinGrp, [1.85, 0.44, 0.22], [0, 0.22, 0.82], stone);
     box(basinGrp, [0.22, 0.44, 1.44], [-0.82, 0.22, 0], stone);
     box(basinGrp, [0.22, 0.44, 1.44], [0.82, 0.22, 0], stone);
-    // 向岸内延伸 2.6m 的青石引水灌溉浅渠（清晰展现水车提水入田的真实宋代水利结构！）
+    // 向岸内延伸 2.6m 的青石引水灌溉浅渠（uv.y=0 池口 -> uv.y=1 渠尾，溪流潺潺流出！）
     box(basinGrp, [0.92, 0.52, 2.6], [0, -0.10, -2.05], stone);
-    box(basinGrp, [0.54, 0.10, 2.55], [0, 0.18, -2.05], flumeWaterMat);
+    box(basinGrp, [0.54, 0.08, 2.55], [0, 0.16, -2.05], flumeWaterMat);
+    const ditchWater = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 2.56, 4, 16), ditchWaterMat);
+    ditchWater.rotation.x = -Math.PI * 0.5;
+    ditchWater.position.set(0, 0.228, -2.05);
+    ditchWater.castShadow = false;
+    ditchWater.receiveShadow = true;
+    basinGrp.add(ditchWater);
+    dynamic.push(ditchWater);
     box(basinGrp, [0.16, 0.28, 2.6], [-0.38, 0.14, -2.05], stone);
     box(basinGrp, [0.16, 0.28, 2.6], [0.38, 0.14, -2.05], stone);
 
-    // 柔和半透明青碧溪流落水柱（自然注入石池水面，零刺眼惨白纸条！）
-    const basinWaterY = landAnchorG + 0.30;
-    const pourCurtain = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.19, 0.52, 9, 1, true), waterCurtainMat);
+    // 竹筒车顶倾泻入槽脉冲水瀑 + 槽口飞瀑直落双层流动水柱（细柔自然，零生硬白团！）
+    const basinWaterY = landAnchorG + 0.35;
+    const pourCurtain = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.16, 0.52, 12, 6, true), topPourMat);
     pourCurtain.castShadow = false;
-    pourCurtain.position.set(startX, startY + 0.20, startZ);
+    pourCurtain.position.set(startX, startY + 0.14, startZ);
     root.add(pourCurtain);
+    dynamic.push(pourCurtain);
 
-    const dropH = Math.max(0.42, endY - basinWaterY);
-    const tailPour = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.15, dropH, 10, 1, true), waterCurtainMat);
+    const dropH = Math.max(0.46, endY - basinWaterY + 0.06);
+    const tailPour = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.175, dropH, 12, 8, true), spoutCascadeMat);
     tailPour.castShadow = false;
-    tailPour.position.set(landAnchorX, basinWaterY + dropH * 0.5, landAnchorZ);
+    tailPour.position.set(landAnchorX, basinWaterY + dropH * 0.5 - 0.02, landAnchorZ);
     root.add(tailPour);
+    dynamic.push(tailPour);
 
-    // 石池落水涟漪与车轮入水激浪环（动态呼吸缩放）
-    const basinSplash = new THREE.Mesh(new THREE.RingGeometry(0.14, 0.48, 16), waterFoamRingMat);
+    // 内层浓白高速跌水芯柱（增强槽口飞瀑垂直坠落动势！）
+    const tailCore = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.092, dropH * 0.98, 10, 6, true), topPourMat);
+    tailCore.castShadow = false;
+    tailCore.position.set(landAnchorX, basinWaterY + dropH * 0.49 - 0.02, landAnchorZ);
+    root.add(tailCore);
+    dynamic.push(tailCore);
+
+    // 筒车上升半圆轻盈滴水细帘（模拟竹筒离水上升沿途零星滴水回江，轻透不挡辐条！）
+    const dripArcA = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.14, 1.95, 8, 5, true), scoopDripMat);
+    dripArcA.castShadow = false;
+    dripArcA.position.set(wheelX - toWaterX * 1.65, hubY + 0.48, wheelZ - toWaterZ * 1.65);
+    root.add(dripArcA);
+    dynamic.push(dripArcA);
+
+    const dripArcB = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.13, 1.65, 8, 5, true), scoopDripMat);
+    dripArcB.castShadow = false;
+    dripArcB.position.set(wheelX + toWaterX * 1.55, hubY + 0.30, wheelZ + toWaterZ * 1.55);
+    root.add(dripArcB);
+    dynamic.push(dripArcB);
+
+    // 蓄水池落水沸腾飞沫环 & 水轮入水破浪激花垫（TSL 同心扩散白沫，零生硬多边形硬边！）
+    const basinSplash = new THREE.Mesh(new THREE.PlaneGeometry(1.18, 1.18), basinSplashMat);
     basinSplash.rotation.x = -Math.PI * 0.5;
-    basinSplash.position.set(landAnchorX, basinWaterY + 0.03, landAnchorZ);
+    basinSplash.position.set(landAnchorX, basinWaterY + 0.025, landAnchorZ);
     root.add(basinSplash);
+    dynamic.push(basinSplash);
 
-    const wheelChurn = new THREE.Mesh(new THREE.RingGeometry(0.45, 1.38, 20), waterFoamRingMat);
+    const wheelChurn = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2.4), riverChurnMat);
     wheelChurn.rotation.x = -Math.PI * 0.5;
-    wheelChurn.position.set(wheelX, 0.06, wheelZ);
+    wheelChurn.rotation.z = -Math.atan2(alongX, alongZ);
+    wheelChurn.position.set(wheelX, 0.05, wheelZ);
     root.add(wheelChurn);
+    dynamic.push(wheelChurn);
+
+    // 槽口入池与筒车入槽处飞溅跳动水珠（轻量化 InstancedMesh 14 颗抛物线水珠，每帧律动飞溅！）
+    const DROPLET_COUNT = 14;
+    const dropletsMesh = new THREE.InstancedMesh(sharedDropGeo, splashDropMat, DROPLET_COUNT);
+    dropletsMesh.name = 'waterwheel-splash-droplets';
+    dropletsMesh.castShadow = false;
+    dropletsMesh.receiveShadow = false;
+    dropletsMesh.frustumCulled = false;
+    root.add(dropletsMesh);
+    dynamic.push(dropletsMesh);
+    const dropletSeeds = [];
+    for (let di = 0; di < DROPLET_COUNT; di++) {
+      const isTop = di >= 9;
+      dropletSeeds.push({
+        isTop,
+        angle: (di / (isTop ? 5 : 9)) * TAU + hash(seed, di + 71) * 0.9,
+        radius: isTop ? (0.14 + hash(seed, di + 83) * 0.22) : (0.16 + hash(seed, di + 83) * 0.36),
+        peakH: isTop ? (0.20 + hash(seed, di + 97) * 0.24) : (0.26 + hash(seed, di + 97) * 0.34),
+        speed: 1.55 + hash(seed, di + 109) * 0.95,
+        phase: hash(seed, di + 127),
+        scale: 0.65 + hash(seed, di + 139) * 0.65,
+      });
+    }
 
     // 水陆过渡双 A 字支枧木架（深扎河床/岸土 -2.6m，带横枕与底部石礅，零浮空截断！）
     for (const frac of [0.38, 0.72, 0.96]) {
@@ -1173,7 +1238,18 @@ export function createSongVignettes({
         spinner.add(m);
       }
     }
-    bambooWaterwheels.push({ holder, spinner, basinSplash, wheelChurn, seed, speed: 0.26 + (seed % 3) * 0.045 });
+    bambooWaterwheels.push({
+      holder,
+      spinner,
+      basinSplash,
+      wheelChurn,
+      dropletsMesh,
+      dropletSeeds,
+      basinOrigin: [landAnchorX, basinWaterY + 0.03, landAnchorZ],
+      topOrigin: [startX, startY + 0.10, startZ],
+      seed,
+      speed: 0.26 + (seed % 3) * 0.045,
+    });
     dynamic.push(holder);
     return true;
   };
@@ -2115,18 +2191,44 @@ export function createSongVignettes({
     root.add(inst);
   }
 
+  const dropDummy = new THREE.Object3D();
   function update(dt) {
     if (!(dt > 0)) return;
     vignetteTime.value += dt;
+    const tNow = vignetteTime.value;
     for (const wheel of bambooWaterwheels) {
       wheel.spinner.rotation.x += dt * wheel.speed;
       if (wheel.basinSplash) {
-        const pulse = 0.86 + 0.24 * Math.sin(vignetteTime.value * 4.2 + (wheel.seed || 0));
+        const pulse = 0.90 + 0.16 * Math.sin(tNow * 4.4 + (wheel.seed || 0));
         wheel.basinSplash.scale.setScalar(pulse);
       }
       if (wheel.wheelChurn) {
-        const churn = 0.90 + 0.16 * Math.sin(vignetteTime.value * 3.1 + (wheel.seed || 0) * 1.7);
-        wheel.wheelChurn.scale.set(churn, churn * 0.72, 1);
+        const churn = 0.92 + 0.12 * Math.sin(tNow * 3.1 + (wheel.seed || 0) * 1.7);
+        wheel.wheelChurn.scale.set(churn, churn, 1);
+      }
+      if (wheel.dropletsMesh && wheel.dropletSeeds) {
+        const [bx, by, bz] = wheel.basinOrigin;
+        const [tx, ty, tz] = wheel.topOrigin;
+        const seeds = wheel.dropletSeeds;
+        for (let di = 0; di < seeds.length; di++) {
+          const s = seeds[di];
+          const life = (tNow * s.speed + s.phase) % 1.0;
+          const arcY = 4.0 * life * (1.0 - life) * s.peakH;
+          const rad = s.radius * (0.18 + life * 0.95);
+          const ox = s.isTop ? tx : bx;
+          const oy = s.isTop ? ty : by;
+          const oz = s.isTop ? tz : bz;
+          dropDummy.position.set(
+            ox + Math.cos(s.angle) * rad,
+            oy + arcY,
+            oz + Math.sin(s.angle) * rad,
+          );
+          const sc = s.scale * Math.sin(life * Math.PI);
+          dropDummy.scale.set(sc * 0.85, sc * 1.25, sc * 0.85);
+          dropDummy.updateMatrix();
+          wheel.dropletsMesh.setMatrixAt(di, dropDummy.matrix);
+        }
+        wheel.dropletsMesh.instanceMatrix.needsUpdate = true;
       }
     }
     for (const mill of donkeyMills) {

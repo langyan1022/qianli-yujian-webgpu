@@ -6,6 +6,7 @@ import {
 import { worldToScrollX } from './scroll-world.js';
 import { buildSongFigure, buildSongWaterBuffalo } from './song-creatures.js';
 import { createIrrigationCanalMaterial } from './song-shaders.js';
+import { createWaterwheelStreamTSLMaterial, createWaterwheelFoamRingTSLMaterial } from './tsl/water-node.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -1884,19 +1885,24 @@ function buildRiverScoopWaterwheel(root, {
     tube.castShadow = false;
   }
 
-  // 3) 岸上条石接水陂池
+  // 3) 岸上条石接水陂池（升级原生 WebGPU TSL 同心涟漪活水面与沸腾落水飞沫！）
   const bankG = Math.max(0.45, groundAt(bankX, bankZ));
   const basinTopY = bankG + 0.26;
   const basin = box(grp, [2.7, basinTopY + 0.55, 2.7], [bankX, (basinTopY - 0.55) * 0.5, bankZ], stoneMat);
   basin.rotation.y = yaw;
-  const poolPane = new THREE.Mesh(new THREE.PlaneGeometry(2.05, 2.05), canalMat);
+  const scoopBasinMat = createWaterwheelStreamTSLMaterial({ mode: 'basin', speed: 2.35, repeatAlong: 2.6 });
+  const scoopChuteMat = createWaterwheelStreamTSLMaterial({ mode: 'chute', speed: 2.75, flowAxis: 'v', flowSign: 1, repeatAlong: 3.4 });
+  const scoopCascadeMat = createWaterwheelStreamTSLMaterial({ mode: 'cascade', speed: 3.7, repeatAlong: 3.2 });
+  const scoopSplashMat = createWaterwheelFoamRingTSLMaterial({ isRiverChurn: false });
+  const poolPane = new THREE.Mesh(new THREE.PlaneGeometry(2.05, 2.05, 10, 10), scoopBasinMat);
   poolPane.rotation.x = -Math.PI * 0.5;
   poolPane.rotation.z = -yaw;
-  poolPane.position.set(bankX, basinTopY + 0.02, bankZ);
-  poolPane.geometry.setAttribute('color', new THREE.Float32BufferAttribute([0.5, 1, 0.5, 0.5, 1, 0.5, 0.5, 1, 0.5, 0.5, 1, 0.5], 3));
+  poolPane.position.set(bankX, basinTopY + 0.03, bankZ);
+  poolPane.castShadow = false;
+  poolPane.receiveShadow = true;
   grp.add(poolPane);
 
-  // 4) 高架木枧引水槽（自筒车顶部接水槽斜向引流注入岸上石陂池）
+  // 4) 高架木枧引水槽（自筒车顶部接水槽斜向引流注入岸上石陂池，槽内 TSL 顺坡奔流 + 槽口飞瀑 + 涟漪！）
   const startX = wheelX + dirX * 0.85, startZ = wheelZ + dirZ * 0.85;
   const startY = axleY + wheelR * 0.76;
   const endX = bankX - dirX * 0.65, endZ = bankZ - dirZ * 0.65;
@@ -1904,7 +1910,20 @@ function buildRiverScoopWaterwheel(root, {
   beam(grp, [startX - dirZ * 0.24, startY, startZ + dirX * 0.24], [endX - dirZ * 0.24, endY, endZ + dirX * 0.24], 0.065, timberMat, 5);
   beam(grp, [startX + dirZ * 0.24, startY, startZ - dirX * 0.24], [endX + dirZ * 0.24, endY, endZ - dirX * 0.24], 0.065, timberMat, 5);
   beam(grp, [startX, startY - 0.05, startZ], [endX, endY - 0.05, endZ], 0.14, bambooMat, 5);
-  // 枧槽木排架支柱与落水碧练
+  // 槽内流动水带（沿 start -> end 下坡流动）
+  const troughHoriz = Math.hypot(endX - startX, endZ - startZ);
+  const troughLen = Math.hypot(troughHoriz, startY - endY);
+  const troughWaterGrp = new THREE.Group();
+  troughWaterGrp.position.set((startX + endX) * 0.5, (startY + endY) * 0.5 + 0.04, (startZ + endZ) * 0.5);
+  troughWaterGrp.rotation.y = yaw;
+  troughWaterGrp.rotation.x = Math.atan2(startY - endY, Math.max(0.4, troughHoriz));
+  const troughStream = new THREE.Mesh(new THREE.PlaneGeometry(0.38, troughLen, 4, 16), scoopChuteMat);
+  troughStream.rotation.x = -Math.PI * 0.5;
+  troughStream.rotation.z = Math.PI; // 使 uv.y=0 对应 -Z(水车端)，uv.y=1 对应 +Z(岸池端)
+  troughStream.castShadow = false;
+  troughWaterGrp.add(troughStream);
+  grp.add(troughWaterGrp);
+  // 枧槽木排架支柱与槽口飞瀑落水柱
   for (const f of [0.28, 0.68]) {
     const px = THREE.MathUtils.lerp(startX, endX, f);
     const pz = THREE.MathUtils.lerp(startZ, endZ, f);
@@ -1914,7 +1933,14 @@ function buildRiverScoopWaterwheel(root, {
       beam(grp, [px + dirZ * s, pg - 0.25, pz - dirX * s], [px + dirZ * s, py, pz - dirX * s], 0.06, timberMat, 5);
     }
   }
-  beam(grp, [endX, endY - 0.04, endZ], [bankX, basinTopY + 0.02, bankZ], 0.11, canalMat, 6);
+  const scoopDropH = Math.max(0.38, endY - basinTopY);
+  const scoopSpout = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.18, scoopDropH, 10, 6, true), scoopCascadeMat);
+  scoopSpout.position.set((endX + bankX) * 0.5, basinTopY + scoopDropH * 0.5, (endZ + bankZ) * 0.5);
+  grp.add(scoopSpout);
+  const scoopSplash = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), scoopSplashMat);
+  scoopSplash.rotation.x = -Math.PI * 0.5;
+  scoopSplash.position.set((endX + bankX) * 0.5, basinTopY + 0.05, (endZ + bankZ) * 0.5);
+  grp.add(scoopSplash);
 }
 
 export function buildPaddyMosaicBelt(root, {

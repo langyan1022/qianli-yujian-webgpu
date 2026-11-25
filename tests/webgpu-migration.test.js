@@ -21,6 +21,8 @@ import {
   createGreatRiverTSLMaterial,
   createShorelineTSLMaterial,
   createBianliangWaterTSLMaterial,
+  createWaterwheelStreamTSLMaterial,
+  createWaterwheelFoamRingTSLMaterial,
 } from '../src/tsl/water-node.js';
 import {
   applySongMountainTSL,
@@ -115,10 +117,23 @@ test('所有核心原生 TSL 材质与多像素 WebGPU 粒子系统构造无报�
 
   const greatRiver = createGreatRiverTSLMaterial({ usePlanarReflection: true });
   assert.ok(greatRiver.material.isNodeMaterial && greatRiver.reflection?.target);
+  assert.ok(
+    greatRiver.material.uniforms.uSkyHorizon?.isNode
+      && greatRiver.material.uniforms.uFogColor?.isNode
+      && greatRiver.material.uniforms.uFogNear?.isNode
+      && greatRiver.material.uniforms.uFogFar?.isNode,
+    '大江材质应具备远景天际与雾色过渡 uniform',
+  );
   const shoreMat = createShorelineTSLMaterial(greatRiver.material.uniforms.time);
   assert.ok(shoreMat.isNodeMaterial);
   const blWater = createBianliangWaterTSLMaterial({ usePlanarReflection: true });
   assert.ok(blWater.isNodeMaterial && blWater.userData.reflector?.target);
+  const wwChute = createWaterwheelStreamTSLMaterial({ mode: 'chute', flowAxis: 'u' });
+  const wwBasin = createWaterwheelStreamTSLMaterial({ mode: 'basin' });
+  const wwCascade = createWaterwheelStreamTSLMaterial({ mode: 'cascade' });
+  const wwFoam = createWaterwheelFoamRingTSLMaterial({ isRiverChurn: false });
+  assert.ok(wwChute.isSongStandardNodeMaterial && wwChute.uniforms.uTime?.isNode);
+  assert.ok(wwBasin.isSongStandardNodeMaterial && wwCascade.isNodeMaterial && wwFoam.isNodeMaterial);
 
   const mtn = applySongMountainTSL(new SongStandardNodeMaterial(), { isEarth: false });
   assert.ok(typeof mtn.postDiffuseColorNode === 'function');

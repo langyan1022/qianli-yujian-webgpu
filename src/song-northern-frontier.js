@@ -3,6 +3,7 @@ import { worldToScrollX } from './scroll-world.js';
 import { buildSongFigure, buildAnimatedSongWalker, buildSongWaterBuffalo } from './song-creatures.js';
 import { loadRealSongCarriagePack, createSongCarriagePBRMaterial } from './instanced-morph-pipeline.js';
 import { addSongBambooClump, createRiceSeedlingInstancedMesh } from './plains-and-basins.js';
+import { createWaterwheelStreamTSLMaterial, createWaterwheelFoamRingTSLMaterial } from './tsl/water-node.js';
 import {
   getWaterfrontPropMaterials,
   addRopeWrappedBollard,
@@ -2841,7 +2842,10 @@ export function createSongNorthernFrontier({
     {
       const wx = tx + 47.0;
       const millWaterMat = paddyMaterial ?? new THREE.MeshStandardMaterial({ color: 0x3b7d86, roughness: 0.16, metalness: 0.14 });
-      const foamMat = new THREE.MeshStandardMaterial({ color: 0x8cc6be, emissive: 0x16383a, emissiveIntensity: 0.12, transparent: true, opacity: 0.56, roughness: 0.20, depthWrite: false, side: THREE.DoubleSide });
+      const millFlumeMat = createWaterwheelStreamTSLMaterial({ mode: 'chute', speed: 2.8, flowAxis: 'v', flowSign: -1, repeatAlong: 6.5 });
+      const millBasinMat = createWaterwheelStreamTSLMaterial({ mode: 'basin', speed: 2.5, repeatAlong: 2.8 });
+      const foamMat = createWaterwheelStreamTSLMaterial({ mode: 'cascade', speed: 3.9, repeatAlong: 3.4 });
+      const millChurnMat = createWaterwheelFoamRingTSLMaterial({ isRiverChurn: true });
       groundAt.addPavedZone?.(wx - 7.5, wx + 11.5, -1655, -1610);
 
       // 1) 山坡引泉青石溪渠（z: -1652 -> -1614）与水车底部下卧青石受水潭
@@ -2871,7 +2875,11 @@ export function createSongNorthernFrontier({
       box(flumeGrp, [0.88, 0.12, flumeLen], [0, 0, 0], northMats.ochreTimber);
       box(flumeGrp, [0.10, 0.36, flumeLen], [-0.40, 0.18, 0], northMats.ochreTimber);
       box(flumeGrp, [0.10, 0.36, flumeLen], [0.40, 0.18, 0], northMats.ochreTimber);
-      box(flumeGrp, [0.68, 0.08, flumeLen - 0.2], [0, 0.12, 0], millWaterMat);
+      const flumeFlowMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.68, flumeLen - 0.2, 4, 28), millFlumeMat);
+      flumeFlowMesh.rotation.x = -Math.PI * 0.5;
+      flumeFlowMesh.position.set(0, 0.16, 0);
+      flumeFlowMesh.userData.noConsolidate = true;
+      flumeGrp.add(flumeFlowMesh);
 
       for (const tzBent of [-1644, -1638.5, -1633, -1627.5, -1622]) {
         const u = (-1644 - tzBent) / -22.0;
@@ -2888,9 +2896,16 @@ export function createSongNorthernFrontier({
       // 3) 双联木轮浸入青石水潭 + 渡槽飞瀑冲轮水帘
       for (const [idx, wz] of [-1625, -1639].entries()) {
         const wg = groundAt(wx, wz);
-        // 青石围砌尾水受水池（水面高于池底，轮叶下半圈真正浸入碧波之中！）
+        // 青石围砌尾水受水池（TSL 动态涟漪活水 + 水轮入水白沫激浪，轮叶下半圈真正浸入碧波之中！）
         box(staticGroup, [3.2, 1.45, 5.6], [wx, wg - 0.48, wz], northMats.cliffAshlar);
-        box(staticGroup, [2.5, 0.12, 4.9], [wx, wg + 0.22, wz], millWaterMat);
+        const millPoolMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 4.9, 10, 14), millBasinMat);
+        millPoolMesh.rotation.x = -Math.PI * 0.5;
+        millPoolMesh.position.set(wx, wg + 0.29, wz);
+        frontierRoot.add(millPoolMesh);
+        const millChurnMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 3.2), millChurnMat);
+        millChurnMesh.rotation.x = -Math.PI * 0.5;
+        millChurnMesh.position.set(wx, wg + 0.31, wz);
+        frontierRoot.add(millChurnMesh);
         for (const sideX of [-1.42, 1.42]) {
           box(staticGroup, [0.36, 0.42, 5.6], [wx + sideX, wg + 0.28, wz], northMats.slatePave);
         }
@@ -2910,10 +2925,10 @@ export function createSongNorthernFrontier({
         }
         box(staticGroup, [0.46, 2.45, 0.46], [wx - 0.78, wg + 1.15, wz], northMats.cliffAshlar);
         box(staticGroup, [0.46, 2.45, 0.46], [wx + 0.78, wg + 1.15, wz], northMats.cliffAshlar);
-        // 渡槽侧口倾泻冲轮白水帘
+        // 渡槽侧口倾泻冲轮动态飞瀑水帘
         const pourTopY = THREE.MathUtils.lerp(flumeSouthY, flumeNorthY, clamp((wz - (-1644)) / 22.0, 0, 1));
         const pourH = Math.max(0.65, pourTopY - (hubY + 1.65));
-        addMesh(staticGroup, new THREE.CylinderGeometry(0.14, 0.28, pourH, 7, 1, true), foamMat, [wx - 0.35, hubY + 1.65 + pourH * 0.5, wz]);
+        addMesh(frontierRoot, new THREE.CylinderGeometry(0.14, 0.28, pourH, 10, 6, true), foamMat, [wx - 0.35, hubY + 1.65 + pourH * 0.5, wz]);
         waterwheels.push(wheel);
         void idx;
       }

@@ -120,6 +120,11 @@ export function createRendering(renderer, scene, camera, options = {}) {
     if (hemiGroundHex !== undefined) hemisphere.groundColor.set(hemiGroundHex);
     if (envIntensity !== undefined) scene.environmentIntensity = envIntensity;
     if (nightFactor !== undefined) {
+      for (let i = 0; i < waterObjects.length; i++) {
+        if (waterObjects[i].material?.uniforms?.night) {
+          waterObjects[i].material.uniforms.night.value = nightFactor;
+        }
+      }
       // Gently boost HDR bloom at dusk/night so city lanterns & fireflies glow warmly, while keeping daytime crisp & ultra-fast
       pipeline.setEnabled(Boolean(usePipeline && nightFactor >= 0.25));
       pipeline.setBloom({

@@ -41,7 +41,8 @@ import {
   modelWorldMatrix,
 } from 'three/tsl';
 import { GLOBAL_WIND_UNIFORMS } from '../wind-field.js';
-import { tslHash21, tslHash22, tslNoise2, tslNoise2Deriv } from './material-base.js';
+import { SongStandardNodeMaterial, tslHash21, tslHash22, tslNoise2, tslNoise2Deriv } from './material-base.js';
+import { SONG_TERRAIN_TIME_UNIFORM, SONG_MOUNTAIN_LIGHT_UNIFORMS } from './terrain-foliage-node.js';
 
 // ============================================================================
 // Three.js r188dev Native WebGPU + TSL Water Architecture
@@ -106,6 +107,11 @@ export function createGreatRiverTSLMaterial({
   const uSunDirection = uniform(sunDirectionVec.clone().normalize());
   const uSunColor = uniform(new THREE.Color(sunColorHex));
   const uWaterColor = uniform(new THREE.Color(waterColorHex));
+  const uSkyHorizon = uniform(new THREE.Color(0.68, 0.59, 0.39));
+  const uSkyMid = uniform(new THREE.Color(0.36, 0.52, 0.50));
+  const uFogColor = uniform(new THREE.Color(0xdcd3b6));
+  const uFogNear = uniform(420.0);
+  const uFogFar = uniform(3500.0);
   const uWakePos = uniform(new THREE.Vector4(-421, 12.0, -52, 0));
   const uWakeVel = uniform(new THREE.Vector4(0, -1, 0, 0));
   const uWakeTrailNode = uniformArray(wakeTrailArray, 'vec4');
@@ -365,10 +371,16 @@ export function createGreatRiverTSLMaterial({
     const normal = normalize(vec3(slope.x.negate(), 1.0, slope.y.negate()));
     const lostSigma = sqrt(max(roughLost, 0.0));
 
-    // 5) Real-time WebGPU Planar Mirror Reflection with stretched wavelet distortion & smear
+    // 5) Real-time WebGPU Planar Mirror Reflection smoothly blended into analytical Song sky reflection at distance
     const NdotV = max(dot(viewDirection, normal), 0.001);
     const grazing = float(1.0).sub(clamp(viewDirection.y, 0.0, 1.0));
-    const reflColor = vec3(0.0).toVar();
+    const reflDir = reflect(viewDirection.negate(), normal);
+    const skyGrad = smoothstep(0.0, 0.42, clamp(reflDir.y, 0.0, 1.0));
+    const sunDirN = normalize(uSunDirection);
+    const reflSunDot = max(dot(normalize(reflDir), sunDirN), 0.0);
+    const analyticSkyRefl = mix(uSkyHorizon, uSkyMid, skyGrad)
+      .add(uSunColor.mul(pow(reflSunDot, 7.0).mul(0.14).mul(float(1.0).sub(uNight.mul(0.65)))));
+    const reflColor = analyticSkyRefl.toVar();
 
     if (reflection) {
       const baseReflUv = screenUV.flipX();
@@ -385,13 +397,12 @@ export function createGreatRiverTSLMaterial({
       const r2Col = reflection.sample(uv2).rgb;
       const mixedR = r0Col.mul(0.50).add(r1Col.mul(0.27)).add(r2Col.mul(0.23));
       const reflLuma = dot(mixedR, vec3(0.2126, 0.7152, 0.0722));
-      const gradedR = mix(vec3(reflLuma), mixedR, 1.12).mul(0.92);
+      const gradedR = mix(vec3(reflLuma), mixedR, 1.10).mul(0.94);
       const waveletDash = float(0.92).add(clamp(fft1w.y.mul(keep1).add(fft2w.y.mul(keep2)).mul(14.0), -1.0, 1.0).mul(0.13));
-      reflColor.assign(gradedR.mul(mix(1.0, waveletDash, nearDetail.mul(0.65))));
-    } else {
-      const R = reflect(viewDirection.negate(), normal);
-      const skyGrad = clamp(R.y.mul(1.6), 0.0, 1.0);
-      reflColor.assign(mix(vec3(0.74, 0.71, 0.57), vec3(0.28, 0.48, 0.52), skyGrad));
+      const mirrorCol = gradedR.mul(mix(1.0, waveletDash, nearDetail.mul(0.65)));
+      // 近景(0~380m)呈现完整实时平面镜面山影船影，中远景(380~1480m)丝滑过渡至解析天光水色，彻底消除低分采样锯齿与远距色差断层！
+      const mirrorWeight = float(1.0).sub(smoothstep(380.0, 1480.0, distanceToEye));
+      reflColor.assign(mix(analyticSkyRefl, mirrorCol, mirrorWeight));
     }
 
     // 6) Grazing Fresnel curve
@@ -407,12 +418,13 @@ export function createGreatRiverTSLMaterial({
     const facetTilt = clamp(length(slope).mul(9.5), 0.0, 1.0);
     const dayLuma = clamp(dot(uWaterColor, vec3(0.28, 0.52, 0.20)).mul(4.0), 0.10, 1.0);
     const skySheen = vec3(0.20, 0.30, 0.28).mul(dayLuma).mul(facetTilt).mul(float(0.28).add(grazing.mul(0.42))).mul(nearDetail);
-    const body = bodyTrough.add(skySheen);
+    // 中远景水体柔化提亮，消解深绿生硬暗带，呈现北宋青绿画卷「近碧通透 -> 中景黛青微澜 -> 远景烟波青霭」的平滑层次
+    const midCalm = smoothstep(260.0, 1350.0, distanceToEye);
+    const calmWaterBody = mix(bodyTrough.add(skySheen), mix(warmShallows, uSkyMid.mul(0.68), 0.42), midCalm.mul(0.36).mul(float(1.0).sub(uNight.mul(0.65))));
 
-    const col = mix(body, reflColor, fresnel).toVar();
+    const col = mix(calmWaterBody, reflColor, fresnel).toVar();
 
     // 8) Crisp sun glitter path + warm silk halo + twinkling micro-facet sparks
-    const sunDirN = normalize(uSunDirection);
     const halfDir = normalize(viewDirection.add(sunDirN));
     const NdotH = max(dot(normal, halfDir), 0.0);
     const tightSun = pow(NdotH, 185.0).mul(1.05);
@@ -433,14 +445,26 @@ export function createGreatRiverTSLMaterial({
     const foamTint = mix(vec3(0.79, 0.89, 0.85), vec3(0.95, 0.98, 0.96), smoothstep(0.22, 0.72, totalFoam));
     col.assign(mix(col, foamTint, totalFoam.mul(0.92)));
 
-    // Night moonlight tint grading + safe HDR clamp
+    // Night moonlight tint grading
     col.assign(mix(col, col.mul(vec3(0.30, 0.47, 0.63)), uNight.mul(0.75)));
+
+    // 10) 北宋水天一色多段远景过渡：平缓青霭中远过渡 + 丝滑 S 曲线天际水天相融（严守在 camera.far 前 100% 融于熟绢天际！）
+    const fogSpan = max(float(320.0), uFogFar.sub(uFogNear));
+    const fogNorm = clamp(distanceToEye.sub(uFogNear.mul(0.48)).div(fogSpan.mul(0.92)), 0.0, 1.0);
+    const midMist = smoothstep(0.0, 0.58, fogNorm).mul(0.32);
+    const farHorizon = pow(smoothstep(0.06, 0.96, fogNorm), 1.22);
+    const aerialBlend = clamp(max(midMist, farHorizon), 0.0, 1.0);
+    // 中距偏青绿雾霭，极远天际柔和过渡至天际线绢素色
+    const midMistTint = mix(uFogColor, mix(uFogColor, uSkyMid, 0.22), float(1.0).sub(uNight.mul(0.75)));
+    const horizonSilkTint = mix(uFogColor, uSkyHorizon, 0.36);
+    const finalMistColor = mix(midMistTint, horizonSilkTint, smoothstep(0.38, 0.96, fogNorm));
+    col.assign(mix(col, finalMistColor, aerialBlend));
 
     return vec4(clamp(col, vec3(0.0), vec3(2.2)), 1.0);
   })();
 
   const material = new THREE.MeshBasicNodeMaterial({
-    fog: true,
+    fog: false,
     transparent: false,
     depthWrite: true,
   });
@@ -455,6 +479,11 @@ export function createGreatRiverTSLMaterial({
     sunDirection: uSunDirection,
     sunColor: uSunColor,
     waterColor: uWaterColor,
+    uSkyHorizon,
+    uSkyMid,
+    uFogColor,
+    uFogNear,
+    uFogFar,
     uWakePos,
     uWakeVel,
     uWakeTrail: { value: wakeTrailArray },
@@ -852,5 +881,237 @@ export function createBianliangWaterTSLMaterial({
     uBoatRipples: { value: boatRipplesArray },
   };
   mat.userData.reflector = reflection;
+  return mat;
+}
+
+// ============================================================================
+// 4. Living Waterwheel Flowing Water Materials (Native WebGPU + TSL)
+//    - Wooden chute / flume rushing current (`mode: 'chute'`)
+//    - Outflow stone irrigation ditch (`mode: 'ditch'`)
+//    - Concentric-rippling stone catch-basin (`mode: 'basin'`)
+//    - Gravity-accelerated pouring waterfall & rising scoop drip (`mode: 'cascade' | 'drip'`)
+//    - Feathered dynamic splash / river paddle churn disc (`createWaterwheelFoamRingTSLMaterial`)
+// ============================================================================
+const WATERWHEEL_STREAM_MAT_CACHE = new Map();
+const WATERWHEEL_FOAM_MAT_CACHE = new Map();
+
+export function createWaterwheelStreamTSLMaterial({
+  timeUniform = null,
+  mode = 'chute',
+  speed = 2.6,
+  flowAxis = 'u',
+  flowSign = 1,
+  repeatAlong = 3.2,
+  pulseRate = 0.0,
+} = {}) {
+  const canCache = !timeUniform;
+  const cacheKey = `${mode}|${speed.toFixed(2)}|${flowAxis}|${flowSign >= 0 ? 1 : -1}|${repeatAlong.toFixed(2)}|${pulseRate.toFixed(2)}`;
+  if (canCache && WATERWHEEL_STREAM_MAT_CACHE.has(cacheKey)) {
+    return WATERWHEEL_STREAM_MAT_CACHE.get(cacheKey);
+  }
+
+  const uTime = timeUniform?.isNode ? timeUniform : SONG_TERRAIN_TIME_UNIFORM;
+  const uNight = SONG_MOUNTAIN_LIGHT_UNIFORMS.uNightFactor;
+  const spd = float(speed);
+  const rep = float(repeatAlong);
+  const isCascade = mode === 'cascade' || mode === 'drip';
+  const isDrip = mode === 'drip';
+  const isBasin = mode === 'basin';
+  const isDitch = mode === 'ditch';
+
+  if (isCascade) {
+    const rgbaNode = Fn(() => {
+      const vUv = uv();
+      // CylinderGeometry: uv.y = 1 (top) -> 0 (bottom), so fallCoord runs 0 (top) -> 1 (bottom)
+      const fallCoord = float(1.0).sub(vUv.y);
+      const accel = fallCoord.add(fallCoord.mul(fallCoord).mul(0.45));
+      const worldSeed = positionWorld.x.mul(0.17).add(positionWorld.z.mul(0.13));
+      const tFlow = uTime.mul(spd).add(worldSeed);
+
+      // Braided downward-racing water chords + glistening falling droplet streaks
+      const colCoord = vUv.x.mul(isDrip ? 14.0 : 9.0);
+      const n1 = tslNoise2(vec2(colCoord, accel.mul(rep).sub(tFlow)));
+      const n2 = tslNoise2(vec2(colCoord.mul(2.1).add(3.7), accel.mul(rep.mul(2.3)).sub(tFlow.mul(1.52))));
+      const n3 = tslNoise2(vec2(colCoord.mul(3.8).sub(1.9), accel.mul(rep.mul(4.2)).sub(tFlow.mul(2.15))));
+      const strands = smoothstep(isDrip ? 0.36 : 0.24, isDrip ? 0.84 : 0.82, n1.mul(0.48).add(n2.mul(0.34)).add(n3.mul(0.18)));
+
+      // Subtle rhythmic surge when water pours from turning bamboo scoops
+      const surge = pulseRate > 0.01
+        ? float(0.76).add(sin(uTime.mul(pulseRate).sub(fallCoord.mul(5.2)).add(worldSeed)).mul(0.24))
+        : float(1.0);
+
+      const topFade = smoothstep(0.0, isDrip ? 0.28 : 0.22, fallCoord);
+      const bottomSplash = smoothstep(0.68, 1.0, fallCoord);
+      const bottomEdge = float(1.0).sub(smoothstep(0.90, 1.0, fallCoord)).mul(0.48).add(0.52);
+
+      const foamAmt = clamp(strands.mul(0.72).add(bottomSplash.mul(0.58)).mul(surge), 0.0, 1.0);
+      const deepJade = vec3(0.16, 0.46, 0.50);
+      const aquaCore = vec3(0.40, 0.72, 0.73);
+      const snowFoam = vec3(0.93, 0.98, 0.97);
+      const baseCol = mix(mix(deepJade, aquaCore, float(0.42).add(n1.mul(0.58))), snowFoam, foamAmt.mul(0.76));
+      const sparkle = pow(max(0.0, n2.mul(n3)), 3.2).mul(0.38);
+      const litCol = baseCol.add(vec3(0.20, 0.28, 0.26).mul(sparkle));
+      const finalCol = mix(litCol, litCol.mul(vec3(0.28, 0.42, 0.56)), uNight.mul(0.78));
+
+      const baseAlpha = isDrip
+        ? strands.mul(topFade).mul(float(1.0).sub(smoothstep(0.76, 1.0, fallCoord))).mul(0.38)
+        : clamp(float(0.34).add(foamAmt.mul(0.48)), 0.0, 0.84).mul(topFade).mul(bottomEdge);
+      return vec4(finalCol, clamp(baseAlpha.mul(surge), 0.0, 0.86));
+    })();
+
+    const mat = new THREE.MeshBasicNodeMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: true,
+    });
+    mat.name = isDrip ? 'waterwheel-scoop-drip' : 'waterwheel-falling-cascade';
+    mat.userData.noCastShadow = true;
+    mat.userData.noConsolidate = true;
+    // Gentle billowing fluid vibration along the falling column
+    mat.positionNode = Fn(() => {
+      const p = positionGeometry;
+      const flutter = sin(p.y.mul(9.5).add(uTime.mul(spd.mul(3.4))).add(p.x.mul(12.0))).mul(isDrip ? 0.018 : 0.014);
+      return vec3(p.x.add(p.x.mul(flutter.mul(1.8))), p.y, p.z.add(p.z.mul(flutter.mul(1.8))));
+    })();
+    mat.colorNode = rgbaNode.rgb;
+    mat.opacityNode = rgbaNode.a;
+    mat.uniforms = { uTime };
+    if (canCache) WATERWHEEL_STREAM_MAT_CACHE.set(cacheKey, mat);
+    return mat;
+  }
+
+  // Lit PBR flowing surface for wooden trough (`chute`), catch-basin (`basin`) & irrigation ditch (`ditch`)
+  const mat = new SongStandardNodeMaterial({
+    color: 0xffffff,
+    roughness: isBasin ? 0.14 : 0.16,
+    metalness: 0.06,
+    side: THREE.DoubleSide,
+  });
+  mat.name = `waterwheel-flow-${mode}`;
+  mat.userData.noCastShadow = true;
+  mat.userData.noConsolidate = true;
+
+  const evalSurface = Fn(() => {
+    const vUv = uv();
+    const worldSeed = positionWorld.x.mul(0.11).add(positionWorld.z.mul(0.09));
+    if (isBasin) {
+      // Catch-basin: outward-expanding concentric impact rings + boiling center foam + gentle outflow drift
+      const cp = vUv.mul(2.0).sub(1.0);
+      const r = length(cp);
+      const ang = atan(cp.y, cp.x);
+      const swirl = tslNoise2(vec2(ang.mul(2.6), r.mul(5.2).sub(uTime.mul(spd.mul(0.95))).add(worldSeed)));
+      const fine = tslNoise2(cp.mul(6.8).add(vec2(0.0, uTime.mul(spd.mul(0.55)))));
+      const ringWave = sin(r.mul(26.0).sub(uTime.mul(spd.mul(3.4))).add(swirl.mul(2.1))).mul(0.5).add(0.5);
+      const ringCrest = pow(ringWave, 2.4).mul(float(1.0).sub(smoothstep(0.62, 1.05, r)));
+      const centerBoil = float(1.0).sub(smoothstep(0.06, 0.42, r)).mul(float(0.56).add(swirl.mul(0.44)));
+      // Outflow draw streak leading toward the stone ditch exit (+vUv.y = -Z)
+      const outletPull = smoothstep(0.42, 0.96, vUv.y).mul(float(1.0).sub(smoothstep(0.14, 0.42, abs(vUv.x.sub(0.5)))));
+      const outletStreak = tslNoise2(vec2(vUv.x.mul(10.0), vUv.y.mul(5.5).sub(uTime.mul(spd.mul(1.25))))).mul(outletPull).mul(0.45);
+      const foam = clamp(centerBoil.mul(0.88).add(ringCrest.mul(0.48)).add(outletStreak), 0.0, 1.0);
+
+      const deepPool = vec3(0.12, 0.36, 0.39);
+      const midJade = vec3(0.24, 0.54, 0.56);
+      const foamWhite = vec3(0.86, 0.95, 0.94);
+      const body = mix(deepPool, midJade, float(0.35).add(fine.mul(0.45)).add(ringWave.mul(0.20)));
+      return vec4(mix(body, foamWhite, foam.mul(0.82)), foam);
+    }
+
+    // Directional flowing current for elevated wooden chute (`chute`) and stone irrigation ditch (`ditch`)
+    const rawAlong = flowAxis === 'u' ? vUv.x : vUv.y;
+    const along = flowSign >= 0 ? rawAlong : float(1.0).sub(rawAlong);
+    const across = flowAxis === 'u' ? vUv.y : vUv.x;
+    const edgeDist = abs(across.sub(0.5)).mul(2.0); // 0 center -> 1 side wall
+
+    const tFlow = uTime.mul(spd).add(worldSeed);
+    const chevron = along.mul(rep).sub(tFlow).add(edgeDist.mul(edgeDist).mul(0.48));
+    const n1 = tslNoise2(vec2(across.mul(4.8), chevron.mul(1.35)));
+    const n2 = tslNoise2(vec2(across.mul(11.5).add(2.3), chevron.mul(2.95).sub(uTime.mul(spd.mul(0.55)))));
+    const ripple = sin(chevron.mul(8.4).add(n1.mul(2.4))).mul(0.5).add(0.5);
+    const streak = smoothstep(isDitch ? 0.42 : 0.34, 0.86, n1.mul(0.52).add(n2.mul(0.48)));
+    const wallFroth = smoothstep(0.58, 0.96, edgeDist).mul(float(0.38).add(n2.mul(0.62))).mul(isDitch ? 0.48 : 0.72);
+    const spoutAccel = isDitch ? float(0.0) : smoothstep(0.76, 1.0, along).mul(0.35);
+    const foam = clamp(streak.mul(isDitch ? 0.52 : 0.72).add(pow(ripple, 3.0).mul(0.32)).add(wallFroth).add(spoutAccel), 0.0, 1.0);
+
+    const deepWater = isDitch ? vec3(0.11, 0.34, 0.38) : vec3(0.12, 0.39, 0.44);
+    const brightAqua = isDitch ? vec3(0.28, 0.57, 0.58) : vec3(0.32, 0.65, 0.66);
+    const crestWhite = vec3(0.92, 0.98, 0.96);
+    const body = mix(deepWater, brightAqua, float(0.28).add(ripple.mul(0.46)).add(n1.mul(0.26)));
+    return vec4(mix(body, crestWhite, foam.mul(0.76)), foam);
+  });
+
+  // Subtle physical surface wave undulation along the plane normal (+Z on XY PlaneGeometry rotated -PI/2 on X -> world +Y!)
+  mat.localPositionNode = Fn(() => {
+    const p = positionGeometry;
+    const vUv = uv();
+    if (isBasin) {
+      const r = length(vUv.mul(2.0).sub(1.0));
+      const dz = sin(r.mul(24.0).sub(uTime.mul(spd.mul(3.4)))).mul(0.014).mul(float(1.0).sub(smoothstep(0.55, 1.0, r)));
+      return vec3(p.x, p.y, p.z.add(dz));
+    }
+    const rawAlong = flowAxis === 'u' ? vUv.x : vUv.y;
+    const along = flowSign >= 0 ? rawAlong : float(1.0).sub(rawAlong);
+    const dz = sin(along.mul(rep.mul(8.5)).sub(uTime.mul(spd.mul(5.8)))).mul(isDitch ? 0.008 : 0.013);
+    return vec3(p.x, p.y, p.z.add(dz));
+  });
+
+  mat.postDiffuseColorNode = Fn(() => evalSurface().rgb);
+  mat.emissiveNode = Fn(() => {
+    const res = evalSurface();
+    const dayScale = float(1.0).sub(uNight.mul(0.82));
+    return res.rgb.mul(float(0.06).add(res.a.mul(0.24))).mul(dayScale);
+  })();
+
+  mat.uniforms = { uTime };
+  if (canCache) WATERWHEEL_STREAM_MAT_CACHE.set(cacheKey, mat);
+  return mat;
+}
+
+export function createWaterwheelFoamRingTSLMaterial({
+  timeUniform = null,
+  isRiverChurn = false,
+} = {}) {
+  const canCache = !timeUniform;
+  const key = isRiverChurn ? 'river-churn' : 'basin-splash';
+  if (canCache && WATERWHEEL_FOAM_MAT_CACHE.has(key)) return WATERWHEEL_FOAM_MAT_CACHE.get(key);
+
+  const uTime = timeUniform?.isNode ? timeUniform : SONG_TERRAIN_TIME_UNIFORM;
+  const uNight = SONG_MOUNTAIN_LIGHT_UNIFORMS.uNightFactor;
+
+  const rgbaNode = Fn(() => {
+    const p = uv().mul(2.0).sub(1.0);
+    const r = length(p);
+    const ang = atan(p.y, p.x);
+    const worldSeed = positionWorld.x.mul(0.15).add(positionWorld.z.mul(0.19));
+    const spd = float(isRiverChurn ? 2.4 : 4.2);
+    const tLoc = uTime.mul(spd).add(worldSeed);
+
+    const n = tslNoise2(vec2(ang.mul(isRiverChurn ? 3.2 : 4.0), r.mul(6.2).sub(tLoc.mul(0.75))));
+    const ring1 = sin(r.mul(isRiverChurn ? 18.0 : 24.0).sub(tLoc.mul(1.85)).add(n.mul(2.0))).mul(0.5).add(0.5);
+    const coreFoam = float(1.0).sub(smoothstep(0.06, isRiverChurn ? 0.72 : 0.56, r)).mul(float(0.52).add(n.mul(0.48)));
+    const outerRipples = pow(ring1, 2.4).mul(float(1.0).sub(smoothstep(0.28, 0.96, r))).mul(0.58);
+    const edgeFade = float(1.0).sub(smoothstep(0.76, 0.99, r));
+
+    const alpha = clamp(coreFoam.mul(isRiverChurn ? 0.62 : 0.80).add(outerRipples), 0.0, 0.85).mul(edgeFade);
+    const colDay = mix(vec3(0.68, 0.87, 0.85), vec3(0.96, 0.99, 0.98), clamp(coreFoam.add(ring1.mul(0.35)), 0.0, 1.0));
+    const col = mix(colDay, colDay.mul(vec3(0.26, 0.40, 0.54)), uNight.mul(0.78));
+    return vec4(col, alpha);
+  })();
+
+  const mat = new THREE.MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    fog: true,
+  });
+  mat.name = isRiverChurn ? 'waterwheel-river-churn' : 'waterwheel-basin-splash';
+  mat.userData.noCastShadow = true;
+  mat.userData.noConsolidate = true;
+  mat.colorNode = rgbaNode.rgb;
+  mat.opacityNode = rgbaNode.a;
+  mat.uniforms = { uTime };
+  if (canCache) WATERWHEEL_FOAM_MAT_CACHE.set(key, mat);
   return mat;
 }
