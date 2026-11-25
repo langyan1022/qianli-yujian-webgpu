@@ -482,6 +482,53 @@ function getSharedAccessoryGeos() {
 }
 
 let sharedStaticAccMats = null;
+const sharedDynamicBeardMats = new Map();
+const sharedDynamicFlowerMats = new Map();
+const sharedDynamicPropMats = new Map();
+
+function getSharedBeardMat(hex, hairMaps) {
+  const key = hex | 0;
+  let m = sharedDynamicBeardMats.get(key);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({
+      color: key,
+      map: hairMaps.colorMap,
+      bumpMap: hairMaps.bumpMap,
+      bumpScale: 0.012,
+      alphaTest: 0.02,
+      transparent: true,
+      depthWrite: false,
+      roughness: 0.64,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    });
+    sharedDynamicBeardMats.set(key, m);
+  }
+  return m;
+}
+function getSharedFlowerMat(hex) {
+  const key = hex | 0;
+  let m = sharedDynamicFlowerMats.get(key);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ color: key, roughness: 0.62, metalness: 0.02 });
+    sharedDynamicFlowerMats.set(key, m);
+  }
+  return m;
+}
+function getSharedPropColorMat(hex) {
+  const key = hex | 0;
+  let m = sharedDynamicPropMats.get(key);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({
+      color: key,
+      roughness: 0.56,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    });
+    sharedDynamicPropMats.set(key, m);
+  }
+  return m;
+}
 function getSharedStaticAccessoryMats() {
   if (sharedStaticAccMats) return sharedStaticAccMats;
   sharedStaticAccMats = {
@@ -545,21 +592,14 @@ export function attachParametricRigKit(cloneRoot, archetypeId = '') {
 
     const { goldMat, jadeMat } = sMats;
     const canBeard = !NO_BEARD_ARCHETYPES.has(archetypeId);
-    const beardMat = canBeard ? new THREE.MeshStandardMaterial({
-      color: 0x3f3731,
-      map: hairMaps.colorMap,
-      bumpMap: hairMaps.bumpMap,
-      bumpScale: 0.012,
-      alphaTest: 0.02,
-      transparent: true,
-      depthWrite: false,
-      roughness: 0.64,
-      metalness: 0.02,
-      side: THREE.DoubleSide,
-    }) : null;
-    const flowerMat = new THREE.MeshStandardMaterial({ color: 0xd44858, roughness: 0.62, metalness: 0.02 });
+    const beardMat = canBeard ? getSharedBeardMat(0x3f3731, hairMaps) : null;
+    const flowerMat = getSharedFlowerMat(0xd44858);
     kit.beardMat = beardMat;
     kit.flowerMat = flowerMat;
+    kit.hairMaps = hairMaps;
+    kit.beardMeshes = [];
+    kit.flowerMeshes = [];
+    kit.propColorMeshes = [];
 
     if (canBeard && beardMat) {
       // 1) 壮年短颔须 (beardStyle=1)
@@ -630,12 +670,7 @@ export function attachParametricRigKit(cloneRoot, archetypeId = '') {
   const handR = findBoneByName(bones, 'hand.R') || findBoneByName(bones, 'forearm.R');
   if (handR) {
     const { woodMat, steelMat, crimsonMat, ivoryMat, bambooMat } = sMats;
-    const propColorMat = new THREE.MeshStandardMaterial({
-      color: 0xd86268,
-      roughness: 0.56,
-      metalness: 0.02,
-      side: THREE.DoubleSide,
-    });
+    const propColorMat = getSharedPropColorMat(0xd86268);
     kit.propColorMat = propColorMat;
 
     const gSpear = new THREE.Group();
@@ -704,6 +739,9 @@ export function attachParametricRigKit(cloneRoot, archetypeId = '') {
         o.castShadow = false;
         o.receiveShadow = true;
         o.frustumCulled = false;
+        if (kit.beardMat && o.material === kit.beardMat) kit.beardMeshes.push(o);
+        else if (kit.flowerMat && o.material === kit.flowerMat) kit.flowerMeshes.push(o);
+        else if (kit.propColorMat && o.material === kit.propColorMat) kit.propColorMeshes.push(o);
       }
     });
   }
@@ -750,20 +788,32 @@ export function applyParametricDNAFrame(kit, dna, forceVisibility = false) {
     if (kit.headGroups.beard1) kit.headGroups.beard1.visible = (dna.beardStyle === 1);
     if (kit.headGroups.beard2) kit.headGroups.beard2.visible = (dna.beardStyle === 2);
     if (kit.headGroups.beard3) kit.headGroups.beard3.visible = (dna.beardStyle === 3);
-    if (kit.beardMat) kit.beardMat.color.setHex(dna.beardColor);
+    if (kit.beardMeshes?.length && kit.hairMaps) {
+      const m = getSharedBeardMat(dna.beardColor, kit.hairMaps);
+      kit.beardMat = m;
+      for (let i = 0; i < kit.beardMeshes.length; i++) kit.beardMeshes[i].material = m;
+    }
   }
   if (forceVisibility || kit.activeOrn !== dna.hairOrnament) {
     kit.activeOrn = dna.hairOrnament;
     if (kit.headGroups.gold_hairpin) kit.headGroups.gold_hairpin.visible = (dna.hairOrnament === 'gold_hairpin');
     if (kit.headGroups.jade_pin) kit.headGroups.jade_pin.visible = (dna.hairOrnament === 'jade_pin');
     if (kit.headGroups.song_flower) kit.headGroups.song_flower.visible = (dna.hairOrnament === 'song_flower');
-    if (kit.flowerMat) kit.flowerMat.color.setHex(dna.flowerColor);
+    if (kit.flowerMeshes?.length) {
+      const m = getSharedFlowerMat(dna.flowerColor);
+      kit.flowerMat = m;
+      for (let i = 0; i < kit.flowerMeshes.length; i++) kit.flowerMeshes[i].material = m;
+    }
   }
   if (forceVisibility || kit.activeProp !== dna.propType) {
     kit.activeProp = dna.propType;
     for (const [pName, grp] of Object.entries(kit.handGroups)) {
       grp.visible = (pName === dna.propType);
     }
-    if (kit.propColorMat) kit.propColorMat.color.setHex(dna.propColor);
+    if (kit.propColorMeshes?.length) {
+      const m = getSharedPropColorMat(dna.propColor);
+      kit.propColorMat = m;
+      for (let i = 0; i < kit.propColorMeshes.length; i++) kit.propColorMeshes[i].material = m;
+    }
   }
 }

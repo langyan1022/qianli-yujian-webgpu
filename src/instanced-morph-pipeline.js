@@ -64,7 +64,10 @@ export function releaseAsyncAssetPacksAfterBoot() {
 function waitForAsyncBootGate() {
   return _bootGatePromise || Promise.resolve();
 }
-const yieldMacro = () => new Promise(resolve => setTimeout(resolve, 0));
+// 每次后台 CPU 蒙皮烘焙之间必须跨越一次真实 requestAnimationFrame 帧绘制，绝不阻塞主渲染循环导致 0 FPS 假死！
+const yieldMacro = () => (typeof requestAnimationFrame === 'function'
+  ? new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 10)))
+  : new Promise(resolve => setTimeout(resolve, 0)));
 
 /**
  * 程序化生成宋代丝绸暗纹织锦 & 动物皮毛/羽翎 PBR 法线/凹凸/粗糙度贴图（零外网依赖、Node 测试安全！）
@@ -1745,6 +1748,16 @@ export function loadRealSongHumanPack(manifestUrl = './assets/humans/manifest.js
 // ============================================================================
 const showcaseActorRegistry = [];
 let showcasePackRequested = false;
+let showcaseHumanPack = null;
+let showcaseNextMountTime = 0;
+
+function requestShowcaseHumanPack() {
+  if (showcasePackRequested) return;
+  showcasePackRequested = true;
+  loadRealSongHumanPack().then(pack => {
+    if (pack) showcaseHumanPack = pack;
+  });
+}
 
 // ============================================================================
 // 全局 25 套北宋人物池化 LOD 管理器（覆盖主世界 18 个城镇/乡野/寺观/边塞/舟楫/小品模块！）
@@ -1934,6 +1947,12 @@ export function registerPooledWorldHuman(placeholderGroup, {
   }
 }
 
+let pooledPrevCamX = NaN;
+let pooledPrevCamZ = NaN;
+let pooledFastCooldown = 0;
+let pooledNextBucketTime = 0;
+let pooledNextNearPoolTime = 0;
+
 function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
   if (!pooledHumanPack || !pooledWorldHumans.length) return;
 
@@ -1975,20 +1994,33 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
   const hasCam = Boolean(camPos && Number.isFinite(camPos.x) && Number.isFinite(camPos.z));
   const cx = hasCam ? camPos.x : 0;
   const cz = hasCam ? camPos.z : 0;
+  let camSpeed = 0;
+  if (hasCam && Number.isFinite(pooledPrevCamX) && dt > 1e-4) {
+    camSpeed = Math.hypot(cx - pooledPrevCamX, cz - pooledPrevCamZ) / dt;
+  }
+  if (hasCam) {
+    pooledPrevCamX = cx;
+    pooledPrevCamZ = cz;
+  }
+  if (camSpeed > 15) pooledFastCooldown = 0.55;
+  else pooledFastCooldown = Math.max(0, pooledFastCooldown - dt);
+  const isFastFlight = pooledFastCooldown > 0;
   const NEAR_R = Math.min(22, Math.max(18, maxDist * 0.65));
   const NEAR_R2 = NEAR_R * NEAR_R;
   const FAR_R2 = 165 * 165;
 
-  // 仅当某原型确有人物位于视野 165m 内时才按需创建 GPU 桶（单帧最多懒建 1 组，永不突发卡顿！）
+  // 高速御剑 (>15m/s) 时严禁中途懒建新 GPU 桶与真骨骼池（避免飞行途中 1024px 纹理上传 + 骨骼克隆触发 100~350ms 掉帧！）；
+  // 缓飞/漫步时温和错峰懒建（每 0.35s 最多 1 组 Morph 桶、每 0.50s 最多 1 组近景骨骼池）！
   let lazyCreatedThisFrame = 0;
   let lazyNearPoolsThisFrame = 0;
-  let pooledSkinnedBudgetLeft = 6;
+  let pooledSkinnedBudgetLeft = isFastFlight ? 0 : 6;
   let bIdx = 0;
   for (const [archId, recs] of pooledRecordsByArch.entries()) {
     bIdx++;
     if (!recs.length) continue;
     let bk = pooledArchBuckets.get(archId);
     if (!bk) {
+      if (isFastFlight || lazyCreatedThisFrame >= 1 || pooledElapsed < pooledNextBucketTime) continue;
       let hasNearby = false;
       for (let i = 0; i < recs.length; i++) {
         const rec = recs[i];
@@ -2012,10 +2044,11 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
           break;
         }
       }
-      if (!hasNearby || lazyCreatedThisFrame >= 2) continue;
+      if (!hasNearby) continue;
       bk = ensurePooledBucket(archId, pooledHumanPack);
       if (!bk) continue;
       lazyCreatedThisFrame++;
+      pooledNextBucketTime = pooledElapsed + 0.35;
       for (let i = 0; i < recs.length; i++) {
         if (!recs[i].hiddenProc) {
           hidePlaceholderProceduralMeshes(recs[i].placeholder);
@@ -2105,20 +2138,27 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
     bk.inst.count = active;
     bk.inst.visible = active > 0;
     if (active > 0) {
+      bk.inst.instanceMatrix.clearUpdateRanges?.();
+      bk.inst.instanceMatrix.addUpdateRange?.(0, active * 16);
       bk.inst.instanceMatrix.needsUpdate = true;
-      if (bk.inst.instanceColor) bk.inst.instanceColor.needsUpdate = true;
+      if (bk.inst.instanceColor) {
+        bk.inst.instanceColor.clearUpdateRanges?.();
+        bk.inst.instanceColor.addUpdateRange?.(0, active * 3);
+        bk.inst.instanceColor.needsUpdate = true;
+      }
       if (bk.driver && ((bIdx % 3) === (pooledTick % 3) || pooledTick < 4)) {
         bk.driver.commit();
       }
     }
 
-    if (bk.nearCands.length > 0 && pooledSkinnedBudgetLeft > 0) {
+    if (!isFastFlight && bk.nearCands.length > 0 && pooledSkinnedBudgetLeft > 0) {
       if (bk.nearCands.length > pooledSkinnedBudgetLeft) {
         bk.nearCands.sort((a, b) => a.d2 - b.d2);
         bk.nearCands.length = pooledSkinnedBudgetLeft;
       }
-      if (!bk.nearPool && lazyNearPoolsThisFrame < 1 && bk.hEntry?.sourceScene) {
+      if (!bk.nearPool && lazyNearPoolsThisFrame < 1 && pooledElapsed >= pooledNextNearPoolTime && bk.hEntry?.sourceScene) {
         lazyNearPoolsThisFrame++;
+        pooledNextNearPoolTime = pooledElapsed + 0.50;
         bk.nearPool = createHumanNearSkinnedLODPool({
           parent: pooledGroupRoot,
           sourceScene: bk.hEntry.sourceScene,
@@ -2243,38 +2283,52 @@ export function registerSkinnedShowcaseActor(placeholderGroup, {
     worldPos: new THREE.Vector3(),
   };
   showcaseActorRegistry.push(rec);
-
-  if (!showcasePackRequested) {
-    showcasePackRequested = true;
-    loadRealSongHumanPack().then(pack => {
-      if (!pack) return;
-      for (let i = 0; i < showcaseActorRegistry.length; i++) {
-        mountShowcaseActor(showcaseActorRegistry[i], pack);
-      }
-    });
-  } else if (cachedHumanPackPromise) {
-    cachedHumanPackPromise.then(pack => {
-      if (pack) mountShowcaseActor(rec, pack);
-    });
-  }
+  requestShowcaseHumanPack();
 }
 
 export function updateSkinnedShowcaseActors(dt, camPos = null, maxDist = 48) {
   const safeDt = Math.min(Math.max(dt, 0), 0.1);
   if (pooledWorldHumans.length) {
     updatePooledWorldHumans(safeDt, camPos, maxDist);
+  } else if (camPos && Number.isFinite(camPos.x) && Number.isFinite(camPos.z)) {
+    if (Number.isFinite(pooledPrevCamX) && safeDt > 1e-4) {
+      const sp = Math.hypot(camPos.x - pooledPrevCamX, camPos.z - pooledPrevCamZ) / safeDt;
+      if (sp > 15) pooledFastCooldown = 0.55;
+      else pooledFastCooldown = Math.max(0, pooledFastCooldown - safeDt);
+    }
+    pooledPrevCamX = camPos.x;
+    pooledPrevCamZ = camPos.z;
+    pooledElapsed += safeDt;
   }
   if (!showcaseActorRegistry.length) return;
   const maxR2 = maxDist * maxDist;
+  const mountR2 = (maxDist + 24) * (maxDist + 24);
+  const visR2 = (maxDist + 32) * (maxDist + 32);
+  const isFastFlight = pooledFastCooldown > 0;
+  let mountedThisFrame = 0;
   for (let i = 0; i < showcaseActorRegistry.length; i++) {
     const rec = showcaseActorRegistry[i];
-    if (!rec.mounted || !rec.mixer || !rec.placeholder?.parent) continue;
+    if (!rec.placeholder?.parent) continue;
+    let d2 = 0;
     if (camPos) {
       rec.placeholder.getWorldPosition(rec.worldPos);
       const dx = rec.worldPos.x - camPos.x;
       const dz = rec.worldPos.z - camPos.z;
-      if (dx * dx + dz * dz > maxR2) continue;
+      d2 = dx * dx + dz * dz;
     }
+    if (!rec.mounted) {
+      // 仅在玩家低速/漫步且靠近 <=72m 时才按需懒挂精雕室内骨骼人物（每 0.30s 最多 1 位），绝不在 96m/s 高速御剑途中共振触发 13 套骨骼同步编译！
+      if (showcaseHumanPack && !isFastFlight && mountedThisFrame < 1 && pooledElapsed >= showcaseNextMountTime && (!camPos || d2 <= mountR2)) {
+        mountShowcaseActor(rec, showcaseHumanPack);
+        mountedThisFrame++;
+        showcaseNextMountTime = pooledElapsed + 0.30;
+      }
+      continue;
+    }
+    if (rec.clone) {
+      rec.clone.visible = !camPos || d2 <= visR2;
+    }
+    if (!rec.mixer || (camPos && d2 > maxR2)) continue;
     rec.mixer.update(safeDt);
     if (rec.paramKit && rec.dna) {
       applyParametricDNAFrame(rec.paramKit, rec.dna, false);

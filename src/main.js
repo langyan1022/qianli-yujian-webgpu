@@ -1711,14 +1711,63 @@ await nextPaintFrame();
 }
 updateBootProgress({percent:96,label:'拂袖入画 · 多核并行预热 WebGPU 管线',detail:`正在通过 ${backendLabel} 异步并行编译全卷山水城郭管线，确保入画即丝滑零卡顿…`});
 await nextPaintFrame();
-// 严格保持阴影状态与完整视距一致，利用 WebGPU 原生 compileAsync（多核并行 createRenderPipelineAsync）一次预热全部核心管线，
-// 彻底根除原先撤幕后再翻开 shadowMap.enabled 与分批解冻 13 个群组导致的 151 次同步管线编译卡死（6s/24s 冻结）！
+// 严格保持阴影状态与完整视距一致，利用 WebGPU 原生 compileAsync（多核并行 createRenderPipelineAsync）一次预热全卷所有唯一材质管线
+// （含已被远距裁剪的林木/花草/荷塘与初始隐藏的御剑罡气/水花/流光特效），彻底根除飞行途中首次入镜的同步管线编译卡顿（1~9 FPS 掉帧）！
 world.setWaterMirrorWarmupDefer?.(2);
 if (typeof renderer.compileAsync === 'function') {
+  const seenMats = new Set();
+  const touchedVis = new Map();
+  const touchedCount = new Map();
+  const ensureVisibleChain = node => {
+    let cur = node;
+    while (cur && cur !== scene) {
+      if (!cur.visible) {
+        if (!touchedVis.has(cur)) touchedVis.set(cur, false);
+        cur.visible = true;
+      }
+      cur = cur.parent;
+    }
+  };
+  const warmupRoots = [
+    world.root,
+    effects?.air,
+    effects?.airOuter,
+    effects?.qiShield,
+    ...(effects?.qiRings?.map(r => r?.mesh) ?? []),
+    effects?.trace,
+    effects?.rippleMesh,
+    effects?.wakeMesh,
+    effects?.sprayMesh,
+    effects?.mistSprite,
+  ].filter(Boolean);
+  for (let ri = 0; ri < warmupRoots.length; ri++) {
+    warmupRoots[ri].traverse(obj => {
+      if (!(obj.isMesh || obj.isInstancedMesh || obj.isSprite || obj.isPoints || obj.isLine)) return;
+      if (obj.isWater) return;
+      const ms = Array.isArray(obj.material) ? obj.material : [obj.material];
+      let hasNew = false;
+      for (let i = 0; i < ms.length; i++) {
+        const m = ms[i];
+        if (m && !seenMats.has(m)) {
+          seenMats.add(m);
+          hasNew = true;
+        }
+      }
+      if (!hasNew) return;
+      ensureVisibleChain(obj);
+      if (obj.isInstancedMesh && obj.count === 0 && (obj.instanceMatrix?.count || 0) > 0) {
+        touchedCount.set(obj, 0);
+        obj.count = 1;
+      }
+    });
+  }
   try {
     await renderer.compileAsync(scene, camera);
   } catch (err) {
     console.warn('[boot] compileAsync 降级为首帧编译:', err?.message || err);
+  } finally {
+    for (const [obj, prevCnt] of touchedCount.entries()) obj.count = prevCnt;
+    for (const [obj, prevVis] of touchedVis.entries()) obj.visible = prevVis;
   }
 }
 rendering.render(.016);

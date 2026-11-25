@@ -2696,8 +2696,9 @@ export function createHero() {
                     const legWeight = abs(sideSign);
                     const legPhase = walkPhase.add(select(sideSign.greaterThanEqual(0.0), float(0.0), float(3.14159265)));
 
-                    // (a) 髋关节前后大步摆动（正向 +Y 前迈、负向 -Y 后蹬）
-                    const hipAng = sin(legPhase).mul(0.50).mul(walkAmp).mul(legMask).mul(legWeight);
+                    // (a) 髋关节前后大步摆动（叠加三次谐波线性化支撑期脚底后推速度，消除纯正弦波中段打滑，双靴踩实地面！）
+                    const stanceWave = sin(legPhase).add(sin(legPhase.mul(3.0)).mul(0.13)).mul(0.92);
+                    const hipAng = stanceWave.mul(0.48).mul(walkAmp).mul(legMask).mul(legWeight);
                     const cosH = cos(hipAng);
                     const sinH = sin(hipAng);
                     const dyH = orig.y.sub(hipY);
@@ -2911,13 +2912,13 @@ export function updateHero(player, dt, time, state = {}) {
   hero.bank = THREE.MathUtils.lerp(hero.bank, state.player?.bank || 0, blend);
   hero.pitch = THREE.MathUtils.lerp(hero.pitch, state.player?.pitch || 0, blend);
 
-  // 步态相位与轻功踏水融合状态（步频与真实地面位移 1:1 严格锁步，停步自动回正双足，零滑步零浮空！）
-  const movingWalk = isWalk && speed > 0.16;
+  // 步态相位与轻功踏水融合状态（按真实髋长 0.85m 与摆角实时计算几何步幅，步频与地面位移 1:1 严格锁步，彻底根除“八步赶蝉”滑行！）
+  const movingWalk = isWalk && speed > 0.14;
   const targetWalkAmp = !movingWalk
     ? 0
     : (isWaterWalk
       ? clamp(0.36 + speed / 11.5, 0.36, 0.94)
-      : clamp(0.56 + (speed - 1.4) * 0.14, 0.44, 1.32));
+      : clamp(0.58 + (speed - 0.8) * 0.22, 0.48, 1.34));
   const targetGlideW = isWaterWalk ? (speed > 0.35 ? 1.0 : 0.45) : 0.0;
   const targetWalkModeBlend = isWalk ? 1.0 : 0.0;
 
@@ -2927,11 +2928,12 @@ export function updateHero(player, dt, time, state = {}) {
 
   if (dt > 0) {
     if (movingWalk && hero.walkAmp > 0.02) {
-      // 步频严格按真实水平位移 ÷ 单周期步幅推进：漫步 (~2.55 m/s) 步幅 ~1.38m/周期，疾跑 (~6.2 m/s) 步幅 ~2.20m/周期，脚掌稳踏实感 1:1！
-      const strideCycleLen = THREE.MathUtils.lerp(1.38, 2.22, clamp((speed - 2.3) / 3.9, 0, 1));
+      // 几何步周 = 4 × 髋长(0.85m) × sin(实际峰值摆角 0.48×walkAmp)，使支撑脚向后蹬地线速度与角色前移速度 1:1 咬合零打滑！
+      const effAmp = clamp(hero.walkAmp, 0.35, 1.40);
+      const strideCycleLen = Math.max(0.74, 4.0 * 0.85 * Math.sin(0.48 * effAmp) * 0.94);
       const cadence = isWaterWalk
-        ? (4.8 + Math.min(speed, 14) * 0.42)
-        : ((Math.min(speed, 10.5) / strideCycleLen) * TAU);
+        ? (4.4 + Math.min(speed, 13) * 0.38)
+        : ((Math.min(speed, 9.5) / strideCycleLen) * TAU);
       hero.walkPhase = (hero.walkPhase + dt * cadence) % (TAU * 100);
     } else {
       // 停步平滑归零步相（防止单脚停在半空）
@@ -2941,8 +2943,9 @@ export function updateHero(player, dt, time, state = {}) {
   }
 
   const walkSin = Math.sin(hero.walkPhase);
-  // 重心起伏：迈步跨立瞬间重心微沉 (-0.022m) 压实支撑脚，经过中立位时微抬 (+0.014m)，彻底根除始终上抬的“飘着走”错觉！
-  const walkBob = (Math.abs(walkSin) * 0.034 - 0.022) * Math.min(1.15, hero.walkAmp) * (isWaterWalk ? 0.42 : 1.0);
+  const walkCos = Math.cos(hero.walkPhase);
+  // 真实人体倒立摆重心起伏：单脚直立支撑瞬间 (|cos|=1) 微升，迈步双足跨立落地瞬间 (|cos|=0) 扎实微沉 (-0.024m)，脚踏实地绝不飘浮！
+  const walkBob = (Math.abs(walkCos) * 0.026 - 0.024) * Math.min(1.15, hero.walkAmp) * (isWaterWalk ? 0.38 : 1.0);
   const breath = Math.sin(time * 2.15);
   const microSway = Math.cos(time * 1.45);
   const w = hero.wind;

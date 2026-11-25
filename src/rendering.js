@@ -142,7 +142,8 @@ export function createRendering(renderer, scene, camera, options = {}) {
     focus.addScaledVector(lightUp, Math.round(y / shadowTexel) * shadowTexel - y);
     shadowTick++;
     const movedSq = (focus.x - lastShadowX) ** 2 + (focus.z - lastShadowZ) ** 2;
-    if (movedSq >= 3.2 || (movedSq > 0.02 && (shadowTick % 4 === 0)) || (shadowTick % 16 === 0)) {
+    // 瞬移 (>8m) 立即刷新阴影；高速御剑每 3 帧刷新（立省 67% 阴影渲染开销！）；低速/静止每 4~16 帧刷新
+    if (movedSq >= 64 || (movedSq >= 3.2 && (shadowTick % 3 === 0)) || (movedSq > 0.02 && (shadowTick % 4 === 0)) || (shadowTick % 16 === 0)) {
       lastShadowX = focus.x;
       lastShadowZ = focus.z;
       sun.target.position.copy(focus);

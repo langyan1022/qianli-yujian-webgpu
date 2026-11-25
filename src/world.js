@@ -4428,6 +4428,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   // WebGPU TSL 平面反射通道（ReflectorBaseNode.updateBefore）：镜像渲染时跳过细碎草花、农田茶树、村间鸡犬、
   // 远处细微行人，并收束反射视距至 3400m 且复用主通道阴影贴图（主相机 100% 完整保留，省去大量重复渲染！）
   let waterMirrorWarmupDefer = 0;
+  let curViewerSpeed = 0;
   const setWaterMirrorWarmupDefer = (frames = 0) => { waterMirrorWarmupDefer = Math.max(0, frames | 0); };
   const reflBase = river?.userData?.reflector?._reflectorBaseNode;
   if (reflBase && typeof reflBase.updateBefore === 'function') {
@@ -4473,8 +4474,9 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
         waterMirrorWarmupDefer--;
         return;
       }
-      // 隔帧更新大江平面反射（首帧必渲，后续 1/2 帧率复用反射贴图，水面镜影依然丝滑，GPU 渲染负载直降 50%！）
-      if (reflFrameTick++ > 1 && (reflFrameTick & 1) === 1) return;
+      // 缓飞/漫步每 2 帧更新平面水镜，高速疾飞 (>26m/s) 每 4 帧更新并收束反射远裁至 1000m，大幅缓解高速御剑 GPU 双通道压力！
+      const reflStep = curViewerSpeed > 26 ? 4 : 2;
+      if (reflFrameTick++ > 1 && (reflFrameTick % reflStep) !== 0) return;
       const prevVis = new Array(skipInWaterMirror.length);
       for (let i = 0; i < skipInWaterMirror.length; i++) {
         prevVis[i] = skipInWaterMirror[i].visible;
@@ -4482,9 +4484,10 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       }
       const cam = frame?.camera;
       const prevFar = cam?.far;
-      const clampedFar = Boolean(cam && typeof cam.updateProjectionMatrix === 'function' && prevFar > 1250);
+      const reflFarLimit = curViewerSpeed > 26 ? 1000 : 1250;
+      const clampedFar = Boolean(cam && typeof cam.updateProjectionMatrix === 'function' && prevFar > reflFarLimit);
       if (clampedFar) {
-        cam.far = 1250;
+        cam.far = reflFarLimit;
         cam.updateProjectionMatrix();
       }
       const shadowMap = frame?.renderer?.shadowMap;
@@ -4643,6 +4646,9 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   const viewerPosition = new THREE.Vector3(...MAP.start);
   const prevViewerPos = new THREE.Vector3(...MAP.start);
   let wakeDirX = 0, wakeDirZ = -1, wakeTrailTimer = 0, wakeInitialized = false;
+  let compactQueueIdx = -1;
+  let compactTargetX = 0, compactTargetZ = 0, compactFastScale = 1.0;
+  let lastFastLodState = false;
   function update(dt, time, state = {}) {
     mats.water.uniforms.time.value = time;
     SONG_TERRAIN_TIME_UNIFORM.value = time;
@@ -4661,44 +4667,60 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
         for (const fm of foundationBatchMeshes) fm.visible = true;
       }
       viewerPosition.fromArray(state.player.position);
-      if (dt > 1e-4 && !(state.player?.speed > 0)) {
-        // fallback speed computed below
-      }
+      const rawSpd = state.player?.speed ?? (dt > 1e-4 ? viewerPosition.distanceTo(prevViewerPos) / dt : 0);
+      curViewerSpeed = Number.isFinite(rawSpd) ? rawSpd : 0;
       const vx = viewerPosition.x, vz = viewerPosition.z;
-      const npcMaxDistSq = 720 * 720;
+      const fastFlightLod = curViewerSpeed > 34;
+      const npcMaxDistSq = fastFlightLod ? (520 * 520) : (720 * 720);
       for (let i = 0; i < positionCulledProps.length; i++) {
         const obj = positionCulledProps[i];
         const dx = obj.position.x - vx, dz = obj.position.z - vz;
         obj.visible = dx * dx + dz * dz <= npcMaxDistSq;
       }
       if (!instCullTable) instCullTable = buildInstCullTable();
-      if ((vx - lastCullX) * (vx - lastCullX) + (vz - lastCullZ) * (vz - lastCullZ) > 324) {
+      const cullThreshSq = fastFlightLod ? (55 * 55) : (18 * 18);
+      if (fastFlightLod !== lastFastLodState || (vx - lastCullX) * (vx - lastCullX) + (vz - lastCullZ) * (vz - lastCullZ) > cullThreshSq) {
         lastCullX = vx;
         lastCullZ = vz;
+        lastFastLodState = fastFlightLod;
+        const visScale = fastFlightLod ? 0.78 : 1.0;
         for (let i = 0; i < instCullTable.length; i++) {
           const item = instCullTable[i];
           const d = Math.hypot(item.cx - vx, item.cz - vz);
           if (item.maxVisDist > 0) {
-            item.obj.visible = d <= item.maxVisDist + item.radius;
+            item.obj.visible = d <= item.maxVisDist * visScale + item.radius;
           }
           if (item.origCastShadow) {
             item.obj.castShadow = item.obj.visible && d <= 150 + Math.min(item.radius, 180);
           }
         }
       }
-      if (staticInstCompactors && (vx - lastCompactX) * (vx - lastCompactX) + (vz - lastCompactZ) * (vz - lastCompactZ) > 784) {
+      const compactThreshSq = fastFlightLod ? (72 * 72) : (32 * 32);
+      if (staticInstCompactors && (compactQueueIdx < 0) && ((vx - lastCompactX) * (vx - lastCompactX) + (vz - lastCompactZ) * (vz - lastCompactZ) > compactThreshSq)) {
         lastCompactX = vx;
         lastCompactZ = vz;
-        for (let ci = 0; ci < staticInstCompactors.length; ci++) {
+        compactTargetX = vx;
+        compactTargetZ = vz;
+        compactFastScale = fastFlightLod ? 0.65 : 1.0;
+        compactQueueIdx = 0;
+      }
+      if (staticInstCompactors && compactQueueIdx >= 0) {
+        // 分帧紧凑刷新（首帧全清，运行期每帧最多 3 组 + addUpdateRange 局部上传），彻底消除高速疾飞时的 13.5ms CPU/总线尖峰！
+        const maxPerFrame = dt === 0 ? staticInstCompactors.length : 3;
+        const endCi = Math.min(staticInstCompactors.length, compactQueueIdx + maxPerFrame);
+        const cvx = compactTargetX, cvz = compactTargetZ;
+        const rScaleSq = compactFastScale * compactFastScale;
+        for (let ci = compactQueueIdx; ci < endCi; ci++) {
           const sc = staticInstCompactors[ci];
           const { obj, total, baseMat, baseCol, instAttrs, xs, zs, cullR2 } = sc;
+          const effR2 = cullR2 <= (240 * 240) ? (cullR2 * rScaleSq) : cullR2;
           const dstMat = obj.instanceMatrix.array;
           const dstCol = baseCol && obj.instanceColor ? obj.instanceColor.array : null;
           let active = 0;
           for (let i = 0; i < total; i++) {
-            const dx = xs[i] - vx;
-            const dz = zs[i] - vz;
-            if (dx * dx + dz * dz <= cullR2) {
+            const dx = xs[i] - cvx;
+            const dz = zs[i] - cvz;
+            if (dx * dx + dz * dz <= effR2) {
               const srcOff = i * 16;
               dstMat.set(baseMat.subarray(srcOff, srcOff + 16), active * 16);
               if (dstCol) {
@@ -4719,11 +4741,23 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
           obj.count = active;
           obj.visible = active > 0;
           if (active > 0) {
+            obj.instanceMatrix.clearUpdateRanges?.();
+            obj.instanceMatrix.addUpdateRange?.(0, active * 16);
             obj.instanceMatrix.needsUpdate = true;
-            if (dstCol && obj.instanceColor) obj.instanceColor.needsUpdate = true;
-            for (let ai = 0; ai < instAttrs.length; ai++) instAttrs[ai].attr.needsUpdate = true;
+            if (dstCol && obj.instanceColor) {
+              obj.instanceColor.clearUpdateRanges?.();
+              obj.instanceColor.addUpdateRange?.(0, active * 3);
+              obj.instanceColor.needsUpdate = true;
+            }
+            for (let ai = 0; ai < instAttrs.length; ai++) {
+              const ia = instAttrs[ai];
+              ia.attr.clearUpdateRanges?.();
+              ia.attr.addUpdateRange?.(0, active * ia.itemSize);
+              ia.attr.needsUpdate = true;
+            }
           }
         }
+        compactQueueIdx = endCi >= staticInstCompactors.length ? -1 : endCi;
       }
       const qingxiDistSq = (vx - 178) * (vx - 178) + (vz - 885) * (vz - 885);
       const qingxiVisible = qingxiDistSq <= 680 * 680;

@@ -2004,11 +2004,29 @@ export function createSongLivingWorld({
     attr.needsUpdate = true;
   };
   let morphCommitTick = 0;
+  let prevViewerX = NaN, prevViewerZ = NaN, fastFlightHold = 0, nextGpuWarmTime = 0;
   function applyTransforms(elapsed, viewerPos = null, dt = 0.016) {
     morphCommitTick++;
     const hasViewer = Boolean(viewerPos && Number.isFinite(viewerPos.x) && Number.isFinite(viewerPos.z));
     const vx = hasViewer ? viewerPos.x : 0;
     const vz = hasViewer ? viewerPos.z : 0;
+    let viewerMoveSpeed = 0;
+    if (hasViewer && Number.isFinite(prevViewerX) && dt > 1e-4) {
+      viewerMoveSpeed = Math.hypot(vx - prevViewerX, vz - prevViewerZ) / dt;
+    }
+    if (hasViewer) { prevViewerX = vx; prevViewerZ = vz; }
+    if (viewerMoveSpeed > 15) fastFlightHold = 0.55;
+    else fastFlightHold = Math.max(0, fastFlightHold - dt);
+    const isFastFlight = fastFlightHold > 0;
+    let warmedNewGpuThisFrame = 0;
+    const canActivateGpuMesh = (mesh, isHeavy) => {
+      if (!isHeavy || mesh.userData._gpuWarmed) return true;
+      if (isFastFlight || warmedNewGpuThisFrame >= 1 || elapsed < nextGpuWarmTime) return false;
+      mesh.userData._gpuWarmed = true;
+      warmedNewGpuThisFrame++;
+      nextGpuWarmTime = elapsed + 0.25;
+      return true;
+    };
     const CROWD_CULL_R = 175;
     const CROWD_CULL_R2 = CROWD_CULL_R * CROWD_CULL_R;
     const AIR_CULL_R2 = 580 * 580;
@@ -2112,10 +2130,11 @@ export function createSongLivingWorld({
           }
           active++;
         }
-        inst.count = active;
-        inst.visible = active > 0;
+        const allowShow = active > 0 && canActivateGpuMesh(inst, Boolean(morphDriver));
+        inst.count = allowShow ? active : 0;
+        inst.visible = allowShow;
         entry.compacted = true;
-        if (active > 0) {
+        if (allowShow) {
           markBufRange(inst.instanceMatrix, active, 16);
           if (dstCol && inst.instanceColor) markBufRange(inst.instanceColor, active, 3);
           if (animAttr) markBufRange(animAttr, active, 4);
@@ -2179,9 +2198,9 @@ export function createSongLivingWorld({
       }
       let lazyCreatedPool = 0;
       for (const archId in mwHumanCands) {
-        const cands = mwHumanCands[archId];
+        const cands = isFastFlight ? [] : mwHumanCands[archId];
         let pool = mwHumanPools[archId];
-        if (!pool && cands.length > 0 && lazyCreatedPool < 1 && mwHumanPackRef?.[archId]?.sourceScene) {
+        if (!isFastFlight && !pool && cands.length > 0 && lazyCreatedPool < 1 && mwHumanPackRef?.[archId]?.sourceScene) {
           lazyCreatedPool++;
           const hEntry = mwHumanPackRef[archId];
           pool = createHumanNearSkinnedLODPool({
@@ -2220,14 +2239,14 @@ export function createSongLivingWorld({
           const i = bk.idxs[j];
           const item = carriageList[i];
           item.wheelAngle = (item.wheelAngle ?? item.phase) + (item.speed * dt) / (bk.wheelRadius * item.scale);
-          if (hasViewer && !forceSyncAll) {
+          if (hasViewer) {
             const dx = item._cx - vx, dz = item._cz - vz;
             const lim = 320 + item._r;
             if (dx * dx + dz * dz > lim * lim) continue;
           }
           item.halfWheelbase = 1.15;
           const { wx, wy, wz, yaw, pitch } = sampleRoutePose(item, elapsed);
-          if (hasViewer && !forceSyncAll) {
+          if (hasViewer) {
             const rdx = wx - vx, rdz = wz - vz;
             if (rdx * rdx + rdz * rdz > CAR_CULL_R2) continue;
           }
@@ -2263,12 +2282,13 @@ export function createSongLivingWorld({
             carriageHorseMorphDriver.setPhase(i, elapsed * 0.92 + item.phase * 0.35, 0.85);
           }
         }
-        bk.mesh.count = activeCar;
-        bk.mesh.visible = activeCar > 0;
-        if (activeCar > 0) {
-          bk.mesh.instanceMatrix.needsUpdate = true;
-          if (bk.mesh.instanceColor) bk.mesh.instanceColor.needsUpdate = true;
-          if (bk.animAttr) bk.animAttr.needsUpdate = true;
+        const allowCar = activeCar > 0 && canActivateGpuMesh(bk.mesh, true);
+        bk.mesh.count = allowCar ? activeCar : 0;
+        bk.mesh.visible = allowCar;
+        if (allowCar) {
+          markBufRange(bk.mesh.instanceMatrix, activeCar, 16);
+          if (bk.mesh.instanceColor) markBufRange(bk.mesh.instanceColor, activeCar, 3);
+          if (bk.animAttr) markBufRange(bk.animAttr, activeCar, 4);
         }
       }
       if (horseDirty && carriageHorseMorphMesh && carriageHorseMorphDriver) {
@@ -2282,7 +2302,7 @@ export function createSongLivingWorld({
       for (let i = 0; i < carriageList.length; i++) {
         const item = carriageList[i];
         item.wheelAngle = (item.wheelAngle ?? item.phase) + (item.speed * dt) / (0.65 * item.scale);
-        if (hasViewer && !forceSyncAll) {
+        if (hasViewer) {
           const dx = item._cx - vx, dz = item._cz - vz;
           const lim = CROWD_CULL_R + item._r;
           if (dx * dx + dz * dz > lim * lim) continue;
@@ -2326,7 +2346,7 @@ export function createSongLivingWorld({
       const hMeshCol = riderHorseMorphMesh?.instanceColor?.array;
       for (let i = 0; i < riderList.length; i++) {
         const item = riderList[i];
-        if (hasViewer && !forceSyncAll) {
+        if (hasViewer) {
           const dx = item._cx - vx, dz = item._cz - vz;
           const lim = CROWD_CULL_R + item._r;
           if (dx * dx + dz * dz > lim * lim) continue;
@@ -2386,7 +2406,7 @@ export function createSongLivingWorld({
           for (let j = 0; j < bk.idxs.length; j++) {
             const i = bk.idxs[j];
             const item = riderList[i];
-            if (hasViewer && !forceSyncAll) {
+            if (hasViewer) {
               const dx = item._cx - vx, dz = item._cz - vz;
               const lim = CROWD_CULL_R + item._r;
               if (dx * dx + dz * dz > lim * lim) continue;
@@ -2407,9 +2427,10 @@ export function createSongLivingWorld({
             }
             activeR++;
           }
-          bk.mesh.count = activeR;
-          bk.mesh.visible = activeR > 0;
-          if (activeR > 0) {
+          const allowR = activeR > 0 && canActivateGpuMesh(bk.mesh, true);
+          bk.mesh.count = allowR ? activeR : 0;
+          bk.mesh.visible = allowR;
+          if (allowR) {
             markBufRange(bk.mesh.instanceMatrix, activeR, 16);
             if (rColArr && bk.mesh.instanceColor) markBufRange(bk.mesh.instanceColor, activeR, 3);
           }
@@ -2424,7 +2445,7 @@ export function createSongLivingWorld({
       let activePigeons = 0;
       for (let i = 0; i < pigeonList.length; i++) {
         const p = pigeonList[i];
-        if (hasViewer && !forceSyncAll) {
+        if (hasViewer) {
           const dx = p.cx - vx, dz = p.cz - vz;
           if (dx * dx + dz * dz > AIR_CULL_R2) continue;
         }
@@ -2514,6 +2535,7 @@ export function createSongLivingWorld({
     };
     const ensureNearCreaturePool = (existing, packKey, maxDist, maxSlots, poolName, list) => {
       if (existing) return existing;
+      if (isFastFlight) return null;
       const itemPack = creaturePackRef?.[packKey];
       if (!itemPack?.sourceScene || !itemPack?.clip || !hasAnyWithinR(list, maxDist)) return null;
       return createNearSkinnedLODPool({
@@ -2530,22 +2552,25 @@ export function createSongLivingWorld({
       });
     };
 
-    if (hasViewer && animalMeshes.fox) {
+    if (hasViewer && !isFastFlight && animalMeshes.fox) {
       foxNearLOD = ensureNearCreaturePool(foxNearLOD, 'fox', 26, 4, 'song-living-fox-skinned-lod', animalMeshes.fox.list);
       foxNearOccupied = foxNearLOD ? foxNearLOD.update(dt, animalMeshes.fox.list, viewerPos, it => sampleAnimalNearPose(it, 0.78, false)) : null;
     } else {
+      if (foxNearLOD) foxNearLOD.update(dt, [], viewerPos, () => null);
       foxNearOccupied = null;
     }
-    if (hasViewer && animalMeshes.dog) {
+    if (hasViewer && !isFastFlight && animalMeshes.dog) {
       dogNearLOD = ensureNearCreaturePool(dogNearLOD, 'dog', 28, 4, 'song-living-dog-skinned-lod', animalMeshes.dog.list);
       dogNearOccupied = dogNearLOD ? dogNearLOD.update(dt, animalMeshes.dog.list, viewerPos, it => sampleAnimalNearPose(it, 0.94, true)) : null;
     } else {
+      if (dogNearLOD) dogNearLOD.update(dt, [], viewerPos, () => null);
       dogNearOccupied = null;
     }
-    if (hasViewer && animalMeshes.wolf) {
+    if (hasViewer && !isFastFlight && animalMeshes.wolf) {
       wolfNearLOD = ensureNearCreaturePool(wolfNearLOD, 'wolf', 32, 4, 'song-living-wolf-skinned-lod', animalMeshes.wolf.list);
       wolfNearOccupied = wolfNearLOD ? wolfNearLOD.update(dt, animalMeshes.wolf.list, viewerPos, it => sampleAnimalNearPose(it, 1.18, true)) : null;
     } else {
+      if (wolfNearLOD) wolfNearLOD.update(dt, [], viewerPos, () => null);
       wolfNearOccupied = null;
     }
 
@@ -2621,10 +2646,11 @@ export function createSongLivingWorld({
           }
           active++;
         }
-        inst.count = active;
-        inst.visible = active > 0;
+        const allowAn = active > 0 && canActivateGpuMesh(inst, Boolean(morphDriver));
+        inst.count = allowAn ? active : 0;
+        inst.visible = allowAn;
         entry.compacted = true;
-        if (active > 0) {
+        if (allowAn) {
           markBufRange(inst.instanceMatrix, active, 16);
           if (dstCol && inst.instanceColor) markBufRange(inst.instanceColor, active, 3);
           if (animAttr) markBufRange(animAttr, active, 4);
