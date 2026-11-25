@@ -1736,13 +1736,13 @@ export function createSongNorthernFrontier({
     builders: { roof },
   })) yunshuoHouses++;
 
-  // 上城西翼「云朔知州衙」（三进北宋州衙）
+  // 上城西翼「云朔知州衙」（三进北宋州衙，严格符合 SONG_METRICS.CIVIC 人机尺度！）
   const yunshuoYamen = buildSongYamenCompound({
     parent: staticGroup,
     x: cx - 46,
     z: -1734,
     yaw: 0,
-    scale: 0.94,
+    scale: 0.96,
     mats,
     groundAt,
     colliders,

@@ -4,6 +4,7 @@ dist/
 .vite/
 .work/
 test-results/
+output/
 *.log
 
 # OS & Editor Artifacts

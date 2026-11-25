@@ -17,6 +17,7 @@ import { createOctagonalCurvedRoofGeometry } from '../song-pagoda.js';
 import { populateOrganicLotusDrifts } from '../waterfront-kit.js';
 import { addSongBambooClump } from '../plains-and-basins.js';
 import { addOpenCarvedDoors, furnishYamenCourtroom } from '../song-interiors.js';
+import { SONG_METRICS, createSongArchPrimitiveBuilder } from '../song-metrics.js';
 import {
   TAU,
   clamp,
@@ -85,8 +86,8 @@ export function buildSongMultiStoryShop({
   const roofMat = stories >= 3 ? lm.celadonGlazeRoof : lm.greyTileRoof;
   const awningMat = seed % 2 === 0 ? lm.indigoAwning : lm.ochreAwning;
 
-  // 一层敞廊商铺（木构立柱 + 退入粉墙 + 右开间双扇宋式隔扇大门 + 左开间支摘售卖花窗与木柜台 + 背街/临水后门后窗！）
-  const h1 = 2.85;
+  // 一层敞廊商铺（严格参照 SONG_METRICS.SHOP 人机尺度！）
+  const h1 = SONG_METRICS.SHOP.groundFloorH;
   const wallFrontZ = hd - 0.495;
   const wallBackZ = -hd + 0.055;
   localBox(g, [width - 0.28, h1, depth - 0.55], [0, h1 * 0.5, -0.22], wallMat);
@@ -103,7 +104,7 @@ export function buildSongMultiStoryShop({
   const doorX = width * 0.20;
   addMullionedWindowOrDoor(g, {
     width: doorW,
-    height: 2.28,
+    height: SONG_METRICS.SHOP.doorH,
     pos: [doorX, 1.18, wallFrontZ + 0.03],
     rotY: 0,
     isDoor: true,
@@ -826,21 +827,29 @@ export function buildSongYamenCompound({
   localBox(g, [1.15, 1.45, 0.28], [0, 1.05, 1.4], lm.plaqueJieshiStele);
   roof(g, 3.5, 2.3, 0.88, [0, 3.38, 1.4], mats, lm.greyTileRoof);
 
-  // 东西六曹科房廊庑（檐高 3.80m / 隔扇大门 2.72m / 「东堂/西堂」匾额高悬 3.32m，彻底根除人物比门高、压顶低矮感！）
+  // 东西六曹科房廊庑（严格参照 SONG_METRICS.CIVIC + 复合原语「建模即碰撞」，彻底根除人物比门高、压顶与穿模！）
+  const yamenPrim = createSongArchPrimitiveBuilder({ parent: g, colliders, ox: x, oz: z, baseY: baseG, yaw, scale });
+  const sideWingWallH = SONG_METRICS.CIVIC.sideWingWallH;
+  const sideWingDoorH = SONG_METRICS.CIVIC.sideWingDoorH;
+  const sideWingPlaqueY = SONG_METRICS.CIVIC.sideWingPlaqueY;
   for (const sx of [-12.0, 12.0]) {
     const inSign = -Math.sign(sx);
     const faceX = sx + inSign * 2.13;
     const faceRot = inSign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
-    localBox(g, [4.2, 3.80, 14.8], [sx, 1.90, -0.5], lm.whitePlaster);
+    yamenPrim.addSolidBox([4.2, sideWingWallH, 14.8], [sx, sideWingWallH * 0.5, -0.5], lm.whitePlaster, {
+      colliderPad: 0.15,
+      colliderHeight: 4.9,
+      tag: 'yamen-side-wing',
+    });
     for (const dz of [-4.6, 3.6]) {
-      addMullionedWindowOrDoor(g, { width: 1.85, height: 2.72, pos: [faceX, 1.40, dz], rotY: faceRot, isDoor: true, bays: 3, frameMat: lm.cedarTimber, glowMat: lm.xuanPaperGlow });
+      addMullionedWindowOrDoor(g, { width: 1.85, height: sideWingDoorH, pos: [faceX, sideWingDoorH * 0.5 + 0.04, dz], rotY: faceRot, isDoor: true, bays: 3, frameMat: lm.cedarTimber, glowMat: lm.xuanPaperGlow });
     }
     addMullionedWindowOrDoor(g, { width: 2.30, height: 1.48, pos: [faceX, 2.02, -0.5], rotY: faceRot, isDoor: false, bays: 4, frameMat: lm.cedarTimber, glowMat: lm.xuanPaperGlow });
     for (let kz = -7.0; kz <= 6.0; kz += 3.25) {
-      localCyl(g, 0.10, 0.11, 3.80, [sx + inSign * 2.35, 1.90, kz], lm.cedarTimber, 8);
+      localCyl(g, 0.10, 0.11, sideWingWallH, [sx + inSign * 2.35, sideWingWallH * 0.5, kz], lm.cedarTimber, 8);
     }
-    localBox(g, [2.10, 0.50, 0.12], [sx + inSign * 2.38, 3.32, -0.5], sx > 0 ? lm.plaqueYamenEast : lm.plaqueYamenWest, faceRot);
-    roof(g, 5.6, 16.4, 1.24, [sx, 3.86, -0.5], mats, lm.greyTileRoof);
+    localBox(g, [2.10, 0.50, 0.12], [sx + inSign * 2.38, sideWingPlaqueY, -0.5], sx > 0 ? lm.plaqueYamenEast : lm.plaqueYamenWest, faceRot);
+    roof(g, 5.6, 16.4, 1.24, [sx, sideWingWallH + 0.06, -0.5], mats, lm.greyTileRoof);
   }
 
   // 3) 崇台重檐「可步入精装 · 亲民正堂大殿」(z = -7.6，中空四壁高 4.55m + 4.2m 大敞朱门 + 全套公堂实心碰撞体！) + 三进「二堂·清風樓」(z = -16.8)
@@ -850,12 +859,12 @@ export function buildSongYamenCompound({
   const hallY = 0.96;
   const hallH = 4.55;
   const wallThick = 0.42;
-  // 中空大殿四壁（北背墙 + 东西侧墙 + 南前墙中辟 4.2m 宽阔敞门洞！）
-  localBox(g, [13.6, hallH, wallThick], [0, hallY + hallH * 0.5, -11.42], lm.whitePlaster);
-  localBox(g, [wallThick, hallH, 8.0], [-6.61, hallY + hallH * 0.5, -7.6], lm.whitePlaster);
-  localBox(g, [wallThick, hallH, 8.0], [6.61, hallY + hallH * 0.5, -7.6], lm.whitePlaster);
+  // 中空大殿四壁通过「建模即碰撞」原语同步生成 Mesh 与 OBB 碰撞体（北背墙 + 东西侧墙 + 南前墙中辟 4.2m 宽阔敞门洞！）
+  yamenPrim.addSolidWall(13.6, hallH, wallThick, [0, hallY + hallH * 0.5, -11.42], lm.whitePlaster, { colliderPad: 0.10, colliderHeight: hallH + 0.3 });
+  yamenPrim.addSolidBox([wallThick, hallH, 8.0], [-6.61, hallY + hallH * 0.5, -7.6], lm.whitePlaster, { colliderPad: 0.10, colliderHeight: hallH + 0.3, tag: 'yamen-hall-wall' });
+  yamenPrim.addSolidBox([wallThick, hallH, 8.0], [6.61, hallY + hallH * 0.5, -7.6], lm.whitePlaster, { colliderPad: 0.10, colliderHeight: hallH + 0.3, tag: 'yamen-hall-wall' });
   for (const side of [-1, 1]) {
-    localBox(g, [4.7, hallH, wallThick], [side * 4.45, hallY + hallH * 0.5, -3.79], lm.whitePlaster);
+    yamenPrim.addSolidWall(4.7, hallH, wallThick, [side * 4.45, hallY + hallH * 0.5, -3.79], lm.whitePlaster, { colliderPad: 0.10, colliderHeight: hallH + 0.3 });
   }
   localBox(g, [4.2, 1.15, wallThick], [0, hallY + hallH - 0.575, -3.79], lm.vermilionTimber); // 敞门额枋过梁
   addOpenCarvedDoors(g, { cx: 0, floorY: hallY, doorZ: -3.79, openWidth: 4.0, doorHeight: 3.38, inwardSign: -1 });
@@ -906,18 +915,11 @@ export function buildSongYamenCompound({
     kind: 'yamen-compound',
     ref: g,
   });
-  // 1) 正堂台基实心石墩 + 分片四壁防穿模碰撞体（中辟 4.2m 宽阔敞门洞，所有家具柱壁皆不可穿模！）
+  // 1) 正堂台基实心石墩 + 大殿屋顶防飞穿（四壁与东西六曹科房已由上方 yamenPrim「建模即碰撞」原语自动注册！）
   pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 0, -0.35, -7.6, 15.0, hallY + 0.18, 9.2);
-  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 0, hallY - 0.05, -11.42, 13.6, hallH + 0.3, 0.62); // 北背墙
-  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, -6.61, hallY - 0.05, -7.6, 0.62, hallH + 0.3, 8.0); // 西侧墙
-  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 6.61, hallY - 0.05, -7.6, 0.62, hallH + 0.3, 8.0);  // 东侧墙
-  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, -4.45, hallY - 0.05, -3.79, 4.65, hallH + 0.3, 0.62); // 南前左墙
-  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 4.45, hallY - 0.05, -3.79, 4.65, hallH + 0.3, 0.62);  // 南前右墙
   pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 0, hallY + hallH - 0.15, -7.6, 14.2, 3.2, 8.8);       // 大殿屋顶防飞穿
-  // 2) 后堂清风楼 + 精准对齐的「东西六曹科房 / 西堂 / 东堂」(x = ±12.0!)
+  // 2) 后堂清风楼
   pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 0, -0.2, -16.8, 11.8, 7.6, 5.4);
-  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, -12.0, -0.2, -0.5, 4.5, 4.9, 15.0);
-  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 12.0, -0.2, -0.5, 4.5, 4.9, 15.0);
   // 3) 四周院墙、头门两翼、仪门两翼、照壁、鼓亭/申明亭与戒石碑实心防穿模碰撞体（保留头门/仪门中轴大门洞畅行！）
   pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, -15.6, -0.2, -2.5, 0.65, wallH + 0.4, 36.2); // 西院墙
   pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 15.6, -0.2, -2.5, 0.65, wallH + 0.4, 36.2);  // 东院墙
@@ -933,7 +935,23 @@ export function buildSongYamenCompound({
   pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 8.6, -0.2, 17.4, 2.6, 3.8, 2.6);             // 申明亭
   pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 0, -0.2, 1.4, 1.65, 2.4, 0.62);              // 御箴戒石碑
 
-  return { group: g, x, y: baseG, z, scale, yaw, kind: 'yamen-compound' };
+  return {
+    group: g,
+    x,
+    y: baseG,
+    z,
+    scale,
+    yaw,
+    kind: 'yamen-compound',
+    metrics: {
+      category: 'civic',
+      wallHeight: hallH,
+      doorHeight: 3.38,
+      sideWingWallHeight: sideWingWallH,
+      sideWingDoorHeight: sideWingDoorH,
+      scale,
+    },
+  };
 }
 
 // ============================================================================

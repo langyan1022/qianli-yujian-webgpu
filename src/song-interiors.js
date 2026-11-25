@@ -3,39 +3,13 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { getSongArchKitMaterials, getSongArchTextures } from './song-architecture-kit.js';
 import { buildParametricSongFigure } from './song-human-parametric.js';
 import { registerSkinnedShowcaseActor } from './instanced-morph-pipeline.js';
-
-function pushInteriorObbCollider(colliders, ox, oz, baseY, yaw, scale, lx, ly0, lz, w, h, d) {
-  if (!colliders) return;
-  const c = Math.cos(yaw);
-  const s = Math.sin(yaw);
-  const wx = ox + (lx * c + lz * s) * scale;
-  const wz = oz + (-lx * s + lz * c) * scale;
-  const minY = baseY + ly0 * scale;
-  const maxY = baseY + (ly0 + h) * scale;
-  if (Math.abs(s) <= 1e-4) {
-    const hw = Math.abs(w * 0.5 * scale);
-    const hd = Math.abs(d * 0.5 * scale);
-    colliders.push({ type: 'box', min: [wx - hw, minY, wz - hd], max: [wx + hw, maxY, wz + hd] });
-    return;
-  }
-  colliders.push({
-    type: 'obb',
-    cx: wx,
-    cz: wz,
-    hx: Math.abs(w * 0.5 * scale),
-    hz: Math.abs(d * 0.5 * scale),
-    cos: c,
-    sin: s,
-    minY,
-    maxY,
-  });
-}
+import { pushAlignedOrObbCollider } from './song-metrics.js';
 
 function makeInteriorColliderHelper(colliders, transform) {
   if (!colliders || !transform) return () => {};
   const { ox = 0, oz = 0, baseY = 0, yaw = 0, scale = 1 } = transform;
   return (lx, ly0, lz, w, h, d) => {
-    pushInteriorObbCollider(colliders, ox, oz, baseY, yaw, scale, lx, ly0, lz, w, h, d);
+    pushAlignedOrObbCollider(colliders, { ox, oz, baseY, yaw, scale, lx, ly0, lz, w, h, d, tag: 'interior-prop' });
   };
 }
 

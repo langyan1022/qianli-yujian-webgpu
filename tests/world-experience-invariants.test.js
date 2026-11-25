@@ -1,0 +1,285 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { createWorld } from '../src/world.js';
+import { createImperialBianliangWorld } from '../src/song-imperial-bianliang.js';
+import { Simulation, insideCollider } from '../src/simulation.js';
+import { createXianxiaTouringController } from '../src/xianxia-touring-modes.js';
+import { computeCookingSmokeFactor } from '../src/wind-field.js';
+import {
+  SONG_METRICS,
+  createSongArchPrimitiveBuilder,
+  validateBuildingMetrics,
+} from '../src/song-metrics.js';
+
+// ============================================================================
+// 玩家体验级「世界不变量红线门禁」(World Experience Invariants Gate)
+// 永久固化本次根治的全部 6 条玩家体验红线，任何改动破坏台阶、碰撞、人机尺度、
+// 马车通行或炊烟时辰驱动都将第一时间在此测试中拦截！
+// ============================================================================
+
+const hitsAny = (colliders, pos, margin = 0.42) => colliders.some(c => insideCollider(pos, c, margin));
+
+// 先独立构建并完整审计主世界（避免两个独立入口共用全局可站立表面注册表时互相清空）
+const mainScene = new THREE.Scene();
+const mainWorld = createWorld(mainScene, { textures: false });
+
+test('红线 1：SONG_METRICS 建筑尺度真源与「建模即碰撞」旋转 OBB 复合原语校验', () => {
+  assert.equal(SONG_METRICS.HERO_HEIGHT_M, 1.78);
+  assert.ok(SONG_METRICS.MIN_DOOR_CLEAR_HEIGHT_M >= 2.15);
+  assert.ok(SONG_METRICS.MIN_RESIDENTIAL_WALL_HEIGHT_M >= 2.75);
+  assert.ok(SONG_METRICS.MAX_STAIR_STEP_ERROR_M <= 0.08);
+
+  const g = new THREE.Group();
+  const cols = [];
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+  const yaw = Math.PI * 0.25; // 45 deg rotated building
+  const prim = createSongArchPrimitiveBuilder({ parent: g, colliders: cols, ox: 100, oz: -50, baseY: 2.0, yaw, scale: 1 });
+  prim.addSolidWall(8.0, 4.0, 0.5, [0, 2.0, 0], mat);
+  prim.addSolidColumn(0.25, 0.25, 4.0, [3.0, 2.0, 2.0], mat);
+
+  assert.equal(g.children.length, 2, '复合原语应同步创建 2 个视觉 Mesh');
+  assert.equal(cols.length, 2, '复合原语应同步注册 2 个旋转 OBB 碰撞体');
+  assert.equal(cols[0].type, 'obb', '旋转建筑墙体必须生成精确 OBB 而非粗略 AABB');
+
+  // insideCollider(point, collider, margin): 墙心必须 100% 阻挡，法向 2.8m 外空地畅通
+  assert.equal(insideCollider([100, 3.2, -50], cols[0], 0.35), true, '旋转实墙中心必须 100% 阻挡');
+  assert.equal(insideCollider([100 - 2.0, 3.2, -50 - 2.0], cols[0], 0.35), false, '旋转实墙垂直法向 2.8m 外空地必须畅通');
+
+  assert.equal(validateBuildingMetrics({ name: 'bad-house', category: 'residential', wallHeight: 2.2, doorHeight: 1.72 }).ok, false);
+  assert.equal(validateBuildingMetrics({ name: 'good-house', category: 'residential', wallHeight: 2.94, doorHeight: 2.24 }).ok, true);
+});
+
+test('红线 2：主世界全卷建筑人机尺度合规、台阶零陷脚与可步入殿堂防穿模审计', () => {
+  // (a) 所有带尺度元数据的民居（无论缩放 size 大小）皆须满足人机尺度红线
+  let checkedHouses = 0;
+  for (const b of mainWorld.landscape.buildings) {
+    if (!b.metrics) continue;
+    checkedHouses++;
+    const res = validateBuildingMetrics({ name: b.group?.name || 'house', ...b.metrics });
+    assert.equal(res.ok, true, `民居人机尺度不合规: ${res.violations.join('; ')}`);
+  }
+  assert.ok(checkedHouses >= 20, `应审计至少 20 座带尺度元数据的民居，实际 ${checkedHouses}`);
+
+  // (b) 县衙与州署正堂及东西堂人机尺度 + 石阶逐级误差 <= 0.08m
+  for (const [label, yamen] of [
+    ['清溪县衙', mainWorld.countyTown?.yamen],
+    ['云朔知州衙', mainWorld.northernFrontier?.yamen],
+  ]) {
+    assert.ok(yamen?.metrics, `${label} 必须附带尺度元数据`);
+    const mainRes = validateBuildingMetrics({ name: `${label}-正堂`, ...yamen.metrics });
+    assert.equal(mainRes.ok, true, mainRes.violations.join('; '));
+    const sideRes = validateBuildingMetrics({
+      name: `${label}-东西堂`,
+      category: 'civic',
+      wallHeight: yamen.metrics.sideWingWallHeight,
+      doorHeight: yamen.metrics.sideWingDoorHeight,
+      scale: yamen.metrics.scale,
+    });
+    assert.equal(sideRes.ok, true, sideRes.violations.join('; '));
+
+    const c = Math.cos(yamen.yaw || 0), s = Math.sin(yamen.yaw || 0);
+    const courtyardY = mainWorld.surfaceYAt(yamen.x, yamen.z);
+    for (let lz = -1.2; lz >= -2.6; lz -= 0.35) {
+      const wx = yamen.x + lz * s * yamen.scale;
+      const wz = yamen.z + lz * c * yamen.scale;
+      const sy = mainWorld.surfaceYAt(wx, wz);
+      const expected = yamen.y + (0.06 + 0.90 * (-1.1 - lz) / 1.6) * yamen.scale;
+      const expectedEff = Math.max(expected, courtyardY);
+      const err = Math.abs(sy - expectedEff);
+      assert.ok(
+        err <= SONG_METRICS.MAX_STAIR_STEP_ERROR_M + 0.005,
+        `${label} 石阶 (lz=${lz.toFixed(2)}) 陷脚/悬空超限: actual=${sy.toFixed(3)}, expected=${expectedEff.toFixed(3)}, err=${err.toFixed(3)}`,
+      );
+    }
+  }
+
+  // (c) 主世界道观与古刹多进殿堂 + 室内防穿模探针
+  const abbeys = mainWorld.mountainSanctuaries?.abbeys || [];
+  const temples = mainWorld.mountainSanctuaries?.temples || [];
+  assert.ok(abbeys.length >= 6, `主世界道观数量不足: ${abbeys.length}`);
+  assert.equal(abbeys.filter(a => a.enterable).length, abbeys.length, '所有主世界道观必须升级为可步入三清宝殿');
+  assert.ok(temples.length >= 5, `主世界名山古刹数量不足: ${temples.length}`);
+
+  const mainCols = mainWorld.colliders;
+  assert.ok(Array.isArray(mainCols) && mainCols.length > 500, '主世界碰撞盒数组必须完整');
+
+  const qx = mainWorld.countyTown.yamen;
+  const qxFloor = qx.y + 0.96 * qx.scale;
+  assert.equal(hitsAny(mainCols, [qx.x, qxFloor + 0.9, qx.z - 4.0 * qx.scale], 0.38), false, '清溪县衙敞开大门洞必须畅通');
+  assert.equal(hitsAny(mainCols, [qx.x, qxFloor + 0.9, qx.z - 8.45 * qx.scale], 0.42), true, '清溪县衙知县公案必须实心阻挡');
+  assert.equal(hitsAny(mainCols, [qx.x + 6.61 * qx.scale, qxFloor + 0.9, qx.z - 7.6 * qx.scale], 0.42), true, '清溪县衙东侧墙必须实心阻挡');
+  assert.equal(hitsAny(mainCols, [qx.x - 12.0 * qx.scale, qx.y + 1.5, qx.z - 0.5 * qx.scale], 0.42), true, '清溪县衙「西堂」主体必须实心阻挡');
+
+  const qc = abbeys.find(a => a.id === 'qingcheng-abbey');
+  assert.ok(qc && qc.enterable, '青城玄真道宫必须存在且可步入');
+  const qcFloor = mainWorld.surfaceYAt(qc.x, qc.z - 5.2);
+  assert.equal(hitsAny(mainCols, [qc.x, qcFloor + 0.9, qc.z - 5.0], 0.38), false, '青城道宫三清宝殿门口必须畅通');
+  assert.equal(hitsAny(mainCols, [qc.x, qcFloor + 0.9, qc.z - 8.9], 0.42), true, '青城道宫三清供案必须实心阻挡');
+  assert.ok(Number.isFinite(qc.backHallFloorY) && qc.backHallFloorY > 0, '名山道宫必须具备后进玉皇宝阁台基');
+});
+
+test('红线 3：主世界乡村与市镇炊烟统一受做饭时段与降雨总线驱动', () => {
+  assert.equal(computeCookingSmokeFactor(2.0, { kind: 'hearth', rain: 0 }), 0);
+  assert.equal(computeCookingSmokeFactor(9.5, { kind: 'hearth', rain: 0 }), 0);
+  assert.ok(computeCookingSmokeFactor(7.0, { kind: 'hearth', rain: 0 }) > 0.8);
+  assert.ok(computeCookingSmokeFactor(12.2, { kind: 'hearth', rain: 0 }) > 0.8);
+  assert.ok(computeCookingSmokeFactor(18.0, { kind: 'hearth', rain: 0 }) > 0.8);
+  assert.equal(computeCookingSmokeFactor(21.5, { kind: 'hearth', rain: 0 }), 0);
+  assert.ok(computeCookingSmokeFactor(21.0, { kind: 'tavern', rain: 0 }) > 0.5, '东京夜市酒楼食肆 21:00 应有炊烟');
+  assert.ok(
+    computeCookingSmokeFactor(12.2, { kind: 'hearth', rain: 1.0 }) < computeCookingSmokeFactor(12.2, { kind: 'hearth', rain: 0 }) * 0.5,
+    '大雨天炊烟应显著压低',
+  );
+
+  const vSmoke = mainScene.getObjectByName('thin-village-cooking-smoke');
+  const uSmoke = mainScene.getObjectByName('song-urban-chimney-smoke');
+  assert.ok(vSmoke && uSmoke, '主世界乡村与城镇炊烟节点必须存在');
+
+  mainWorld.update(0.016, 12.0, { dayNight: { hour: 9.5, nightFactor: 0 }, weather: { rain: 0 } });
+  assert.equal(vSmoke.visible, false, '09:30 非饭点乡村炊烟应关闭');
+  assert.equal(uSmoke.visible, false, '09:30 非饭点城镇炊烟应关闭');
+
+  mainWorld.update(0.016, 12.2, { dayNight: { hour: 12.25, nightFactor: 0 }, weather: { rain: 0 } });
+  assert.equal(vSmoke.visible, true, '12:15 午饭时段乡村炊烟应开启');
+  assert.equal(uSmoke.visible, true, '12:15 午饭时段城镇炊烟应开启');
+
+  mainWorld.update(0.016, 12.4, { dayNight: { hour: 22.0, nightFactor: 0.9 }, weather: { rain: 0 } });
+  assert.equal(vSmoke.visible, false, '22:00 深夜乡村炊烟应关闭');
+  assert.equal(uSmoke.visible, false, '22:00 深夜城镇炊烟应关闭');
+});
+
+// 独立构建汴梁世界并审计汴梁全部红线
+let blScene = null;
+let blWorld = null;
+function ensureBianliang() {
+  if (!blWorld) {
+    blScene = new THREE.Scene();
+    blWorld = createImperialBianliangWorld(blScene, { previewMode: false });
+  }
+  return { blScene, blWorld };
+}
+
+test('红线 4：汴梁单一真源 sampleSurfaceProfile 一致性、三进大相国寺/上清宝箓宫室内防穿模审计', () => {
+  const { blWorld: bw } = ensureBianliang();
+  assert.ok(bw.enterableHalls.some(h => h.id === 'bianliang-daxiangguosi-hall'), '汴梁必须包含可步入三进大相国寺');
+  assert.ok(bw.enterableHalls.some(h => h.id === 'bianliang-shangqing-palace'), '汴梁必须包含可步入三进上清宝箓宫道观');
+
+  // 州桥北坡 (z = 416..436) 无凹坑、无干燥桥头误判涉水
+  for (let z = 416; z <= 436; z += 4) {
+    const p0 = bw.sampleSurfaceProfile(0, z);
+    const p9 = bw.sampleSurfaceProfile(9, z);
+    assert.ok(p0.surfaceY >= 2.88, `州桥中轴 z=${z} 桥面不得低于 2.88m，实际 ${p0.surfaceY.toFixed(3)}`);
+    assert.equal(p9.waterY, 0, `州桥干燥车道边缘 (x=9, z=${z}) 严禁误判为抬升御沟水面，实际 waterY=${p9.waterY}`);
+  }
+
+  // 单一真源口径 100% 一致
+  const probePts = [[0, 215], [0, 424], [9, 424], [11.2, 260], [60, 112], [530, 120], [335, -4], [265, 301], [190, -666]];
+  for (const [px, pz] of probePts) {
+    const prof = bw.sampleSurfaceProfile(px, pz);
+    assert.equal(bw.surfaceYAt(px, pz), prof.surfaceY);
+    assert.equal(bw.isWalkWaterAt(px, pz), prof.isWalkWater);
+    assert.equal(bw.walkWaterYAt(px, pz), prof.waterY);
+  }
+
+  const blCols = bw.colliders;
+  // 大相国寺正殿 (265, 301, depth=22 -> 北背墙 z = 290.35)
+  const dxFloor = bw.surfaceYAt(265, 308);
+  assert.equal(hitsAny(blCols, [265, dxFloor + 0.9, 308.5], 0.38), false, '大相国寺大雄宝殿敞门必须畅通');
+  assert.equal(hitsAny(blCols, [265, dxFloor + 0.9, 301.9], 0.42), true, '大相国寺大殿供案必须实心阻挡');
+  assert.equal(hitsAny(blCols, [265, dxFloor + 0.9, 290.35], 0.42), true, '大相国寺大殿北背墙必须实心阻挡');
+
+  // 上清宝箓宫正殿 (190, -666)
+  const sqFloor = bw.surfaceYAt(190, -660);
+  assert.equal(hitsAny(blCols, [190, sqFloor + 0.9, -659.8], 0.38), false, '上清宝箓宫三清宝殿敞门必须畅通');
+  assert.equal(hitsAny(blCols, [190, sqFloor + 0.9, -665.5], 0.42), true, '上清宝箓宫三清供案必须实心阻挡');
+  assert.equal(hitsAny(blCols, [190, sqFloor + 0.9, -674.5], 0.42), true, '上清宝箓宫大殿北背墙必须实心阻挡');
+});
+
+test('红线 5：汴梁马车冲入州桥 + 皇帝出巡场景零卡死（可倒车、可转向脱困）', () => {
+  const { blScene: bs, blWorld: bw } = ensureBianliang();
+  const sim = new Simulation(bw.colliders);
+  const touring = createXianxiaTouringController({
+    scene: bs,
+    sim,
+    groundAt: bw.groundAt,
+    surfaceYAt: bw.surfaceYAt,
+    waterLevel: 0.2,
+    isWaterAt: bw.isWalkWaterAt,
+    waterYAt: bw.walkWaterYAt,
+    isBlockedDynamic: bw.isBlockedDynamic,
+    colliders: bw.colliders,
+    worldBounds: 2200,
+    onToast: () => {},
+  });
+
+  bw.imperialProcession?.summonNearZhouqiao?.();
+  sim.state.player.position = [0.2, bw.surfaceYAt(0.2, 412), 412];
+  sim.state.player.yaw = Math.PI; // 面南 (+Z) 直冲州桥北坡与皇帝卤簿
+  assert.equal(touring.setMode('carriage', { silent: true }), true, '应能正常切入马车模式');
+
+  let t = 1.0;
+  for (let i = 0; i < 90; i++) {
+    t += 1 / 30;
+    bw.update(1 / 30, t, 0, null, { hour: 12.0, nightFactor: 0 });
+    touring.update(1 / 30, t, { forward: 1, turn: 0, boost: true, ascend: false, descend: false });
+  }
+  const afterFwd = [...sim.state.player.position];
+
+  // 制动并倒车 (S) 2.5s（含高速制动减速期）必须顺利后撤 >= 2.0m，绝不卡死！
+  for (let i = 0; i < 75; i++) {
+    t += 1 / 30;
+    bw.update(1 / 30, t, 0, null, { hour: 12.0, nightFactor: 0 });
+    touring.update(1 / 30, t, { forward: -1, turn: 0, boost: false, ascend: false, descend: false });
+  }
+  const afterRev = [...sim.state.player.position];
+  const revDist = Math.hypot(afterRev[0] - afterFwd[0], afterRev[2] - afterFwd[2]);
+  assert.ok(revDist >= 2.0, `马车撞桥/仪仗后倒车距离过短 (卡死风险): revDist=${revDist.toFixed(2)}m`);
+
+  // 右转 + 前行 1.5s 必须可自由变向驶离
+  const yawBeforeTurn = sim.state.player.yaw;
+  for (let i = 0; i < 45; i++) {
+    t += 1 / 30;
+    bw.update(1 / 30, t, 0, null, { hour: 12.0, nightFactor: 0 });
+    touring.update(1 / 30, t, { forward: 1, turn: -1, boost: false, ascend: false, descend: false });
+  }
+  assert.ok(Math.abs(sim.state.player.yaw - yawBeforeTurn) > 0.25, '马车转向应灵敏响应，不得锁死');
+});
+
+test('红线 6：汴梁分类型炊烟（灶烟/酒楼/香火/染坊）按做饭与夜市时段精准启停', () => {
+  const { blScene: bs, blWorld: bw } = ensureBianliang();
+  const blSmoke = bs.getObjectByName('bianliang-hearth-and-incense-smoke');
+  assert.ok(blSmoke, '汴梁炊烟与香烟精灵必须存在');
+
+  for (let k = 0; k < 4; k++) bw.update(0.016, 20 + k * 0.1, 0.9, null, { hour: 2.0, nightFactor: 0.9 });
+  assert.equal(blSmoke.visible, false, '02:00 深夜汴梁全城炊烟/香烟应关闭');
+
+  for (let k = 0; k < 4; k++) bw.update(0.016, 21 + k * 0.1, 0.0, null, { hour: 10.0, nightFactor: 0.0 });
+  assert.equal(blSmoke.userData.activeByKind.hearth, 0, '10:00 汴梁民居灶烟应关闭');
+  assert.equal(blSmoke.userData.activeByKind.tavern, 0, '10:00 汴梁酒楼灶烟应关闭');
+
+  for (let k = 0; k < 4; k++) bw.update(0.016, 22 + k * 0.1, 0.0, null, { hour: 12.2, nightFactor: 0.0 });
+  assert.ok(blSmoke.userData.activeByKind.hearth > 0, '12:12 汴梁民居午饭灶烟应升起');
+  assert.ok(blSmoke.userData.activeByKind.tavern > 0, '12:12 汴梁酒楼午饭炊烟应升起');
+
+  for (let k = 0; k < 4; k++) bw.update(0.016, 23 + k * 0.1, 0.85, null, { hour: 21.0, nightFactor: 0.85 });
+  assert.equal(blSmoke.userData.activeByKind.hearth, 0, '21:00 汴梁民居灶烟应熄灭');
+  assert.ok(blSmoke.userData.activeByKind.tavern > 0, '21:00 汴梁夜市酒楼食肆应保持烟火气');
+});
+
+test('红线 7：主角 GLB 资产具备标准人形骨架与 Idle/Walk/Run/Jump/SwordFlight 五条动画剪辑', () => {
+  const glbPath = path.resolve(process.cwd(), 'public', 'assets', 'hero-lixiaoyao.glb');
+  assert.ok(fs.existsSync(glbPath), 'hero-lixiaoyao.glb 必须存在');
+  const buf = fs.readFileSync(glbPath);
+  assert.equal(buf.toString('ascii', 0, 4), 'glTF', '文件头必须为合法 GLB');
+  const jsonLen = buf.readUInt32LE(12);
+  const doc = JSON.parse(buf.slice(20, 20 + jsonLen).toString('utf8'));
+  assert.ok((doc.skins || []).length >= 1, '主角 GLB 必须包含标准蒙皮骨架 (skins >= 1)');
+  assert.ok((doc.skins[0].joints || []).length >= 20, `主角骨架关节数不足: ${doc.skins[0].joints?.length}`);
+  const animNames = new Set((doc.animations || []).map(a => a.name));
+  for (const req of ['Idle', 'Walk', 'Run', 'Jump', 'SwordFlight']) {
+    assert.ok(animNames.has(req), `主角 GLB 缺少必备动画剪辑: ${req}（实际: ${[...animNames].join(', ')}）`);
+  }
+});

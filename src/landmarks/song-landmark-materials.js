@@ -17,40 +17,14 @@ import { createOctagonalCurvedRoofGeometry } from '../song-pagoda.js';
 import { populateOrganicLotusDrifts } from '../waterfront-kit.js';
 import { addSongBambooClump } from '../plains-and-basins.js';
 import { addOpenCarvedDoors, furnishYamenCourtroom } from '../song-interiors.js';
+import { pushAlignedOrObbCollider } from '../song-metrics.js';
 
 export const TAU = Math.PI * 2;
 export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-// 局部建筑实墙/陈设包围盒 -> 精确世界坐标系 OBB（旋转建筑贴合实墙零穿模；轴对齐建筑保持轻量 AABB！）
+// 局部建筑实墙/陈设包围盒 -> 委托全局单一真源 pushAlignedOrObbCollider（旋转建筑精准 OBB，轴对齐建筑轻量 AABB）
 export function pushLocalObbCollider(colliders, ox, oz, baseY, yaw, scale, lx, ly0, lz, w, h, d) {
-  if (!colliders) return;
-  const c = Math.cos(yaw);
-  const s = Math.sin(yaw);
-  const wx = ox + (lx * c + lz * s) * scale;
-  const wz = oz + (-lx * s + lz * c) * scale;
-  const minY = baseY + ly0 * scale;
-  const maxY = baseY + (ly0 + h) * scale;
-  if (Math.abs(s) <= 1e-4) {
-    const hw = Math.abs(w * 0.5 * scale);
-    const hd = Math.abs(d * 0.5 * scale);
-    colliders.push({
-      type: 'box',
-      min: [wx - hw, minY, wz - hd],
-      max: [wx + hw, maxY, wz + hd],
-    });
-    return;
-  }
-  colliders.push({
-    type: 'obb',
-    cx: wx,
-    cz: wz,
-    hx: Math.abs(w * 0.5 * scale),
-    hz: Math.abs(d * 0.5 * scale),
-    cos: c,
-    sin: s,
-    minY,
-    maxY,
-  });
+  return pushAlignedOrObbCollider(colliders, { ox, oz, baseY, yaw, scale, lx, ly0, lz, w, h, d });
 }
 
 export function pushLocalBoxCollider(colliders, ox, oz, baseY, yaw, scale, lx, ly0, lz, w, h, d) {

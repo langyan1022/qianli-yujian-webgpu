@@ -1499,75 +1499,60 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     return true;
   };
 
-  const isWalkWaterAt = (x, z) => {
-    if (groundAt.isWater(x, z, 0)) return true;
-    if (livingCrowd.waterGuard?.isInYujieDitch?.(x, z, -0.36)) return true;
-    if (groundAt.isInPalaceCanal?.(x, z, -0.25)) return true;
-    if (groundAt.isInUrbanCreek?.(x, z, -0.35)) return true;
-    if (isInJiaofangLotusPool(x, z)) return true;
-    return false;
-  };
+  // 汴梁全域统一表面/水深单一真源（isWalkWaterAt / walkWaterYAt / surfaceYAt 共享同一份判定口径，根除水沟/桥头口径分叉！）
+  const sampleSurfaceProfile = (x, z) => {
+    const inPalaceCanal = Boolean(groundAt.isInPalaceCanal?.(x, z, -0.25));
+    const inYujieDitch = Boolean(livingCrowd.waterGuard?.isInYujieDitch?.(x, z, -0.36));
+    const inUrbanCreek = Boolean(groundAt.isInUrbanCreek?.(x, z, -0.35));
+    const inLotusPool = isInJiaofangLotusPool(x, z);
+    const inMainWater = Boolean(groundAt.isWater(x, z, 0));
 
-  const walkWaterYAt = (x, z) => {
-    // 严格与 isWalkWaterAt 同口径：仅在实际水域沟槽内返回抬升水面高度，绝不误把干燥桥头/御道边石判作 2.96m 水面卡死马车！
-    if (groundAt.isInPalaceCanal?.(x, z, -0.25)) return 3.68;
-    if (livingCrowd.waterGuard?.isInYujieDitch?.(x, z, -0.36) || isInJiaofangLotusPool(x, z)) return 2.96;
-    if (groundAt.isInUrbanCreek?.(x, z, -0.35)) return 2.94;
-    return 0.0;
-  };
+    const isWalkWater = inMainWater || inYujieDitch || inPalaceCanal || inUrbanCreek || inLotusPool;
+    const waterY = inPalaceCanal
+      ? 3.68
+      : ((inYujieDitch || inLotusPool) ? 2.96 : (inUrbanCreek ? 2.94 : 0.0));
 
-  // 精确地面/桥面/水殿台阶高度查询（优先采样建筑可通行台基与石阶，再回落开阔河湖/御沟/莲池水底以催动「踏水凌波」与真实跃沟！）
-  const surfaceYAt = (x, z) => {
     const archY = sampleWalkableArchitectureY(x, z);
     const canalBridgeY = sampleCanalFootbridgeY(x, z);
+    let surfaceY;
     if (canalBridgeY > -100) {
-      return Math.max(archY, canalBridgeY);
-    }
-    // 金明池东岸「骆驼虹仙桥」(x ∈ [-1676..-1526], z = 385 ± 4.0)
-    if (x >= -1676 && x <= -1526 && Math.abs(z - 385) <= 4.0) {
+      surfaceY = Math.max(archY, canalBridgeY);
+    } else if (x >= -1676 && x <= -1526 && Math.abs(z - 385) <= 4.0) {
+      // 金明池东岸「骆驼虹仙桥」
       const t = (x - (-1676)) / 150;
-      return Math.max(archY, 2.72 + Math.sin(t * Math.PI) * 5.2 + 0.08);
-    }
-    // 琼林苑东岸平拱石桥 (x ∈ [-1664..-1524], z = 700 ± 3.6)
-    if (x >= -1664 && x <= -1524 && Math.abs(z - 700) <= 3.6) {
-      return Math.max(archY, 2.90);
-    }
-    // 大宋教坊司「霓裳露臺」八角大戏台与南北玉桥可登台漫步高程！
-    if (Math.hypot(x - 335, z - (-4)) <= 8.8) {
-      return Math.max(archY, BIANLIANG_SPEC.cityGroundY + 1.34);
-    }
-    if (Math.abs(x - 335) <= 2.8 && z >= -18 && z <= 10) {
-      const distStage = Math.abs(z - (-4));
-      if (distStage > 8.2 && distStage <= 14.0) {
-        const t = 1 - (distStage - 8.2) / 5.8;
-        return Math.max(archY, BIANLIANG_SPEC.cityGroundY + 0.18 + t * 1.16);
-      }
-    }
-    // 教坊司莲池 / 双御沟 / 城内小河 / 内金水河非桥面水域：返回真实凹槽池底高程，供轻功越沟与踏水凌波精准识别！
-    if (isInJiaofangLotusPool(x, z)) {
-      return Math.max(archY, BIANLIANG_SPEC.cityGroundY - 0.08);
-    }
-    if (livingCrowd.waterGuard?.isInYujieDitch?.(x, z, -0.36)) {
-      return Math.max(archY, 2.54);
-    }
-    if (groundAt.isInPalaceCanal?.(x, z, -0.25) && livingCrowd.waterGuard?.isOnForbiddenWater(x, z, 0)) {
-      return Math.max(archY, 3.22);
-    }
-    if (groundAt.isInUrbanCreek?.(x, z, -0.35) && livingCrowd.waterGuard?.isOnForbiddenWater(x, z, 0)) {
-      return Math.max(archY, 2.48);
-    }
-    // 亲水楼阁、湖心水殿踏道与月台（如金明池水心殿、延福宫湖殿）必须优先于水域返回真实石阶高程！
-    if (archY > 0.5) {
+      surfaceY = Math.max(archY, 2.72 + Math.sin(t * Math.PI) * 5.2 + 0.08);
+    } else if (x >= -1664 && x <= -1524 && Math.abs(z - 700) <= 3.6) {
+      // 琼林苑东岸平拱石桥
+      surfaceY = Math.max(archY, 2.90);
+    } else if (Math.hypot(x - 335, z - (-4)) <= 8.8) {
+      // 大宋教坊司「霓裳露臺」八角大戏台
+      surfaceY = Math.max(archY, BIANLIANG_SPEC.cityGroundY + 1.34);
+    } else if (Math.abs(x - 335) <= 2.8 && z >= -18 && z <= 10 && Math.abs(z - (-4)) > 8.2 && Math.abs(z - (-4)) <= 14.0) {
+      const t = 1 - (Math.abs(z - (-4)) - 8.2) / 5.8;
+      surfaceY = Math.max(archY, BIANLIANG_SPEC.cityGroundY + 0.18 + t * 1.16);
+    } else if (inLotusPool) {
+      surfaceY = Math.max(archY, BIANLIANG_SPEC.cityGroundY - 0.08);
+    } else if (inYujieDitch) {
+      surfaceY = Math.max(archY, 2.54);
+    } else if (inPalaceCanal && livingCrowd.waterGuard?.isOnForbiddenWater(x, z, 0)) {
+      surfaceY = Math.max(archY, 3.22);
+    } else if (inUrbanCreek && livingCrowd.waterGuard?.isOnForbiddenWater(x, z, 0)) {
+      surfaceY = Math.max(archY, 2.48);
+    } else if (archY > 0.5) {
       const baseSurf = livingCrowd.surfaceYAt(x, z);
-      return archY > baseSurf ? archY : baseSurf;
+      surfaceY = archY > baseSurf ? archY : baseSurf;
+    } else if (inMainWater && livingCrowd.waterGuard?.isOnForbiddenWater(x, z, 0)) {
+      surfaceY = groundAt(x, z);
+    } else {
+      const baseSurf = livingCrowd.surfaceYAt(x, z);
+      surfaceY = archY > baseSurf ? archY : baseSurf;
     }
-    // 开阔河湖非桥面水域：返回真实河床负高程，供仙侠引擎精准识别并催动「踏水凌波」浮行水面！
-    if (groundAt.isWater(x, z, 0) && livingCrowd.waterGuard?.isOnForbiddenWater(x, z, 0)) {
-      return groundAt(x, z);
-    }
-    const baseSurf = livingCrowd.surfaceYAt(x, z);
-    return archY > baseSurf ? archY : baseSurf;
+    return { surfaceY, isWalkWater, waterY, onDryBridgeOrArch: isWalkWater && surfaceY > waterY + 0.18 };
   };
+
+  const isWalkWaterAt = (x, z) => sampleSurfaceProfile(x, z).isWalkWater;
+  const walkWaterYAt = (x, z) => sampleSurfaceProfile(x, z).waterY;
+  const surfaceYAt = (x, z) => sampleSurfaceProfile(x, z).surfaceY;
 
   // =========================================================================
   // 10b. 御街随机「大宋圣驾卤簿 · 官家与皇后御辇出巡」（《大驾卤簿图书》/《东京梦华录》宣德门巡幸御街！）
@@ -2976,6 +2961,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
   return {
     root,
     groundAt,
+    sampleSurfaceProfile,
     surfaceYAt,
     isWalkWaterAt,
     walkWaterYAt,

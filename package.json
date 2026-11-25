@@ -8,7 +8,9 @@
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0 --port 4174",
     "lint": "node scripts/lint-arch.mjs",
-    "test": "node --test --test-concurrency=2 tests/*.test.js"
+    "test": "node --test --test-concurrency=2 tests/*.test.js",
+    "test:invariants": "node --test tests/world-experience-invariants.test.js",
+    "verify:visuals": "node scripts/verify-visuals.mjs"
   },
   "dependencies": {
     "three": "file:./vendor/three-r188-dev"

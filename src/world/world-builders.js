@@ -77,6 +77,7 @@ import {
 import {
   TAU, V, standard, random, mesh, box, beam, consolidate, terrain,
 } from './world-terrain-merge.js';
+import { SONG_METRICS } from '../song-metrics.js';
 
 // 北宋《营造法式》高精度曲面屋顶构建器：
 // - 大型殿阁门楼（width >= 5.5 && depth >= 3.8）：九脊歇山反宇飞檐 + 鸱吻走兽 + 深退暗木雕花山花悬鱼（彻底告别平直大黄三角山墙！）
@@ -152,17 +153,26 @@ export function house(parent, x, z, size, mats, colliders, groundAt, angle = 0, 
   group.scale.setScalar(size);
   parent.add(group);
   let resolvedWallMat = mudMat;
+  const HM = SONG_METRICS.HOUSE;
+  // 无论农舍占地缩放 size 是 0.82 还是 1.2，都强制保底真人家门净高 >= 2.20m、墙高 >= 2.82m，从源头根除低矮压顶小屋！
+  const minLocalWall = SONG_METRICS.MIN_RESIDENTIAL_WALL_HEIGHT_M / Math.max(0.5, size) + 0.06;
+  const minLocalDoor = SONG_METRICS.MIN_DOOR_CLEAR_HEIGHT_M / Math.max(0.5, size) + 0.05;
+  let metricWallH = Math.max(HM.standardThatchWallH, minLocalWall);
+  let metricDoorH = Math.max(HM.doorH, minLocalDoor);
 
   if (variant === 5) {
-    // 形制 5：带偏厦柴草棚的农家茅草屋（按 1.78m 真人人体工学尺度校核：檐高 ~3.0m，正门 ~2.25m！）
-    const mainW = 3.16, mainH = 2.92, mainD = 3.10, mainX = -.52;
+    // 形制 5：带偏厦柴草棚的农家茅草屋（严格参照 SONG_METRICS.HOUSE 人机尺度！）
+    const mainW = 3.16, mainH = Math.max(HM.shedWallH, minLocalWall), mainD = 3.10, mainX = -.52;
+    const doorH5 = Math.max(HM.doorH, minLocalDoor);
+    metricWallH = mainH;
+    metricDoorH = doorH5;
     resolvedWallMat = mudMat;
     box(group, [4.36, .22, 3.34], [0, .11, 0], mudMat);
     box(group, [mainW + .12, .12, mainD + .10], [mainX, .24, 0], mats.darkWood);
     box(group, [mainW + .08, .38, mainD + .06], [mainX, .44, 0], wattleMat);
     box(group, [mainW + .06, .08, mainD + .06], [mainX, 1.32, 0], timberMat);
     box(group, [mainW, mainH, mainD], [mainX, mainH / 2 + .12, 0], mudMat);
-    box(group, [.86, 2.24, .07], [mainX - .15, 1.24, mainD / 2 + .03], timberMat);
+    box(group, [.86, doorH5, .07], [mainX - .15, doorH5 * .5 + .12, mainD / 2 + .03], timberMat);
     beam(group, [mainX - .72, 2.40, mainD / 2 + .06], [mainX + .42, 2.40, mainD / 2 + .06], .052, timberMat, 5);
     for (const px of [mainX - mainW / 2 + .16, mainX + mainW / 2 - .16]) for (const pz of [-1.38, 1.38]) {
       beam(group, [px, .2, pz], [px, mainH + .16, pz], .078, timberMat, 6);
@@ -185,15 +195,18 @@ export function house(parent, x, z, size, mats, colliders, groundAt, angle = 0, 
       bdl.rotation.z = (sb - 1) * .14;
     }
   } else if (variant === 8) {
-    // 形制 8：敞廊竹阑茅草堂（檐高 ~2.90m，正门 ~2.22m）
-    const hallW = 4.08, hallH = 2.88, hallD = 2.48, hallZ = -.30;
+    // 形制 8：敞廊竹阑茅草堂（参照 SONG_METRICS.HOUSE）
+    const hallW = 4.08, hallH = Math.max(HM.porchWallH, minLocalWall), hallD = 2.48, hallZ = -.30;
+    const doorH8 = Math.max(HM.porchDoorH, minLocalDoor);
+    metricWallH = hallH;
+    metricDoorH = doorH8;
     resolvedWallMat = wattleMat;
     box(group, [4.36, .22, 3.36], [0, .11, 0], mudMat);
     box(group, [hallW + .12, .12, hallD + .10], [0, .24, hallZ], mats.darkWood);
     box(group, [hallW + .08, .36, hallD + .06], [0, .42, hallZ], mudMat);
     box(group, [hallW + .06, .08, hallD + .06], [0, 1.32, hallZ], timberMat);
     box(group, [hallW, hallH, hallD], [0, hallH / 2 + .14, hallZ], wattleMat);
-    box(group, [.92, 2.22, .07], [0, 1.24, hallZ + hallD / 2 + .03], timberMat);
+    box(group, [.92, doorH8, .07], [0, doorH8 * .5 + .13, hallZ + hallD / 2 + .03], timberMat);
     for (const wx of [-1.18, 1.18]) {
       box(group, [.72, .74, .05], [wx, 1.78, hallZ + hallD / 2 + .04], mats.window);
       const shutter8 = box(group, [.76, .48, .04], [wx, 2.06, hallZ + hallD / 2 + .20], mats.woodLight);
@@ -207,7 +220,11 @@ export function house(parent, x, z, size, mats, colliders, groundAt, angle = 0, 
     beam(group, [.72, .78, 1.46], [1.88, .78, 1.46], .042, mats.woodLight, 6);
     roof(group, 5.88, 4.88, 1.42, [0, hallH + .14, -.02], mats, mats.thatch, wattleMat);
   } else {
-    const wallHeight = variant === 3 ? 2.92 : variant === 7 ? 2.86 : isThatchHouse ? 2.94 : 3.22;
+    const rawWallH = variant === 3 ? HM.shedWallH : variant === 7 ? HM.minWallH : isThatchHouse ? HM.standardThatchWallH : HM.tileWallH;
+    const wallHeight = Math.max(rawWallH, minLocalWall);
+    const doorHeight = Math.max(HM.tileDoorH, minLocalDoor);
+    metricWallH = wallHeight;
+    metricDoorH = doorHeight;
     const wallWidth = variant === 4 ? 3.45 : variant === 3 ? 4.42 : variant === 7 ? 3.86 : isThatchHouse ? 4.06 : 4.2;
     // 彻底杜绝茅草屋配粉白墙（variant === 6 采用山乡原木杉板壁，1/7 采用版筑黄泥墙，2 采用竹篾泥墙；仅瓦房 0/3/4/9 用粉墙）
     const wallMaterial = isThatchHouse
@@ -232,10 +249,10 @@ export function house(parent, x, z, size, mats, colliders, groundAt, angle = 0, 
       box(group, [wallWidth + .28, .42, 3.36], [0, .21, 0], mats.rock);
     }
     box(group, [wallWidth, wallHeight, 3.16], [0, wallHeight / 2 + .06, 0], wallMaterial);
-    box(group, [.96, 2.28, .07], [0, 1.20, 1.61], frameMat);
+    box(group, [.96, doorHeight, .07], [0, doorHeight * .5 + .06, 1.61], frameMat);
     if (isThatchHouse) {
       // 原木粗过梁门楣
-      beam(group, [-.64, 2.38, 1.64], [.64, 2.38, 1.64], .055, timberMat, 5);
+      beam(group, [-.64, doorHeight + .10, 1.64], [.64, doorHeight + .10, 1.64], .055, timberMat, 5);
     } else {
       // 瓦房/市宅精细正门（双扇门缝 + 门坎 + 门前青石踏阶 + 门楣门簪 + 铜铺首门钹）与后墙（-Z）木门格窗，彻底告别白板无门窗墙！
       box(group, [1.34, .16, .38], [0, .08, 1.82], mats.rock);
@@ -373,7 +390,19 @@ export function house(parent, x, z, size, mats, colliders, groundAt, angle = 0, 
     ref: group,
   });
   consolidate(group);
-  return { group, foundation, footprint, courtyardFootprint, courtyardStyle: group.userData.courtyardStyle ?? null, isThatchHouse, wallMaterial: resolvedWallMat, baseY, bottom, maxFoundationRise: foundationLimit };
+  return {
+    group,
+    foundation,
+    footprint,
+    courtyardFootprint,
+    courtyardStyle: group.userData.courtyardStyle ?? null,
+    isThatchHouse,
+    wallMaterial: resolvedWallMat,
+    baseY,
+    bottom,
+    maxFoundationRise: foundationLimit,
+    metrics: { category: 'residential', wallHeight: metricWallH, doorHeight: metricDoorH, scale: size },
+  };
 }
 
 export function ribbon(parent, points, width, material) {

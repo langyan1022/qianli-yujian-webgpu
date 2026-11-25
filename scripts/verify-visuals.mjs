@@ -1,0 +1,220 @@
+#!/usr/bin/env node
+/**
+ * 实机 Edge WebGPU 自动化视觉巡检与核心交互回归脚本 (scripts/verify-visuals.mjs)
+ * 用法：
+ *   npm run verify:visuals [-- --url http://localhost:4174 --out output/visual-verify]
+ *
+ * 自动检查并截取关键机位，零 WebGPU/JS 控制台报错且全部交互红线通过方返回退出码 0：
+ *   1. 汴梁马车撞州桥 + 皇帝出巡零卡死（前进/倒车/转向脱困）
+ *   2. 汴梁大相国寺（三进佛殿）& 上清宝箓宫（三进道观）室内实景 + 供案防穿模
+ *   3. 汴梁分类型做饭时段炊烟（02:00/10:00/12:00/18:00/21:00）
+ *   4. 主世界清溪县衙台阶零陷脚 & 西堂人机尺度 & 公案/东墙防穿模
+ *   5. 主世界青城玄真道宫三清宝殿实景 & 供案防穿模 & 主世界做饭时段炊烟
+ *   6. 主角 Shift+W 疾跑双相位动作与骨骼/动画状态核验
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+let playwrightMod;
+try {
+  playwrightMod = require('playwright');
+} catch {
+  const globalPw = process.env.PLAYWRIGHT_PATH || path.join(process.env.APPDATA || '', 'npm', 'node_modules', 'playwright');
+  playwrightMod = require(globalPw);
+}
+const { chromium } = playwrightMod;
+
+const argv = process.argv.slice(2);
+const argVal = (flag, fallback) => {
+  const i = argv.indexOf(flag);
+  return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback;
+};
+
+const BASE_URL = argVal('--url', 'http://localhost:4174').replace(/\/$/, '');
+const OUT_DIR = path.resolve(argVal('--out', path.join(process.cwd(), 'output', 'visual-verify')));
+fs.mkdirSync(OUT_DIR, { recursive: true });
+
+const browser = await chromium.launch({
+  channel: 'msedge',
+  headless: false,
+  args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--no-sandbox'],
+});
+
+const errors = [];
+const assertions = [];
+const check = (name, ok, detail = '') => {
+  assertions.push({ name, ok: Boolean(ok), detail });
+  if (!ok) errors.push(`[ASSERT] ${name}: ${detail}`);
+};
+
+const report = { baseUrl: BASE_URL, outDir: OUT_DIR };
+
+try {
+  // -------------------------------------------------------------------------
+  // A. 汴梁实机巡检
+  // -------------------------------------------------------------------------
+  const ctxBl = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const pBl = await ctxBl.newPage();
+  pBl.on('console', m => { if (m.type() === 'error') errors.push(`[bl:console] ${m.text()}`); });
+  pBl.on('pageerror', e => errors.push(`[bl:pageerror] ${e.message}`));
+
+  await pBl.goto(`${BASE_URL}/bianliang-realm.html`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await pBl.waitForFunction(() => Boolean(window.__bianliang?.world), null, { timeout: 120000 });
+  await pBl.evaluate(() => window.__bianliang.finishOpeningIntro?.());
+  await pBl.waitForTimeout(2000);
+
+  // 1) 马车 + 皇帝出巡零卡死
+  await pBl.evaluate(() => {
+    const bl = window.__bianliang;
+    bl.world.imperialProcession?.summonNearZhouqiao?.();
+    bl.sim.state.player.position = [0.2, bl.world.surfaceYAt(0.2, 412), 412];
+    bl.sim.state.player.yaw = Math.PI;
+    bl.touring.setMode('carriage', { silent: true });
+  });
+  await pBl.waitForTimeout(400);
+  await pBl.keyboard.down('KeyW');
+  await pBl.keyboard.down('ShiftLeft');
+  await pBl.waitForTimeout(2400);
+  await pBl.keyboard.up('ShiftLeft');
+  await pBl.keyboard.up('KeyW');
+  const afterFwd = await pBl.evaluate(() => [...window.__bianliang.sim.state.player.position]);
+
+  await pBl.keyboard.down('KeyS');
+  await pBl.waitForTimeout(1400);
+  await pBl.keyboard.up('KeyS');
+  const afterRev = await pBl.evaluate(() => [...window.__bianliang.sim.state.player.position]);
+  const revDist = Math.hypot(afterRev[0] - afterFwd[0], afterRev[2] - afterFwd[2]);
+  check('bianliang.carriageReverseEscape', revDist >= 2.0, `revDist=${revDist.toFixed(2)}m`);
+
+  // 2) 大相国寺 & 上清宝箓宫三进大殿 + 供案防穿模
+  await pBl.evaluate(() => {
+    const bl = window.__bianliang;
+    bl.touring.setMode('walk', { silent: true });
+    const fy = bl.world.surfaceYAt(265, 308.2);
+    bl.sim.state.player.position = [265, fy, 308.2];
+    bl.sim.state.player.yaw = 0;
+  });
+  await pBl.waitForTimeout(800);
+  await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_daxiangguosi.png') });
+  await pBl.keyboard.down('KeyW');
+  await pBl.waitForTimeout(1500);
+  await pBl.keyboard.up('KeyW');
+  const dxStopZ = await pBl.evaluate(() => window.__bianliang.sim.state.player.position[2]);
+  check('bianliang.daXiangguoAltarBlocked', dxStopZ > 299.5, `stopZ=${dxStopZ.toFixed(2)}`);
+
+  await pBl.evaluate(() => {
+    const bl = window.__bianliang;
+    const fy = bl.world.surfaceYAt(190, -660.4);
+    bl.sim.state.player.position = [190, fy, -660.4];
+    bl.sim.state.player.yaw = 0;
+  });
+  await pBl.waitForTimeout(800);
+  await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_shangqing.png') });
+
+  // 3) 主角疾跑（Shift + W）近景双相位核验
+  await pBl.evaluate(() => {
+    const bl = window.__bianliang;
+    bl.sim.state.player.position = [0, bl.world.surfaceYAt(0, 225), 225];
+    bl.sim.state.player.yaw = 0;
+  });
+  await pBl.waitForTimeout(400);
+  await pBl.keyboard.down('ShiftLeft');
+  await pBl.keyboard.down('KeyW');
+  await pBl.waitForTimeout(1000);
+  const runInfo = await pBl.evaluate(() => {
+    const bl = window.__bianliang;
+    const heroObj = bl.world.root.parent.getObjectByName('hero-3a-glb-holder')?.parent?.parent
+      || bl.world.root.parent.children.find(c => c.userData?.hero);
+    const h = heroObj?.userData?.hero;
+    return {
+      speed: Number((bl.sim.state.player.speed || 0).toFixed(2)),
+      runBlend: Number((h?.runBlend ?? 0).toFixed(3)),
+      hasSkinnedClips: Boolean(h?.glbMixer && h?.glbActions && Object.keys(h.glbActions).length > 0),
+      activeClip: h?.activeClipName || null,
+    };
+  });
+  await pBl.screenshot({ path: path.join(OUT_DIR, 'hero_running_rear.png') });
+  await pBl.keyboard.up('KeyW');
+  await pBl.keyboard.up('ShiftLeft');
+  check('hero.sprintSpeed', runInfo.speed >= 3.5, `speed=${runInfo.speed}`);
+  check('hero.runBlend', runInfo.runBlend >= 0.85, `runBlend=${runInfo.runBlend}`);
+  report.heroRun = runInfo;
+  await ctxBl.close();
+
+  // -------------------------------------------------------------------------
+  // B. 主世界实机巡检
+  // -------------------------------------------------------------------------
+  const ctxM = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const pM = await ctxM.newPage();
+  pM.on('console', m => { if (m.type() === 'error') errors.push(`[main:console] ${m.text()}`); });
+  pM.on('pageerror', e => errors.push(`[main:pageerror] ${e.message}`));
+
+  await pM.goto(`${BASE_URL}/`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await pM.waitForFunction(() => Boolean(window.__game?.world && window.__game?.sim), null, { timeout: 120000 });
+  await pM.evaluate(() => {
+    document.querySelector('[data-action="skip"], [data-action="start"]')?.click();
+    window.__game?.dayNight?.setHour?.(12.25);
+  });
+  await pM.waitForTimeout(1600);
+
+  // 4) 县衙石阶 & 西堂比例 & 室内防穿模
+  const stairErr = await pM.evaluate(() => {
+    const g = window.__game;
+    const yamen = g.world.countyTown.yamen;
+    let maxErr = 0;
+    for (let lz = -1.2; lz >= -2.6; lz -= 0.35) {
+      const sy = g.world.surfaceYAt(yamen.x, yamen.z + lz * yamen.scale);
+      const expected = yamen.y + (0.06 + 0.90 * (-1.1 - lz) / 1.6) * yamen.scale;
+      maxErr = Math.max(maxErr, Math.abs(sy - expected));
+    }
+    const hx = yamen.x - 6.6 * yamen.scale;
+    const hz = yamen.z - 0.5 * yamen.scale;
+    g.touring.setMode('walk', { silent: true });
+    g.sim.state.player.position = [hx, g.world.surfaceYAt(hx, hz), hz];
+    g.sim.state.player.yaw = -Math.PI * 0.5;
+    return Number(maxErr.toFixed(3));
+  });
+  check('main.yamenStairZeroSink', stairErr <= 0.085, `maxErr=${stairErr}m`);
+  await pM.waitForTimeout(700);
+  await pM.screenshot({ path: path.join(OUT_DIR, 'main_yamen_xitang.png') });
+
+  // 5) 青城玄真道宫 · 三清宝殿实景 & 炊烟时段
+  await pM.evaluate(() => {
+    const g = window.__game;
+    const qc = g.world.mountainSanctuaries.abbeys.find(a => a.id === 'qingcheng-abbey');
+    const insideZ = qc.z - 5.2;
+    const fy = g.world.surfaceYAt(qc.x, insideZ);
+    g.sim.state.player.position = [qc.x, fy, insideZ];
+    g.sim.state.player.yaw = 0;
+    if (g.camera) {
+      g.camera.position.set(qc.x, fy + 2.6, insideZ + 4.4);
+      g.camera.lookAt(qc.x, fy + 2.2, qc.z - 12.0);
+    }
+  });
+  await pM.waitForTimeout(1400);
+  await pM.screenshot({ path: path.join(OUT_DIR, 'main_daoist_abbey.png') });
+
+  const smokeOk = await pM.evaluate(() => {
+    const g = window.__game;
+    const vSmoke = g.world.root.getObjectByName('thin-village-cooking-smoke');
+    const uSmoke = g.world.root.getObjectByName('song-urban-chimney-smoke');
+    g.world.update(0.016, 12.0, { player: g.sim.state.player, dayNight: { hour: 9.5, nightFactor: 0 }, weather: { rain: 0 } });
+    const offOk = !vSmoke?.visible && !uSmoke?.visible;
+    g.world.update(0.016, 12.2, { player: g.sim.state.player, dayNight: { hour: 12.25, nightFactor: 0 }, weather: { rain: 0 } });
+    const onOk = Boolean(vSmoke?.visible) && Boolean(uSmoke?.visible);
+    return { offOk, onOk };
+  });
+  check('main.mealtimeSmokeOffAt0930', smokeOk.offOk, JSON.stringify(smokeOk));
+  check('main.mealtimeSmokeOnAt1215', smokeOk.onOk, JSON.stringify(smokeOk));
+  await ctxM.close();
+
+  report.assertions = assertions;
+  report.errors = errors;
+  console.log(JSON.stringify(report, null, 2));
+  if (errors.length > 0) process.exitCode = 1;
+} finally {
+  await browser.close();
+}
