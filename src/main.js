@@ -1849,6 +1849,9 @@ if (typeof renderer.compileAsync === 'function') {
 }
 rendering.render(.016);
 if(renderer.info?.reset)renderer.info.reset();
+// 冻结 scene 根节点自动矩阵更新（防止 scene.updateMatrixWorld() 每帧向下游 3 万节点强制广播 force=true 触发矩阵乘法风暴！）
+scene.updateMatrixWorld(true);
+scene.matrixAutoUpdate=false;
 updateBootProgress({percent:100,label:'画卷已成 · 御剑乘风破云来',detail:'千里江山万象齐备，正在揭幕长卷…'});
 clearInterval(bootHeartbeatId);
 const bootScreenEl=document.getElementById('boot');

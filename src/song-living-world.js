@@ -767,6 +767,12 @@ export function createSongLivingWorld({
   }
 
   let bannerMesh = null;
+  let bannerBaseMat = null;
+  let bannerBaseCol = null;
+  let bannerBaseAnim = null;
+  let bannerAnimAttr = null;
+  let bannerLastVx = Infinity;
+  let bannerLastVz = Infinity;
   if (bannerSpecs.length > 0) {
     const bGeo = dynAssets.banner.clone();
     const animArr = new Float32Array(bannerSpecs.length * 4);
@@ -774,7 +780,9 @@ export function createSongLivingWorld({
       animArr[i * 4] = bannerSpecs[i].phase;
       animArr[i * 4 + 1] = bannerSpecs[i].speed;
     }
-    bGeo.setAttribute('aBannerAnim', new THREE.InstancedBufferAttribute(animArr, 4));
+    bannerBaseAnim = new Float32Array(animArr);
+    bannerAnimAttr = new THREE.InstancedBufferAttribute(animArr, 4);
+    bGeo.setAttribute('aBannerAnim', bannerAnimAttr);
     bannerMesh = new THREE.InstancedMesh(bGeo, createWindBannerMaterial(timeUniform), bannerSpecs.length);
     bannerMesh.name = 'song-urban-wind-banners';
     bannerMesh.frustumCulled = false;
@@ -789,6 +797,8 @@ export function createSongLivingWorld({
       bannerMesh.setColorAt(i, tmpColor);
     }
     if (bannerMesh.instanceColor) bannerMesh.instanceColor.needsUpdate = true;
+    bannerBaseMat = new Float32Array(bannerMesh.instanceMatrix.array);
+    bannerBaseCol = bannerMesh.instanceColor ? new Float32Array(bannerMesh.instanceColor.array) : null;
     root.add(bannerMesh);
   }
 
@@ -2357,9 +2367,10 @@ export function createSongLivingWorld({
         if (activeCoachman > 0) markBufRange(carriageCoachmanMesh.instanceMatrix, activeCoachman, 16);
       }
     } else if (carriageMesh) {
-      let dirty = false;
+      let activeCar = 0;
       const cAnimAttr = carriageMesh.userData?._animAttr;
       const cAnimArr = cAnimAttr?.array;
+      const cColArr = carriageMesh.instanceColor?.array;
       for (let i = 0; i < carriageList.length; i++) {
         const item = carriageList[i];
         item.wheelAngle = (item.wheelAngle ?? item.phase) + (item.speed * dt) / (0.65 * item.scale);
@@ -2368,16 +2379,28 @@ export function createSongLivingWorld({
           const lim = CROWD_CULL_R + item._r;
           if (dx * dx + dz * dz > lim * lim) continue;
         }
-        dirty = true;
         item.halfWheelbase = 1.15;
         const { wx, wy, wz, yaw, pitch } = sampleRoutePose(item, elapsed);
+        if (hasViewer) {
+          const rdx = wx - vx, rdz = wz - vz;
+          if (rdx * rdx + rdz * rdz > CROWD_CULL_R * CROWD_CULL_R) continue;
+        }
         dummy.position.set(wx, wy, wz);
         dummy.rotation.set(pitch, yaw, 0);
         dummy.scale.setScalar(item.scale);
         dummy.updateMatrix();
-        carriageMesh.setMatrixAt(i, dummy.matrix);
+        carriageMesh.setMatrixAt(activeCar, dummy.matrix);
+        if (cColArr) {
+          tmpColor.setHex(item.tint ?? 0xc94838);
+          cColArr[activeCar * 3] = tmpColor.r;
+          cColArr[activeCar * 3 + 1] = tmpColor.g;
+          cColArr[activeCar * 3 + 2] = tmpColor.b;
+        }
         if (cAnimArr) {
-          cAnimArr[i * 4 + 3] = item.wheelAngle;
+          cAnimArr[activeCar * 4] = item.phase;
+          cAnimArr[activeCar * 4 + 1] = item.speed * 3.6;
+          cAnimArr[activeCar * 4 + 2] = 0.22;
+          cAnimArr[activeCar * 4 + 3] = item.wheelAngle;
         }
         if (carriageHorseMorphMesh && carriageHorseMorphDriver) {
           const fwdOff = 1.78 * item.scale;
@@ -2388,17 +2411,79 @@ export function createSongLivingWorld({
           dummy.rotation.set(pitch, yaw, 0);
           dummy.scale.setScalar(item.scale * 1.00);
           dummy.updateMatrix();
-          carriageHorseMorphMesh.setMatrixAt(i, dummy.matrix);
-          carriageHorseMorphDriver.setPhase(i, elapsed * 0.92 + item.phase * 0.35, 0.85);
+          carriageHorseMorphMesh.setMatrixAt(activeCar, dummy.matrix);
+          carriageHorseMorphDriver.setPhase(activeCar, elapsed * 0.92 + item.phase * 0.35, 0.85);
         }
+        activeCar++;
       }
-      if (dirty) {
-        carriageMesh.instanceMatrix.needsUpdate = true;
-        if (cAnimAttr) cAnimAttr.needsUpdate = true;
-        if (carriageHorseMorphMesh && carriageHorseMorphDriver) {
-          carriageHorseMorphMesh.instanceMatrix.needsUpdate = true;
+      carriageMesh.count = activeCar;
+      carriageMesh.visible = activeCar > 0;
+      if (activeCar > 0) {
+        markBufRange(carriageMesh.instanceMatrix, activeCar, 16);
+        if (cColArr && carriageMesh.instanceColor) markBufRange(carriageMesh.instanceColor, activeCar, 3);
+        if (cAnimAttr) markBufRange(cAnimAttr, activeCar, 4);
+      }
+      if (carriageHorseMorphMesh && carriageHorseMorphDriver) {
+        carriageHorseMorphMesh.count = activeCar;
+        carriageHorseMorphMesh.visible = activeCar > 0;
+        if (activeCar > 0) {
+          markBufRange(carriageHorseMorphMesh.instanceMatrix, activeCar, 16);
           if ((morphCommitTick & 1) === 0 || morphCommitTick < 3 || forceSyncAll) carriageHorseMorphDriver.commit();
         }
+      }
+    }
+    if (bannerMesh && bannerBaseMat) {
+      if (hasViewer) {
+        const bdx = vx - bannerLastVx, bdz = vz - bannerLastVz;
+        if (bdx * bdx + bdz * bdz > 400) {
+          bannerLastVx = vx;
+          bannerLastVz = vz;
+          const BANNER_R2 = 420 * 420;
+          const dstMat = bannerMesh.instanceMatrix.array;
+          const dstCol = bannerBaseCol && bannerMesh.instanceColor ? bannerMesh.instanceColor.array : null;
+          const dstAnim = bannerAnimAttr ? bannerAnimAttr.array : null;
+          let activeB = 0;
+          for (let i = 0; i < bannerSpecs.length; i++) {
+            const s = bannerSpecs[i];
+            const dx = s.x - vx, dz = s.z - vz;
+            if (dx * dx + dz * dz > BANNER_R2) continue;
+            dstMat.set(bannerBaseMat.subarray(i * 16, i * 16 + 16), activeB * 16);
+            if (dstCol) {
+              dstCol[activeB * 3] = bannerBaseCol[i * 3];
+              dstCol[activeB * 3 + 1] = bannerBaseCol[i * 3 + 1];
+              dstCol[activeB * 3 + 2] = bannerBaseCol[i * 3 + 2];
+            }
+            if (dstAnim) {
+              dstAnim[activeB * 4] = bannerBaseAnim[i * 4];
+              dstAnim[activeB * 4 + 1] = bannerBaseAnim[i * 4 + 1];
+              dstAnim[activeB * 4 + 2] = bannerBaseAnim[i * 4 + 2];
+              dstAnim[activeB * 4 + 3] = bannerBaseAnim[i * 4 + 3];
+            }
+            activeB++;
+          }
+          bannerMesh.count = activeB;
+          bannerMesh.visible = activeB > 0;
+          if (activeB > 0) {
+            markBufRange(bannerMesh.instanceMatrix, activeB, 16);
+            if (dstCol && bannerMesh.instanceColor) markBufRange(bannerMesh.instanceColor, activeB, 3);
+            if (bannerAnimAttr) markBufRange(bannerAnimAttr, activeB, 4);
+          }
+        }
+      } else if (bannerMesh.count !== bannerSpecs.length) {
+        bannerMesh.instanceMatrix.array.set(bannerBaseMat);
+        if (bannerBaseCol && bannerMesh.instanceColor) {
+          bannerMesh.instanceColor.array.set(bannerBaseCol);
+          bannerMesh.instanceColor.needsUpdate = true;
+        }
+        if (bannerAnimAttr && bannerBaseAnim) {
+          bannerAnimAttr.array.set(bannerBaseAnim);
+          bannerAnimAttr.needsUpdate = true;
+        }
+        bannerMesh.count = bannerSpecs.length;
+        bannerMesh.visible = true;
+        bannerMesh.instanceMatrix.needsUpdate = true;
+        bannerLastVx = Infinity;
+        bannerLastVz = Infinity;
       }
     }
     if (riderMesh) {

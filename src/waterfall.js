@@ -460,6 +460,7 @@ export function createAlpineTarn({
   return {
     group,
     lakeMesh,
+    lipSplash,
     update(dt, time = 0) {
       lakeMat.uniforms.uTime.value += dt;
       lipSplash.update(dt, time || lakeMat.uniforms.uTime.value);

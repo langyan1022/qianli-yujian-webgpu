@@ -1767,6 +1767,7 @@ function requestShowcaseHumanPack() {
 // - 近景 (<= 40m): 自动提升为真骨骼 SkinnedMesh + AnimationMixer + 完整参数化 DNA 微雕！
 // ============================================================================
 const pooledWorldHumans = [];
+const distanceCulledFigures = [];
 const pooledRecordsByArch = new Map();
 let pooledIndexedCount = 0;
 let pooledPackRequested = false;
@@ -1779,6 +1780,29 @@ const _pDummy = new THREE.Object3D();
 const _pColor = new THREE.Color();
 let pooledTick = 0;
 let pooledElapsed = 0;
+let procCullTick = 0;
+let procCullCamX = Infinity;
+let procCullCamZ = Infinity;
+
+export function registerDistanceCulledFigure(group, maxDist = 155) {
+  if (typeof window === 'undefined' || !group) return;
+  distanceCulledFigures.push({
+    group,
+    maxR2: maxDist * maxDist,
+    wx: 0,
+    wz: 0,
+    initWorld: false,
+    isMoving: false,
+    movingChecked: false,
+  });
+}
+
+function setPlaceholderChildrenVisible(placeholder, vis) {
+  const ch = placeholder.children;
+  for (let i = 0; i < ch.length; i++) {
+    if (ch[i].visible !== vis) ch[i].visible = vis;
+  }
+}
 
 function pickPooledHumanArchetype(role = 'villager', seed = 1, carrying = false) {
   const s = Math.abs(Math.floor(seed * 97 + (role ? role.length * 13 : 0)));
@@ -1824,7 +1848,19 @@ function pickPooledHumanArchetype(role = 'villager', seed = 1, carrying = false)
   return { archId, dnaRole };
 }
 
-function hidePlaceholderProceduralMeshes(placeholder) {
+function noopUpdateMatrixWorld() {}
+
+function setBranchMatrixFrozen(obj, frozen) {
+  if (!obj) return;
+  if (frozen) {
+    obj.updateMatrixWorld = noopUpdateMatrixWorld;
+  } else if (obj.updateMatrixWorld === noopUpdateMatrixWorld) {
+    delete obj.updateMatrixWorld;
+    obj.updateMatrixWorld(true);
+  }
+}
+
+function hidePlaceholderProceduralMeshes(placeholder, isMoving = false) {
   if (!placeholder) return;
   const toDetach = [];
   placeholder.traverse(o => {
@@ -1841,6 +1877,12 @@ function hidePlaceholderProceduralMeshes(placeholder) {
     for (let i = 0; i < toDetach.length; i++) {
       placeholder.remove(toDetach[i]);
     }
+  }
+  if (!isMoving) {
+    placeholder.updateWorldMatrix(true, false);
+    placeholder.matrixAutoUpdate = false;
+    placeholder.matrixWorldAutoUpdate = false;
+    placeholder.updateMatrixWorld = noopUpdateMatrixWorld;
   }
 }
 
@@ -1954,7 +1996,71 @@ let pooledFastCooldown = 0;
 let pooledNextBucketTime = 0;
 let pooledNextNearPoolTime = 0;
 
+function updateProceduralFigureDistanceCull(camPos) {
+  if (!camPos || !Number.isFinite(camPos.x) || !Number.isFinite(camPos.z)) return;
+  const cx = camPos.x;
+  const cz = camPos.z;
+  procCullTick++;
+  const movedSq = (cx - procCullCamX) ** 2 + (cz - procCullCamZ) ** 2;
+  if (procCullTick > 2 && movedSq < 100 && (procCullTick % 12) !== 0) return;
+  procCullCamX = cx;
+  procCullCamZ = cz;
+
+  const PROC_CULL_R2 = 150 * 150;
+  for (let i = 0; i < pooledWorldHumans.length; i++) {
+    const rec = pooledWorldHumans[i];
+    if (rec.hiddenProc) continue;
+    const ph = rec.placeholder;
+    if (!ph || !ph.parent) continue;
+    if (!rec.initWorld || rec.isMovingParent || (procCullTick % 24) === 0) {
+      ph.updateWorldMatrix(true, false);
+      rec.initWorld = true;
+    }
+    const e = ph.matrixWorld.elements;
+    const dx = e[12] - cx;
+    const dz = e[14] - cz;
+    const inRange = (dx * dx + dz * dz) <= PROC_CULL_R2;
+    if (rec._procVis !== inRange) {
+      rec._procVis = inRange;
+      setPlaceholderChildrenVisible(ph, inRange);
+      if (!rec.isMovingParent) setBranchMatrixFrozen(ph, !inRange);
+    }
+  }
+
+  for (let i = 0; i < distanceCulledFigures.length; i++) {
+    const item = distanceCulledFigures[i];
+    const g = item.group;
+    if (!g || !g.parent) continue;
+    if (!item.movingChecked) {
+      item.movingChecked = true;
+      let p = g.parent;
+      while (p) {
+        if (typeof p.name === 'string' && /raft|boat|ship|louchuan|skiff|ferry|carriage|walker|patrol|vessel|crew|fisher|procession/i.test(p.name)) {
+          item.isMoving = true;
+          break;
+        }
+        p = p.parent;
+      }
+    }
+    if (!item.initWorld || item.isMoving) {
+      g.updateWorldMatrix(true, false);
+      const e = g.matrixWorld.elements;
+      item.wx = e[12];
+      item.wz = e[14];
+      item.initWorld = true;
+    }
+    const dx = item.wx - cx;
+    const dz = item.wz - cz;
+    const inRange = (dx * dx + dz * dz) <= item.maxR2;
+    if (g.visible !== inRange) {
+      g.visible = inRange;
+      setBranchMatrixFrozen(g, !inRange);
+    }
+  }
+}
+
 function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
+  updateProceduralFigureDistanceCull(camPos);
   if (!pooledHumanPack || !pooledWorldHumans.length) return;
 
   if (!pooledSceneMounted) {
@@ -1995,14 +2101,14 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
     const existingBk = pooledArchBuckets.get(rec.archId);
     if (existingBk) {
       if (!rec.hiddenProc) {
-        hidePlaceholderProceduralMeshes(rec.placeholder);
+        hidePlaceholderProceduralMeshes(rec.placeholder, rec.isMovingParent);
         rec.hiddenProc = true;
       }
       rec.registeredInBucket = true;
     } else if (!rec.isMovingParent) {
       // 尚未建桶的远景静态占位人先按需隐藏防 125 万面全图常驻；移动船筏上的艄公/乘客保留可见直至真模型桶无缝接管，绝不出现空筏/空船！
       if (!rec.hiddenProc) {
-        hidePlaceholderProceduralMeshes(rec.placeholder);
+        hidePlaceholderProceduralMeshes(rec.placeholder, false);
         rec.hiddenProc = true;
       }
     }
@@ -2026,7 +2132,7 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
   const isFastFlight = pooledFastCooldown > 0;
   const NEAR_R = Math.min(22, Math.max(18, maxDist * 0.65));
   const NEAR_R2 = NEAR_R * NEAR_R;
-  const FAR_R2 = 165 * 165;
+  const FAR_R2 = 140 * 140;
 
   // 高速御剑 (>15m/s) 时严禁中途懒建新 GPU 桶与真骨骼池（避免飞行途中 1024px 纹理上传 + 骨骼克隆触发 100~350ms 掉帧！）；
   // 缓飞/漫步时温和错峰懒建（每 0.35s 最多 1 组 Morph 桶、每 0.50s 最多 1 组近景骨骼池）！
@@ -2038,6 +2144,14 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
     bIdx++;
     if (!recs.length) continue;
     let bk = pooledArchBuckets.get(archId);
+    // 已建桶按 4 帧轮巡刷新（低速静止时近景骨骼动画仍保持 60fps 全速播放，远景 Morph 动画省 75% CPU 遍历！）
+    if (bk && pooledTick > 6 && camSpeed < 12 && ((bIdx % 4) !== (pooledTick % 4))) {
+      if (!isFastFlight && bk.nearPool && bk.nearCands.length > 0 && pooledSkinnedBudgetLeft > 0) {
+        bk.occupied = bk.nearPool.update(dt, bk.nearCands);
+        pooledSkinnedBudgetLeft = Math.max(0, pooledSkinnedBudgetLeft - bk.occupied.size);
+      }
+      continue;
+    }
     if (!bk) {
       if (isFastFlight || lazyCreatedThisFrame >= 1 || pooledElapsed < pooledNextBucketTime) continue;
       let hasNearby = false;
@@ -2073,7 +2187,7 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
       pooledNextBucketTime = pooledElapsed + 0.16;
       for (let i = 0; i < recs.length; i++) {
         if (!recs[i].hiddenProc) {
-          hidePlaceholderProceduralMeshes(recs[i].placeholder);
+          hidePlaceholderProceduralMeshes(recs[i].placeholder, recs[i].isMovingParent);
           recs[i].hiddenProc = true;
         }
         recs[i].registeredInBucket = true;
@@ -2307,7 +2421,7 @@ export function registerSkinnedShowcaseActor(placeholderGroup, {
 
 export function updateSkinnedShowcaseActors(dt, camPos = null, maxDist = 48) {
   const safeDt = Math.min(Math.max(dt, 0), 0.1);
-  if (pooledWorldHumans.length) {
+  if (pooledWorldHumans.length || distanceCulledFigures.length) {
     updatePooledWorldHumans(safeDt, camPos, maxDist);
   } else if (camPos && Number.isFinite(camPos.x) && Number.isFinite(camPos.z)) {
     if (Number.isFinite(pooledPrevCamX) && safeDt > 1e-4) {
@@ -2336,6 +2450,7 @@ export function updateSkinnedShowcaseActors(dt, camPos = null, maxDist = 48) {
       d2 = dx * dx + dz * dz;
     }
     if (!rec.mounted) {
+      rec.placeholder.visible = !camPos || d2 <= visR2;
       // 仅在玩家低速/漫步且靠近 <=72m 时才按需懒挂精雕室内骨骼人物（每 0.30s 最多 1 位），绝不在 96m/s 高速御剑途中共振触发 13 套骨骼同步编译！
       if (showcaseHumanPack && !isFastFlight && mountedThisFrame < 1 && pooledElapsed >= showcaseNextMountTime && (!camPos || d2 <= mountR2)) {
         mountShowcaseActor(rec, showcaseHumanPack);

@@ -177,10 +177,10 @@ export function createRiver({ usePlanarReflection = true } = {}) {
     sunColorHex: 0xfff0c8,
     waterColorHex: 0x29685e,
     usePlanarReflection,
-    reflectionScale: 0.36,
+    reflectionScale: 0.28,
   });
 
-  const geometry = new THREE.PlaneGeometry(52000, 36000, 520, 190);
+  const geometry = new THREE.PlaneGeometry(52000, 36000, 180, 72);
   const river = new THREE.Mesh(geometry, material);
   river.name = 'reflective-great-river';
   river.isWater = true;

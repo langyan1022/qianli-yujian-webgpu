@@ -57,6 +57,7 @@ import {
 } from './bianliang-realism-kit.js';
 import { getGlobalWindState } from './wind-field.js';
 import { SONG_BUILDING_BY_ID, createSongBuildingInstancer } from './song-building-assets.js';
+import { freezeStaticSubtree } from './world/world-terrain-merge.js';
 import {
   createSeededRng,
   consolidateGroupByMaterial,
@@ -340,12 +341,12 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
   const waterMat = createRealisticSongWaterMaterial({
     polygonOffset: true,
     usePlanarReflection: Boolean(planarReflection),
-    reflectionScale: 0.34,
+    reflectionScale: 0.28,
   });
   const ditchWaterMat = createRealisticSongWaterMaterial({ polygonOffset: false, usePlanarReflection: false });
   {
     const terrainSize = 5600;
-    const segs = groundAt.terrainSegs ?? 320;
+    const segs = Math.min(380, groundAt.terrainSegs ?? 380);
     const geo = new THREE.PlaneGeometry(terrainSize, terrainSize, segs, segs);
     geo.rotateX(-Math.PI / 2);
     const posAttr = geo.attributes.position;
@@ -364,13 +365,13 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
       const x = posAttr.getX(i);
       const z = posAttr.getZ(i);
       let y = groundAt(x, z);
-      // 严防 10m 地形网格斜切汴河/蔡河/五丈河/金水河青石驳岸时在河面伸出灰三角土坡穿模：
-      // 在全线装配青石驳岸与石砌堤路的河段内，将仅用于渲染的地形顶点略向岸内退挖 7.2m（由上方 12.6m 青石堤路无缝覆盖，物理 groundAt 不变！）
+      // 严防地形网格斜切汴河/蔡河/五丈河/金水河青石驳岸时在河面伸出灰三角土坡穿模：
+      // 在全线装配青石驳岸与石砌堤路的河段内，将仅用于渲染的地形顶点略向岸内退挖 8.2m（由上方 12.6m 青石堤路无缝覆盖，物理 groundAt 不变！）
       if (y > 0.2 && Math.abs(x) <= 1880 && z >= -1840 && z <= 2060) {
-        const nearWalledRiver = (x >= -1850 && x <= 1950 && groundAt.isInBianRiver(x, z, 7.2))
-          || (z >= 835 && z <= 2050 && !(Math.abs(x) < 34 && Math.abs(z - 860) < 28) && groundAt.isInCaiRiver(x, z, 7.2))
-          || (x >= -1840 && x <= 1910 && z <= -780 && groundAt.isInWuzhangRiver(x, z, 7.2))
-          || (x >= -1840 && x <= -876 && groundAt.isInJinshuiRiver(x, z, 7.2));
+        const nearWalledRiver = (x >= -1850 && x <= 1950 && groundAt.isInBianRiver(x, z, 8.2))
+          || (z >= 835 && z <= 2050 && !(Math.abs(x) < 34 && Math.abs(z - 860) < 28) && groundAt.isInCaiRiver(x, z, 8.2))
+          || (x >= -1840 && x <= 1910 && z <= -780 && groundAt.isInWuzhangRiver(x, z, 8.2))
+          || (x >= -1840 && x <= -876 && groundAt.isInJinshuiRiver(x, z, 8.2));
         if (nearWalledRiver) y = -2.8;
       }
       posAttr.setY(i, y);
@@ -2238,32 +2239,33 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
           cx,
           cz,
           rad,
-          streetMax: 840 + rad,
-          aerialMax: 1550 + rad,
+          streetMax: 520 + rad,
+          aerialMax: 920 + rad,
         });
       }
     }
-    // 未合批的单件匾额/灯笼/饰件（半径 < 16m）超过 300m 自动隐去，立省 ~350 次无用 Draw Call！
+    // 未合批的单件匾额/灯笼/饰件（半径 < 26m）超过 240m 自动隐去，立省数百次无用 Draw Call！
     if (!o.name?.startsWith('bianliang-merged-') && o.geometry?.boundingSphere) {
       tmpStatSphere.copy(o.geometry.boundingSphere).applyMatrix4(o.matrixWorld);
-      if (tmpStatSphere.radius > 0 && tmpStatSphere.radius < 16) {
+      if (tmpStatSphere.radius > 0 && tmpStatSphere.radius < 26) {
         smallStaticProps.push({
           mesh: o,
           cx: tmpStatSphere.center.x,
           cz: tmpStatSphere.center.z,
-          maxR2: (300 + tmpStatSphere.radius) ** 2,
+          maxR2: (240 + tmpStatSphere.radius) ** 2,
         });
       }
     }
   });
 
   // WebGPU TSL 汴河/金明池平面水镜反射加速包装器：
-  // 镜像通道跳过万级行人/车马/舟楫/细碎荷莲与阴影二次更新，并收束反射视距至 900m、隔帧刷新（镜影依旧清冽丝滑，GPU 负载直降 ~48%！）
+  // 镜像通道跳过万级行人/车马/舟楫/细碎荷莲与阴影二次更新，并收束反射视距至 820m、每 3 帧刷新！
   const blReflBase = waterMat.userData?.reflector?._reflectorBaseNode;
   if (blReflBase && typeof blReflBase.updateBefore === 'function') {
     const skipInBianliangMirror = [
       livingCrowd.root,
       instancedGroup,
+      songBuildingInstancer?.root,
       imperialProcession.group,
       imperialProcession.cordonGroup,
       atmosphereFX.root,
@@ -2273,7 +2275,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     const origBlUpdateBefore = blReflBase.updateBefore;
     let blReflTick = 0;
     blReflBase.updateBefore = function (frame) {
-      if (blReflTick++ > 1 && (blReflTick & 1) === 1) return;
+      if (blReflTick++ > 1 && (blReflTick % 3) !== 0) return;
       const prevVis = new Array(skipInBianliangMirror.length);
       for (let i = 0; i < skipInBianliangMirror.length; i++) {
         prevVis[i] = skipInBianliangMirror[i].visible;
@@ -2281,9 +2283,9 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
       }
       const cam = frame?.camera;
       const prevFar = cam?.far;
-      const clampedFar = Boolean(cam && typeof cam.updateProjectionMatrix === 'function' && prevFar > 900);
+      const clampedFar = Boolean(cam && typeof cam.updateProjectionMatrix === 'function' && prevFar > 820);
       if (clampedFar) {
-        cam.far = 900;
+        cam.far = 820;
         cam.updateProjectionMatrix();
       }
       const shadowMap = frame?.renderer?.shadowMap;
@@ -2306,7 +2308,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
 
   const wardCompactors = [];
   instancedGroup.traverse(o => {
-    if (!o.isInstancedMesh || o.count < 32) return;
+    if (!o.isInstancedMesh || o.count < 1) return;
     const nm = o.name || '';
     const total = o.count;
     const baseMat = new Float32Array(o.instanceMatrix.array);
@@ -2324,8 +2326,8 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     const isPad = nm.includes('sculpted-pads');
     const isLotus = nm.includes('lotus') || (!nm.startsWith('bianliang-ward-inst-') && !isGreenery && !isPad);
     const isDetailWard = nm.includes('poorQuarter') || nm.includes('artisan') || nm.includes('marketPlaza');
-    const aerialR = isLotus ? 340 : (isGreenery ? 380 : (isTree ? 600 : (isPad ? 860 : (isDetailWard ? 780 : 940))));
-    const streetR = isLotus ? 210 : (isGreenery ? 230 : (isTree ? 380 : (isPad ? 520 : (isDetailWard ? 440 : 560))));
+    const aerialR = isLotus ? 220 : (isGreenery ? 240 : (isTree ? 440 : (isPad ? 660 : (isDetailWard ? 600 : 750))));
+    const streetR = isLotus ? 160 : (isGreenery ? 180 : (isTree ? 290 : (isPad ? 420 : (isDetailWard ? 360 : 450))));
     wardCompactors.push({
       mesh: o,
       total,
@@ -2338,6 +2340,11 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
       streetR,
     });
   });
+  // 冻结京都汴梁静态地标城垣组与全城里坊实例化组的世界矩阵，彻底消除每帧数千节点矩阵空转！
+  root.updateWorldMatrix(true, true);
+  freezeStaticSubtree(staticGroup, { freezeUpdate: true });
+  freezeStaticSubtree(instancedGroup, { freezeUpdate: true });
+  root.matrixAutoUpdate = false;
   let wardCompacted = false;
   let lastWardCamX = Infinity;
   let lastWardCamZ = Infinity;
@@ -2444,14 +2451,18 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     }
   };
 
+  let lastLanternNf = -1;
   const update = (dt, time, nightFactor = 0, camPos = null, timeState = null) => {
     const nf = THREE.MathUtils.clamp(nightFactor, 0, 1);
     waterMat.uniforms.uTime.value = time;
     waterMat.uniforms.uNightFactor.value = nf;
     ditchWaterMat.uniforms.uTime.value = time;
     ditchWaterMat.uniforms.uNightFactor.value = nf;
-    for (const item of animatedLanternMaterials) {
-      item.mat.emissiveIntensity = THREE.MathUtils.lerp(item.day, item.night, nf);
+    if (Math.abs(nf - lastLanternNf) >= 0.002) {
+      lastLanternNf = nf;
+      for (const item of animatedLanternMaterials) {
+        item.mat.emissiveIntensity = THREE.MathUtils.lerp(item.day, item.night, nf);
+      }
     }
 
     const wind = getGlobalWindState();
@@ -2709,7 +2720,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
         // 同步更新远景万户剪影 LOD（在细节坊块截断半径附近无缝接棒，绵延覆盖至 2850m 外城全境！）
         if (farWardSilhouetteMeshes) {
           const fw = farWardSilhouetteMeshes;
-          const minR = isStreetLevel ? 410 : 740;
+          const minR = isStreetLevel ? 340 : 640;
           const maxR = 2850;
           const minR2 = minR * minR;
           const maxR2 = maxR * maxR;

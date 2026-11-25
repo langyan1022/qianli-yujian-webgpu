@@ -164,6 +164,8 @@ export function createSeekSeals({ scene, sites, anchors = [], groundAt, onCollec
   for (const seal of seals) seal.holder.visible = !collected.has(seal.id);
   onProgress?.(collected.size, seals.length);
 
+  const noopSealMatrix = () => {};
+  const SEAL_VIS_R2 = 880 * 880;
   let elapsed = 0;
   function update(dt, playerPosition) {
     if (!Number.isFinite(dt) || dt < 0) throw new RangeError('寻胜动画时间必须是非负有限数值');
@@ -172,17 +174,43 @@ export function createSeekSeals({ scene, sites, anchors = [], groundAt, onCollec
     mistAuraMat.uniforms.uTime.value = elapsed;
     mistRibbonMat.uniforms.uTime.value = elapsed;
 
+    const hasPos = Array.isArray(playerPosition) && Number.isFinite(playerPosition[0]) && Number.isFinite(playerPosition[2]);
+    const px = hasPos ? playerPosition[0] : 0;
+    const pz = hasPos ? playerPosition[2] : 0;
+
     for (const seal of seals) {
-      if (!seal.holder.visible) continue;
+      if (collected.has(seal.id)) {
+        if (seal.holder.visible) {
+          seal.holder.visible = false;
+          seal.holder.updateMatrixWorld = noopSealMatrix;
+        }
+        continue;
+      }
+      if (hasPos) {
+        const dx = seal.x - px, dz = seal.z - pz;
+        const inRange = dx * dx + dz * dz <= SEAL_VIS_R2;
+        if (seal.holder.visible !== inRange) {
+          seal.holder.visible = inRange;
+          if (!inRange) seal.holder.updateMatrixWorld = noopSealMatrix;
+          else if (seal.holder.updateMatrixWorld === noopSealMatrix) {
+            delete seal.holder.updateMatrixWorld;
+            seal.holder.updateMatrixWorld(true);
+          }
+        }
+        if (!inRange) continue;
+      } else if (!seal.holder.visible) {
+        continue;
+      }
       const phase = seal.x * .01 + seal.z * .007;
       seal.holder.position.y = seal.y + Math.sin(elapsed * 1.35 + phase) * .36;
       seal.coreGroup.rotation.y = elapsed * 1.15 + phase;
       seal.mistSwirl.rotation.y = -elapsed * 0.72 + phase;
       seal.tiltedAura.rotation.y = elapsed * 0.45 - phase;
 
-      if (reachedSeal(playerPosition, seal)) {
+      if (hasPos && reachedSeal(playerPosition, seal)) {
         collected.add(seal.id);
         seal.holder.visible = false;
+        seal.holder.updateMatrixWorld = noopSealMatrix;
         try { localStorage.setItem('qianli-seals', JSON.stringify([...collected])); } catch (error) { /* 本地存储不可用时只在本次会话生效 */ }
         onCollect?.(collected.size, seals.length, seal);
         onProgress?.(collected.size, seals.length);

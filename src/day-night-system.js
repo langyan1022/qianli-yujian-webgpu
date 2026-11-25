@@ -817,6 +817,9 @@ export function createDayNightSystem({
     };
   }
 
+  let cachedCloudMesh = null;
+  let lastFogSyncHour = -999;
+
   function applyVisualState(sample, focusPos, { photoMode = false } = {}) {
     if (rendering?.skyUniforms) {
       rendering.skyUniforms.uSkyHorizon.value.setRGB(...sample.skyHorizon);
@@ -853,11 +856,13 @@ export function createDayNightSystem({
       world.heroFill.color.setHex(0xffe9ce).lerp(tmpColorB.setHex(0x88b2dc), nightMistBlend);
     }
 
-    // 云海染色同步（落霞金绯、星夜银黛、晴昼粉青）
-    const cloudMesh = world?.root?.getObjectByName?.('layered-cloud-sea');
-    if (cloudMesh?.material?.uniforms?.uCloudDark) {
-      cloudMesh.material.uniforms.uCloudDark.value.setRGB(...sample.cloudDark);
-      cloudMesh.material.uniforms.uCloudLit.value.setRGB(...sample.cloudLit);
+    // 云海染色同步（落霞金绯、星夜银黛、晴昼粉青；缓存引用，消除每帧 3.2 万节点 getObjectByName 递归遍历！）
+    if (!cachedCloudMesh && world?.root?.getObjectByName) {
+      cachedCloudMesh = world.root.getObjectByName('layered-cloud-sea') || null;
+    }
+    if (cachedCloudMesh?.material?.uniforms?.uCloudDark) {
+      cachedCloudMesh.material.uniforms.uCloudDark.value.setRGB(...sample.cloudDark);
+      cachedCloudMesh.material.uniforms.uCloudLit.value.setRGB(...sample.cloudLit);
     }
 
     // 同步雾效基准与光照基准给天气系统，使晴雨烟岚与昼夜晨昏完美叠加！
@@ -873,7 +878,10 @@ export function createDayNightSystem({
       if (rendering?.sun) rendering.sun.intensity = sample.sunIntensity;
       if (rendering?.hemisphere) rendering.hemisphere.intensity = sample.hemiIntensity;
       if (renderer) renderer.toneMappingExposure = sample.exposure;
-      weather?.syncBaseFog?.();
+      if (Math.abs(sample.hour - lastFogSyncHour) > 0.0015) {
+        lastFogSyncHour = sample.hour;
+        weather?.syncBaseFog?.();
+      }
     }
 
     // 同步青绿远山与大江水面的远景雾色/天际色，确保晨昏晴夜水天一色无断层！

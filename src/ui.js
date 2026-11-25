@@ -329,6 +329,7 @@ export class UI {
     this.elements['pointer-lock-checkbox']=this.root.querySelector('.pointer-lock-checkbox');
     this.elements['quality-select'].addEventListener('change',event=>this.callbacks.quality?.(event.target.value), { signal: this.events.signal });
     this.elements['fps-checkbox'].addEventListener('change',event=>this.setFpsVisible(event.target.checked), { signal: this.events.signal });
+    this.setFpsVisible(true);
     this.elements['pointer-lock-checkbox']?.addEventListener('change',event=>this.callbacks.pointerLock?.(event.target.checked), { signal: this.events.signal });
     this.elements['camera-range']=this.root.querySelector('.camera-range');
     this.elements['camera-range-value']=this.root.querySelector('.camera-range-value');

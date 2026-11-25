@@ -383,6 +383,22 @@ export function mergeEntriesDirect(entries, matSlab = null) {
   return out;
 }
 
+function noopUpdateMatrixWorld() {}
+
+/**
+ * 冻结纯静态子树的世界矩阵，彻底消除 Three.js `scene.updateMatrixWorld()` 每帧递归遍历数万静止节点与 `multiplyMatrices` 的 15~20ms CPU 开销！
+ */
+export function freezeStaticSubtree(rootObj, { freezeUpdate = false } = {}) {
+  if (!rootObj) return rootObj;
+  rootObj.updateWorldMatrix(true, true);
+  rootObj.traverse(o => {
+    o.matrixAutoUpdate = false;
+    o.matrixWorldAutoUpdate = false;
+    if (freezeUpdate) o.updateMatrixWorld = noopUpdateMatrixWorld;
+  });
+  return rootObj;
+}
+
 export function consolidate(parent, excluded = new Set()) {
   parent.updateWorldMatrix(true, true);
   const inverse = parent.matrixWorld.clone().invert();
@@ -496,9 +512,31 @@ export function consolidate(parent, excluded = new Set()) {
   };
   pruneEmptyGroups(parent, 0);
 
+  // 按空间区块分组挂接静态合批块（将 2000+ 扁平子节点收拢为 ~25~35 个冻结区块容器，大幅降低 WebGPURenderer project() 与 updateMatrixWorld() 遍历开销！）
+  const CHUNK_SIZE = 840;
+  const tileGroupMap = new Map();
+  const getTileHost = (tileKey, useTileGroups) => {
+    if (!useTileGroups) return parent;
+    let tg = tileGroupMap.get(tileKey);
+    if (!tg) {
+      tg = new THREE.Group();
+      tg.name = `static-tile-${tileKey}`;
+      tg.matrixAutoUpdate = false;
+      tg.matrixWorldAutoUpdate = false;
+      tg.updateMatrix();
+      tg.matrixWorld.copy(parent.matrixWorld);
+      tg.updateMatrixWorld = noopUpdateMatrixWorld;
+      parent.add(tg);
+      tileGroupMap.set(tileKey, tg);
+    }
+    return tg;
+  };
+
   for (const { material, entries } of groups.values()) {
-    const CHUNK_SIZE = 520;
-    const splitSpatial = entries.length >= 2;
+    let totalVerts = 0;
+    for (let ei = 0; ei < entries.length; ei++) totalVerts += entries[ei].count;
+    // 少量顶点材质（<3600 顶点）整合成单块 Draw Call，避免切碎为十余个几十面的碎块！
+    const splitSpatial = entries.length >= 2 && totalVerts >= 3600;
     const tileMap = new Map();
     if (splitSpatial) {
       for (let ei = 0; ei < entries.length; ei++) {
@@ -525,15 +563,20 @@ export function consolidate(parent, excluded = new Set()) {
     } else {
       tileMap.set('0', entries);
     }
-    for (const tileEntries of tileMap.values()) {
+    const useTileGroups = splitSpatial && tileMap.size >= 3;
+    for (const [tileKey, tileEntries] of tileMap.entries()) {
       const geometry = mergeEntriesDirect(tileEntries, matSlab);
       if (!geometry) throw new Error('景物几何合并失败');
       geometry.computeBoundingSphere();
-      const merged = mesh(parent, geometry, material);
+      const host = getTileHost(tileKey, useTileGroups);
+      const merged = mesh(host, geometry, material);
       merged.name = 'long-scroll-static-chunk';
       merged.frustumCulled = true;
       merged.updateMatrix();
+      merged.matrixWorld.copy(parent.matrixWorld);
       merged.matrixAutoUpdate = false;
+      merged.matrixWorldAutoUpdate = false;
+      merged.updateMatrixWorld = noopUpdateMatrixWorld;
       if (material.transparent || material.userData?.noCastShadow) {
         merged.castShadow = false;
         if (material.transparent) merged.receiveShadow = false;

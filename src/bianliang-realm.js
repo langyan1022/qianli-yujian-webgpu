@@ -11,6 +11,7 @@ import { createXianxiaTouringController } from './xianxia-touring-modes.js';
 import { BianliangTimeSystem } from './bianliang-time-system.js';
 import { createSongInteriorGuide } from './song-interior-guide.js';
 import { createEventScope } from './lifecycle.js';
+import { updateSkinnedShowcaseActors } from './instanced-morph-pipeline.js';
 import {
   createSongWebGPURenderer,
   createSongRenderPipeline,
@@ -265,6 +266,7 @@ async function initBianliangRealm() {
     shadowMapType: THREE.PCFShadowMap,
   });
   renderer.domElement.className = 'bianliang-canvas';
+  if (renderer.info && 'autoReset' in renderer.info) renderer.info.autoReset = false;
   appEl.appendChild(renderer.domElement);
   if (!isPreview) mountWebGPUBadge(backendLabel, appEl);
 
@@ -309,6 +311,7 @@ async function initBianliangRealm() {
   scene.add(sunLight, sunLight.target);
 
   const sunDir = new THREE.Vector3(860, 1180, 740).normalize();
+  const lastShadowSunDir = new THREE.Vector3(NaN, NaN, NaN);
   const worldUp = new THREE.Vector3(0, 1, 0);
   const lightRight = new THREE.Vector3();
   const lightUp = new THREE.Vector3();
@@ -323,7 +326,10 @@ async function initBianliangRealm() {
     if (lightRight.lengthSq() < 1e-4) lightRight.set(1, 0, 0);
     lightRight.normalize();
     lightUp.crossVectors(lightRight, sunDir).normalize();
-    if (!isPreview) sunLight.shadow.needsUpdate = true;
+    if (!isPreview && (!Number.isFinite(lastShadowSunDir.x) || sunDir.dot(lastShadowSunDir) < 0.999992)) {
+      lastShadowSunDir.copy(sunDir);
+      sunLight.shadow.needsUpdate = true;
+    }
   }
 
   function updateFollowingSunShadow(fx, fy, fz, force = false) {
@@ -336,7 +342,7 @@ async function initBianliangRealm() {
     shadowFocus.addScaledVector(lightUp, Math.round(ly / SHADOW_TEXEL) * SHADOW_TEXEL - ly);
     shadowFrameTick++;
     const movedSq = (shadowFocus.x - lastShadowFx) ** 2 + (shadowFocus.z - lastShadowFz) ** 2;
-    if (force || movedSq >= 2.25 || (movedSq > 0.01 && (shadowFrameTick % 4 === 0)) || (shadowFrameTick % 16 === 0)) {
+    if (force || movedSq >= 4.0 || (movedSq > 0.04 && (shadowFrameTick % 6 === 0)) || (shadowFrameTick % 45 === 0)) {
       lastShadowFx = shadowFocus.x;
       lastShadowFz = shadowFocus.z;
       sunLight.target.position.copy(shadowFocus);
@@ -1235,6 +1241,8 @@ async function initBianliangRealm() {
   syncClockHud(bootSnap);
   world.update(0.016, 0, bootSnap.nightFactor, null, bootSnap);
   skySystem.update(0, 0, camera.position);
+  scene.updateMatrixWorld(true);
+  scene.matrixAutoUpdate = false;
   pipeline.render();
 
   setBootProgress(100, '画卷已展 · 御剑入京！');
@@ -1550,6 +1558,8 @@ async function initBianliangRealm() {
       nearWater: touring.isBoating || touring.isWaterWalking || world.groundAt.isWater(sim.state.player.position[0], sim.state.player.position[2], 32) || world.groundAt.isInUrbanCreek(sim.state.player.position[0], sim.state.player.position[2], 14),
     });
 
+    updateSkinnedShowcaseActors(dt, camera.position, 38);
+    if (renderer.info?.reset) renderer.info.reset();
     pipeline.render();
   }
   rafId = requestAnimationFrame(frame);

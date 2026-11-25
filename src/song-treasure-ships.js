@@ -1489,14 +1489,20 @@ export function createSongTreasureShips({
   wakeMesh.renderOrder = 2;
   fleetRoot.add(wakeMesh);
 
+  const noopFleetMatrix = () => {};
+  const SHIP_VIS_R2 = 1650 * 1650;
+  const BUOY_VIS_R2 = 1100 * 1100;
   const tmpPos = new THREE.Vector3();
   const tmpTan = new THREE.Vector3();
   let fleetTime = 0;
 
-  function update(dt) {
+  function update(dt, viewerPos = null) {
     if (dt > 0) fleetTime += dt;
     wakeMat.uniforms.time.value = fleetTime;
     const posArr = wakeGeom.attributes.position.array;
+    const hasViewer = Boolean(viewerPos && Number.isFinite(viewerPos.x) && Number.isFinite(viewerPos.z));
+    const vx = hasViewer ? viewerPos.x : 0;
+    const vz = hasViewer ? viewerPos.z : 0;
 
     const wind = getGlobalWindState();
     const wStr = wind.strength;
@@ -1536,7 +1542,17 @@ export function createSongTreasureShips({
       entry.ship.position.x = shipX;
       entry.ship.position.z = shipZ;
       entry.ship.rotation.y = Math.atan2(dirX, dirZ);
-      entry.ship.userData.animate?.(fleetTime);
+
+      const shipInRange = !hasViewer || ((shipX - vx) * (shipX - vx) + (shipZ - vz) * (shipZ - vz) <= SHIP_VIS_R2);
+      if (entry.ship.visible !== shipInRange) {
+        entry.ship.visible = shipInRange;
+        if (!shipInRange) entry.ship.updateMatrixWorld = noopFleetMatrix;
+        else if (entry.ship.updateMatrixWorld === noopFleetMatrix) {
+          delete entry.ship.updateMatrixWorld;
+          entry.ship.updateMatrixWorld(true);
+        }
+      }
+      if (shipInRange) entry.ship.userData.animate?.(fleetTime);
 
       const bowOriginX = shipX + dirX * 14.2;
       const bowOriginZ = shipZ + dirZ * 14.2;
@@ -1564,6 +1580,16 @@ export function createSongTreasureShips({
     wakeGeom.attributes.position.needsUpdate = true;
 
     for (const buoy of channelBuoys) {
+      const bInRange = !hasViewer || ((buoy.group.position.x - vx) ** 2 + (buoy.group.position.z - vz) ** 2 <= BUOY_VIS_R2);
+      if (buoy.group.visible !== bInRange) {
+        buoy.group.visible = bInRange;
+        if (!bInRange) buoy.group.updateMatrixWorld = noopFleetMatrix;
+        else if (buoy.group.updateMatrixWorld === noopFleetMatrix) {
+          delete buoy.group.updateMatrixWorld;
+          buoy.group.updateMatrixWorld(true);
+        }
+      }
+      if (!bInRange) continue;
       buoy.group.position.y = 0.04 + Math.sin(fleetTime * 1.5 + buoy.phase) * 0.09;
       buoy.group.rotation.z = Math.sin(fleetTime * 1.2 + buoy.phase) * 0.04;
     }

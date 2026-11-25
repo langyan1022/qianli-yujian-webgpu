@@ -68,7 +68,11 @@ export class Simulation {
     if (!Array.isArray(colliders)) throw new TypeError('Colliders must be an array.');
     this.boxCellSize = 24;
     this.boxGrid = new Map();
+    this.nonBoxCellSize = 128;
+    this.nonBoxGrid = new Map();
+    this.trunkGridColliders = [];
     this.nonBoxColliders = [];
+    this._queryStamp = 0;
     for (const collider of colliders) {
       if (!['box', 'mountain', 'heightfield', 'trunkGrid'].includes(collider.type)) throw new TypeError(`Unsupported collider type: ${collider.type}`);
       if (collider.type === 'heightfield' && typeof collider.heightAt !== 'function') throw new TypeError('Heightfield requires heightAt(x, z).');
@@ -100,6 +104,32 @@ export class Simulation {
         }
       } else {
         this.nonBoxColliders.push(collider);
+        if (collider.type === 'trunkGrid') {
+          this.trunkGridColliders.push(collider);
+        } else {
+          // 空间网格索引所有山脉与高度场碰撞体（将每帧 4 万次线性包围盒检测降为 O(1) ~3 次！）
+          let minX, maxX, minZ, maxZ;
+          if (collider.type === 'heightfield') {
+            minX = collider.min[0]; maxX = collider.max[0];
+            minZ = collider.min[2]; maxZ = collider.max[2];
+          } else {
+            minX = collider.x - collider.rx; maxX = collider.x + collider.rx;
+            minZ = collider.z - collider.rz; maxZ = collider.z + collider.rz;
+          }
+          const nc = this.nonBoxCellSize;
+          const gx0 = Math.floor((minX - 2) / nc);
+          const gx1 = Math.floor((maxX + 2) / nc);
+          const gz0 = Math.floor((minZ - 2) / nc);
+          const gz1 = Math.floor((maxZ + 2) / nc);
+          for (let gx = gx0; gx <= gx1; gx++) {
+            for (let gz = gz0; gz <= gz1; gz++) {
+              const key = gx * 8192 + gz;
+              let list = this.nonBoxGrid.get(key);
+              if (!list) { list = []; this.nonBoxGrid.set(key, list); }
+              list.push(collider);
+            }
+          }
+        }
       }
     }
     this.colliders = colliders;
@@ -241,8 +271,14 @@ export class Simulation {
       }
     }
     const pt = [x, y, z];
-    for (let i = 0; i < this.nonBoxColliders.length; i++) {
-      if (insideCollider(pt, this.nonBoxColliders[i], radius)) return true;
+    for (let i = 0; i < this.trunkGridColliders.length; i++) {
+      if (insideCollider(pt, this.trunkGridColliders[i], radius)) return true;
+    }
+    const nbList = this.nonBoxGrid.get(Math.floor(x / this.nonBoxCellSize) * 8192 + Math.floor(z / this.nonBoxCellSize));
+    if (nbList) {
+      for (let i = 0; i < nbList.length; i++) {
+        if (insideCollider(pt, nbList[i], radius)) return true;
+      }
     }
     return false;
   }
@@ -267,11 +303,19 @@ export class Simulation {
         }
       }
     }
-    for (let i = 0; i < this.nonBoxColliders.length; i++) {
-      const collider = this.nonBoxColliders[i];
-      const r = collider.type === 'trunkGrid' ? 0.38 : 0.42;
+    for (let i = 0; i < this.trunkGridColliders.length; i++) {
+      const collider = this.trunkGridColliders[i];
       for (const offset of [0.2, 0.85, 1.5, 2.2]) {
-        if (insideCollider([px, py + offset, pz], collider, r)) return collider.type;
+        if (insideCollider([px, py + offset, pz], collider, 0.38)) return 'trunkGrid';
+      }
+    }
+    const nbList = this.nonBoxGrid.get(Math.floor(px / this.nonBoxCellSize) * 8192 + Math.floor(pz / this.nonBoxCellSize));
+    if (nbList) {
+      for (let i = 0; i < nbList.length; i++) {
+        const collider = nbList[i];
+        for (const offset of [0.2, 0.85, 1.5, 2.2]) {
+          if (insideCollider([px, py + offset, pz], collider, 0.42)) return collider.type;
+        }
       }
     }
     return null;

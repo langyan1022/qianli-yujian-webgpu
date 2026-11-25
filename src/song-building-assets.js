@@ -418,7 +418,8 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
     lastStreet = isStreetLevel;
     lastFast = isFastFlight;
 
-    const nMul = isFastFlight ? 0.0 : (isStreetLevel ? streetNearScale : 1.0);
+    const isHighAerial = !isStreetLevel && hasCam && (camPos.y ?? 20) >= 24;
+    const nMul = isFastFlight ? 0.0 : (isStreetLevel ? streetNearScale : (isHighAerial ? 0.78 : 1.0));
     const fMul = isStreetLevel ? streetFarScale : 1.0;
     let total0 = 0;
     let total1 = 0;

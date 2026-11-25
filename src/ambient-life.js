@@ -204,15 +204,16 @@ export function createAmbientLife(parent, boats, groundAt, colliders) {
   const flockSystem = createFlocks(root);
   const point = new THREE.Vector3(), tangent = new THREE.Vector3(), ahead = new THREE.Vector3();
   const rotation = new THREE.Matrix4(), matrix = new THREE.Matrix4();
+  const noopBoatMatrix = () => {};
   let elapsed = 0;
 
   function render(viewer) {
     const hasViewer = Boolean(viewer && Number.isFinite(viewer.x) && Number.isFinite(viewer.z));
     const vx = hasViewer ? viewer.x : 0;
     const vz = hasViewer ? viewer.z : 0;
-    const BOAT_CULL_R2 = 1250 * 1250;
-    const WAKE_CULL_R2 = 820 * 820;
-    const FLOCK_CULL_R2 = 1450 * 1450;
+    const BOAT_CULL_R2 = 960 * 960;
+    const WAKE_CULL_R2 = 680 * 680;
+    const FLOCK_CULL_R2 = 880 * 880;
 
     const wind = getGlobalWindState();
     const wStr = wind.strength;
@@ -221,9 +222,22 @@ export function createAmbientLife(parent, boats, groundAt, colliders) {
     const waveRoll = 0.018 + wStr * 0.068;
 
     for (const boat of boats) {
+      if (boat.userData?.isGrandTreasureShip) continue;
       if (hasViewer) {
         const dx = boat.position.x - vx, dz = boat.position.z - vz;
-        if (dx * dx + dz * dz > BOAT_CULL_R2) continue;
+        const inRange = (dx * dx + dz * dz) <= BOAT_CULL_R2;
+        if (boat.visible !== inRange) {
+          boat.visible = inRange;
+          if (!inRange) boat.updateMatrixWorld = noopBoatMatrix;
+          else if (boat.updateMatrixWorld === noopBoatMatrix) {
+            delete boat.updateMatrixWorld;
+            boat.updateMatrixWorld(true);
+          }
+        }
+        if (!inRange) continue;
+      } else if (!boat.visible) {
+        boat.visible = true;
+        if (boat.updateMatrixWorld === noopBoatMatrix) delete boat.updateMatrixWorld;
       }
       const route = boat.userData.route, phase = boat.userData.phase ?? 0;
       const hasSail = Boolean(boat.userData.hasSail);
@@ -277,21 +291,20 @@ export function createAmbientLife(parent, boats, groundAt, colliders) {
     if (wakesDirty) positions.needsUpdate = true;
     wakes.material.uniforms.time.value = elapsed;
 
-    let instance = 0;
-    let birdsDirty = false;
+    let activeBirds = 0;
     for (const flock of flockSystem.flocks) {
-      const firstBird = flock.birds[0];
-      if (hasViewer && firstBird && elapsed > 0) {
-        const dx = firstBird.position.x - vx, dz = firstBird.position.z - vz;
-        if (dx * dx + dz * dz > FLOCK_CULL_R2) {
-          instance += flock.birds.length;
-          continue;
-        }
+      if (hasViewer) {
+        const fdx = flock.center[0] - vx, fdz = flock.center[2] - vz;
+        const lim = 880 + Math.max(flock.radius[0], flock.radius[1]);
+        if (fdx * fdx + fdz * fdz > lim * lim) continue;
       }
-      birdsDirty = true;
       const progress = modulo(flock.phase + elapsed * flock.speed / flock.length);
       flock.curve.getPointAt(progress, point); flock.curve.getTangentAt(progress, tangent);
       flock.curve.getTangentAt(modulo(progress + .002), ahead);
+      if (hasViewer) {
+        const pdx = point.x - vx, pdz = point.z - vz;
+        if (pdx * pdx + pdz * pdz > FLOCK_CULL_R2) continue;
+      }
       const yaw = Math.atan2(-tangent.x, -tangent.z), nextYaw = Math.atan2(-ahead.x, -ahead.z);
       const turn = Math.atan2(Math.sin(nextYaw - yaw), Math.cos(nextYaw - yaw));
       for (const bird of flock.birds) {
@@ -305,14 +318,16 @@ export function createAmbientLife(parent, boats, groundAt, colliders) {
         const glide = THREE.MathUtils.smoothstep(Math.sin(elapsed * .43 + rank * .4), -.15, .3);
         const flap = .1 + Math.sin(elapsed * (6.2 + rank * .13) + rank * .73) * (.55 * (1 - glide) + .055);
         bird.userData.wingAngle = flap;
-        bird.updateMatrix(); flockSystem.body.setMatrixAt(instance, bird.matrix);
-        rotation.makeRotationZ(-flap); matrix.multiplyMatrices(bird.matrix, rotation); flockSystem.left.setMatrixAt(instance, matrix);
-        rotation.makeRotationZ(flap); matrix.multiplyMatrices(bird.matrix, rotation); flockSystem.right.setMatrixAt(instance, matrix);
-        instance++;
+        bird.updateMatrix(); flockSystem.body.setMatrixAt(activeBirds, bird.matrix);
+        rotation.makeRotationZ(-flap); matrix.multiplyMatrices(bird.matrix, rotation); flockSystem.left.setMatrixAt(activeBirds, matrix);
+        rotation.makeRotationZ(flap); matrix.multiplyMatrices(bird.matrix, rotation); flockSystem.right.setMatrixAt(activeBirds, matrix);
+        activeBirds++;
       }
     }
-    if (birdsDirty) {
-      for (const object of [flockSystem.body, flockSystem.left, flockSystem.right]) object.instanceMatrix.needsUpdate = true;
+    for (const object of [flockSystem.body, flockSystem.left, flockSystem.right]) {
+      object.count = activeBirds;
+      object.visible = activeBirds > 0;
+      if (activeBirds > 0) object.instanceMatrix.needsUpdate = true;
     }
   }
 

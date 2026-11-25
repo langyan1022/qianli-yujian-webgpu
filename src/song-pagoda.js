@@ -817,6 +817,7 @@ export function createSongPagodas({
     placedSites.push({ kind: 'pagoda', x: built.cx, z: built.cz, name: built.name });
   }
 
+  const noopPagodaMatrix = () => {};
   let animTime = 0;
 
   // 近距触发「木塔变身 · 榫卯斗拱凌云展构」动态微升分解呼吸与宝珠金相轮旋转，远观恢复严整古塔雄姿
@@ -827,10 +828,16 @@ export function createSongPagodas({
     for (let i = 0; i < instances.length; i++) {
       const inst = instances[i];
       let targetMorph = 0;
+      let horizDist = 0;
       if (viewerPosition) {
         const dx = viewerPosition.x - inst.cx;
         const dz = viewerPosition.z - inst.cz;
-        const horizDist = Math.hypot(dx, dz);
+        horizDist = Math.hypot(dx, dz);
+        const vis = horizDist <= 1900;
+        if (inst.group.visible !== vis) inst.group.visible = vis;
+        if (inst.terraceGroup && inst.terraceGroup.visible !== (horizDist <= 1150)) {
+          inst.terraceGroup.visible = horizDist <= 1150;
+        }
         if (horizDist < 96) {
           targetMorph = THREE.MathUtils.smoothstep(96 - horizDist, 6, 46);
         }
@@ -839,6 +846,9 @@ export function createSongPagodas({
       const m = inst.morphBlend;
 
       if (m > 0.002) {
+        if (inst.group.updateMatrixWorld === noopPagodaMatrix) {
+          delete inst.group.updateMatrixWorld;
+        }
         const breathe = 0.76 + 0.24 * Math.sin(animTime * 1.45 + i);
         for (let t = 0; t < inst.tierGroups.length; t++) {
           const tg = inst.tierGroups[t];
@@ -848,13 +858,19 @@ export function createSongPagodas({
         }
         inst.finialGroup.position.y = inst.finialGroup.userData.baseY + m * breathe * 1.32;
         inst.finialGroup.rotation.y = animTime * 0.55 * m;
-      } else {
+      } else if (inst.group.updateMatrixWorld !== noopPagodaMatrix) {
         for (let t = 0; t < inst.tierGroups.length; t++) {
           const tg = inst.tierGroups[t];
           tg.position.y = tg.userData.baseY;
           tg.rotation.y = 0;
         }
         inst.finialGroup.position.y = inst.finialGroup.userData.baseY;
+        inst.group.updateMatrixWorld(true);
+        inst.group.updateMatrixWorld = noopPagodaMatrix;
+        if (inst.terraceGroup) {
+          inst.terraceGroup.updateMatrixWorld(true);
+          inst.terraceGroup.updateMatrixWorld = noopPagodaMatrix;
+        }
       }
     }
   }

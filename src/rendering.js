@@ -82,6 +82,7 @@ export function createRendering(renderer, scene, camera, options = {}) {
   let lastShadowX = Infinity;
   let lastShadowZ = Infinity;
   let shadowTick = 0;
+  const lastShadowSunDir = new THREE.Vector3(NaN, NaN, NaN);
 
   function setCelestialLighting({
     lightDir,
@@ -93,8 +94,13 @@ export function createRendering(renderer, scene, camera, options = {}) {
     envIntensity,
     nightFactor,
   } = {}) {
+    let sunDirChanged = false;
     if (lightDir) {
       sunDirection.copy(lightDir).normalize();
+      if (!Number.isFinite(lastShadowSunDir.x) || sunDirection.dot(lastShadowSunDir) < 0.999992) {
+        lastShadowSunDir.copy(sunDirection);
+        sunDirChanged = true;
+      }
       if (Math.abs(sunDirection.y) > 0.98) {
         lightRight.set(1, 0, 0);
       } else {
@@ -132,7 +138,7 @@ export function createRendering(renderer, scene, camera, options = {}) {
         threshold: THREE.MathUtils.lerp(0.92, 0.72, nightFactor),
       });
     }
-    if (lightDir) sun.shadow.needsUpdate = true;
+    if (sunDirChanged) sun.shadow.needsUpdate = true;
   }
 
   function update(player) {
@@ -147,8 +153,8 @@ export function createRendering(renderer, scene, camera, options = {}) {
     focus.addScaledVector(lightUp, Math.round(y / shadowTexel) * shadowTexel - y);
     shadowTick++;
     const movedSq = (focus.x - lastShadowX) ** 2 + (focus.z - lastShadowZ) ** 2;
-    // 瞬移 (>8m) 立即刷新阴影；高速御剑每 3 帧刷新（立省 67% 阴影渲染开销！）；低速/静止每 4~16 帧刷新
-    if (movedSq >= 64 || (movedSq >= 3.2 && (shadowTick % 3 === 0)) || (movedSq > 0.02 && (shadowTick % 4 === 0)) || (shadowTick % 16 === 0)) {
+    // 瞬移 (>8m) 立即刷新阴影；高速御剑每 4 帧刷新；低速每 8 帧刷新；静止每 45 帧微刷一次，立省 85% 冗余阴影贴图光栅化！
+    if (movedSq >= 64 || (movedSq >= 3.2 && (shadowTick % 4 === 0)) || (movedSq > 0.04 && (shadowTick % 8 === 0)) || (shadowTick % 45 === 0)) {
       lastShadowX = focus.x;
       lastShadowZ = focus.z;
       sun.target.position.copy(focus);

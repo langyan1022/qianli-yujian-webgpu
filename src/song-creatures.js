@@ -4,6 +4,7 @@ import {
   bakeProceduralHumanWalkMorphs,
   createSongCrowdPBRTextures,
   registerPooledWorldHuman,
+  registerDistanceCulledFigure,
 } from './instanced-morph-pipeline.js';
 import {
   normalizeSongHumanParams,
@@ -1121,14 +1122,18 @@ export function buildSongFigure(arg1 = {}, arg2 = null) {
   const opts = (arg2 && typeof arg2 === 'object') ? arg2 : (arg1 || {});
   const group = buildParametricSongFigure(opts);
   const roleStr = String(opts.role || group?.userData?.role || 'villager').toLowerCase();
-  if (typeof window !== 'undefined' && !opts.seated && !opts.riding && roleStr !== 'emperor' && roleStr !== 'empress') {
-    registerPooledWorldHuman(group, {
-      role: roleStr,
-      seed: opts.seed ?? 1,
-      carrying: Boolean(opts.carrying),
-      isWalker: false,
-      robeColor: opts.robeColor ?? null,
-    });
+  if (typeof window !== 'undefined') {
+    if (!opts.seated && !opts.riding && roleStr !== 'emperor' && roleStr !== 'empress') {
+      registerPooledWorldHuman(group, {
+        role: roleStr,
+        seed: opts.seed ?? 1,
+        carrying: Boolean(opts.carrying),
+        isWalker: false,
+        robeColor: opts.robeColor ?? null,
+      });
+    } else {
+      registerDistanceCulledFigure(group, (roleStr === 'emperor' || roleStr === 'empress') ? 220 : 155);
+    }
   }
   return group;
 }

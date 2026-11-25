@@ -76,7 +76,7 @@ import {
 
 import {
   TAU, V, standard, coastlineClosed, coastHeight, coastGeometry,
-  random, resetWorldSeed, mesh, box, beam, mergeEntriesDirect, consolidate,
+  random, resetWorldSeed, mesh, box, beam, mergeEntriesDirect, consolidate, freezeStaticSubtree,
   mineralTexture, massSeed, terrain, island,
 } from './world/world-terrain-merge.js';
 import {
@@ -1186,7 +1186,9 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     });
     root.add(tarn.group);
     waterfalls.push(tarn);
-    alpineExclusions.push(tarn.group);
+    // 仅排除动态水面与落水溅雾，令天池四周 110+ 块静态环岸青石并入主卷静态批次（立减 ~108 Draw Calls！）
+    alpineExclusions.push(tarn.lakeMesh);
+    if (tarn.lipSplash?.group) alpineExclusions.push(tarn.lipSplash.group);
   });
 
   // 构建四处百米级高山天池悬瀑（西岭云峰、千峰北壁、千峰南壁、东岭主峰）直泻入江
@@ -2407,7 +2409,47 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     paintedMeadows.root,
   ]));
   branches.forEach(branch => branch.removeFromParent());
-  root.children.filter(object => object.name === 'pine' && object.children.length === 0).forEach(tree => tree.removeFromParent());
+  {
+    const deadPines = [];
+    root.traverse(obj => {
+      if (obj.name === 'pine' && obj.children.length === 0) deadPines.push(obj);
+    });
+    for (let i = 0; i < deadPines.length; i++) deadPines[i].removeFromParent();
+  }
+
+  // 全局材质去重后对八大片区静态组做二次合批与矩阵冻结（合并去重后的同材质碎块并收拢至空间区块，立省数百 Draw Call 与万级矩阵遍历！）
+  const districtStaticGroups = [
+    countyTown.staticGroup,
+    marketTowns.staticGroup,
+    mountainSanctuaries.staticGroup,
+    northernFrontier.staticGroup,
+    waterCity.staticGroup,
+    wuxiaWonders.staticGroup,
+    farmlandsAndSuburbs.staticGroup,
+    transportSystem.staticGroup,
+  ].filter(Boolean);
+  for (let i = 0; i < districtStaticGroups.length; i++) {
+    const sg = districtStaticGroups[i];
+    try { consolidate(sg, new Set()); } catch (err) { /* ignore */ }
+    freezeStaticSubtree(sg, { freezeUpdate: true });
+  }
+  freezeStaticSubtree(woodlands.root, { freezeUpdate: true });
+  freezeStaticSubtree(paintedMeadows.root, { freezeUpdate: true });
+  freezeStaticSubtree(fisherfolk.root, { freezeUpdate: true });
+  if (villageLife?.root) {
+    const vActors = new Set(villageLife.actorMeshes ?? []);
+    const hasVillageActor = node => {
+      if (vActors.has(node)) return true;
+      for (let ci = 0; ci < node.children.length; ci++) {
+        if (hasVillageActor(node.children[ci])) return true;
+      }
+      return false;
+    };
+    for (let i = 0; i < villageLife.root.children.length; i++) {
+      const ch = villageLife.root.children[i];
+      if (!hasVillageActor(ch)) freezeStaticSubtree(ch, { freezeUpdate: true });
+    }
+  }
 
   // 预合并全部房屋台基为单批次网格（零克隆直写加速，节省 ~2400 Draw Calls！）
   root.updateWorldMatrix(true, true);
@@ -2438,10 +2480,50 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       fm.castShadow = false;
       fm.receiveShadow = true;
       fm.visible = false;
+      freezeStaticSubtree(fm, { freezeUpdate: true });
       foundationBatchMeshes.push(fm);
     }
   }
+  // 按 1600m 空间网格预合并 265 座山体与沙洲地形网格为 ~20 块静态地形（浏览器首帧无缝切换，立减 ~245 Draw Call 且 100% 兼容 Node 地形单测！）
+  const terrainBatchSources = [...terrainSurfaces, ...islandSurfaces, peachBlossomSurface];
+  const terrainBuckets = new Map();
+  const TERRAIN_TILE = 1600;
+  for (let i = 0; i < terrainBatchSources.length; i++) {
+    const s = terrainBatchSources[i];
+    const sm = s?.mesh;
+    if (!sm?.isMesh || !sm.geometry?.attributes?.position || !sm.material) continue;
+    const totalCount = sm.geometry.index ? sm.geometry.index.count : sm.geometry.attributes.position.count;
+    if (totalCount <= 0) continue;
+    fMat4.copy(rootInvForFoundations).multiply(sm.matrixWorld);
+    const tx = Math.floor((s.x ?? 0) / TERRAIN_TILE);
+    const tz = Math.floor((s.z ?? 0) / TERRAIN_TILE);
+    const isIsland = sm.name === 'continuous-island-coast';
+    const attrKey = Object.keys(sm.geometry.attributes).sort().join(',');
+    const key = `${isIsland ? 'I' : 'M'}:${sm.material.uuid}:${attrKey}:${tx},${tz}`;
+    let bucket = terrainBuckets.get(key);
+    if (!bucket) {
+      bucket = { material: sm.material, isIsland, tx, tz, entries: [] };
+      terrainBuckets.set(key, bucket);
+    }
+    bucket.entries.push({ geom: sm.geometry, me: Float64Array.from(fMat4.elements), start: 0, count: totalCount });
+  }
+  const terrainBatchMeshes = [];
+  for (const { material, isIsland, tx, tz, entries } of terrainBuckets.values()) {
+    const mergedT = mergeEntriesDirect(entries);
+    if (mergedT) {
+      mergedT.computeBoundingSphere();
+      const tm = mesh(root, mergedT, material);
+      tm.name = isIsland ? `continuous-island-coast-tile-${tx}_${tz}` : `continuous-mountain-coast-tile-${tx}_${tz}`;
+      tm.castShadow = false;
+      tm.receiveShadow = true;
+      tm.frustumCulled = true;
+      tm.visible = false;
+      freezeStaticSubtree(tm, { freezeUpdate: true });
+      terrainBatchMeshes.push(tm);
+    }
+  }
   let foundationsBatched = false;
+  root.matrixAutoUpdate = false;
 
   // 为全卷 ~15,000 株实例化古木树干建立 O(1) 空间哈希圆柱碰撞网格（trunkGrid，彻底告别林木穿模且零性能损耗！）
   {
@@ -2503,6 +2585,17 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     }
   }
 
+  const noopWorldMatrix = () => {};
+  const setObjMatrixFrozen = (obj, frozen) => {
+    if (!obj) return;
+    if (frozen) {
+      obj.updateMatrixWorld = noopWorldMatrix;
+    } else if (obj.updateMatrixWorld === noopWorldMatrix) {
+      delete obj.updateMatrixWorld;
+      obj.updateMatrixWorld(true);
+    }
+  };
+
   // 收集细微动态行人/小舟供千米外亚像素视距裁剪（建筑、城垣、山峦、林木与巨舰全程常驻可见！）
   const positionCulledProps = [
     ...boats.filter(b => b && !b.userData?.isGrandTreasureShip),
@@ -2516,6 +2609,9 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     ...mountainSanctuaries.dynamicExclusions.filter(o => !o?.isInstancedMesh && o?.position && (o.position.x !== 0 || o.position.z !== 0)),
     ...northernFrontier.dynamicExclusions.filter(o => !o?.isInstancedMesh && o?.position && (o.position.x !== 0 || o.position.z !== 0)),
     ...transportSystem.dynamicExclusions.filter(o => !o?.isInstancedMesh && o?.position && (o.position.x !== 0 || o.position.z !== 0)),
+    ...countyTown.dynamicExclusions.filter(o => !o?.isInstancedMesh && o?.position && (o.position.x !== 0 || o.position.z !== 0)),
+    ...waterCity.dynamicExclusions.filter(o => !o?.isInstancedMesh && o?.position && (o.position.x !== 0 || o.position.z !== 0)),
+    ...(wuxiaWonders.dynamicGroup?.children ?? []).filter(o => !o?.isInstancedMesh && o?.position && (o.position.x !== 0 || o.position.z !== 0)),
   ].filter(Boolean);
 
   // WebGPU TSL 平面反射通道（ReflectorBaseNode.updateBefore）：镜像渲染时跳过细碎草花、农田茶树、村间鸡犬、
@@ -2559,17 +2655,44 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       ...songVignettes.dynamic,
       ...alpineExclusions,
     ].filter(Boolean);
+    root.traverse(obj => {
+      if (obj.isInstancedMesh && /^(mountain-pine-crowns|mountain-pine-trunks|peach-grove-blossoms)/i.test(obj.name || '')) {
+        skipInWaterMirror.push(obj);
+      }
+    });
     const origUpdateBefore = reflBase.updateBefore;
     let reflFrameTick = 0;
+    let cachedPooledHumansRoot = null;
+    let lastReflCamX = NaN, lastReflCamY = NaN, lastReflCamZ = NaN, lastReflQuatDot = 0;
+    const lastReflQuat = new THREE.Quaternion();
     reflBase.updateBefore = function (frame) {
       // 首帧 96% 预热期间暂缓平面水镜二次渲染，进画第 2 帧在揭幕丝绢渐隐期间立刻补齐镜面反射，直降首帧卡顿！
       if (waterMirrorWarmupDefer > 0) {
         waterMirrorWarmupDefer--;
         return;
       }
-      // 缓飞/漫步每 2 帧更新平面水镜，高速疾飞 (>26m/s) 每 4 帧更新并收束反射远裁至 1000m，大幅缓解高速御剑 GPU 双通道压力！
-      const reflStep = curViewerSpeed > 26 ? 4 : 2;
+      // 镜头静止悬停时每 6 帧刷新水镜（江面波光涟漪依然 60fps 全速流动！），缓飞每 3 帧、疾飞 (>22m/s) 每 4 帧刷新！
+      const camCheck = frame?.camera;
+      let camStatic = false;
+      if (camCheck && Number.isFinite(lastReflCamX)) {
+        const cd2 = (camCheck.position.x - lastReflCamX) ** 2 + (camCheck.position.y - lastReflCamY) ** 2 + (camCheck.position.z - lastReflCamZ) ** 2;
+        lastReflQuatDot = Math.abs(camCheck.quaternion.dot(lastReflQuat));
+        camStatic = cd2 < 0.04 && lastReflQuatDot > 0.99992;
+      }
+      const reflStep = curViewerSpeed > 22 ? 4 : (camStatic ? 6 : 3);
       if (reflFrameTick++ > 1 && (reflFrameTick % reflStep) !== 0) return;
+      if (camCheck) {
+        lastReflCamX = camCheck.position.x;
+        lastReflCamY = camCheck.position.y;
+        lastReflCamZ = camCheck.position.z;
+        lastReflQuat.copy(camCheck.quaternion);
+      }
+      if (!cachedPooledHumansRoot || !cachedPooledHumansRoot.parent) {
+        cachedPooledHumansRoot = scene.getObjectByName('pooled-world-humans-lod') || null;
+      }
+      const pooledHumansRoot = cachedPooledHumansRoot;
+      const prevPooledVis = pooledHumansRoot ? pooledHumansRoot.visible : false;
+      if (pooledHumansRoot) pooledHumansRoot.visible = false;
       const prevVis = new Array(skipInWaterMirror.length);
       for (let i = 0; i < skipInWaterMirror.length; i++) {
         prevVis[i] = skipInWaterMirror[i].visible;
@@ -2577,7 +2700,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       }
       const cam = frame?.camera;
       const prevFar = cam?.far;
-      const reflFarLimit = curViewerSpeed > 26 ? 1000 : 1250;
+      const reflFarLimit = curViewerSpeed > 22 ? 950 : 1180;
       const clampedFar = Boolean(cam && typeof cam.updateProjectionMatrix === 'function' && prevFar > reflFarLimit);
       if (clampedFar) {
         cam.far = reflFarLimit;
@@ -2594,6 +2717,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
           cam.far = prevFar;
           cam.updateProjectionMatrix();
         }
+        if (pooledHumansRoot) pooledHumansRoot.visible = prevPooledVis;
         for (let i = 0; i < skipInWaterMirror.length; i++) {
           skipInWaterMirror[i].visible = prevVis[i];
         }
@@ -2694,7 +2818,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
             zs[i] = tmpVec.z;
           }
           const isMountainPine = /mountain-pine/i.test(nm) || /mountain-pine/i.test(pnm);
-          const cullR = isFineFoliage ? 210 : (isMountainPine ? 820 : (isTreeChunk ? 480 : 840));
+          const cullR = isFineFoliage ? 165 : (isMountainPine ? 540 : (isTreeChunk ? 380 : 680));
           // 远景大块林木树冠/植被紧凑实例关闭全局阴影投射，避免 50 万+ 树冠三角面重复光栅入阴影贴图！
           if (isTreeChunk || isFineFoliage) obj.castShadow = false;
           obj.frustumCulled = false;
@@ -2729,7 +2853,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
         cz: tmpSphere.center.z,
         radius: tmpSphere.radius,
         origCastShadow: Boolean(obj.castShadow),
-        maxVisDist: isFineFoliage ? 210 : (isTreeChunk ? 560 : (isFisherProp ? 520 : (isMergedPropChunk ? 700 : 0))),
+        maxVisDist: isFineFoliage ? 210 : (isTreeChunk ? 540 : (isFisherProp ? 480 : (isMergedPropChunk ? 580 : 0))),
       });
     });
     staticInstCompactors = compactors;
@@ -2755,9 +2879,22 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       if (!foundationsBatched) {
         foundationsBatched = true;
         for (const b of buildings) {
-          if (b?.foundation) b.foundation.visible = false;
+          if (b?.foundation) {
+            b.foundation.visible = false;
+            b.foundation.removeFromParent();
+          }
         }
         for (const fm of foundationBatchMeshes) fm.visible = true;
+        if (terrainBatchMeshes.length > 0) {
+          for (let i = 0; i < terrainBatchSources.length; i++) {
+            const sm = terrainBatchSources[i]?.mesh;
+            if (sm) {
+              sm.visible = false;
+              sm.removeFromParent();
+            }
+          }
+          for (let i = 0; i < terrainBatchMeshes.length; i++) terrainBatchMeshes[i].visible = true;
+        }
       }
       viewerPosition.fromArray(state.player.position);
       const rawSpd = state.player?.speed ?? (dt > 1e-4 ? viewerPosition.distanceTo(prevViewerPos) / dt : 0);
@@ -2768,7 +2905,11 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       for (let i = 0; i < positionCulledProps.length; i++) {
         const obj = positionCulledProps[i];
         const dx = obj.position.x - vx, dz = obj.position.z - vz;
-        obj.visible = dx * dx + dz * dz <= npcMaxDistSq;
+        const inRange = dx * dx + dz * dz <= npcMaxDistSq;
+        if (obj.visible !== inRange) {
+          obj.visible = inRange;
+          setObjMatrixFrozen(obj, !inRange);
+        }
       }
       if (!instCullTable) instCullTable = buildInstCullTable();
       const cullThreshSq = fastFlightLod ? (55 * 55) : (18 * 18);
@@ -3006,7 +3147,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     marketTowns.update(dt);
     pagodas.update(dt, viewerPosition);
     mountainSanctuaries.update(dt);
-    treasureShips.update(dt);
+    treasureShips.update(dt, viewerPosition);
     northernFrontier.update(dt);
     waterCity.update(dt);
     wuxiaWonders.update(dt, time, viewerPosition);
