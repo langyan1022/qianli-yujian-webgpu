@@ -19,8 +19,8 @@ export function createRendering(renderer, scene, camera, options = {}) {
 
   const sunDirection = new THREE.Vector3(-0.64, 0.60, 0.48).normalize();
 
-  // 1) Native TSL Song-painting physical sky dome
-  const { mesh: sky, material: skyMaterial, skyUniforms } = createSongSkyDome({ radius: 4800 });
+  // 1) Native TSL Song-painting physical sky dome (radius 420m camera-centered, immune to any camera.far / water mirror clip)
+  const { mesh: sky, material: skyMaterial, skyUniforms } = createSongSkyDome({ radius: 420 });
   skyUniforms.uSunDir.value.copy(sunDirection);
   scene.background = null;
   scene.add(sky);

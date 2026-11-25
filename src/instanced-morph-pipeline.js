@@ -1924,6 +1924,7 @@ export function registerPooledWorldHuman(placeholderGroup, {
   const rec = {
     placeholder: placeholderGroup,
     archId,
+    rawRole: role,
     dnaRole,
     dna,
     isWalker: Boolean(isWalker),
@@ -1971,6 +1972,17 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
   }
 
   // 先将新登记的占位人物归入轻量级按原型分组表，并立即隐藏其旧程序化占位网格（杜绝远处 125 万面旧占位人常驻渲染！）
+  const detectMovingAncestor = (obj, roleStr) => {
+    if (/^(rafter|boatman|sailor|fisherman|passenger|rower|helmsman|ferryman|crew)$/i.test(roleStr || '')) return true;
+    let p = obj;
+    while (p) {
+      if (typeof p.name === 'string' && /raft|boat|ship|louchuan|skiff|ferry|carriage|walker|patrol|vessel|crew|fisher/i.test(p.name)) {
+        return true;
+      }
+      p = p.parent;
+    }
+    return false;
+  };
   while (pooledIndexedCount < pooledWorldHumans.length) {
     const rec = pooledWorldHumans[pooledIndexedCount++];
     let arr = pooledRecordsByArch.get(rec.archId);
@@ -1979,13 +1991,20 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
       pooledRecordsByArch.set(rec.archId, arr);
     }
     arr.push(rec);
-    if (!rec.hiddenProc) {
-      hidePlaceholderProceduralMeshes(rec.placeholder);
-      rec.hiddenProc = true;
-    }
+    rec.isMovingParent = rec.isWalker || detectMovingAncestor(rec.placeholder, rec.rawRole);
     const existingBk = pooledArchBuckets.get(rec.archId);
     if (existingBk) {
+      if (!rec.hiddenProc) {
+        hidePlaceholderProceduralMeshes(rec.placeholder);
+        rec.hiddenProc = true;
+      }
       rec.registeredInBucket = true;
+    } else if (!rec.isMovingParent) {
+      // 尚未建桶的远景静态占位人先按需隐藏防 125 万面全图常驻；移动船筏上的艄公/乘客保留可见直至真模型桶无缝接管，绝不出现空筏/空船！
+      if (!rec.hiddenProc) {
+        hidePlaceholderProceduralMeshes(rec.placeholder);
+        rec.hiddenProc = true;
+      }
     }
   }
 
@@ -2026,16 +2045,19 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
         const rec = recs[i];
         const ph = rec.placeholder;
         if (!ph.parent) continue;
-        if (!rec.cachedStatic) {
+        if (!rec.initWorld || rec.isMovingParent) {
           ph.updateWorldMatrix(true, false);
-          const e = ph.matrixWorld.elements;
-          rec.wx = e[12];
-          rec.wy = e[13];
-          rec.wz = e[14];
-          rec.yaw = Math.atan2(e[8], e[10]);
+          rec.initWorld = true;
+        }
+        const e = ph.matrixWorld.elements;
+        rec.wx = e[12];
+        rec.wy = e[13];
+        rec.wz = e[14];
+        rec.yaw = Math.atan2(e[8], e[10]);
+        if (!rec.scInit) {
           const sy = Math.hypot(e[4], e[5], e[6]);
           rec.sc = (Number.isFinite(sy) && sy > 0.25 && sy < 4.0) ? sy : 1.0;
-          if (!rec.isWalker && (rec.wx !== 0 || rec.wy !== 0 || rec.wz !== 0)) rec.cachedStatic = true;
+          rec.scInit = true;
         }
         const dx = rec.wx - cx;
         const dz = rec.wz - cz;
@@ -2048,7 +2070,7 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
       bk = ensurePooledBucket(archId, pooledHumanPack);
       if (!bk) continue;
       lazyCreatedThisFrame++;
-      pooledNextBucketTime = pooledElapsed + 0.35;
+      pooledNextBucketTime = pooledElapsed + 0.16;
       for (let i = 0; i < recs.length; i++) {
         if (!recs[i].hiddenProc) {
           hidePlaceholderProceduralMeshes(recs[i].placeholder);
@@ -2067,19 +2089,15 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
       const ph = rec.placeholder;
       if (!ph.parent) continue;
 
-      if (!rec.cachedStatic || rec.isWalker) {
-        if (!rec.cachedStatic) ph.updateWorldMatrix(true, false);
-        const e = ph.matrixWorld.elements;
-        rec.wx = e[12];
-        rec.wy = e[13];
-        rec.wz = e[14];
-        rec.yaw = Math.atan2(e[8], e[10]);
-        const sy = Math.hypot(e[4], e[5], e[6]);
-        rec.sc = (Number.isFinite(sy) && sy > 0.25 && sy < 4.0) ? sy : 1.0;
-        if (!rec.isWalker && (rec.wx !== 0 || rec.wy !== 0 || rec.wz !== 0)) {
-          rec.cachedStatic = true;
-        }
+      // 始终实时读取 ph.matrixWorld（对移动竹筏/楼船/渔舟上的艄公与乘客同步刷新父级世界矩阵），彻底杜绝船走人留、凌空漂浮或立于水面！
+      if (!rec.initWorld || rec.isMovingParent) {
+        ph.updateWorldMatrix(true, false);
+        rec.initWorld = true;
       }
+      const e = ph.matrixWorld.elements;
+      rec.wx = e[12];
+      rec.wy = e[13];
+      rec.wz = e[14];
 
       const dx = rec.wx - cx;
       const dz = rec.wz - cz;
@@ -2087,13 +2105,14 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
       if (hasCam && d2 > FAR_R2) continue;
       if (!isBranchVisible(ph)) continue;
 
-      // For close-up static actors on possibly moving ships/platforms, re-sample world position live!
+      rec.yaw = Math.atan2(e[8], e[10]);
+      if (!rec.scInit) {
+        const sy = Math.hypot(e[4], e[5], e[6]);
+        rec.sc = (Number.isFinite(sy) && sy > 0.25 && sy < 4.0) ? sy : 1.0;
+        rec.scInit = true;
+      }
+
       if (d2 <= NEAR_R2) {
-        const e = ph.matrixWorld.elements;
-        rec.wx = e[12];
-        rec.wy = e[13];
-        rec.wz = e[14];
-        rec.yaw = Math.atan2(e[8], e[10]);
         bk.nearCands.push({
           ref: rec,
           x: rec.wx,

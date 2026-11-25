@@ -22,6 +22,9 @@ import {
   sin,
   select,
   positionGeometry,
+  cameraPosition,
+  cameraViewMatrix,
+  cameraProjectionMatrix,
 } from 'three/tsl';
 import { tslHash31 } from './material-base.js';
 
@@ -36,7 +39,7 @@ import { tslHash31 } from './material-base.js';
  * blended with physical Rayleigh + Mie sun halo scattering & crisp solar/lunar disc,
  * smoothly driven across all 12 Shichen (辰巳/午未/申酉/戌亥/寅卯).
  */
-export function createSongSkyDome({ radius = 4600 } = {}) {
+export function createSongSkyDome({ radius = 420 } = {}) {
   const uSkyHorizon = uniform(new THREE.Color(0.68, 0.59, 0.39));
   const uSkyMid = uniform(new THREE.Color(0.36, 0.52, 0.50));
   const uSkyZenith = uniform(new THREE.Color(0.17, 0.34, 0.43));
@@ -82,10 +85,13 @@ export function createSongSkyDome({ radius = 4600 } = {}) {
 
   const material = new THREE.MeshBasicNodeMaterial({
     side: THREE.BackSide,
+    depthTest: false,
     depthWrite: false,
     fog: false,
   });
   material.colorNode = skyColorNode;
+  // 顶点始终以当前活跃相机（主相机 / 平面水镜虚像相机 / PMREM 立方体相机）为中心投影，半径 420m 严格小于一切 camera.far，彻底消除天空穹顶被远裁切面切出的巨大浅黄多边形圆洞！
+  material.vertexNode = cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(positionGeometry.add(cameraPosition), 1.0));
 
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 36, 22), material);
   mesh.name = 'qinglv-morning-sky';
@@ -109,7 +115,7 @@ export function createSongSkyDome({ radius = 4600 } = {}) {
  * Bianliang Imperial Capital & Secret Realms Physical Sky Dome:
  * Atmospheric gradient + Rayleigh/Mie solar/lunar halo + sharp disc + twinkling night starfield!
  */
-export function createBianliangSkyDome({ radius = 6200 } = {}) {
+export function createBianliangSkyDome({ radius = 420 } = {}) {
   const uTopColor = uniform(new THREE.Color(0x4b87ad));
   const uHorizonColor = uniform(new THREE.Color(0xcbe0e3));
   const uGroundColor = uniform(new THREE.Color(0x88a49c));
@@ -204,10 +210,12 @@ export function createBianliangSkyDome({ radius = 6200 } = {}) {
 
   const material = new THREE.MeshBasicNodeMaterial({
     side: THREE.BackSide,
+    depthTest: false,
     depthWrite: false,
     fog: false,
   });
   material.colorNode = skyNode;
+  material.vertexNode = cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(positionGeometry.add(cameraPosition), 1.0));
 
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 36, 20), material);
   mesh.name = 'bianliang-sky-dome';

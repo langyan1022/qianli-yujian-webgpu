@@ -190,7 +190,7 @@ function makeSoftCloudTexture() {
 }
 
 export function createBianliangSkySystem(scene) {
-  const { mesh: skyDome, material: skyMat, uniforms: skyUniforms } = createBianliangSkyDome({ radius: 6200 });
+  const { mesh: skyDome, material: skyMat, uniforms: skyUniforms } = createBianliangSkyDome({ radius: 420 });
   scene.add(skyDome);
 
   // 42 朵宋画水墨流云（高空缓慢漂移，随落霞/夜市自动变色）
