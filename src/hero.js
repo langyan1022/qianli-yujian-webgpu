@@ -2589,10 +2589,11 @@ export function createHero() {
 
   const { ponytailJoint, hatGroup } = buildHeadAndImmortalHair(neckJoint, chestJoint, materials, dynamicShells, dynamicRibbons);
 
-  // GPU TSL 骨骼化步行/轻功踏水/大氅飘动着色器 Uniforms（零 CPU 分配，WebGPU 原生满帧驱动 3A GLB 双足迈步！）
+  // GPU TSL 骨骼化步行/疾跑/轻功踏水/大氅飘动着色器 Uniforms（零 CPU 分配，WebGPU 原生满帧驱动 3A GLB 双足步跑！）
   const glbAnimUniforms = {
     uWalkPhase: uniform(0.0),
     uWalkAmp: uniform(0.0),
+    uRunBlend: uniform(0.0),
     uGlideWeight: uniform(0.0),
     uCloakWind: uniform(0.0),
     uTime: uniform(0.0),
@@ -2621,6 +2622,7 @@ export function createHero() {
     pitch: 0,
     walkPhase: 0,
     walkAmp: 0,
+    runBlend: 0,
     glideWeight: 0,
     walkModeBlend: 0,
     normalTick: 0,
@@ -2664,15 +2666,19 @@ export function createHero() {
             inner.add(rootModel);
             glbHolder.add(inner);
 
-            // 构建 GPU TSL 关节步行/疾跑/踏水凌波/披风动态变形节点（专供静态高精 Z-up 人像 GLB，双足零穿模且 0ms CPU！）
+            // 构建 GPU TSL 关节步行/疾跑/踏水凌波/披风动态变形节点（双关节屈肘摆臂 + 高抬膝后撩步跑，0ms CPU！）
             const buildHeroArticulatedPosNode = (zFoot, heightSpan) => {
               const zFootF = float(zFoot);
               const invSpan = float(1.0 / Math.max(0.2, heightSpan));
+              // 依据 hero-lixiaoyao.glb 实测顶点切片精准锚定关节枢轴（+Y 朝前、-Y 朝背、+Z 朝脚、-Z 朝头）
               const hipZ = float(zFoot - heightSpan * 0.475);
               const kneeZ = float(zFoot - heightSpan * 0.255);
-              const shoulderZ = float(zFoot - heightSpan * 0.775);
-              const hipY = float(0.012);
-              const kneeY = float(0.018);
+              const shoulderZ = float(zFoot - heightSpan * 0.745);
+              const elbowZ = float(zFoot - heightSpan * 0.605);
+              const hipY = float(0.014);
+              const kneeY = float(0.022);
+              const shoulderY = float(0.014);
+              const elbowY = float(0.026);
 
               return Fn(() => {
                 const orig = positionLocal;
@@ -2680,15 +2686,28 @@ export function createHero() {
                 const h = tslClamp(zFootF.sub(orig.z).mul(invSpan), 0.0, 1.0);
                 const walkAmp = glbAnimUniforms.uWalkAmp;
                 const walkPhase = glbAnimUniforms.uWalkPhase;
+                const runB = glbAnimUniforms.uRunBlend;
                 const glideW = glbAnimUniforms.uGlideWeight;
                 const cloakW = glbAnimUniforms.uCloakWind;
                 const tNow = glbAnimUniforms.uTime;
 
-                // 1) 双腿与双靴关节步态（左腿 x < 0, 右腿 x > 0；避开背后赭黄大氅 y < -0.055！）
+                // 1) 双腿与双靴关节步态（步行舒展稳健 -> 加速自然切换为协调提膝、足跟后撩的奔跑动作，同时抑制外摆衣裾僵硬翘起！）
                 If(walkAmp.greaterThan(0.002), () => {
-                  const legHeightMask = float(1.0).sub(tslSmoothstep(0.42, 0.51, h));
-                  const notBackCloak = tslSmoothstep(-0.072, -0.030, orig.y);
-                  const legMask = legHeightMask.mul(notBackCloak);
+                  const legHeightMask = float(1.0).sub(tslSmoothstep(0.41, 0.49, h));
+                  const notBackCloak = tslSmoothstep(-0.072, -0.028, orig.y);
+                  // 抑制外侧宽衣摆（|x|>0.095, h∈0.16..0.42）随大腿过度上掀形成前翘硬角，保持衣袍顺腿自然飘垂！
+                  const robeFlapDamp = float(1.0).sub(
+                    tslSmoothstep(0.088, 0.148, abs(orig.x))
+                      .mul(tslSmoothstep(0.14, 0.24, h))
+                      .mul(float(1.0).sub(tslSmoothstep(0.38, 0.46, h)))
+                      .mul(0.55)
+                  );
+                  const frontSkirtDamp = float(1.0).sub(
+                    tslSmoothstep(0.062, 0.108, orig.y)
+                      .mul(tslSmoothstep(0.14, 0.26, h))
+                      .mul(0.52)
+                  );
+                  const legMask = legHeightMask.mul(notBackCloak).mul(robeFlapDamp).mul(frontSkirtDamp);
 
                   If(legMask.greaterThan(0.002), () => {
                     // 左右腿平滑分离（脚靴/小腿在 |x|>0.015 处 100% 无中间顶点，髋根处自然柔和过渡）
@@ -2696,9 +2715,11 @@ export function createHero() {
                     const legWeight = abs(sideSign);
                     const legPhase = walkPhase.add(select(sideSign.greaterThanEqual(0.0), float(0.0), float(3.14159265)));
 
-                    // (a) 髋关节前后大步摆动（叠加三次谐波线性化支撑期脚底后推速度，消除纯正弦波中段打滑，双靴踩实地面！）
-                    const stanceWave = sin(legPhase).add(sin(legPhase.mul(3.0)).mul(0.13)).mul(0.92);
-                    const hipAng = stanceWave.mul(0.48).mul(walkAmp).mul(legMask).mul(legWeight);
+                    // (a) 髋关节前后步幅（步行 ±0.42 rad -> 奔跑 ±0.58 rad，舒展协调且不扯飞下摆长袍！）
+                    const stanceWave = sin(legPhase).add(sin(legPhase.mul(3.0)).mul(0.08)).mul(0.95);
+                    const hipSwingSpan = float(0.42).add(runB.mul(0.16));
+                    const runKneeBias = runB.mul(0.06);
+                    const hipAng = stanceWave.mul(hipSwingSpan).add(runKneeBias).mul(walkAmp).mul(legMask).mul(legWeight);
                     const cosH = cos(hipAng);
                     const sinH = sin(hipAng);
                     const dyH = orig.y.sub(hipY);
@@ -2706,10 +2727,14 @@ export function createHero() {
                     const ry1 = hipY.add(dyH.mul(cosH)).add(dzH.mul(sinH));
                     const rz1 = hipZ.sub(dyH.mul(sinH)).add(dzH.mul(cosH));
 
-                    // (b) 膝关节自然屈膝抬脚（摆动期 cos > 0 时小腿与靴子向后折弯并清晰离地！）
-                    const kneeMask = float(1.0).sub(tslSmoothstep(0.21, 0.295, h)).mul(notBackCloak).mul(legWeight);
-                    const swingLift = max(0.0, cos(legPhase.sub(0.26)));
-                    const kneeAng = swingLift.mul(0.76).mul(walkAmp).mul(kneeMask);
+                    // (b) 膝关节自然屈膝抬脚 + 奔跑后蹬足跟后撩（靴踝平滑无折角、步态轻快稳健！）
+                    const kneeMask = float(1.0).sub(tslSmoothstep(0.18, 0.30, h)).mul(notBackCloak).mul(robeFlapDamp).mul(legWeight);
+                    const swingLift = max(0.0, cos(legPhase.sub(0.32)));
+                    const heelKick = max(0.0, sin(legPhase.add(0.40)).negate());
+                    const kneeFlexBase = swingLift.mul(float(0.48).add(runB.mul(0.46)))
+                      .add(heelKick.mul(runB.mul(0.62)))
+                      .add(runB.mul(0.08));
+                    const kneeAng = kneeFlexBase.mul(walkAmp).mul(kneeMask);
 
                     // 旋转后的膝盖枢轴点
                     const kdy = kneeY.sub(hipY);
@@ -2724,27 +2749,57 @@ export function createHero() {
                     const ry2 = rKneeY.add(sdy.mul(cosK)).sub(sdz.mul(sinK));
                     const rz2 = rKneeZ.add(sdy.mul(sinK)).add(sdz.mul(cosK));
 
-                    // 脚掌离地微抬（防脚尖蹭地，清晰展现迈步靴底！）
-                    const footLift = swingLift.mul(0.036).mul(walkAmp).mul(float(1.0).sub(tslSmoothstep(0.04, 0.16, h))).mul(legWeight);
+                    // 脚掌整体刚性微抬（h<=0.12 全靴等量抬升防靴底折弯，清晰展现奔跑步态蹬地与腾空！）
+                    const footLift = swingLift.mul(float(0.022).add(runB.mul(0.026))).mul(walkAmp).mul(float(1.0).sub(tslSmoothstep(0.12, 0.24, h))).mul(legWeight);
                     p.y.assign(ry2);
                     p.z.assign(rz2.sub(footLift));
                   });
 
-                  // 2) 双臂自然反相摆动（左腿前迈时右臂前摆）
-                  const armXMask = tslSmoothstep(0.112, 0.146, abs(orig.x));
-                  const armYMask = tslSmoothstep(-0.056, -0.015, orig.y);
-                  const armHMask = tslSmoothstep(0.41, 0.50, h).mul(float(1.0).sub(tslSmoothstep(0.73, 0.80, h)));
+                  // 2) 双臂双关节协调反相摆动（严格依据实测 GLB 臂部包络，内缘 X 阈值随高度自适配：
+                  //    肩上臂 |x|>0.124，肘以下前臂与手掌外展于 |x|>0.166，100% 剔除腰部深蓝衣摆防衣角前翘！）
+                  const frontHandAllow = tslSmoothstep(0.048, 0.072, orig.y).mul(0.030);
+                  const armInnerX = float(0.162).sub(tslSmoothstep(0.49, 0.66, h).mul(0.038)).sub(frontHandAllow);
+                  const armXMask = tslSmoothstep(armInnerX, armInnerX.add(0.014), abs(orig.x));
+                  const armYMask = tslSmoothstep(-0.042, 0.006, orig.y);
+                  const armHMask = tslSmoothstep(0.365, 0.395, h).mul(float(1.0).sub(tslSmoothstep(0.735, 0.785, h)));
                   const armMask = armXMask.mul(armYMask).mul(armHMask);
                   If(armMask.greaterThan(0.002), () => {
                     const armSide = select(orig.x.greaterThanEqual(0.0), float(1.0), float(-1.0));
                     const armPhase = walkPhase.add(select(armSide.greaterThanEqual(0.0), float(3.14159265), float(0.0)));
-                    const armAng = sin(armPhase).mul(0.36).mul(walkAmp).mul(armMask);
-                    const cosA = cos(armAng);
-                    const sinA = sin(armAng);
-                    const ady = orig.y;
-                    const adz = orig.z.sub(shoulderZ);
-                    p.y.assign(ady.mul(cosA).add(adz.mul(sinA)));
-                    p.z.assign(shoulderZ.sub(ady.mul(sinA)).add(adz.mul(cosA)));
+                    const armSin = sin(armPhase);
+                    const armForward = max(0.0, armSin);
+
+                    // (a) 肩关节前后摆动（步行 ±0.30 rad -> 奔跑 ±0.64 rad，后摆拉肘自然、前摆护胸不举过高！）
+                    const shoulderSwing = float(0.30).add(runB.mul(0.34));
+                    const shoulderAng = armSin.mul(shoulderSwing).sub(runB.mul(0.14)).mul(walkAmp).mul(armMask);
+                    const cosS = cos(shoulderAng);
+                    const sinS = sin(shoulderAng);
+                    const sdy0 = orig.y.sub(shoulderY);
+                    const sdz0 = orig.z.sub(shoulderZ);
+                    const ay1 = shoulderY.add(sdy0.mul(cosS)).add(sdz0.mul(sinS));
+                    const az1 = shoulderZ.sub(sdy0.mul(sinS)).add(sdz0.mul(cosS));
+
+                    // (b) 肘关节自然向前屈曲（叠加原模约 18° 垂肘基准 -> 奔跑叠加 0.76~0.98 rad 达 ~80°~95° 黄金腰胸跑姿屈肘！）
+                    const elbowMask = float(1.0).sub(tslSmoothstep(0.565, 0.640, h)).mul(armMask);
+                    const elbowFlex = float(0.12).add(runB.mul(0.68)).add(armForward.mul(float(0.10).add(runB.mul(0.22)))).mul(walkAmp).mul(elbowMask);
+
+                    const edy = elbowY.sub(shoulderY);
+                    const edz = elbowZ.sub(shoulderZ);
+                    const rElbowY = shoulderY.add(edy.mul(cosS)).add(edz.mul(sinS));
+                    const rElbowZ = shoulderZ.sub(edy.mul(sinS)).add(edz.mul(cosS));
+
+                    const cosE = cos(elbowFlex);
+                    const sinE = sin(elbowFlex);
+                    const fdy = ay1.sub(rElbowY);
+                    const fdz = az1.sub(rElbowZ);
+                    const ay2 = rElbowY.add(fdy.mul(cosE)).add(fdz.mul(sinE));
+                    const az2 = rElbowZ.sub(fdy.mul(sinE)).add(fdz.mul(cosE));
+
+                    // 奔跑前摆时小臂自然略向胸前微收，呈现真实跑姿内收弧线
+                    const armInward = armSide.negate().mul(armForward.mul(0.024).add(0.012)).mul(runB).mul(walkAmp).mul(elbowMask);
+                    p.x.addAssign(armInward);
+                    p.y.assign(ay2);
+                    p.z.assign(az2);
                   });
                 });
 
@@ -2914,30 +2969,36 @@ export function updateHero(player, dt, time, state = {}) {
   hero.bank = THREE.MathUtils.lerp(hero.bank, state.player?.bank || 0, blend);
   hero.pitch = THREE.MathUtils.lerp(hero.pitch, state.player?.pitch || 0, blend);
 
-  // 步态相位与轻功踏水融合状态（按真实髋长 0.85m 与摆角实时计算几何步幅，步频与地面位移 1:1 严格锁步，彻底根除“八步赶蝉”滑行！）
+  // 步态相位、跑步混合与轻功踏水融合状态（常速悠然步行 1.6m/s -> 按住 Shift 加速自然切换屈肘高膝奔跑 4.4m/s，步幅步频严格锁地！）
   const movingWalk = isWalk && speed > 0.14;
+  const targetRunBlend = (movingWalk && !isWaterWalk && !isWalkJumping)
+    ? THREE.MathUtils.smoothstep(speed, 2.05, 3.25)
+    : 0.0;
   const targetWalkAmp = !movingWalk
     ? 0
     : (isWalkJumping
-      ? 0.22
+      ? 0.24
       : (isWaterWalk
-        ? clamp(0.36 + speed / 11.5, 0.36, 0.94)
-        : clamp(0.58 + (speed - 0.8) * 0.22, 0.48, 1.34)));
+        ? clamp(0.38 + speed / 11.5, 0.38, 0.96)
+        : clamp(0.56 + (speed - 0.8) * 0.16, 0.48, 1.08)));
   const targetGlideW = isWaterWalk ? (speed > 0.35 ? 1.0 : 0.45) : 0.0;
   const targetWalkModeBlend = isWalk ? 1.0 : 0.0;
 
-  hero.walkAmp = THREE.MathUtils.lerp(hero.walkAmp ?? 0, targetWalkAmp, dt > 0 ? (1 - Math.exp(-dt * 12.0)) : 1);
+  hero.walkAmp = THREE.MathUtils.lerp(hero.walkAmp ?? 0, targetWalkAmp, dt > 0 ? (1 - Math.exp(-dt * 14.0)) : 1);
+  hero.runBlend = THREE.MathUtils.lerp(hero.runBlend ?? 0, targetRunBlend, dt > 0 ? (1 - Math.exp(-dt * 13.0)) : 1);
   hero.glideWeight = THREE.MathUtils.lerp(hero.glideWeight ?? 0, targetGlideW, blend);
   hero.walkModeBlend = THREE.MathUtils.lerp(hero.walkModeBlend ?? 0, targetWalkModeBlend, dt > 0 ? (1 - Math.exp(-dt * 10.0)) : 1);
+  const runB = hero.runBlend;
 
   if (dt > 0) {
     if (movingWalk && hero.walkAmp > 0.02) {
-      // 几何步周 = 4 × 髋长(0.85m) × sin(实际峰值摆角 0.48×walkAmp)，使支撑脚向后蹬地线速度与角色前移速度 1:1 咬合零打滑！
-      const effAmp = clamp(hero.walkAmp, 0.35, 1.40);
-      const strideCycleLen = Math.max(0.74, 4.0 * 0.85 * Math.sin(0.48 * effAmp) * 0.94);
+      // 按当前步幅与跑步幅度实时解算单周期步距：步行约 1.35m/周期，奔跑跨步伸展至 ~2.55m/周期（~2.8~3.2 步/秒自然协调跑频！）
+      const effAmp = clamp(hero.walkAmp, 0.35, 1.25);
+      const peakHipRad = (0.42 + runB * 0.16) * effAmp;
+      const strideCycleLen = Math.max(0.82, 4.0 * 0.86 * Math.sin(peakHipRad) * (0.94 + runB * 0.24));
       const cadence = isWaterWalk
         ? (4.4 + Math.min(speed, 13) * 0.38)
-        : ((Math.min(speed, 9.5) / strideCycleLen) * TAU);
+        : ((Math.min(speed, 8.8) / strideCycleLen) * TAU);
       hero.walkPhase = (hero.walkPhase + dt * cadence) % (TAU * 100);
     } else {
       // 停步平滑归零步相（防止单脚停在半空）
@@ -2948,8 +3009,10 @@ export function updateHero(player, dt, time, state = {}) {
 
   const walkSin = Math.sin(hero.walkPhase);
   const walkCos = Math.cos(hero.walkPhase);
-  // 真实人体倒立摆重心起伏：单脚直立支撑瞬间 (|cos|=1) 微升，迈步双足跨立落地瞬间 (|cos|=0) 扎实微沉 (-0.024m)，脚踏实地绝不飘浮！
-  const walkBob = (Math.abs(walkCos) * 0.026 - 0.024) * Math.min(1.15, hero.walkAmp) * (isWaterWalk ? 0.38 : 1.0);
+  // 步行采用倒立摆微伏，奔跑自动切为弹性腾空/缓冲跃动曲线（每步前蹬微腾、落脚微沉，节奏感与协调度拉满！）
+  const walkPendulumBob = (Math.abs(walkCos) * 0.024 - 0.022) * Math.min(1.12, hero.walkAmp);
+  const runSpringBob = (Math.sin(hero.walkPhase * 2.0 - 0.55) * 0.048 + 0.012) * Math.min(1.12, hero.walkAmp);
+  const walkBob = THREE.MathUtils.lerp(walkPendulumBob, runSpringBob, runB) * (isWaterWalk ? 0.38 : 1.0);
   const breath = Math.sin(time * 2.15);
   const microSway = Math.cos(time * 1.45);
   const w = hero.wind;
@@ -2958,10 +3021,10 @@ export function updateHero(player, dt, time, state = {}) {
   // 御剑时双靴稳踏剑脊 (+0.044m)；落地漫步与泛舟收剑后稳实贴地 (-0.052m)，彻底消除靴底浮空缝隙！
   const footGroundOffset = isWalk ? -0.052 : (isBoat ? -0.044 : 0);
   hero.rider.position.y = footGroundOffset + breath * 0.004 + walkBob + glideFloat;
-  hero.rider.rotation.z = hero.bank * (isWaterWalk ? 0.52 : 0.36) + microSway * 0.006 + (isWalk && !isWaterWalk ? walkSin * 0.030 * Math.min(1, hero.walkAmp) : 0);
+  hero.rider.rotation.z = hero.bank * (isWaterWalk ? 0.52 : 0.36) + microSway * 0.006 + (isWalk && !isWaterWalk ? walkSin * (0.024 + runB * 0.022) * Math.min(1, hero.walkAmp) : 0);
   const walkLean = isWaterWalk
     ? (-0.06 - clamp(speed / 16, 0, 1) * 0.14 - (boosting ? 0.06 : 0))
-    : (isWalk ? -clamp(speed / 9.5, 0, 1) * 0.085 : (isBoat ? -0.015 : -w * 0.078));
+    : (isWalk ? (-0.035 * Math.min(1, speed / 2.0) - runB * 0.165) : (isBoat ? -0.015 : -w * 0.078));
   hero.rider.rotation.x = walkLean;
 
   if (hero.swordAura && hero.materials?.swordAura) {
@@ -2972,20 +3035,21 @@ export function updateHero(player, dt, time, state = {}) {
     }
   }
 
-  // 同步 GPU TSL 步行/轻功/披风 uniforms
+  // 同步 GPU TSL 步行/奔跑/轻功/披风 uniforms
   if (hero.glbAnimUniforms) {
     hero.glbAnimUniforms.uWalkPhase.value = hero.walkPhase;
     hero.glbAnimUniforms.uWalkAmp.value = hero.walkAmp;
+    hero.glbAnimUniforms.uRunBlend.value = runB;
     hero.glbAnimUniforms.uGlideWeight.value = hero.glideWeight;
-    hero.glbAnimUniforms.uCloakWind.value = w + (isBoat ? clamp(speed / 12, 0.15, 0.75) : 0);
+    hero.glbAnimUniforms.uCloakWind.value = w + runB * 0.42 + (isBoat ? clamp(speed / 12, 0.15, 0.75) : 0);
     hero.glbAnimUniforms.uTime.value = time;
   }
 
   if (hero.glbLoaded && hero.glbHolder) {
     if (hero.glbMixer && dt > 0) hero.glbMixer.update(dt);
-    // 漫步/踏水时身姿回正朝前并随步幅轻扭腰胯；御剑时保持经典微侧踏剑仙姿；泛舟时负手微侧赏景！
+    // 漫步/奔跑时身姿回正朝前并随臂腿反相轻扭腰肩；御剑时保持经典微侧踏剑仙姿；泛舟时负手微侧赏景！
     const baseYaw = isWalk
-      ? (walkSin * 0.065 * Math.min(1.1, hero.walkAmp) - hero.bank * 0.16)
+      ? (walkSin * (0.055 + runB * 0.055) * Math.min(1.1, hero.walkAmp) - hero.bank * 0.16)
       : (isBoat ? (0.14 - hero.bank * 0.10) : (0.26 - hero.bank * 0.12));
     hero.glbHolder.rotation.y = THREE.MathUtils.lerp(hero.glbHolder.rotation.y, baseYaw, dt > 0 ? (1 - Math.exp(-dt * 10.0)) : 1);
     // 落地漫步时鞋底精准贴合地面 y=0（去除御剑时的 +0.044 剑脊垫高！）
@@ -3003,25 +3067,26 @@ export function updateHero(player, dt, time, state = {}) {
     return;
   }
 
-  // 程序化回退主角同样具备真实双腿迈步与双臂反摆！
-  const procWalkYaw = THREE.MathUtils.lerp(0.36 - w * 0.045 + hero.bank * 0.08, walkSin * 0.08 * hero.walkAmp, hero.walkModeBlend);
+  // 程序化回退主角同样具备真实双腿迈步与屈肘双臂协调摆动！
+  const procWalkYaw = THREE.MathUtils.lerp(0.36 - w * 0.045 + hero.bank * 0.08, walkSin * (0.08 + runB * 0.06) * hero.walkAmp, hero.walkModeBlend);
   hero.pelvisJoint.rotation.y = procWalkYaw;
   if (hero.legJoints && hero.legJoints.length >= 2) {
-    const strideRad = walkSin * 0.46 * hero.walkAmp;
+    const strideRad = walkSin * (0.46 + runB * 0.24) * hero.walkAmp;
     hero.legJoints[0].rotation.x = strideRad;
     hero.legJoints[1].rotation.x = -strideRad;
   }
-  hero.chestJoint.rotation.x = -0.042 - w * 0.060 + breath * 0.011;
-  hero.chestJoint.rotation.y = THREE.MathUtils.lerp(-0.22 + w * 0.038 - hero.bank * 0.14, -walkSin * 0.06 * hero.walkAmp, hero.walkModeBlend);
+  hero.chestJoint.rotation.x = -0.042 - w * 0.060 - runB * 0.12 + breath * 0.011;
+  hero.chestJoint.rotation.y = THREE.MathUtils.lerp(-0.22 + w * 0.038 - hero.bank * 0.14, -walkSin * (0.06 + runB * 0.06) * hero.walkAmp, hero.walkModeBlend);
   hero.chestJoint.rotation.z = -hero.bank * 0.08;
 
-  hero.neckJoint.rotation.x = 0.032 + w * 0.125 - breath * 0.010 - hero.pitch * 0.18;
+  hero.neckJoint.rotation.x = 0.032 + w * 0.125 + runB * 0.08 - breath * 0.010 - hero.pitch * 0.18;
   hero.neckJoint.rotation.y = THREE.MathUtils.lerp(-0.14 + w * 0.01 - hero.bank * 0.22 + microSway * 0.014, -hero.bank * 0.18, hero.walkModeBlend);
   hero.neckJoint.rotation.z = hero.bank * 0.10;
 
-  hero.armR.armGroup.rotation.x = breath * 0.022 - w * 0.038 - walkSin * 0.34 * hero.walkAmp;
+  const procArmSwing = (0.36 + runB * 0.36) * hero.walkAmp;
+  hero.armR.armGroup.rotation.x = breath * 0.022 - w * 0.038 - walkSin * procArmSwing - runB * 0.18;
   hero.armR.armGroup.rotation.z = microSway * 0.016;
-  hero.armL.armGroup.rotation.x = walkSin * 0.34 * hero.walkAmp;
+  hero.armL.armGroup.rotation.x = walkSin * procArmSwing - runB * 0.18;
   hero.armL.armGroup.rotation.z = breath * 0.015 + w * 0.028;
 
   hero.gourdJoint.rotation.z = 0.22 + Math.sin(time * 3.0 + 0.7) * (0.035 + w * 0.08) - hero.bank * 0.22;

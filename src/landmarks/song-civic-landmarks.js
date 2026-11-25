@@ -612,32 +612,32 @@ export function buildSongConfucianTemple({
     roof(g, 3.8, 3.8, 1.08, [sx, 2.74, 10.6], mats, lm.celadonGlazeRoof);
   }
 
-  // 3) 大成门 (z = +4.2，中辟 2.5m 真实敞开穿行门洞 + 内启双扇朱红门扇 + 次间直棂窗与匾额) 与东西先贤两庑配殿
+  // 3) 大成门 (z = +4.2，中辟 2.6m 真实敞开穿行门洞 + 内启双扇朱红门扇 + 次间直棂窗与匾额) 与东西先贤两庑配殿（按 1.78m 真人尺度校核高度！）
   for (const side of [-1, 1]) {
-    localBox(g, [3.35, 2.85, 3.8], [side * 2.925, 1.42, 4.2], lm.palaceRedWall);
-    localBox(g, [0.14, 2.32, 1.16], [side * 1.15, 1.20, 3.85], lm.vermilionTimber, side * 0.24);
+    localBox(g, [3.35, 3.65, 3.8], [side * 2.925, 1.825, 4.2], lm.palaceRedWall);
+    localBox(g, [0.14, 2.85, 1.16], [side * 1.15, 1.46, 3.85], lm.vermilionTimber, side * 0.24);
   }
-  localBox(g, [2.52, 0.52, 3.8], [0, 2.59, 4.2], lm.palaceRedWall);
+  localBox(g, [2.52, 0.72, 3.8], [0, 3.29, 4.2], lm.palaceRedWall);
   for (const wx of [-3.0, 3.0]) {
-    addMullionedWindowOrDoor(g, { width: 1.45, height: 1.25, pos: [wx, 1.62, 6.13], rotY: 0, isDoor: false, bays: 3, frameMat: lm.cedarTimber, glowMat: lm.xuanPaperGlow });
+    addMullionedWindowOrDoor(g, { width: 1.45, height: 1.52, pos: [wx, 2.02, 6.13], rotY: 0, isDoor: false, bays: 3, frameMat: lm.cedarTimber, glowMat: lm.xuanPaperGlow });
   }
-  localBox(g, [2.4, 0.50, 0.14], [0, 2.62, 6.18], lm.plaqueDachengMen);
-  roof(g, 10.6, 5.1, 1.12, [0, 2.90, 4.2], mats, lm.celadonGlazeRoof);
+  localBox(g, [2.4, 0.56, 0.14], [0, 3.30, 6.18], lm.plaqueDachengMen);
+  roof(g, 10.6, 5.1, 1.25, [0, 3.72, 4.2], mats, lm.celadonGlazeRoof);
 
   for (const sx of [-12.6, 12.6]) {
     const inSign = -Math.sign(sx);
     const faceX = sx + inSign * 2.13;
     const faceRot = inSign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
-    localBox(g, [4.2, 2.75, 15.6], [sx, 1.38, -2.5], lm.whitePlaster);
-    addMullionedWindowOrDoor(g, { width: 1.85, height: 2.15, pos: [faceX, 1.12, -2.5], rotY: faceRot, isDoor: true, bays: 3, frameMat: lm.vermilionTimber, glowMat: lm.xuanPaperGlow });
+    localBox(g, [4.2, 3.75, 15.6], [sx, 1.875, -2.5], lm.whitePlaster);
+    addMullionedWindowOrDoor(g, { width: 1.90, height: 2.70, pos: [faceX, 1.38, -2.5], rotY: faceRot, isDoor: true, bays: 3, frameMat: lm.vermilionTimber, glowMat: lm.xuanPaperGlow });
     for (const wz of [-7.2, 2.2]) {
-      addMullionedWindowOrDoor(g, { width: 1.85, height: 1.18, pos: [faceX, 1.56, wz], rotY: faceRot, isDoor: false, bays: 3, frameMat: lm.cedarTimber, glowMat: lm.xuanPaperGlow });
+      addMullionedWindowOrDoor(g, { width: 1.90, height: 1.48, pos: [faceX, 2.04, wz], rotY: faceRot, isDoor: false, bays: 3, frameMat: lm.cedarTimber, glowMat: lm.xuanPaperGlow });
     }
     for (let kz = -9.0; kz <= 4.0; kz += 3.25) {
-      localCyl(g, 0.09, 0.10, 2.75, [sx + inSign * 2.38, 1.38, kz], lm.vermilionTimber, 8);
+      localCyl(g, 0.10, 0.11, 3.75, [sx + inSign * 2.38, 1.875, kz], lm.vermilionTimber, 8);
     }
-    localBox(g, [1.85, 0.44, 0.12], [sx + inSign * 2.42, 2.46, -2.5], sx > 0 ? lm.plaqueDongWu : lm.plaqueXiWu, faceRot);
-    roof(g, 5.4, 17.0, 1.05, [sx, 2.80, -2.5], mats, lm.greyTileRoof);
+    localBox(g, [1.95, 0.48, 0.12], [sx + inSign * 2.42, 3.30, -2.5], sx > 0 ? lm.plaqueDongWu : lm.plaqueXiWu, faceRot);
+    roof(g, 5.4, 17.0, 1.22, [sx, 3.82, -2.5], mats, lm.greyTileRoof);
   }
 
   // 4) 汉白玉丹墀月台 + 青铜三足大鼎炉 + 重檐歇山顶「大成宝殿」(z = -6.8)
@@ -650,35 +650,35 @@ export function buildSongConfucianTemple({
   for (const lx of [-0.28, 0.28]) localCyl(g, 0.06, 0.05, 0.38, [lx, 0.36, 1.95], lm.bronzeBell, 6);
 
   const hallY = 1.15;
-  localBox(g, [14.2, 4.25, 8.8], [0, hallY + 2.12, -6.8], lm.palaceRedWall);
+  localBox(g, [14.2, 4.85, 8.8], [0, hallY + 2.425, -6.8], lm.palaceRedWall);
   for (const mx of [-2.6, 0, 2.6]) {
-    addMullionedWindowOrDoor(g, { width: 2.0, height: 2.95, pos: [mx, hallY + 1.52, -2.38], isDoor: true, bays: 4 });
+    addMullionedWindowOrDoor(g, { width: 2.05, height: 3.35, pos: [mx, hallY + 1.72, -2.38], isDoor: true, bays: 4 });
   }
   for (const wx of [-5.2, 5.2]) {
-    addMullionedWindowOrDoor(g, { width: 1.7, height: 1.65, pos: [wx, hallY + 2.12, -2.38], isDoor: false, bays: 4 });
+    addMullionedWindowOrDoor(g, { width: 1.75, height: 1.95, pos: [wx, hallY + 2.42, -2.38], isDoor: false, bays: 4 });
   }
   for (let px = -6.8; px <= 6.8; px += 2.72) {
-    localCyl(g, 0.15, 0.17, 4.25, [px, hallY + 2.12, -2.32], lm.vermilionTimber, 10);
-    localCyl(g, 0.15, 0.17, 4.25, [px, hallY + 2.12, -11.28], lm.vermilionTimber, 10);
+    localCyl(g, 0.16, 0.18, 4.85, [px, hallY + 2.425, -2.32], lm.vermilionTimber, 10);
+    localCyl(g, 0.16, 0.18, 4.85, [px, hallY + 2.425, -11.28], lm.vermilionTimber, 10);
   }
-  addDougongBracketRow(g, { span: 13.6, x: 0, y: hallY + 3.22, z: -2.32, rotY: 0, count: 9, scale: 0.85, mat: lm.vermilionTimber });
-  localBox(g, [3.35, 0.72, 0.16], [0, hallY + 3.85, -2.18], lm.cedarTimber);
-  localBox(g, [3.10, 0.56, 0.19], [0, hallY + 3.85, -2.16], lm.plaqueDachengDian);
-  roof(g, 16.6, 11.2, 1.55, [0, hallY + 3.45, -6.8], mats, lm.celadonGlazeRoof);
-  roof(g, 14.8, 9.6, 2.35, [0, hallY + 4.95, -6.8], mats, lm.celadonGlazeRoof);
+  addDougongBracketRow(g, { span: 13.6, x: 0, y: hallY + 3.82, z: -2.32, rotY: 0, count: 9, scale: 0.88, mat: lm.vermilionTimber });
+  localBox(g, [3.45, 0.76, 0.16], [0, hallY + 4.42, -2.18], lm.cedarTimber);
+  localBox(g, [3.20, 0.60, 0.19], [0, hallY + 4.42, -2.16], lm.plaqueDachengDian);
+  roof(g, 16.6, 11.2, 1.65, [0, hallY + 4.05, -6.8], mats, lm.celadonGlazeRoof);
+  roof(g, 14.8, 9.6, 2.45, [0, hallY + 5.55, -6.8], mats, lm.celadonGlazeRoof);
 
   // 5) 后进二层「尊經閣」(z = -17.2，补齐一层格扇大门与花窗 + 二层繁体自右向左匾额)
-  localBox(g, [12.4, 5.2, 5.6], [0, 2.60, -17.2], lm.cedarTimber);
-  addMullionedWindowOrDoor(g, { width: 2.2, height: 2.25, pos: [0, 1.18, -14.38], isDoor: true, bays: 4 });
+  localBox(g, [12.4, 6.0, 5.6], [0, 3.00, -17.2], lm.cedarTimber);
+  addMullionedWindowOrDoor(g, { width: 2.25, height: 2.70, pos: [0, 1.38, -14.38], isDoor: true, bays: 4 });
   for (const lx of [-3.4, 3.4]) {
-    addMullionedWindowOrDoor(g, { width: 2.0, height: 1.28, pos: [lx, 1.58, -14.38], isDoor: false, bays: 3 });
+    addMullionedWindowOrDoor(g, { width: 2.0, height: 1.52, pos: [lx, 1.88, -14.38], isDoor: false, bays: 3 });
   }
   for (const ux of [-3.4, 0, 3.4]) {
-    addMullionedWindowOrDoor(g, { width: 2.2, height: 1.35, pos: [ux, 3.95, -14.38], isDoor: false, bays: 4 });
+    addMullionedWindowOrDoor(g, { width: 2.2, height: 1.52, pos: [ux, 4.55, -14.38], isDoor: false, bays: 4 });
   }
-  localBox(g, [2.6, 0.52, 0.14], [0, 4.92, -14.28], lm.plaqueZunjingGe);
-  roof(g, 14.0, 7.0, 1.15, [0, 2.85, -17.2], mats, lm.greyTileRoof);
-  roof(g, 13.2, 6.4, 1.95, [0, 5.25, -17.2], mats, lm.celadonGlazeRoof);
+  localBox(g, [2.6, 0.56, 0.14], [0, 5.65, -14.28], lm.plaqueZunjingGe);
+  roof(g, 14.0, 7.0, 1.25, [0, 3.32, -17.2], mats, lm.greyTileRoof);
+  roof(g, 13.2, 6.4, 2.05, [0, 6.05, -17.2], mats, lm.celadonGlazeRoof);
 
   for (const [sx, sz, syaw, sd] of [[-3.2, 0.8, 0.6, 11], [3.1, 0.6, -0.7, 23], [0, 7.6, 0, 37]]) {
     const scholar = buildSongFigure({ role: 'scholar', carrying: false, scale: 1.0, seed: sd });
@@ -707,10 +707,10 @@ export function buildSongConfucianTemple({
     ref: g,
   });
   // 仅对大成殿、尊经阁与东西两庑实墙设碰撞体，开放棂星门、泮池庭院与丹墀踏道自由步入！
-  pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, 0, hallY - 0.1, -6.8, 14.0, 6.8, 8.6);
-  pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, 0, -0.2, -17.2, 12.2, 7.2, 5.4);
-  pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, -11.4, -0.2, -2.5, 4.2, 3.8, 15.8);
-  pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, 11.4, -0.2, -2.5, 4.2, 3.8, 15.8);
+  pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, 0, hallY - 0.1, -6.8, 14.2, 7.8, 8.8);
+  pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, 0, -0.2, -17.2, 12.4, 8.2, 5.6);
+  pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, -12.6, -0.2, -2.5, 4.4, 5.0, 15.8);
+  pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, 12.6, -0.2, -2.5, 4.4, 5.0, 15.8);
 
   return { group: g, x, z, kind: 'confucian-temple' };
 }
@@ -742,38 +742,40 @@ export function buildSongYamenCompound({
   if (scale !== 1) g.scale.setScalar(scale);
   parent.add(g);
 
-  // 整体深扎青石大院地坪
+  // 整体深扎青石大院地坪（严格按 1.78m 真人尺度校核院墙、头门、仪门、东西六曹科房与重檐正堂立面高度！）
   localBox(g, [32, 2.0, 42], [0, -0.92, 0], lm.slatePave);
-  const wallH = 2.75;
+  const wallH = 3.40;
   for (const sx of [-15.6, 15.6]) {
-    localBox(g, [0.40, wallH, 36.0], [sx, wallH * 0.5, -2.5], lm.whitePlaster);
-    localBox(g, [0.60, 0.20, 36.4], [sx, wallH + 0.10, -2.5], lm.greyTileRoof);
+    localBox(g, [0.44, wallH, 36.0], [sx, wallH * 0.5, -2.5], lm.whitePlaster);
+    localBox(g, [0.64, 0.22, 36.4], [sx, wallH + 0.11, -2.5], lm.greyTileRoof);
   }
-  localBox(g, [31.6, wallH, 0.40], [0, wallH * 0.5, -20.5], lm.whitePlaster);
+  localBox(g, [31.6, wallH, 0.44], [0, wallH * 0.5, -20.5], lm.whitePlaster);
+  localBox(g, [32.0, 0.22, 0.64], [0, wallH + 0.11, -20.5], lm.greyTileRoof);
 
   // 1) 衙前广场：青砖八字照壁 (z = +20.2) + 双石狮 + 左右「登闻鸣冤鼓亭」与「申明亭」+ 「肃静」「回避」金字仪仗虎头牌！
-  localBox(g, [10.8, 3.35, 0.52], [0, 1.68, 20.2], lm.ashlarStone);
-  localBox(g, [8.4, 1.85, 0.58], [0, 1.72, 20.2], lm.whiteMarble);
-  roof(g, 11.8, 1.45, 0.62, [0, 3.38, 20.2], mats, lm.greyTileRoof);
+  localBox(g, [10.8, 3.65, 0.54], [0, 1.825, 20.2], lm.ashlarStone);
+  localBox(g, [8.4, 2.05, 0.60], [0, 1.88, 20.2], lm.whiteMarble);
+  roof(g, 11.8, 1.45, 0.68, [0, 3.68, 20.2], mats, lm.greyTileRoof);
   for (const sx of [-6.4, 6.4]) {
-    const wing = localBox(g, [3.2, 2.85, 0.46], [sx, 1.42, 19.6], lm.ashlarStone, sx < 0 ? 0.38 : -0.38);
+    const wing = localBox(g, [3.2, 3.10, 0.46], [sx, 1.55, 19.6], lm.ashlarStone, sx < 0 ? 0.38 : -0.38);
     void wing;
   }
 
-  // 三间乌头大门/头门 (z = +14.2，中辟 2.9m 真实敞开通透门洞 + 八字内启朱漆大门扇 + 次间直棂窗与官署金匾)
+  // 三间乌头大门/头门 (z = +14.2，中辟 3.0m 真实敞开通透门洞 + 八字内启朱漆大门扇 + 次间直棂窗与官署金匾)
   for (const side of [-1, 1]) {
-    localBox(g, [3.75, 3.35, 4.2], [side * 3.325, 1.68, 14.2], lm.cedarTimber);
-    localBox(g, [0.16, 2.65, 1.38], [side * 1.34, 1.36, 13.75], lm.vermilionTimber, side * 0.24);
+    localBox(g, [3.75, 4.15, 4.2], [side * 3.325, 2.075, 14.2], lm.cedarTimber);
+    localBox(g, [0.16, 3.15, 1.38], [side * 1.34, 1.60, 13.75], lm.vermilionTimber, side * 0.24);
   }
-  localBox(g, [2.92, 0.62, 4.2], [0, 3.04, 14.2], lm.cedarTimber);
+  localBox(g, [2.92, 0.90, 4.2], [0, 3.70, 14.2], lm.cedarTimber);
   for (const wx of [-3.4, 3.4]) {
-    addMullionedWindowOrDoor(g, { width: 1.65, height: 1.28, pos: [wx, 1.72, 16.33], rotY: 0, isDoor: false, bays: 3, frameMat: lm.cedarTimber, glowMat: lm.xuanPaperGlow });
+    addMullionedWindowOrDoor(g, { width: 1.65, height: 1.56, pos: [wx, 2.12, 16.33], rotY: 0, isDoor: false, bays: 3, frameMat: lm.cedarTimber, glowMat: lm.xuanPaperGlow });
   }
-  localBox(g, [2.85, 0.62, 0.14], [0, 3.05, 16.36], lm.cedarTimber);
-  localBox(g, [2.62, 0.48, 0.16], [0, 3.05, 16.38], lm.plaqueYamenGate);
-  roof(g, 12.2, 5.6, 1.35, [0, 3.42, 14.2], mats, lm.greyTileRoof);
+  localBox(g, [2.95, 0.68, 0.14], [0, 3.70, 16.36], lm.cedarTimber);
+  localBox(g, [2.72, 0.52, 0.16], [0, 3.70, 16.38], lm.plaqueYamenGate);
+  roof(g, 12.2, 5.6, 1.48, [0, 4.22, 14.2], mats, lm.greyTileRoof);
   for (const sx of [-9.8, 9.8]) {
-    localBox(g, [8.4, wallH, 0.40], [sx, wallH * 0.5, 14.2], lm.whitePlaster);
+    localBox(g, [8.4, wallH, 0.44], [sx, wallH * 0.5, 14.2], lm.whitePlaster);
+    localBox(g, [8.6, 0.22, 0.64], [sx, wallH + 0.11, 14.2], lm.greyTileRoof);
   }
   addSongGuardianLionPair(g, 17.0, 2.8, 1.0, lm.whiteMarble);
   addSongDrumStonePair(g, 16.35, 1.65, 0.90, lm.whiteMarble);
@@ -781,21 +783,21 @@ export function buildSongYamenCompound({
   // 衙门前朱漆木座「肅靜」「迴避」繁体金字虎头仪仗牌（左右共 4 面）
   for (const [px, isSolemn] of [[-5.2, true], [-3.8, false], [3.8, false], [5.2, true]]) {
     localBox(g, [0.58, 0.16, 0.46], [px, 0.08, 16.5], lm.cedarTimber);
-    localCyl(g, 0.035, 0.04, 1.65, [px, 0.90, 16.5], lm.vermilionTimber, 6);
-    localBox(g, [0.58, 0.92, 0.08], [px, 1.52, 16.5], isSolemn ? lm.plaqueYamenSolemn : lm.plaqueYamenAvoid);
+    localCyl(g, 0.035, 0.04, 1.85, [px, 1.00, 16.5], lm.vermilionTimber, 6);
+    localBox(g, [0.58, 0.92, 0.08], [px, 1.72, 16.5], isSolemn ? lm.plaqueYamenSolemn : lm.plaqueYamenAvoid);
   }
 
   // 西侧登闻鸣冤鼓亭（内设朱红鸣冤大鼓）+ 东侧申明亭（内立教化榜碑）
   for (const [sx, hasDrum] of [[-8.6, true], [8.6, false]]) {
     for (const px of [-1.15, 1.15]) for (const pz of [-1.15, 1.15]) {
-      localCyl(g, 0.08, 0.09, 2.55, [sx + px, 1.28, 17.4 + pz], lm.vermilionTimber, 8);
+      localCyl(g, 0.09, 0.10, 3.25, [sx + px, 1.625, 17.4 + pz], lm.vermilionTimber, 8);
     }
-    roof(g, 3.3, 3.3, 0.98, [sx, 2.58, 17.4], mats, lm.greyTileRoof);
+    roof(g, 3.5, 3.5, 1.12, [sx, 3.30, 17.4], mats, lm.greyTileRoof);
     if (hasDrum) {
-      localCyl(g, 0.56, 0.56, 0.72, [sx, 1.28, 17.4], lm.crimsonDrum, 14, [Math.PI * 0.5, 0, 0]);
-      localCyl(g, 0.52, 0.52, 0.75, [sx, 1.28, 17.4], lm.drumHide, 14, [Math.PI * 0.5, 0, 0]);
+      localCyl(g, 0.56, 0.56, 0.72, [sx, 1.48, 17.4], lm.crimsonDrum, 14, [Math.PI * 0.5, 0, 0]);
+      localCyl(g, 0.52, 0.52, 0.75, [sx, 1.48, 17.4], lm.drumHide, 14, [Math.PI * 0.5, 0, 0]);
     } else {
-      localBox(g, [1.25, 1.55, 0.14], [sx, 0.96, 17.4], lm.plaqueJieshiStele);
+      localBox(g, [1.25, 1.85, 0.14], [sx, 1.12, 17.4], lm.plaqueJieshiStele);
     }
   }
 
@@ -806,80 +808,92 @@ export function buildSongYamenCompound({
     g.add(bailiff);
   }
 
-  // 2) 二进仪门 (z = +6.8，中辟 2.4m 敞开仪门通道 + 两侧内启朱红隔扇门与「儀門」匾额)
+  // 2) 二进仪门 (z = +6.8，中辟 2.6m 敞开仪门通道 + 两侧内启朱红隔扇门与「儀門」匾额)
   for (const side of [-1, 1]) {
-    localBox(g, [2.90, 2.65, 3.0], [side * 2.65, 1.32, 6.8], lm.vermilionTimber);
-    localBox(g, [0.13, 2.15, 1.10], [side * 1.12, 1.12, 6.45], lm.vermilionTimber, side * 0.24);
-    addMullionedWindowOrDoor(g, { width: 1.55, height: 2.05, pos: [side * 2.65, 1.10, 8.33], rotY: 0, isDoor: true, bays: 3, frameMat: lm.cedarTimber, glowMat: lm.xuanPaperGlow });
+    localBox(g, [2.90, 3.65, 3.0], [side * 2.65, 1.825, 6.8], lm.vermilionTimber);
+    localBox(g, [0.13, 2.75, 1.10], [side * 1.12, 1.42, 6.45], lm.vermilionTimber, side * 0.24);
+    addMullionedWindowOrDoor(g, { width: 1.55, height: 2.65, pos: [side * 2.65, 1.38, 8.33], rotY: 0, isDoor: true, bays: 3, frameMat: lm.cedarTimber, glowMat: lm.xuanPaperGlow });
   }
-  localBox(g, [2.42, 0.48, 3.0], [0, 2.41, 6.8], lm.vermilionTimber);
-  localBox(g, [2.1, 0.46, 0.12], [0, 2.45, 8.36], lm.plaqueYiMen);
-  roof(g, 9.6, 4.2, 0.95, [0, 2.70, 6.8], mats, lm.greyTileRoof);
+  localBox(g, [2.42, 0.80, 3.0], [0, 3.25, 6.8], lm.vermilionTimber);
+  localBox(g, [2.2, 0.52, 0.12], [0, 3.28, 8.36], lm.plaqueYiMen);
+  roof(g, 9.8, 4.4, 1.12, [0, 3.70, 6.8], mats, lm.greyTileRoof);
 
   // 戒石亭坊（「尔俸尔禄，民膏民脂，下民易虐，上天难欺」北宋太宗戒石铭！）
   for (const px of [-1.25, 1.25]) {
-    localCyl(g, 0.11, 0.12, 2.65, [px, 1.32, 1.4], lm.whiteMarble, 8);
+    localCyl(g, 0.11, 0.12, 3.35, [px, 1.675, 1.4], lm.whiteMarble, 8);
   }
-  localBox(g, [1.45, 1.55, 0.24], [0, 0.85, 1.4], lm.whiteMarble);
-  localBox(g, [1.15, 1.25, 0.28], [0, 0.88, 1.4], lm.plaqueJieshiStele);
-  roof(g, 3.4, 2.2, 0.78, [0, 2.68, 1.4], mats, lm.greyTileRoof);
+  localBox(g, [1.45, 1.85, 0.24], [0, 1.02, 1.4], lm.whiteMarble);
+  localBox(g, [1.15, 1.45, 0.28], [0, 1.05, 1.4], lm.plaqueJieshiStele);
+  roof(g, 3.5, 2.3, 0.88, [0, 3.38, 1.4], mats, lm.greyTileRoof);
 
-  // 东西六曹科房廊庑（补齐门窗、廊柱与六曹繁体自右向左木牌）
+  // 东西六曹科房廊庑（檐高 3.80m / 隔扇大门 2.72m / 「东堂/西堂」匾额高悬 3.32m，彻底根除人物比门高、压顶低矮感！）
   for (const sx of [-12.0, 12.0]) {
     const inSign = -Math.sign(sx);
     const faceX = sx + inSign * 2.13;
     const faceRot = inSign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
-    localBox(g, [4.2, 2.65, 14.8], [sx, 1.32, -0.5], lm.whitePlaster);
+    localBox(g, [4.2, 3.80, 14.8], [sx, 1.90, -0.5], lm.whitePlaster);
     for (const dz of [-4.6, 3.6]) {
-      addMullionedWindowOrDoor(g, { width: 1.75, height: 2.08, pos: [faceX, 1.08, dz], rotY: faceRot, isDoor: true, bays: 3, frameMat: lm.cedarTimber, glowMat: lm.xuanPaperGlow });
+      addMullionedWindowOrDoor(g, { width: 1.85, height: 2.72, pos: [faceX, 1.40, dz], rotY: faceRot, isDoor: true, bays: 3, frameMat: lm.cedarTimber, glowMat: lm.xuanPaperGlow });
     }
-    addMullionedWindowOrDoor(g, { width: 2.2, height: 1.18, pos: [faceX, 1.52, -0.5], rotY: faceRot, isDoor: false, bays: 4, frameMat: lm.cedarTimber, glowMat: lm.xuanPaperGlow });
+    addMullionedWindowOrDoor(g, { width: 2.30, height: 1.48, pos: [faceX, 2.02, -0.5], rotY: faceRot, isDoor: false, bays: 4, frameMat: lm.cedarTimber, glowMat: lm.xuanPaperGlow });
     for (let kz = -7.0; kz <= 6.0; kz += 3.25) {
-      localCyl(g, 0.085, 0.095, 2.65, [sx + inSign * 2.35, 1.32, kz], lm.cedarTimber, 8);
+      localCyl(g, 0.10, 0.11, 3.80, [sx + inSign * 2.35, 1.90, kz], lm.cedarTimber, 8);
     }
-    localBox(g, [1.95, 0.42, 0.12], [sx + inSign * 2.38, 2.36, -0.5], sx > 0 ? lm.plaqueYamenEast : lm.plaqueYamenWest, faceRot);
-    roof(g, 5.4, 16.2, 0.98, [sx, 2.70, -0.5], mats, lm.greyTileRoof);
+    localBox(g, [2.10, 0.50, 0.12], [sx + inSign * 2.38, 3.32, -0.5], sx > 0 ? lm.plaqueYamenEast : lm.plaqueYamenWest, faceRot);
+    roof(g, 5.6, 16.4, 1.24, [sx, 3.86, -0.5], mats, lm.greyTileRoof);
   }
 
-  // 3) 崇台重檐「可步入精装 · 亲民正堂大殿」(z = -7.6，中空四壁 + 4.2m 大敞朱门 + 明镜高悬公堂/包公三铡/太师椅/暖光宫灯！) + 三进「二堂·清風樓」(z = -16.8)
+  // 3) 崇台重檐「可步入精装 · 亲民正堂大殿」(z = -7.6，中空四壁高 4.55m + 4.2m 大敞朱门 + 全套公堂实心碰撞体！) + 三进「二堂·清風樓」(z = -16.8)
   localBox(g, [15.6, 0.96, 9.8], [0, 0.48, -7.6], lm.ashlarStone);
   registerWalkablePlatform(g, { x: 0, z: -7.6, width: 15.6, depth: 9.8, topY: 0.96, baseY: 0.0 });
   buildSongSteppedApproach(g, { x: 0, zStart: -2.7, yStart: 0.96, zEnd: -1.1, yEnd: 0.06, width: 4.4, withSpiritWay: false });
   const hallY = 0.96;
-  const wallThick = 0.38;
+  const hallH = 4.55;
+  const wallThick = 0.42;
   // 中空大殿四壁（北背墙 + 东西侧墙 + 南前墙中辟 4.2m 宽阔敞门洞！）
-  localBox(g, [13.6, 3.85, wallThick], [0, hallY + 1.92, -11.42], lm.whitePlaster);
-  localBox(g, [wallThick, 3.85, 8.0], [-6.61, hallY + 1.92, -7.6], lm.whitePlaster);
-  localBox(g, [wallThick, 3.85, 8.0], [6.61, hallY + 1.92, -7.6], lm.whitePlaster);
+  localBox(g, [13.6, hallH, wallThick], [0, hallY + hallH * 0.5, -11.42], lm.whitePlaster);
+  localBox(g, [wallThick, hallH, 8.0], [-6.61, hallY + hallH * 0.5, -7.6], lm.whitePlaster);
+  localBox(g, [wallThick, hallH, 8.0], [6.61, hallY + hallH * 0.5, -7.6], lm.whitePlaster);
   for (const side of [-1, 1]) {
-    localBox(g, [4.7, 3.85, wallThick], [side * 4.45, hallY + 1.92, -3.79], lm.whitePlaster);
+    localBox(g, [4.7, hallH, wallThick], [side * 4.45, hallY + hallH * 0.5, -3.79], lm.whitePlaster);
   }
-  localBox(g, [4.2, 0.88, wallThick], [0, hallY + 3.41, -3.79], lm.vermilionTimber); // 敞门额枋过梁
-  addOpenCarvedDoors(g, { cx: 0, floorY: hallY, doorZ: -3.79, openWidth: 4.0, doorHeight: 2.95, inwardSign: -1 });
-  furnishYamenCourtroom(g, { cx: 0, floorY: hallY, cz: -7.6, width: 13.4, depth: 7.8, height: 3.85, plaqueMat: lm.plaqueMingjing, withPointLight: scale >= 1.4 });
+  localBox(g, [4.2, 1.15, wallThick], [0, hallY + hallH - 0.575, -3.79], lm.vermilionTimber); // 敞门额枋过梁
+  addOpenCarvedDoors(g, { cx: 0, floorY: hallY, doorZ: -3.79, openWidth: 4.0, doorHeight: 3.38, inwardSign: -1 });
+  furnishYamenCourtroom(g, {
+    cx: 0,
+    floorY: hallY,
+    cz: -7.6,
+    width: 13.4,
+    depth: 7.8,
+    height: hallH,
+    plaqueMat: lm.plaqueMingjing,
+    withPointLight: scale >= 1.2,
+    colliders,
+    colliderTransform: { ox: x, oz: z, baseY: baseG, yaw, scale },
+  });
   for (const wx of [-5.0, 5.0]) {
-    addMullionedWindowOrDoor(g, { width: 1.65, height: 1.48, pos: [wx, hallY + 1.92, -3.57], rotY: 0, isDoor: false, bays: 3, frameMat: lm.cedarTimber, glowMat: lm.xuanPaperGlow });
+    addMullionedWindowOrDoor(g, { width: 1.70, height: 1.76, pos: [wx, hallY + 2.28, -3.57], rotY: 0, isDoor: false, bays: 3, frameMat: lm.cedarTimber, glowMat: lm.xuanPaperGlow });
   }
   for (const px of [-6.4, -3.4, -2.18, 2.18, 3.4, 6.4]) {
-    localCyl(g, 0.14, 0.16, 3.85, [px, hallY + 1.92, -3.55], lm.vermilionTimber, 9);
+    localCyl(g, 0.15, 0.17, hallH, [px, hallY + hallH * 0.5, -3.55], lm.vermilionTimber, 9);
   }
-  localBox(g, [3.15, 0.62, 0.16], [0, hallY + 3.45, -3.40], lm.cedarTimber);
-  localBox(g, [2.92, 0.48, 0.18], [0, hallY + 3.45, -3.38], lm.plaqueMingjing);
-  roof(g, 15.8, 10.2, 1.05, [0, hallY + 3.15, -7.6], mats, lm.greyTileRoof);
-  roof(g, 14.0, 8.8, 1.65, [0, hallY + 4.45, -7.6], mats, lm.celadonGlazeRoof);
+  localBox(g, [3.25, 0.68, 0.16], [0, hallY + 4.10, -3.40], lm.cedarTimber);
+  localBox(g, [3.02, 0.54, 0.18], [0, hallY + 4.10, -3.38], lm.plaqueMingjing);
+  roof(g, 15.8, 10.2, 1.15, [0, hallY + 3.85, -7.6], mats, lm.greyTileRoof);
+  roof(g, 14.0, 8.8, 1.78, [0, hallY + 5.18, -7.6], mats, lm.celadonGlazeRoof);
 
   // 后进二层「清風樓」（补齐一层正门与次间花窗 + 二层细棂花窗、横匾与九脊歇山飞檐）
-  localBox(g, [11.6, 4.95, 5.2], [0, 2.48, -16.8], lm.cedarTimber);
-  addMullionedWindowOrDoor(g, { width: 2.1, height: 2.20, pos: [0, 1.15, -14.18], isDoor: true, bays: 4 });
+  localBox(g, [11.6, 5.85, 5.2], [0, 2.925, -16.8], lm.cedarTimber);
+  addMullionedWindowOrDoor(g, { width: 2.15, height: 2.68, pos: [0, 1.38, -14.18], isDoor: true, bays: 4 });
   for (const lx of [-3.1, 3.1]) {
-    addMullionedWindowOrDoor(g, { width: 1.95, height: 1.22, pos: [lx, 1.52, -14.18], isDoor: false, bays: 3 });
+    addMullionedWindowOrDoor(g, { width: 1.95, height: 1.48, pos: [lx, 1.85, -14.18], isDoor: false, bays: 3 });
   }
   for (const ux of [-3.1, 0, 3.1]) {
-    addMullionedWindowOrDoor(g, { width: 2.1, height: 1.25, pos: [ux, 3.78, -14.18], isDoor: false, bays: 4 });
+    addMullionedWindowOrDoor(g, { width: 2.1, height: 1.45, pos: [ux, 4.45, -14.18], isDoor: false, bays: 4 });
   }
-  localBox(g, [2.45, 0.48, 0.14], [0, 4.68, -14.10], lm.plaqueQingfeng);
-  roof(g, 13.0, 6.4, 1.10, [0, 2.68, -16.8], mats, lm.greyTileRoof);
-  roof(g, 12.4, 6.0, 1.85, [0, 5.02, -16.8], mats, lm.greyTileRoof);
+  localBox(g, [2.55, 0.54, 0.14], [0, 5.45, -14.10], lm.plaqueQingfeng);
+  roof(g, 13.0, 6.4, 1.22, [0, 3.22, -16.8], mats, lm.greyTileRoof);
+  roof(g, 12.4, 6.0, 1.95, [0, 5.92, -16.8], mats, lm.greyTileRoof);
 
   const halfExt = Math.max(compW, compL) * 0.5 + 2;
   groundAt.addPavedZone?.(x - halfExt, x + halfExt, z - halfExt, z + halfExt);
@@ -892,17 +906,32 @@ export function buildSongYamenCompound({
     kind: 'yamen-compound',
     ref: g,
   });
-  // 1) 正堂实体青石台基墩体（严防从台基侧面/底下穿模！）+ 分片四壁碰撞体（中辟 4.2m 宽阔敞门洞，主角可直接踏步入公堂观瞻包公断案陈设！）
-  pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, 0, -0.35, -7.6, 15.0, hallY + 0.14, 9.2);
-  pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, 0, hallY - 0.05, -11.42, 13.6, 4.2, 0.55); // 北背墙
-  pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, -6.61, hallY - 0.05, -7.6, 0.55, 4.2, 8.0); // 西侧墙
-  pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, 6.61, hallY - 0.05, -7.6, 0.55, 4.2, 8.0);  // 东侧墙
-  pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, -4.45, hallY - 0.05, -3.79, 4.6, 4.2, 0.55); // 南前左墙
-  pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, 4.45, hallY - 0.05, -3.79, 4.6, 4.2, 0.55);  // 南前右墙
-  pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, 0, hallY + 3.65, -7.6, 14.0, 2.8, 8.6);      // 大殿屋顶防飞穿
-  pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, 0, -0.2, -16.8, 11.4, 6.8, 5.0);
-  pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, -10.8, -0.2, -0.5, 4.2, 3.6, 15.0);
-  pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, 10.8, -0.2, -0.5, 4.2, 3.6, 15.0);
+  // 1) 正堂台基实心石墩 + 分片四壁防穿模碰撞体（中辟 4.2m 宽阔敞门洞，所有家具柱壁皆不可穿模！）
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 0, -0.35, -7.6, 15.0, hallY + 0.18, 9.2);
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 0, hallY - 0.05, -11.42, 13.6, hallH + 0.3, 0.62); // 北背墙
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, -6.61, hallY - 0.05, -7.6, 0.62, hallH + 0.3, 8.0); // 西侧墙
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 6.61, hallY - 0.05, -7.6, 0.62, hallH + 0.3, 8.0);  // 东侧墙
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, -4.45, hallY - 0.05, -3.79, 4.65, hallH + 0.3, 0.62); // 南前左墙
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 4.45, hallY - 0.05, -3.79, 4.65, hallH + 0.3, 0.62);  // 南前右墙
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 0, hallY + hallH - 0.15, -7.6, 14.2, 3.2, 8.8);       // 大殿屋顶防飞穿
+  // 2) 后堂清风楼 + 精准对齐的「东西六曹科房 / 西堂 / 东堂」(x = ±12.0!)
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 0, -0.2, -16.8, 11.8, 7.6, 5.4);
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, -12.0, -0.2, -0.5, 4.5, 4.9, 15.0);
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 12.0, -0.2, -0.5, 4.5, 4.9, 15.0);
+  // 3) 四周院墙、头门两翼、仪门两翼、照壁、鼓亭/申明亭与戒石碑实心防穿模碰撞体（保留头门/仪门中轴大门洞畅行！）
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, -15.6, -0.2, -2.5, 0.65, wallH + 0.4, 36.2); // 西院墙
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 15.6, -0.2, -2.5, 0.65, wallH + 0.4, 36.2);  // 东院墙
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 0, -0.2, -20.5, 31.8, wallH + 0.4, 0.65);    // 北院墙
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, -9.8, -0.2, 14.2, 8.6, wallH + 0.4, 0.65);   // 南西院墙
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 9.8, -0.2, 14.2, 8.6, wallH + 0.4, 0.65);    // 南东院墙
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, -3.325, -0.2, 14.2, 3.85, 4.6, 4.3);         // 头门西厢
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 3.325, -0.2, 14.2, 3.85, 4.6, 4.3);          // 头门东厢
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, -2.65, -0.2, 6.8, 2.95, 4.0, 3.1);           // 仪门西厢
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 2.65, -0.2, 6.8, 2.95, 4.0, 3.1);            // 仪门东厢
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 0, -0.2, 20.2, 11.2, 4.1, 0.78);             // 八字照壁
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, -8.6, -0.2, 17.4, 2.6, 3.8, 2.6);            // 鸣冤鼓亭
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 8.6, -0.2, 17.4, 2.6, 3.8, 2.6);             // 申明亭
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 0, -0.2, 1.4, 1.65, 2.4, 0.62);              // 御箴戒石碑
 
   return { group: g, x, y: baseG, z, scale, yaw, kind: 'yamen-compound' };
 }

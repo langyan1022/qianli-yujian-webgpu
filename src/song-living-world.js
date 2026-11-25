@@ -2626,26 +2626,31 @@ export function createSongLivingWorld({
       }
     }
 
-    // 4. 更新万家炊烟柔和升腾
+    // 4. 更新万家炊烟柔和升腾（仅在三餐生火做饭时段升烟，非饭点自动隐去零开销！）
     {
-      const sAttr = smokeGeo.attributes.position;
-      let dirty = false;
-      for (let i = 0; i < smokeAnchors.length; i++) {
-        const s = smokeAnchors[i];
-        if (hasViewer) {
-          const dx = s.baseX - vx, dz = s.baseZ - vz;
-          if (dx * dx + dz * dz > AIR_CULL_R2) continue;
+      const sFactor = Number.isFinite(currentSmokeFactor) ? Math.max(0, Math.min(1, currentSmokeFactor)) : 1;
+      urbanSmokePoints.visible = sFactor > 0.01;
+      smokeMat.opacity = 0.26 * sFactor;
+      if (urbanSmokePoints.visible) {
+        const sAttr = smokeGeo.attributes.position;
+        let dirty = false;
+        for (let i = 0; i < smokeAnchors.length; i++) {
+          const s = smokeAnchors[i];
+          if (hasViewer) {
+            const dx = s.baseX - vx, dz = s.baseZ - vz;
+            if (dx * dx + dz * dz > AIR_CULL_R2) continue;
+          }
+          dirty = true;
+          const u = (s.phase + elapsed * s.riseSpeed) % 1;
+          sAttr.setXYZ(
+            i,
+            s.baseX + u * s.driftX + Math.sin(elapsed * 0.8 + i) * 0.65 * u,
+            s.baseY + u * 15.5,
+            s.baseZ + u * s.driftZ + Math.cos(elapsed * 0.7 + i * 1.3) * 0.55 * u,
+          );
         }
-        dirty = true;
-        const u = (s.phase + elapsed * s.riseSpeed) % 1;
-        sAttr.setXYZ(
-          i,
-          s.baseX + u * s.driftX + Math.sin(elapsed * 0.8 + i) * 0.65 * u,
-          s.baseY + u * 15.5,
-          s.baseZ + u * s.driftZ + Math.cos(elapsed * 0.7 + i * 1.3) * 0.55 * u,
-        );
+        if (dirty) sAttr.needsUpdate = true;
       }
-      if (dirty) sAttr.needsUpdate = true;
     }
 
     // 4b. 近景 26m~32m 赤狐 / 中华田园犬·大黄 / 深山大灰狼按需懒建真实骨骼 SkinnedMesh + 步频速度严格同步！
@@ -2866,20 +2871,28 @@ export function createSongLivingWorld({
     }
   }
 
+  let currentSmokeFactor = 1;
   applyTransforms(0, null, 0);
 
   let elapsed = 0;
   let lastCompactVx = Infinity;
   let lastCompactVz = Infinity;
-  function update(dt, viewerPos = null) {
+  function update(dt, viewerPos = null, smokeFactor = 1) {
     if (!Number.isFinite(dt) || dt < 0) return;
+    const nextSmoke = Number.isFinite(smokeFactor) ? Math.max(0, Math.min(1, smokeFactor)) : 1;
+    const smokeChanged = Math.abs(nextSmoke - currentSmokeFactor) > 0.01;
+    currentSmokeFactor = nextSmoke;
+    urbanSmokePoints.visible = currentSmokeFactor > 0.01;
+    smokeMat.opacity = 0.26 * currentSmokeFactor;
     if (dt === 0) {
-      if (viewerPos && Number.isFinite(viewerPos.x) && Number.isFinite(viewerPos.z)) {
-        const dx = viewerPos.x - lastCompactVx;
-        const dz = viewerPos.z - lastCompactVz;
-        if (dx * dx + dz * dz > 64) {
-          lastCompactVx = viewerPos.x;
-          lastCompactVz = viewerPos.z;
+      if (smokeChanged || (viewerPos && Number.isFinite(viewerPos.x) && Number.isFinite(viewerPos.z))) {
+        const dx = viewerPos ? (viewerPos.x - lastCompactVx) : 0;
+        const dz = viewerPos ? (viewerPos.z - lastCompactVz) : 0;
+        if (smokeChanged || dx * dx + dz * dz > 64) {
+          if (viewerPos) {
+            lastCompactVx = viewerPos.x;
+            lastCompactVz = viewerPos.z;
+          }
           applyTransforms(elapsed, viewerPos, 0);
         }
       }

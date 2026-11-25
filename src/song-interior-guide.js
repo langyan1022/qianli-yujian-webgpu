@@ -429,9 +429,9 @@ export function computeTempleEnterableEntry({ id, name, shortName, region, desc,
   const baseY = temple.y ?? 20;
   const yRear = temple.yRear ?? 1.4;
   const hallFloorY = temple.hallFloorY ?? (yRear + 0.86);
-  const [doorX, doorZ] = toW(0, -4.35);
+  const [doorX, doorZ] = toW(0, -3.75);
   const [labelX, labelZ] = toW(0, -8.8);
-  const [arrX, arrZ] = toW(0, -1.75);
+  const [arrX, arrZ] = toW(0, -1.55);
   return {
     id,
     name,
@@ -441,10 +441,40 @@ export function computeTempleEnterableEntry({ id, name, shortName, region, desc,
     region,
     desc,
     doorPos: [doorX, baseY + hallFloorY, doorZ],
-    labelPos: [labelX, baseY + hallFloorY + 11.2, labelZ],
+    labelPos: [labelX, baseY + hallFloorY + 12.2, labelZ],
     arrivalPos: [arrX, baseY + yRear + 0.16, arrZ],
     arrivalYaw: yaw,
-    haloRadius: 2.05,
+    haloRadius: 2.15,
+  };
+}
+
+/**
+ * 依据 createSongMountainSanctuaries 返回的道宫实际落位参数，精准计算深山三进玄门道宫「三清宝殿」可步入导引坐标。
+ */
+export function computeAbbeyEnterableEntry({ id, name, shortName, region, desc, abbey }) {
+  if (!abbey) return null;
+  const yaw = abbey.yaw ?? 0;
+  const cY = Math.cos(yaw), sY = Math.sin(yaw);
+  const toW = (lx, lz) => [abbey.x + lx * cY + lz * sY, abbey.z - lx * sY + lz * cY];
+  const baseY = abbey.y ?? 20;
+  const yRear = abbey.yRear ?? 1.4;
+  const hallFloorY = abbey.hallFloorY ?? (yRear + 0.86);
+  const [doorX, doorZ] = toW(0, -3.75);
+  const [labelX, labelZ] = toW(0, -8.8);
+  const [arrX, arrZ] = toW(0, -1.55);
+  return {
+    id,
+    name,
+    shortName: shortName || name,
+    seal: '玄门道宫',
+    sealShort: '可步入',
+    region,
+    desc,
+    doorPos: [doorX, baseY + hallFloorY, doorZ],
+    labelPos: [labelX, baseY + hallFloorY + 12.2, labelZ],
+    arrivalPos: [arrX, baseY + yRear + 0.16, arrZ],
+    arrivalYaw: yaw,
+    haloRadius: 2.15,
   };
 }
 

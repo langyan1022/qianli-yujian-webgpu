@@ -206,7 +206,10 @@ function createSurfaceYResolver(groundAt, waterGuard) {
         const across = b.alongZ ? Math.abs(x - b.bx) : Math.abs(z - b.bz);
         if (across <= b.halfW + 0.8 && Math.abs(along) <= b.halfSpan) {
           const t = (along + b.halfSpan) / b.span;
-          return baseCityY + Math.sin(t * Math.PI) * b.rise + 0.035;
+          const deckY = baseCityY + Math.sin(t * Math.PI) * b.rise + 0.035;
+          // 州桥/龙津桥等御街主桥与 2.885m 御石路面平顺接轨，彻底消除桥脚 2.885 -> 2.775m 洼陷！
+          if (b.bx === 0 && b.alongZ) return Math.max(2.885, deckY);
+          return deckY;
         }
       }
     }

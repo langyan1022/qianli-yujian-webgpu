@@ -886,6 +886,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     addFloweringBlossomTree,
     addGardenLanternPost,
     addSongGardenPavilion,
+    shangqingPalaceRef,
   } = buildBianliangPalaceAndGardens(blCtx);
   Object.assign(blCtx, { buildSongImperialHall, addFloweringBlossomTree, addGardenLanternPost, addSongGardenPavilion });
 
@@ -1046,6 +1047,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     jiaofangDancers,
     jiaofangMusicians,
     kaifengYamenRef,
+    daXiangguoRef,
   } = buildBianliangLandmarks(blCtx);
   Object.assign(blCtx, { reservedLandmarks, reserveBox, buildSongCaiLouHuanMen });
 
@@ -1507,9 +1509,10 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
   };
 
   const walkWaterYAt = (x, z) => {
-    if (groundAt.isInPalaceCanal?.(x, z, 0)) return 3.68;
-    if (livingCrowd.waterGuard?.isInYujieDitch?.(x, z, 0.25) || isInJiaofangLotusPool(x, z)) return 2.96;
-    if (groundAt.isInUrbanCreek?.(x, z, 0)) return 2.94;
+    // 严格与 isWalkWaterAt 同口径：仅在实际水域沟槽内返回抬升水面高度，绝不误把干燥桥头/御道边石判作 2.96m 水面卡死马车！
+    if (groundAt.isInPalaceCanal?.(x, z, -0.25)) return 3.68;
+    if (livingCrowd.waterGuard?.isInYujieDitch?.(x, z, -0.36) || isInJiaofangLotusPool(x, z)) return 2.96;
+    if (groundAt.isInUrbanCreek?.(x, z, -0.35)) return 2.94;
     return 0.0;
   };
 
@@ -2862,7 +2865,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     fxTick++;
     fxDtAccum += dt;
     if (!hasCam || fxTick % 3 === 0 || fxTick <= 2) {
-      atmosphereFX.update(fxDtAccum, time, nf);
+      atmosphereFX.update(fxDtAccum, time, nf, timeState?.hour, getGlobalWindState().rain);
       fxDtAccum = 0;
     }
 
@@ -2904,6 +2907,34 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
   };
 
   const enterableHalls = [
+    daXiangguoRef ? {
+      id: 'bianliang-daxiangguosi-hall',
+      name: '大相国寺 · 三进大雄宝殿',
+      shortName: '大相国寺',
+      seal: '皇家大刹',
+      sealShort: '三进大殿',
+      region: '州桥东 · 汴河北岸',
+      desc: '北宋天下第一皇家大刹！三进宏阔殿宇皆可步入：穿堂「天王宝殿」-> 宏伟重檐「大雄宝殿」（横三世佛巨像）-> 后进「资圣藏经宝阁」（观音与满架龙藏经橱）。',
+      doorPos: daXiangguoRef.mainDoorPos,
+      labelPos: daXiangguoRef.mainLabelPos,
+      arrivalPos: daXiangguoRef.arrivalPos,
+      arrivalYaw: 0,
+      haloRadius: 2.85,
+    } : null,
+    shangqingPalaceRef ? {
+      id: 'bianliang-shangqing-palace',
+      name: '上清宝箓宫 · 三进三清宝殿',
+      shortName: '上清宝箓宫',
+      seal: '玄门道宫',
+      sealShort: '三进道宫',
+      region: '艮岳西北 · 皇家道观',
+      desc: '宋徽宗敕建皇家第一玄门大道观！三进碧瓦仙殿皆可步入：穿堂「灵官宝殿」-> 重檐「三清宝殿」（三清尊神、太极八卦玉地与七星长明灯）-> 后进「玉皇通明宝阁」。',
+      doorPos: shangqingPalaceRef.mainDoorPos,
+      labelPos: shangqingPalaceRef.mainLabelPos,
+      arrivalPos: shangqingPalaceRef.arrivalPos,
+      arrivalYaw: 0,
+      haloRadius: 2.65,
+    } : null,
     {
       id: 'bianliang-fanlou-hall',
       name: '樊楼 · 正殿大堂',

@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { getCurvedXieshanRoofGeometries } from '../song-architecture-kit.js';
+import { getCurvedXieshanRoofGeometries, finalizeWalkableArchitectureSurfaces } from '../song-architecture-kit.js';
 import { buildRealisticSongTreeGroup } from '../bianliang-realism-kit.js';
 
 export function createSeededRng(seedStart = 9602800) {
@@ -137,6 +137,8 @@ function staticMaterialCanonicalKey(mat, protectedSet) {
 
 export function consolidateGroupByMaterial(rootGroup, protectedMaterials = null) {
   rootGroup.updateMatrixWorld(true);
+  // 合并移除子网格与空 Group 前先锁定所有已注册石阶与台基的世界坐标，彻底根除合批后阶梯下陷！
+  finalizeWalkableArchitectureSurfaces();
   const protectedSet = protectedMaterials ? new Set(protectedMaterials) : null;
   const canonicalMatByKey = new Map();
   const buckets = new Map(); // canonicalMat -> { mat, useVertexTint, entries: [{ mesh, rawMat }] }

@@ -21,7 +21,14 @@ import {
   getSongCityWallMaterials,
   addBatteredBrickBlock,
 } from './song-city-wall-kit.js';
-import { addOpenCarvedDoors, furnishTempleBuddhaHall } from './song-interiors.js';
+import {
+  addOpenCarvedDoors,
+  furnishTempleBuddhaHall,
+  furnishDaoistSanqingHall,
+  furnishTianwangOrLingguanHall,
+  furnishRearSanctumHall,
+} from './song-interiors.js';
+import { pushLocalObbCollider } from './landmarks/song-landmark-materials.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -304,6 +311,7 @@ export function createSongMountainSanctuaries({
     let yFore = 0;
     let yMid = 0.68;
     let yRear = 1.62;
+    let yBack = 2.65;
     const sampleGroundRange = (lxList, lzList) => {
       let minG = Infinity;
       let maxG = -Infinity;
@@ -322,9 +330,11 @@ export function createSongMountainSanctuaries({
       const foreRange = sampleGroundRange([-11.2, -5.5, 0, 5.5, 11.2], [8.0, 11.0, 13.8]);
       const midRange = sampleGroundRange([-14.0, -7.0, 0, 7.0, 14.0], [-3.2, 2.5, 8.0]);
       const rearRange = sampleGroundRange([-14.0, -7.0, 0, 7.0, 14.0], [-15.4, -9.1, -3.0]);
+      const backRange = sampleGroundRange([-13.0, -6.5, 0, 6.5, 13.0], [-26.2, -20.6, -15.2]);
       yFore = Math.max(0, foreRange.maxG - baseY + 0.30);
       yMid = Math.max(yFore + 0.68, midRange.maxG - baseY + 0.30);
       yRear = Math.max(yMid + 0.94, rearRange.maxG - baseY + 0.30);
+      yBack = Math.max(yRear + 1.05, backRange.maxG - baseY + 0.32);
     }
 
     if (hanging) {
@@ -362,13 +372,34 @@ export function createSongMountainSanctuaries({
       box(grp, [27.2, 0.12, 11.0], [0, yMid + 0.06, 2.45], sanctuaryMats.stoneBase);
       registerWalkablePlatform(grp, { x: 0, z: 2.45, width: 27.2, depth: 11.0, topY: yMid + 0.12 });
 
-      // 3) 后进崇台（大殿台基 z ∈ [-15.2, -3.0], 宽 27.6m）
+      // 3) 后进主殿崇台（大雄宝殿 / 三清宝殿台基 z ∈ [-15.2, -3.0], 宽 28.0m）
       const rearMinG = sampleMinGround([-13.8, 0, 13.8], [-15.2, -9.1, -3.0]);
       const rearDrop = clamp((baseY + yRear) - rearMinG + 2.8, 2.8, 22.0);
-      addBatteredBrickBlock(grp, [27.6, rearDrop, 12.2], [0, yRear - rearDrop * 0.5, -9.1], wallKitMats.northAshlarBrick, { batterRatio: 0.84, uvTileMeters: 2.15 });
-      box(grp, [28.0, 0.24, 12.5], [0, yRear - 0.08, -9.1], sanctuaryMats.stoneLight);
-      box(grp, [27.2, 0.12, 12.0], [0, yRear + 0.06, -9.1], sanctuaryMats.stoneBase);
-      registerWalkablePlatform(grp, { x: 0, z: -9.1, width: 27.2, depth: 12.0, topY: yRear + 0.12 });
+      addBatteredBrickBlock(grp, [28.0, rearDrop, 12.2], [0, yRear - rearDrop * 0.5, -9.1], wallKitMats.northAshlarBrick, { batterRatio: 0.84, uvTileMeters: 2.15 });
+      box(grp, [28.4, 0.24, 12.5], [0, yRear - 0.08, -9.1], sanctuaryMats.stoneLight);
+      box(grp, [27.6, 0.12, 12.0], [0, yRear + 0.06, -9.1], sanctuaryMats.stoneBase);
+      registerWalkablePlatform(grp, { x: 0, z: -9.1, width: 27.6, depth: 12.0, topY: yRear + 0.12 });
+
+      // 4) 第三进后阁高台（藏经宝阁 / 玉皇宝阁崇台 z ∈ [-26.2, -15.2], 宽 26.8m，令名山古刹/道宫呈宏大三重大殿叠进！）
+      const backMinG = sampleMinGround([-13.0, 0, 13.0], [-26.2, -20.6, -15.2]);
+      const backDrop = clamp((baseY + yBack) - backMinG + 2.8, 2.8, 24.0);
+      addBatteredBrickBlock(grp, [26.8, backDrop, 11.0], [0, yBack - backDrop * 0.5, -20.7], wallKitMats.northAshlarBrick, { batterRatio: 0.84, uvTileMeters: 2.15 });
+      box(grp, [27.2, 0.24, 11.4], [0, yBack - 0.08, -20.7], sanctuaryMats.stoneLight);
+      box(grp, [26.4, 0.12, 10.8], [0, yBack + 0.06, -20.7], sanctuaryMats.stoneBase);
+      registerWalkablePlatform(grp, { x: 0, z: -20.7, width: 26.4, depth: 10.8, topY: yBack + 0.12 });
+      // 东西双侧石阶由二进大殿两侧绕廊登临三进后阁（x = ±10.2, z = -15.2 -> -13.0）
+      for (const sSide of [-1, 1]) {
+        buildSongSteppedApproach(grp, {
+          x: sSide * 10.2,
+          zStart: -15.25,
+          yStart: yBack + 0.10,
+          zEnd: -12.65,
+          yEnd: yRear + 0.10,
+          width: 2.8,
+          withSpiritWay: false,
+          fixedSpan: true,
+        });
+      }
 
       // 四周坡脚自然斧劈皴山石簇（高低双层叠护条石护坡脚线，宛若从青绿山岩自然生长而出！）
       addCraggyCliffBoulders(grp, -9.6, yFore - Math.min(foreDrop * 0.62, 4.2), 12.8, { count: 6, spreadX: 3.8, spreadZ: 2.4, scale: 2.25, seed: seed + 3 });
@@ -427,20 +458,27 @@ export function createSongMountainSanctuaries({
     };
 
     // 前院墙（留山门/牌坊缺口 ±4.4m）
-    buildCappedWall(9.0, 1.95, -9.0, yMid + 0.08, 8.1, 0);
-    buildCappedWall(9.0, 1.95, 9.0, yMid + 0.08, 8.1, 0);
-    // 东西两侧中庭院墙与后进院墙（随台基高差自然跌落）
+    buildCappedWall(9.0, 2.65, -9.0, yMid + 0.08, 8.1, 0);
+    buildCappedWall(9.0, 2.65, 9.0, yMid + 0.08, 8.1, 0);
+    // 东西两侧中庭院墙、主殿院墙与第三进后阁院墙（随台基高差自然跌落）
     for (const side of [-1, 1]) {
-      buildCappedWall(11.4, 2.05, side * 13.4, yMid + 0.08, 2.4, Math.PI * 0.5);
-      buildCappedWall(12.2, 2.15, side * 13.4, yRear + 0.08, -9.1, Math.PI * 0.5);
+      buildCappedWall(11.4, 2.75, side * 13.6, yMid + 0.08, 2.4, Math.PI * 0.5);
+      buildCappedWall(12.2, 2.85, side * 13.6, yRear + 0.08, -9.1, Math.PI * 0.5);
+      if (!hanging) {
+        buildCappedWall(11.2, 2.85, side * 13.2, yBack + 0.08, -20.6, Math.PI * 0.5);
+      }
     }
     // 后院墙
-    buildCappedWall(27.0, 2.20, 0, yRear + 0.08, -15.0, 0);
+    if (hanging) {
+      buildCappedWall(27.0, 2.65, 0, yRear + 0.08, -15.0, 0);
+    } else {
+      buildCappedWall(26.8, 2.85, 0, yBack + 0.08, -26.0, 0);
+    }
 
     // 中轴御道白石铺装
-    box(grp, [3.6, 0.06, 8.2], [0, yMid + 0.13, 3.2], sanctuaryMats.stoneLight);
+    box(grp, [3.8, 0.06, 8.2], [0, yMid + 0.13, 3.2], sanctuaryMats.stoneLight);
 
-    return { yFore: yFore + 0.12, yMid: yMid + 0.12, yRear: yRear + 0.12 };
+    return { yFore: yFore + 0.12, yMid: yMid + 0.12, yRear: yRear + 0.12, yBack: yBack + 0.12 };
   }
 
   const mountainTrails = [];
@@ -1227,32 +1265,36 @@ export function createSongMountainSanctuaries({
     grp.rotation.y = yaw;
     staticGroup.add(grp);
 
-    const { yFore, yMid, yRear } = buildSteppedMountainTerraces(grp, tx, tz, yaw, baseY, {
+    const { yFore, yMid, yRear, yBack } = buildSteppedMountainTerraces(grp, tx, tz, yaw, baseY, {
       hanging: spec.hanging,
       seed: tIdx * 13 + 1,
       wallColorMat: sanctuaryMats.templeOchreWall,
     });
+    const pushCol = (lx, ly0, lz, w, h, d) => pushLocalObbCollider(colliders, tx, tz, baseY, yaw, 1, lx, ly0, lz, w, h, d);
+    const colTx = { ox: tx, oz: tz, baseY, yaw, scale: 1 };
 
-    // (A) 山门天王殿（跨立于中庭前沿 z = 8.1）：中央真正贯通敞开 2.4m 门洞 + 内启双扇朱漆板门 + 须弥座镇门石狮！
+    // (A) 第一进「山门天王殿」（跨立于中庭前沿 z = 8.1）：中央真正贯通敞开 3.0m 门洞 + 内启双扇朱漆板门 + 镇门石狮！
     const gateZ = 8.1;
+    const gateH = 3.85;
     for (const side of [-1, 1]) {
-      box(grp, [3.35, 3.05, 4.4], [side * 2.925, yMid + 1.52, gateZ], sanctuaryMats.templeOchreWall);
+      box(grp, [3.35, gateH, 4.4], [side * 3.175, yMid + gateH * 0.5, gateZ], sanctuaryMats.templeOchreWall);
+      pushCol(side * 3.175, yMid - 0.1, gateZ, 3.45, gateH + 0.5, 4.5);
     }
-    box(grp, [2.52, 0.62, 4.4], [0, yMid + 2.74, gateZ], sanctuaryMats.templeOchreWall);
+    box(grp, [3.02, 0.85, 4.4], [0, yMid + gateH - 0.425, gateZ], sanctuaryMats.templeOchreWall);
     for (const side of [-1, 1]) {
-      const leaf = box(grp, [1.06, 2.32, 0.09], [side * 1.12, yMid + 1.18, gateZ + 1.45], sanctuaryMats.vermilion);
+      const leaf = box(grp, [1.22, 2.85, 0.09], [side * 1.36, yMid + 1.44, gateZ + 1.45], sanctuaryMats.vermilion);
       leaf.rotation.y = side * 1.18;
     }
-    for (const gx of [-4.2, -1.6, 1.6, 4.2]) {
+    for (const gx of [-4.6, -1.75, 1.75, 4.6]) {
       for (const gz of [gateZ - 2.05, gateZ + 2.05]) {
-        beam(grp, [gx, yMid, gz], [gx, yMid + 3.12, gz], 0.13, sanctuaryMats.vermilion, 8);
+        beam(grp, [gx, yMid, gz], [gx, yMid + gateH + 0.06, gz], 0.14, sanctuaryMats.vermilion, 8);
       }
     }
-    for (const sx of [-2.85, 2.85]) {
-      addMullionedWindowOrDoor(grp, { width: 1.45, height: 1.35, pos: [sx, yMid + 1.62, gateZ + 2.22], isDoor: false, bays: 3 });
+    for (const sx of [-3.1, 3.1]) {
+      addMullionedWindowOrDoor(grp, { width: 1.50, height: 1.58, pos: [sx, yMid + 2.02, gateZ + 2.22], isDoor: false, bays: 3 });
     }
-    addFramedPlaque(grp, [0, yMid + 2.82, gateZ + 2.28], 2.05, 0.52, 0, spec.name || '靈巖古剎');
-    roof(grp, 10.6, 5.8, 2.25, [0, yMid + 3.10, gateZ], mats, sanctuaryMats.templeAmberTile);
+    addFramedPlaque(grp, [0, yMid + gateH - 0.35, gateZ + 2.28], 2.25, 0.56, 0, spec.name || '靈巖古剎');
+    roof(grp, 11.4, 6.0, 2.35, [0, yMid + gateH + 0.08, gateZ], mats, sanctuaryMats.templeAmberTile);
 
     // 前坪御道两侧：精雕宋式卷毛蹲狮一对 + 抱鼓石一对！
     const lionHolder = new THREE.Group();
@@ -1262,138 +1304,216 @@ export function createSongMountainSanctuaries({
     const drumHolder = new THREE.Group();
     drumHolder.position.set(0, yMid, 0);
     grp.add(drumHolder);
-    addSongDrumStonePair(drumHolder, gateZ + 2.45, 1.55, 0.88);
+    addSongDrumStonePair(drumHolder, gateZ + 2.45, 1.75, 0.88);
 
-    // (B) 晨钟暮鼓二楼（中庭东西两侧 x = ±8.8, z = 3.2）：青石束腰须弥高台 + 平坐勾栏 + 九脊歇山飞檐 + 悬钟大鼓
+    // (B) 晨钟暮鼓二楼（中庭东西两侧 x = ±9.0, z = 3.2）：青石束腰须弥高台 + 平坐勾栏 + 九脊歇山飞檐 + 悬钟大鼓
     for (const side of [-1, 1]) {
-      const bx = side * 8.8, bz = 3.2;
-      box(grp, [4.6, 1.55, 4.6], [bx, yMid + 0.78, bz], sanctuaryMats.stoneBase);
-      box(grp, [4.85, 0.20, 4.85], [bx, yMid + 1.60, bz], sanctuaryMats.stoneLight);
-      addStoneBalustradeRun(grp, [bx - 2.2, bz + 2.25], [bx + 2.2, bz + 2.25], yMid + 1.70, 2.2);
+      const bx = side * 9.0, bz = 3.2;
+      box(grp, [4.6, 1.65, 4.6], [bx, yMid + 0.825, bz], sanctuaryMats.stoneBase);
+      box(grp, [4.85, 0.20, 4.85], [bx, yMid + 1.70, bz], sanctuaryMats.stoneLight);
+      addStoneBalustradeRun(grp, [bx - 2.2, bz + 2.25], [bx + 2.2, bz + 2.25], yMid + 1.80, 2.2);
       for (const px of [-1.75, 1.75]) {
         for (const pz of [-1.75, 1.75]) {
-          beam(grp, [bx + px, yMid + 1.70, bz + pz], [bx + px, yMid + 4.25, bz + pz], 0.11, sanctuaryMats.vermilion, 8);
+          beam(grp, [bx + px, yMid + 1.80, bz + pz], [bx + px, yMid + 4.75, bz + pz], 0.12, sanctuaryMats.vermilion, 8);
         }
       }
       if (side < 0) {
-        addMesh(grp, new THREE.CylinderGeometry(0.42, 0.64, 1.05, 12), sanctuaryMats.bronze, [bx, yMid + 2.95, bz]);
+        addMesh(grp, new THREE.CylinderGeometry(0.42, 0.64, 1.05, 12), sanctuaryMats.bronze, [bx, yMid + 3.25, bz]);
       } else {
-        addMesh(grp, new THREE.CylinderGeometry(0.58, 0.58, 0.88, 12), sanctuaryMats.vermilion, [bx, yMid + 2.98, bz], [0, 0, Math.PI * 0.5]);
-        addMesh(grp, new THREE.CylinderGeometry(0.59, 0.59, 0.90, 12), sanctuaryMats.marbleWarm, [bx, yMid + 2.98, bz], [0, 0, Math.PI * 0.5]);
+        addMesh(grp, new THREE.CylinderGeometry(0.58, 0.58, 0.88, 12), sanctuaryMats.vermilion, [bx, yMid + 3.28, bz], [0, 0, Math.PI * 0.5]);
+        addMesh(grp, new THREE.CylinderGeometry(0.59, 0.59, 0.90, 12), sanctuaryMats.marbleWarm, [bx, yMid + 3.28, bz], [0, 0, Math.PI * 0.5]);
       }
-      roof(grp, 5.8, 5.8, 2.05, [bx, yMid + 4.22, bz], mats, sanctuaryMats.templeAmberTile);
+      roof(grp, 5.8, 5.8, 2.15, [bx, yMid + 4.72, bz], mats, sanctuaryMats.templeAmberTile);
+      pushCol(bx, yMid - 0.1, bz, 4.8, 6.8, 4.8);
     }
 
-    // (C) 东西禅堂配殿（x = ±9.6, z = -3.6）
+    // (C) 东西禅堂配殿（罗汉堂 / 伽蓝殿，按 1.78m 真人比例拔高至 3.65m 檐高 + 2.65m 雕花大门 + 实心碰撞！）
     for (const side of [-1, 1]) {
-      const wx0 = side * 9.6, wz0 = -3.6;
+      const wx0 = side * 10.2, wz0 = -3.4;
       box(grp, [4.4, 0.42, 7.6], [wx0, yMid + 0.21, wz0], sanctuaryMats.stoneBase);
-      box(grp, [4.0, 2.75, 7.2], [wx0, yMid + 1.78, wz0], sanctuaryMats.plasterWall);
+      box(grp, [4.0, 3.65, 7.2], [wx0, yMid + 2.24, wz0], sanctuaryMats.plasterWall);
       for (const dz of [-2.4, 0, 2.4]) {
         addMullionedWindowOrDoor(grp, {
-          width: 1.35,
-          height: dz === 0 ? 2.15 : 1.35,
-          pos: [wx0 - side * 2.02, yMid + (dz === 0 ? 1.50 : 1.78), wz0 + dz],
+          width: 1.48,
+          height: dz === 0 ? 2.65 : 1.56,
+          pos: [wx0 - side * 2.02, yMid + (dz === 0 ? 1.76 : 2.30), wz0 + dz],
           rotY: -side * Math.PI * 0.5,
           isDoor: dz === 0,
           bays: 3,
         });
       }
-      const r = roof(grp, 7.8, 5.0, 1.75, [wx0, yMid + 3.16, wz0], mats, sanctuaryMats.slateTile);
+      const r = roof(grp, 7.8, 5.2, 1.85, [wx0, yMid + 4.08, wz0], mats, sanctuaryMats.slateTile);
       r.rotation.y = Math.PI * 0.5;
+      pushCol(wx0, yMid - 0.1, wz0, 4.5, 5.4, 7.6);
     }
 
-    // (D) 后进崇台：可步入精装重檐九脊歇山顶「大雄宝殿」（z = -8.8）—— 敞门登阶 + 金身如来莲台 + 博山香炉红烛蒲团！
+    // (D) 第二进主殿：宏伟可步入精装重檐九脊歇山顶「大雄宝殿」（横三世佛金身 + 4.6m 挑高 + 全套实心碰撞！）
     const hallZ = -8.8;
-    // 汉白玉束腰须弥殿座 + 前出月台勾栏 + 登殿宽幅青石踏道
-    box(grp, [15.8, 0.86, 10.6], [0, yRear + 0.43, hallZ], sanctuaryMats.stoneLight);
-    box(grp, [15.2, 0.42, 10.0], [0, yRear + 0.43, hallZ], sanctuaryMats.marbleWarm);
-    addStoneBalustradeRun(grp, [-7.6, hallZ + 5.15], [-2.7, hallZ + 5.15], yRear + 0.86, 2.4);
-    addStoneBalustradeRun(grp, [2.7, hallZ + 5.15], [7.6, hallZ + 5.15], yRear + 0.86, 2.4);
+    const isGrand = !spec.hanging;
+    const platW = isGrand ? 17.6 : 15.8;
+    const platD = isGrand ? 11.0 : 10.6;
+    const hallW = isGrand ? 15.6 : 13.2;
+    const hallD = isGrand ? 8.8 : 8.0;
+    const hallH = isGrand ? 4.65 : 4.25;
+    const doorOpenW = isGrand ? 4.2 : 3.8;
+    const sideWallW = (hallW - doorOpenW) * 0.5;
+    const sideWallX = (doorOpenW + sideWallW) * 0.5;
+
+    box(grp, [platW, 0.86, platD], [0, yRear + 0.43, hallZ], sanctuaryMats.stoneLight);
+    box(grp, [platW - 0.6, 0.42, platD - 0.6], [0, yRear + 0.43, hallZ], sanctuaryMats.marbleWarm);
+    addStoneBalustradeRun(grp, [-platW * 0.5 + 0.25, hallZ + platD * 0.5 - 0.15], [-2.7, hallZ + platD * 0.5 - 0.15], yRear + 0.86, 2.4);
+    addStoneBalustradeRun(grp, [2.7, hallZ + platD * 0.5 - 0.15], [platW * 0.5 - 0.25, hallZ + platD * 0.5 - 0.15], yRear + 0.86, 2.4);
 
     const hallFloorY = yRear + 0.86;
-    registerWalkablePlatform(grp, { x: 0, z: hallZ, width: 15.8, depth: 10.6, topY: hallFloorY, baseY: yRear });
+    registerWalkablePlatform(grp, { x: 0, z: hallZ, width: platW, depth: platD, topY: hallFloorY, baseY: yRear });
     buildSongSteppedApproach(grp, {
       x: 0,
-      zStart: hallZ + 5.25,
+      zStart: hallZ + platD * 0.5 - 0.05,
       yStart: hallFloorY,
-      zEnd: hallZ + 6.75,
+      zEnd: hallZ + platD * 0.5 + 1.55,
       yEnd: yRear + 0.08,
-      width: 4.6,
+      width: 4.8,
       withSpiritWay: false,
       stepMat: sanctuaryMats.stoneLight,
       railMat: sanctuaryMats.marbleWarm,
     });
-    // 下层中空殿身四壁（南面中辟 3.8m 大敞佛门！）与副阶朱柱廊
-    const tWt = 0.38;
-    box(grp, [13.2, 3.85, tWt], [0, hallFloorY + 1.92, hallZ - 3.81], sanctuaryMats.templeOchreWall);
-    box(grp, [tWt, 3.85, 8.0], [-6.41, hallFloorY + 1.92, hallZ], sanctuaryMats.templeOchreWall);
-    box(grp, [tWt, 3.85, 8.0], [6.41, hallFloorY + 1.92, hallZ], sanctuaryMats.templeOchreWall);
+    const tWt = 0.42;
+    box(grp, [hallW, hallH, tWt], [0, hallFloorY + hallH * 0.5, hallZ - hallD * 0.5 + tWt * 0.5], sanctuaryMats.templeOchreWall);
+    box(grp, [tWt, hallH, hallD], [-hallW * 0.5 + tWt * 0.5, hallFloorY + hallH * 0.5, hallZ], sanctuaryMats.templeOchreWall);
+    box(grp, [tWt, hallH, hallD], [hallW * 0.5 - tWt * 0.5, hallFloorY + hallH * 0.5, hallZ], sanctuaryMats.templeOchreWall);
     for (const side of [-1, 1]) {
-      box(grp, [4.7, 3.85, tWt], [side * 4.25, hallFloorY + 1.92, hallZ + 3.81], sanctuaryMats.templeOchreWall);
+      box(grp, [sideWallW, hallH, tWt], [side * sideWallX, hallFloorY + hallH * 0.5, hallZ + hallD * 0.5 - tWt * 0.5], sanctuaryMats.templeOchreWall);
     }
-    box(grp, [3.8, 0.90, tWt], [0, hallFloorY + 3.40, hallZ + 3.81], sanctuaryMats.vermilion);
-    addOpenCarvedDoors(grp, { cx: 0, floorY: hallFloorY, doorZ: hallZ + 3.81, openWidth: 3.6, doorHeight: 2.95, inwardSign: -1 });
+    box(grp, [doorOpenW, 1.25, tWt], [0, hallFloorY + hallH - 0.625, hallZ + hallD * 0.5 - tWt * 0.5], sanctuaryMats.vermilion);
+    addOpenCarvedDoors(grp, { cx: 0, floorY: hallFloorY, doorZ: hallZ + hallD * 0.5 - tWt * 0.5, openWidth: doorOpenW - 0.2, doorHeight: 3.35, inwardSign: -1 });
     furnishTempleBuddhaHall(grp, {
       cx: 0,
       floorY: hallFloorY,
       cz: hallZ,
-      width: 13.0,
-      depth: 7.8,
-      height: 3.85,
-      withPointLight: tIdx < 2,
+      width: hallW - 0.4,
+      depth: hallD - 0.4,
+      height: hallH,
+      tripleBuddha: isGrand,
+      statueScale: isGrand ? 1.06 : 1.0,
+      withPointLight: tIdx < 3,
+      colliders,
+      colliderTransform: colTx,
     });
-    for (const cx0 of [-6.8, -4.1, -2.10, 2.10, 4.1, 6.8]) {
-      for (const cz0 of [hallZ - 4.35, hallZ + 4.35]) {
-        beam(grp, [cx0, hallFloorY, cz0], [cx0, hallFloorY + 3.72, cz0], 0.16, sanctuaryMats.vermilion, 8);
+    const colXs = isGrand ? [-7.8, -5.0, -2.3, 2.3, 5.0, 7.8] : [-6.8, -4.1, -2.1, 2.1, 4.1, 6.8];
+    for (const cx0 of colXs) {
+      for (const cz0 of [hallZ - hallD * 0.5 - 0.35, hallZ + hallD * 0.5 + 0.35]) {
+        beam(grp, [cx0, hallFloorY, cz0], [cx0, hallFloorY + hallH - 0.12, cz0], 0.17, sanctuaryMats.vermilion, 8);
       }
     }
-    // 普拍枋与斗栱挑檐枋（架于室内藻井之上，确保殿内井口彩画藻井与朱漆大梁 100% 澄澈可见！）
-    box(grp, [14.0, 0.22, 9.0], [0, hallFloorY + 3.92, hallZ], sanctuaryMats.vermilion);
-    box(grp, [14.5, 0.20, 9.4], [0, hallFloorY + 4.12, hallZ], sanctuaryMats.cypressDark);
-    addFramedPlaque(grp, [0, hallFloorY + 3.40, hallZ + 4.02], 2.25, 0.54, 0, '大雄寶殿');
+    box(grp, [hallW + 1.0, 0.24, hallD + 1.1], [0, hallFloorY + hallH + 0.08, hallZ], sanctuaryMats.vermilion);
+    box(grp, [hallW + 1.5, 0.22, hallD + 1.5], [0, hallFloorY + hallH + 0.28, hallZ], sanctuaryMats.cypressDark);
+    addFramedPlaque(grp, [0, hallFloorY + hallH - 0.50, hallZ + hallD * 0.5 + 0.12], 2.55, 0.62, 0, '大雄寶殿');
 
-    // 大雄宝殿正立面：次间直棂花窗（中央大敞佛门直通殿内如来金身！）
-    for (const wx1 of [-5.1, 5.1]) {
+    for (const wx1 of [-hallW * 0.36, hallW * 0.36]) {
       addMullionedWindowOrDoor(grp, {
-        width: 1.75,
-        height: 1.65,
-        pos: [wx1, hallFloorY + 2.02, hallZ + 4.03],
+        width: 1.95,
+        height: 1.85,
+        pos: [wx1, hallFloorY + 2.32, hallZ + hallD * 0.5 + 0.06],
         isDoor: false,
         bays: 4,
       });
     }
 
-    // 下檐九脊歇山披檐 + 上层殿身 + 匾额 + 重檐九脊歇山大顶
-    roof(grp, 16.4, 11.0, 1.85, [0, hallFloorY + 3.78, hallZ], mats, sanctuaryMats.templeAmberTile);
-    box(grp, [10.6, 1.95, 6.4], [0, hallFloorY + 5.15, hallZ], sanctuaryMats.cypressDark);
-    for (const ux of [-3.2, 3.2]) {
+    roof(grp, hallW + 3.4, hallD + 3.2, 2.05, [0, hallFloorY + hallH - 0.06, hallZ], mats, sanctuaryMats.templeAmberTile);
+    box(grp, [hallW * 0.78, 2.25, hallD * 0.76], [0, hallFloorY + hallH + 1.55, hallZ], sanctuaryMats.cypressDark);
+    for (const ux of [-hallW * 0.24, hallW * 0.24]) {
       addMullionedWindowOrDoor(grp, {
-        width: 1.65,
-        height: 1.15,
-        pos: [ux, hallFloorY + 5.18, hallZ + 3.23],
+        width: 1.85,
+        height: 1.32,
+        pos: [ux, hallFloorY + hallH + 1.58, hallZ + hallD * 0.38 + 0.04],
         isDoor: false,
         bays: 4,
       });
     }
-    addFramedPlaque(grp, [0, hallFloorY + 5.38, hallZ + 3.30], 2.55, 0.64, 0, '大雄寶殿');
-    roof(grp, 14.2, 9.6, 2.95, [0, hallFloorY + 6.08, hallZ], mats, sanctuaryMats.templeAmberTile);
+    addFramedPlaque(grp, [0, hallFloorY + hallH + 1.82, hallZ + hallD * 0.38 + 0.12], 2.75, 0.68, 0, '大雄寶殿');
+    roof(grp, hallW + 1.2, hallD + 1.8, 3.25, [0, hallFloorY + hallH + 2.58, hallZ], mats, sanctuaryMats.templeAmberTile);
 
-    // (E) 寺后山岗：北宋七级八角反宇飞檐「舍利宝塔」（带须弥座、平坐勾栏、券龛、风铎与十三天相轮宝刹！）
-    const [pagWx, pagWz] = toWorld(-9.5, -19.2);
+    // (D2) 第三进宏伟可步入重阁：「藏经宝阁 / 观音大殿」（非悬空五座古刹标配多重大殿纵深，楼下敞门入内可赏观音金像与满架龙藏经橱！）
+    let backHallFloorY = null;
+    if (isGrand) {
+      const bHallZ = -20.6;
+      const bPlatW = 15.8, bPlatD = 9.0;
+      const bW = 14.0, bD = 7.6, bH = 4.20;
+      const bDoorW = 3.6;
+      const bSideW = (bW - bDoorW) * 0.5;
+      const bSideX = (bDoorW + bSideW) * 0.5;
+      box(grp, [bPlatW, 0.80, bPlatD], [0, yBack + 0.40, bHallZ], sanctuaryMats.stoneLight);
+      backHallFloorY = yBack + 0.80;
+      registerWalkablePlatform(grp, { x: 0, z: bHallZ, width: bPlatW, depth: bPlatD, topY: backHallFloorY, baseY: yBack });
+      buildSongSteppedApproach(grp, {
+        x: 0,
+        zStart: bHallZ + bPlatD * 0.5 - 0.05,
+        yStart: backHallFloorY,
+        zEnd: bHallZ + bPlatD * 0.5 + 1.35,
+        yEnd: yBack + 0.08,
+        width: 4.2,
+        withSpiritWay: false,
+        stepMat: sanctuaryMats.stoneLight,
+        railMat: sanctuaryMats.marbleWarm,
+      });
+      box(grp, [bW, bH, tWt], [0, backHallFloorY + bH * 0.5, bHallZ - bD * 0.5 + tWt * 0.5], sanctuaryMats.templeOchreWall);
+      box(grp, [tWt, bH, bD], [-bW * 0.5 + tWt * 0.5, backHallFloorY + bH * 0.5, bHallZ], sanctuaryMats.templeOchreWall);
+      box(grp, [tWt, bH, bD], [bW * 0.5 - tWt * 0.5, backHallFloorY + bH * 0.5, bHallZ], sanctuaryMats.templeOchreWall);
+      for (const side of [-1, 1]) {
+        box(grp, [bSideW, bH, tWt], [side * bSideX, backHallFloorY + bH * 0.5, bHallZ + bD * 0.5 - tWt * 0.5], sanctuaryMats.templeOchreWall);
+      }
+      box(grp, [bDoorW, 1.05, tWt], [0, backHallFloorY + bH - 0.525, bHallZ + bD * 0.5 - tWt * 0.5], sanctuaryMats.vermilion);
+      addOpenCarvedDoors(grp, { cx: 0, floorY: backHallFloorY, doorZ: bHallZ + bD * 0.5 - tWt * 0.5, openWidth: bDoorW - 0.2, doorHeight: 3.10, inwardSign: -1 });
+      furnishRearSanctumHall(grp, {
+        cx: 0,
+        floorY: backHallFloorY,
+        cz: bHallZ,
+        width: bW - 0.4,
+        depth: bD - 0.4,
+        height: bH,
+        mode: 'sutra',
+        withPointLight: tIdx < 2,
+        colliders,
+        colliderTransform: colTx,
+      });
+      for (const bx0 of [-6.8, -3.6, -2.0, 2.0, 3.6, 6.8]) {
+        beam(grp, [bx0, backHallFloorY, bHallZ + bD * 0.5 + 0.25], [bx0, backHallFloorY + bH, bHallZ + bD * 0.5 + 0.25], 0.15, sanctuaryMats.vermilion, 8);
+      }
+      roof(grp, bW + 3.0, bD + 2.8, 1.85, [0, backHallFloorY + bH - 0.05, bHallZ], mats, sanctuaryMats.templeAmberTile);
+      // 上层藏经重阁
+      box(grp, [bW * 0.80, 2.65, bD * 0.78], [0, backHallFloorY + bH + 1.85, bHallZ], sanctuaryMats.cypressDark);
+      for (const ux of [-3.2, 0, 3.2]) {
+        addMullionedWindowOrDoor(grp, { width: 1.75, height: 1.45, pos: [ux, backHallFloorY + bH + 1.88, bHallZ + bD * 0.39 + 0.04], isDoor: false, bays: 4 });
+      }
+      addFramedPlaque(grp, [0, backHallFloorY + bH + 2.95, bHallZ + bD * 0.39 + 0.12], 2.50, 0.62, 0, '藏經寶閣');
+      roof(grp, bW + 1.2, bD + 1.6, 3.05, [0, backHallFloorY + bH + 3.10, bHallZ], mats, sanctuaryMats.templeAmberTile);
+
+      // 藏经宝阁实体台基与分片四壁防穿模碰撞体
+      pushCol(0, yBack - 0.3, bHallZ, bPlatW - 0.4, 0.92, bPlatD - 0.4);
+      pushCol(0, backHallFloorY - 0.05, bHallZ - bD * 0.5 + tWt * 0.5, bW, bH + 0.25, 0.62);
+      pushCol(-bW * 0.5 + tWt * 0.5, backHallFloorY - 0.05, bHallZ, 0.62, bH + 0.25, bD);
+      pushCol(bW * 0.5 - tWt * 0.5, backHallFloorY - 0.05, bHallZ, 0.62, bH + 0.25, bD);
+      pushCol(-bSideX, backHallFloorY - 0.05, bHallZ + bD * 0.5 - tWt * 0.5, bSideW, bH + 0.25, 0.62);
+      pushCol(bSideX, backHallFloorY - 0.05, bHallZ + bD * 0.5 - tWt * 0.5, bSideW, bH + 0.25, 0.62);
+      pushCol(0, backHallFloorY + bH - 0.1, bHallZ, bW + 1.0, 6.4, bD + 1.0);
+    }
+
+    // (E) 寺后山岗：北宋七级八角反宇飞檐「舍利宝塔」（让开第三进藏经宝阁，屹立左后侧苍松崖巅！）
+    const [pagWx, pagWz] = toWorld(isGrand ? -14.2 : -9.5, isGrand ? -24.8 : -19.2);
     const pagGroundY = spec.hanging ? baseY + yRear : Math.max(baseY + yRear - 0.4, groundAt(pagWx, pagWz));
     if (!spec.hanging) {
       addCraggyCliffBoulders(staticGroup, pagWx, pagGroundY - 0.8, pagWz, { count: 6, spreadX: 4.2, spreadZ: 4.2, scale: 1.85, seed: tIdx * 19 + 5 });
     }
-    buildSongCurvedOctagonalPagoda(staticGroup, pagWx, pagGroundY, pagWz, { tiers: 7, scale: 0.92 });
+    buildSongCurvedOctagonalPagoda(staticGroup, pagWx, pagGroundY, pagWz, { tiers: 7, scale: 0.96 });
 
-    // (F) 庭前双株虬枝盘根千年古银杏（纯折扇叶片疏簇，零球团！）+ 后院古柏 + 中庭大宝鼎香烟
+    // (F) 庭前双株虬枝盘根千年古银杏 + 后院古柏 + 中庭大宝鼎香烟
     buildAncientGnarledGinkgo(grp, -4.8, yMid, 3.2, 0.92, tIdx * 7 + 1);
     buildAncientGnarledGinkgo(grp, 4.8, yMid, 3.2, 0.88, tIdx * 7 + 2);
-    buildSanctuaryAncientTree(grp, 9.2, yRear, -12.6, { kind: 'cypress', scale: 0.86, seed: tIdx * 11 + 3 });
+    buildSanctuaryAncientTree(grp, 10.6, yRear, -12.6, { kind: 'cypress', scale: 0.86, seed: tIdx * 11 + 3 });
     addIncenseBurner(grp, toWorld, 0, yMid, 2.6, tIdx * 1.3);
+    pushCol(0, yMid - 0.1, 2.6, 1.75, 1.45, 1.75);
 
-    // 寺外苍松、鹿角古柏、霜枫古樟与修竹环抱山门与院墙（全部采用疏朗羽叶针簇，彻底根除一团团圆球叶块！）
+    // 寺外苍松、鹿角古柏、霜枫古樟与修竹环抱山门与院墙
     if (pine && branches) {
       for (const [ox, oz, sc] of [[-16.8, 9.5, 1.45], [16.8, 8.8, 1.38], [-17.2, -8.5, 1.52], [17.4, -9.2, 1.48]]) {
         const [pwx, pwz] = toWorld(ox, oz);
@@ -1417,7 +1537,6 @@ export function createSongMountainSanctuaries({
       addSongBambooClump(staticGroup, bamX, bamZ, 610 + tIdx * 17, mats, groundAt, detailScale);
     }
 
-    // 贴地香道与僧侣香客
     buildPilgrimMountainTrail(tx, tz, baseY + yFore, yaw, tIdx + 1);
 
     for (let m = 0; m < 3; m++) {
@@ -1436,40 +1555,44 @@ export function createSongMountainSanctuaries({
       root.add(monk);
     }
 
-    // 大雄宝殿台基实心石墩 + 分片四壁碰撞体（中辟 3.8m 宽阔佛门供玩家直步入殿礼佛，屋顶保留高空防飞穿！）
-    const pushHallWall = (lx, ly0, lz, w, h, d) => {
-      const [wx0, wz0] = toWorld(lx, lz);
-      const cR = Math.abs(Math.cos(yaw)), sR = Math.abs(Math.sin(yaw));
-      const hw = (w * 0.5) * cR + (d * 0.5) * sR;
-      const hd = (w * 0.5) * sR + (d * 0.5) * cR;
-      colliders.push({
-        type: 'box',
-        min: [wx0 - hw, baseY + ly0, wz0 - hd],
-        max: [wx0 + hw, baseY + ly0 + h, wz0 + hd],
-      });
-    };
-    pushHallWall(0, yRear - 0.3, hallZ, 15.2, 0.96, 10.0);               // 须弥台基实心石墩防侧穿
-    pushHallWall(0, hallFloorY - 0.05, hallZ - 3.81, 13.2, 4.1, 0.55);  // 北背墙
-    pushHallWall(-6.41, hallFloorY - 0.05, hallZ, 0.55, 4.1, 8.0);      // 西侧墙
-    pushHallWall(6.41, hallFloorY - 0.05, hallZ, 0.55, 4.1, 8.0);       // 东侧墙
-    pushHallWall(-4.25, hallFloorY - 0.05, hallZ + 3.81, 4.6, 4.1, 0.55); // 南前左墙
-    pushHallWall(4.25, hallFloorY - 0.05, hallZ + 3.81, 4.6, 4.1, 0.55);  // 南前右墙
-    pushHallWall(0, hallFloorY + 3.7, hallZ, 14.5, 6.2, 9.4);           // 重檐屋顶防飞穿
+    // 大雄宝殿台基实心石墩 + 分片四壁精确 OBB 碰撞体 + 四周院墙防穿模碰撞体！
+    pushCol(0, yRear - 0.3, hallZ, platW - 0.4, 0.96, platD - 0.4);
+    pushCol(0, hallFloorY - 0.05, hallZ - hallD * 0.5 + tWt * 0.5, hallW, hallH + 0.25, 0.62);
+    pushCol(-hallW * 0.5 + tWt * 0.5, hallFloorY - 0.05, hallZ, 0.62, hallH + 0.25, hallD);
+    pushCol(hallW * 0.5 - tWt * 0.5, hallFloorY - 0.05, hallZ, 0.62, hallH + 0.25, hallD);
+    pushCol(-sideWallX, hallFloorY - 0.05, hallZ + hallD * 0.5 - tWt * 0.5, sideWallW, hallH + 0.25, 0.62);
+    pushCol(sideWallX, hallFloorY - 0.05, hallZ + hallD * 0.5 - tWt * 0.5, sideWallW, hallH + 0.25, 0.62);
+    pushCol(0, hallFloorY + hallH - 0.1, hallZ, hallW + 1.2, 6.8, hallD + 1.2);
+    // 寺院外圈围墙碰撞体
+    pushCol(-9.0, yMid, 8.1, 9.2, 3.2, 0.68);
+    pushCol(9.0, yMid, 8.1, 9.2, 3.2, 0.68);
+    pushCol(-13.6, yMid, 2.4, 0.68, 3.4, 11.6);
+    pushCol(13.6, yMid, 2.4, 0.68, 3.4, 11.6);
+    pushCol(-13.6, yRear, -9.1, 0.68, 3.5, 12.4);
+    pushCol(13.6, yRear, -9.1, 0.68, 3.5, 12.4);
+    if (isGrand) {
+      pushCol(-13.2, yBack, -20.6, 0.68, 3.5, 11.4);
+      pushCol(13.2, yBack, -20.6, 0.68, 3.5, 11.4);
+      pushCol(0, yBack, -26.0, 27.0, 3.5, 0.68);
+    } else {
+      pushCol(0, yRear, -15.0, 27.0, 3.3, 0.68);
+    }
     groundAt.collisionGuard?.registerObstacle({
       x: tx,
       z: tz,
-      width: 28.0,
-      depth: 29.0,
+      width: 29.0,
+      depth: isGrand ? 40.0 : 29.0,
       yaw,
       kind: 'temple-compound',
       ref: grp,
     });
-    temples.push({ id: spec.id, name: spec.name, x: tx, y: baseY, z: tz, yaw, yRear, hallFloorY, hanging: spec.hanging });
-    placedSites.push({ kind: 'temple', scrollX: Math.round(worldToScrollX(tx)), x: tx, z: tz, houses: 6 });
+    temples.push({ id: spec.id, name: spec.name, x: tx, y: baseY, z: tz, yaw, yRear, hallFloorY, yBack, backHallFloorY, hanging: spec.hanging });
+    placedSites.push({ kind: 'temple', scrollX: Math.round(worldToScrollX(tx)), x: tx, z: tz, houses: isGrand ? 9 : 6 });
   }
 
   // ============================================================================
-  // 2. 六座深山云霞玄门道宫（三进白墙青绿琉璃叠院 + 三洞冲天牌坊 + 汉白玉八卦丹墀 + 重檐九脊三清宝殿 + 望云仙亭）
+  // 2. 六座深山宏伟三进玄门道宫（四柱三间冲天牌坊 -> 钟鼓二楼 + 八卦丹墀 + 东西三官/丹房配殿 ->
+  //    宏大可步入「三清宝殿」 -> 第三进可步入重檐「玉皇宝阁」！全套精装内饰与精确 OBB 防穿模！）
   // ============================================================================
   for (let aIdx = 0; aIdx < MOUNTAIN_ABBEY_SPECS.length; aIdx++) {
     const spec = MOUNTAIN_ABBEY_SPECS[aIdx];
@@ -1482,7 +1605,7 @@ export function createSongMountainSanctuaries({
     const [foreWx, foreWz] = toWorld(0, 10.5);
     const baseY = Math.max(fit.min + 0.85, groundAt(foreWx, foreWz) + 0.55);
 
-    groundAt.addPavedZone?.(ax - 16, ax + 16, az - 18, az + 18);
+    groundAt.addPavedZone?.(ax - 17, ax + 17, az - 28, az + 18);
 
     const grp = new THREE.Group();
     grp.name = spec.id;
@@ -1490,122 +1613,222 @@ export function createSongMountainSanctuaries({
     grp.rotation.y = yaw;
     staticGroup.add(grp);
 
-    const { yFore, yMid, yRear } = buildSteppedMountainTerraces(grp, ax, az, yaw, baseY, {
+    const { yFore, yMid, yRear, yBack } = buildSteppedMountainTerraces(grp, ax, az, yaw, baseY, {
       hanging: false,
       seed: 100 + aIdx * 17,
       wallColorMat: sanctuaryMats.plasterWall,
     });
+    const pushCol = (lx, ly0, lz, w, h, d) => pushLocalObbCollider(colliders, ax, az, baseY, yaw, 1, lx, ly0, lz, w, h, d);
+    const colTx = { ox: ax, oz: az, baseY, yaw, scale: 1 };
 
-    // (A) 玄门四柱三间五楼冲天石木牌坊（立于中庭前沿 z = 8.1，配抱鼓石与前坪瑞狮，绝无黄三角山墙！）
+    // (A) 玄门四柱三间五楼冲天石木牌坊（立于中庭前沿 z = 8.1，配抱鼓石与前坪瑞狮！）
     const gateZ = 8.1;
-    for (const px of [-4.1, -1.65, 1.65, 4.1]) {
-      const colH = Math.abs(px) < 2 ? 5.15 : 4.25;
-      box(grp, [0.58, 0.48, 0.72], [px, yMid + 0.24, gateZ], sanctuaryMats.stoneLight);
-      beam(grp, [px, yMid + 0.35, gateZ], [px, yMid + colH, gateZ], 0.145, sanctuaryMats.cypressDark, 8);
-      // 柱顶云罐宝珠
-      addMesh(grp, new THREE.SphereGeometry(0.16, 8, 6), sanctuaryMats.goldPlaque, [px, yMid + colH + 0.14, gateZ]);
+    for (const px of [-4.4, -1.85, 1.85, 4.4]) {
+      const colH = Math.abs(px) < 2.2 ? 5.65 : 4.65;
+      box(grp, [0.60, 0.50, 0.74], [px, yMid + 0.25, gateZ], sanctuaryMats.stoneLight);
+      beam(grp, [px, yMid + 0.35, gateZ], [px, yMid + colH, gateZ], 0.155, sanctuaryMats.cypressDark, 8);
+      addMesh(grp, new THREE.SphereGeometry(0.17, 8, 6), sanctuaryMats.goldPlaque, [px, yMid + colH + 0.15, gateZ]);
+      pushCol(px, yMid - 0.1, gateZ, 0.72, colH, 0.78);
     }
-    box(grp, [8.6, 0.28, 0.28], [0, yMid + 3.45, gateZ], sanctuaryMats.vermilion);
-    box(grp, [3.6, 0.32, 0.30], [0, yMid + 4.38, gateZ], sanctuaryMats.vermilion);
-    addFramedPlaque(grp, [0, yMid + 3.92, gateZ + 0.08], 2.05, 0.50);
-    roof(grp, 4.5, 2.2, 1.15, [0, yMid + 4.62, gateZ], mats, sanctuaryMats.celadonTile);
-    for (const sx of [-2.9, 2.9]) {
-      roof(grp, 2.8, 1.9, 0.88, [sx, yMid + 3.68, gateZ], mats, sanctuaryMats.celadonTile);
+    box(grp, [9.2, 0.30, 0.30], [0, yMid + 3.85, gateZ], sanctuaryMats.vermilion);
+    box(grp, [4.0, 0.34, 0.32], [0, yMid + 4.82, gateZ], sanctuaryMats.vermilion);
+    addFramedPlaque(grp, [0, yMid + 4.35, gateZ + 0.10], 2.45, 0.58, 0, spec.name || '玄都仙宮');
+    roof(grp, 5.0, 2.4, 1.25, [0, yMid + 5.08, gateZ], mats, sanctuaryMats.celadonTile);
+    for (const sx of [-3.1, 3.1]) {
+      roof(grp, 3.0, 2.0, 0.96, [sx, yMid + 4.08, gateZ], mats, sanctuaryMats.celadonTile);
     }
 
     const foreDecor = new THREE.Group();
     foreDecor.position.set(0, yFore, 0);
     grp.add(foreDecor);
-    addSongGuardianLionPair(foreDecor, 11.4, 2.75, 0.92);
+    addSongGuardianLionPair(foreDecor, 11.4, 2.85, 0.92);
     const gateDrums = new THREE.Group();
     gateDrums.position.set(0, yMid, 0);
     grp.add(gateDrums);
-    addSongDrumStonePair(gateDrums, gateZ + 0.65, 1.65, 0.86);
+    addSongDrumStonePair(gateDrums, gateZ + 0.65, 1.85, 0.86);
 
-    // (B) 中庭汉白玉八角太极丹墀 + 三足青铜丹鼎
-    addMesh(grp, new THREE.CylinderGeometry(3.25, 3.48, 0.26, 8), sanctuaryMats.stoneLight, [0, yMid + 0.13, 2.6], [0, Math.PI / 8, 0]);
-    addMesh(grp, new THREE.CylinderGeometry(2.35, 2.35, 0.30, 24), sanctuaryMats.celadonTile, [0, yMid + 0.15, 2.6]);
-    addMesh(grp, new THREE.CylinderGeometry(1.18, 1.18, 0.32, 20), sanctuaryMats.stoneLight, [0, yMid + 0.16, 2.6]);
+    // (B) 中庭汉白玉八角太极丹墀 + 三足青铜丹鼎 + 左右青绿琉璃「钟楼 & 鼓楼」
+    addMesh(grp, new THREE.CylinderGeometry(3.35, 3.58, 0.26, 8), sanctuaryMats.stoneLight, [0, yMid + 0.13, 2.6], [0, Math.PI / 8, 0]);
+    addMesh(grp, new THREE.CylinderGeometry(2.42, 2.42, 0.30, 24), sanctuaryMats.celadonTile, [0, yMid + 0.15, 2.6]);
+    addMesh(grp, new THREE.CylinderGeometry(1.22, 1.22, 0.32, 20), sanctuaryMats.stoneLight, [0, yMid + 0.16, 2.6]);
     addIncenseBurner(grp, toWorld, 0, yMid + 0.28, 2.6, aIdx * 1.7 + 0.5);
+    pushCol(0, yMid - 0.1, 2.6, 1.75, 1.65, 1.75);
 
-    // (C) 东西丹房道舍与西隅六角飞檐「望云仙亭」
     for (const side of [-1, 1]) {
-      const wx0 = side * 9.5, wz0 = 1.2;
-      box(grp, [4.2, 0.38, 7.2], [wx0, yMid + 0.19, wz0], sanctuaryMats.stoneBase);
-      box(grp, [3.8, 2.70, 6.8], [wx0, yMid + 1.72, wz0], sanctuaryMats.plasterWall);
-      for (const dz of [-2.1, 0, 2.1]) {
+      const bx = side * 9.0, bz = 3.2;
+      box(grp, [4.4, 1.60, 4.4], [bx, yMid + 0.80, bz], sanctuaryMats.stoneBase);
+      box(grp, [4.65, 0.20, 4.65], [bx, yMid + 1.65, bz], sanctuaryMats.stoneLight);
+      for (const px of [-1.65, 1.65]) {
+        for (const pz of [-1.65, 1.65]) {
+          beam(grp, [bx + px, yMid + 1.75, bz + pz], [bx + px, yMid + 4.65, bz + pz], 0.115, sanctuaryMats.cypressDark, 8);
+        }
+      }
+      if (side < 0) {
+        addMesh(grp, new THREE.CylinderGeometry(0.40, 0.60, 1.0, 12), sanctuaryMats.bronze, [bx, yMid + 3.20, bz]);
+      } else {
+        addMesh(grp, new THREE.CylinderGeometry(0.54, 0.54, 0.84, 12), sanctuaryMats.vermilion, [bx, yMid + 3.22, bz], [0, 0, Math.PI * 0.5]);
+      }
+      roof(grp, 5.6, 5.6, 2.05, [bx, yMid + 4.62, bz], mats, sanctuaryMats.celadonTile);
+      pushCol(bx, yMid - 0.1, bz, 4.6, 6.6, 4.6);
+    }
+
+    // (C) 东西配殿（「三官殿」 & 「丹房道院」，檐高 3.65m / 隔扇大门 2.65m + 实心碰撞！）
+    for (const side of [-1, 1]) {
+      const wx0 = side * 10.2, wz0 = -3.4;
+      box(grp, [4.4, 0.42, 7.6], [wx0, yMid + 0.21, wz0], sanctuaryMats.stoneBase);
+      box(grp, [4.0, 3.65, 7.2], [wx0, yMid + 2.24, wz0], sanctuaryMats.plasterWall);
+      for (const dz of [-2.4, 0, 2.4]) {
         addMullionedWindowOrDoor(grp, {
-          width: 1.30,
-          height: dz === 0 ? 2.10 : 1.30,
-          pos: [wx0 - side * 1.92, yMid + (dz === 0 ? 1.45 : 1.72), wz0 + dz],
+          width: 1.48,
+          height: dz === 0 ? 2.65 : 1.56,
+          pos: [wx0 - side * 2.02, yMid + (dz === 0 ? 1.76 : 2.30), wz0 + dz],
           rotY: -side * Math.PI * 0.5,
           isDoor: dz === 0,
           bays: 3,
         });
       }
-      const r = roof(grp, 7.4, 4.8, 1.68, [wx0, yMid + 3.08, wz0], mats, sanctuaryMats.celadonTile);
+      addFramedPlaque(grp, [wx0 - side * 2.08, yMid + 3.45, wz0], 1.75, 0.44, -side * Math.PI * 0.5, side < 0 ? '三官寶殿' : '太虛丹房');
+      const r = roof(grp, 7.8, 5.2, 1.85, [wx0, yMid + 4.08, wz0], mats, sanctuaryMats.celadonTile);
       r.rotation.y = Math.PI * 0.5;
+      pushCol(wx0, yMid - 0.1, wz0, 4.5, 5.4, 7.6);
     }
 
-    // 东隅古柏与西隅八角飞檐望云仙亭
-    const pavX = -9.4, pavZ = -4.2;
-    addMesh(grp, new THREE.CylinderGeometry(2.35, 2.55, 0.42, 8), sanctuaryMats.stoneLight, [pavX, yRear + 0.21, pavZ], [0, Math.PI / 8, 0]);
-    for (let k = 0; k < 6; k++) {
-      const ka = (k / 6) * TAU;
-      beam(grp, [pavX + Math.cos(ka) * 1.78, yRear + 0.42, pavZ + Math.sin(ka) * 1.78], [pavX + Math.cos(ka) * 1.78, yRear + 3.18, pavZ + Math.sin(ka) * 1.78], 0.095, sanctuaryMats.cypressDark, 6);
+    // 东隅古银杏与西隅望云古柏
+    buildAncientGnarledGinkgo(grp, 10.4, yRear, -12.6, 0.84, 50 + aIdx * 9);
+    buildSanctuaryAncientTree(grp, -10.4, yRear, -12.6, { kind: 'cypress', scale: 0.86, seed: 80 + aIdx * 13 });
+
+    // (D) 第二进宏大可步入主殿：重檐九脊青绿琉璃歇山顶「三清宝殿」（中空四壁 + 4.2m 大敞朱门 + 三清尊神 + 太极八卦地雕 + 全套防穿模！）
+    const hallZ = -8.8;
+    const platW = 17.6, platD = 11.0;
+    const hallW = 15.6, hallD = 8.8, hallH = 4.65;
+    const doorOpenW = 4.2;
+    const sideWallW = (hallW - doorOpenW) * 0.5;
+    const sideWallX = (doorOpenW + sideWallW) * 0.5;
+    const dWt = 0.42;
+
+    box(grp, [platW, 0.86, platD], [0, yRear + 0.43, hallZ], sanctuaryMats.stoneLight);
+    box(grp, [platW - 0.6, 0.42, platD - 0.6], [0, yRear + 0.43, hallZ], sanctuaryMats.marbleWarm);
+    addStoneBalustradeRun(grp, [-platW * 0.5 + 0.25, hallZ + platD * 0.5 - 0.15], [-2.7, hallZ + platD * 0.5 - 0.15], yRear + 0.86, 2.4);
+    addStoneBalustradeRun(grp, [2.7, hallZ + platD * 0.5 - 0.15], [platW * 0.5 - 0.25, hallZ + platD * 0.5 - 0.15], yRear + 0.86, 2.4);
+
+    const hallFloorY = yRear + 0.86;
+    registerWalkablePlatform(grp, { x: 0, z: hallZ, width: platW, depth: platD, topY: hallFloorY, baseY: yRear });
+    buildSongSteppedApproach(grp, {
+      x: 0,
+      zStart: hallZ + platD * 0.5 - 0.05,
+      yStart: hallFloorY,
+      zEnd: hallZ + platD * 0.5 + 1.55,
+      yEnd: yRear + 0.08,
+      width: 4.8,
+      withSpiritWay: false,
+      stepMat: sanctuaryMats.stoneLight,
+      railMat: sanctuaryMats.marbleWarm,
+    });
+    // 中空大殿四壁 + 大敞朱漆雕花门扇
+    box(grp, [hallW, hallH, dWt], [0, hallFloorY + hallH * 0.5, hallZ - hallD * 0.5 + dWt * 0.5], sanctuaryMats.plasterWall);
+    box(grp, [dWt, hallH, hallD], [-hallW * 0.5 + dWt * 0.5, hallFloorY + hallH * 0.5, hallZ], sanctuaryMats.plasterWall);
+    box(grp, [dWt, hallH, hallD], [hallW * 0.5 - dWt * 0.5, hallFloorY + hallH * 0.5, hallZ], sanctuaryMats.plasterWall);
+    for (const side of [-1, 1]) {
+      box(grp, [sideWallW, hallH, dWt], [side * sideWallX, hallFloorY + hallH * 0.5, hallZ + hallD * 0.5 - dWt * 0.5], sanctuaryMats.plasterWall);
     }
-    roof(grp, 4.6, 4.6, 1.75, [pavX, yRear + 3.16, pavZ], mats, sanctuaryMats.celadonTile);
-    buildAncientGnarledGinkgo(grp, 8.8, yRear, -4.0, 0.84, 50 + aIdx * 9);
-    buildSanctuaryAncientTree(grp, -8.2, yMid, 5.4, { kind: 'cypress', scale: 0.82, seed: 80 + aIdx * 13 });
-
-    // (D) 后进崇台：重檐九脊青绿琉璃歇山顶「三清宝殿」（精细格扇花窗包裹柔光，彻底消除裸露黄白方块！）
-    const hallZ = -9.2;
-    box(grp, [15.4, 0.84, 10.2], [0, yRear + 0.42, hallZ], sanctuaryMats.stoneLight);
-    box(grp, [14.8, 0.40, 9.6], [0, yRear + 0.42, hallZ], sanctuaryMats.marbleWarm);
-    addStoneBalustradeRun(grp, [-7.4, hallZ + 4.95], [-2.7, hallZ + 4.95], yRear + 0.84, 2.4);
-    addStoneBalustradeRun(grp, [2.7, hallZ + 4.95], [7.4, hallZ + 4.95], yRear + 0.84, 2.4);
-
-    const hallFloorY = yRear + 0.84;
-    box(grp, [12.8, 3.75, 7.8], [0, hallFloorY + 1.88, hallZ], sanctuaryMats.plasterWall);
-    for (const cx0 of [-6.4, -3.8, -1.4, 1.4, 3.8, 6.4]) {
-      for (const cz0 of [hallZ - 4.15, hallZ + 4.15]) {
-        beam(grp, [cx0, hallFloorY, cz0], [cx0, hallFloorY + 3.68, cz0], 0.145, sanctuaryMats.cypressDark, 8);
+    box(grp, [doorOpenW, 1.25, dWt], [0, hallFloorY + hallH - 0.625, hallZ + hallD * 0.5 - dWt * 0.5], sanctuaryMats.vermilion);
+    addOpenCarvedDoors(grp, { cx: 0, floorY: hallFloorY, doorZ: hallZ + hallD * 0.5 - dWt * 0.5, openWidth: doorOpenW - 0.2, doorHeight: 3.35, inwardSign: -1 });
+    furnishDaoistSanqingHall(grp, {
+      cx: 0,
+      floorY: hallFloorY,
+      cz: hallZ,
+      width: hallW - 0.4,
+      depth: hallD - 0.4,
+      height: hallH,
+      plaqueMat: getPlaqueMaterial('道法自然'),
+      withPointLight: aIdx < 4,
+      statueScale: 1.05,
+      colliders,
+      colliderTransform: colTx,
+    });
+    for (const cx0 of [-7.8, -5.0, -2.3, 2.3, 5.0, 7.8]) {
+      for (const cz0 of [hallZ - hallD * 0.5 - 0.35, hallZ + hallD * 0.5 + 0.35]) {
+        beam(grp, [cx0, hallFloorY, cz0], [cx0, hallFloorY + hallH - 0.12, cz0], 0.16, sanctuaryMats.vermilion, 8);
       }
     }
-    box(grp, [13.6, 0.24, 8.6], [0, hallFloorY + 3.62, hallZ], sanctuaryMats.cypressDark);
-    for (const mx of [-2.35, 0, 2.35]) {
+    box(grp, [hallW + 1.0, 0.24, hallD + 1.1], [0, hallFloorY + hallH + 0.08, hallZ], sanctuaryMats.cypressDark);
+    for (const wx1 of [-hallW * 0.36, hallW * 0.36]) {
       addMullionedWindowOrDoor(grp, {
-        width: 1.85,
-        height: 2.75,
-        pos: [mx, hallFloorY + 1.42, hallZ + 3.92],
-        isDoor: true,
-        bays: 4,
-      });
-    }
-    for (const wx1 of [-4.85, 4.85]) {
-      addMullionedWindowOrDoor(grp, {
-        width: 1.65,
-        height: 1.55,
-        pos: [wx1, hallFloorY + 1.98, hallZ + 3.92],
+        width: 1.95,
+        height: 1.85,
+        pos: [wx1, hallFloorY + 2.32, hallZ + hallD * 0.5 + 0.06],
         isDoor: false,
         bays: 4,
       });
     }
-    roof(grp, 15.8, 10.6, 1.82, [0, hallFloorY + 3.74, hallZ], mats, sanctuaryMats.celadonTile);
+    addFramedPlaque(grp, [0, hallFloorY + hallH - 0.50, hallZ + hallD * 0.5 + 0.12], 2.55, 0.62, 0, '三清寶殿');
+    roof(grp, hallW + 3.4, hallD + 3.2, 2.05, [0, hallFloorY + hallH - 0.06, hallZ], mats, sanctuaryMats.celadonTile);
 
-    // 上层「玉皇三清阁」：四柱细棂花窗 + 匾额 + 九脊青绿琉璃飞檐大顶（绝无大黄三角、绝无裸露发光方块！）
-    box(grp, [9.8, 2.25, 6.2], [0, hallFloorY + 5.25, hallZ], sanctuaryMats.cypressDark);
-    for (const ux of [-3.0, 0, 3.0]) {
+    // 上层「三清重阁」
+    box(grp, [hallW * 0.78, 2.25, hallD * 0.76], [0, hallFloorY + hallH + 1.55, hallZ], sanctuaryMats.cypressDark);
+    for (const ux of [-hallW * 0.24, 0, hallW * 0.24]) {
       addMullionedWindowOrDoor(grp, {
-        width: 1.75,
-        height: 1.38,
-        pos: [ux, hallFloorY + 5.22, hallZ + 3.14],
+        width: 1.80,
+        height: 1.35,
+        pos: [ux, hallFloorY + hallH + 1.58, hallZ + hallD * 0.38 + 0.04],
         isDoor: false,
         bays: 4,
       });
     }
-    addFramedPlaque(grp, [0, hallFloorY + 6.18, hallZ + 3.22], 2.35, 0.58);
-    roof(grp, 13.4, 9.2, 2.85, [0, hallFloorY + 6.36, hallZ], mats, sanctuaryMats.celadonTile);
+    addFramedPlaque(grp, [0, hallFloorY + hallH + 2.32, hallZ + hallD * 0.38 + 0.12], 2.65, 0.64, 0, '三清寶殿');
+    roof(grp, hallW + 1.2, hallD + 1.8, 3.15, [0, hallFloorY + hallH + 2.58, hallZ], mats, sanctuaryMats.celadonTile);
+
+    // (D2) 第三进宏伟可步入后阁：重檐青绿琉璃「玉皇宝阁」（敞门入内可拜玉皇大帝与万寿道藏经橱！）
+    const bHallZ = -20.6;
+    const bPlatW = 15.8, bPlatD = 9.0;
+    const bW = 14.0, bD = 7.6, bH = 4.20;
+    const bDoorW = 3.6;
+    const bSideW = (bW - bDoorW) * 0.5;
+    const bSideX = (bDoorW + bSideW) * 0.5;
+    box(grp, [bPlatW, 0.80, bPlatD], [0, yBack + 0.40, bHallZ], sanctuaryMats.stoneLight);
+    const backHallFloorY = yBack + 0.80;
+    registerWalkablePlatform(grp, { x: 0, z: bHallZ, width: bPlatW, depth: bPlatD, topY: backHallFloorY, baseY: yBack });
+    buildSongSteppedApproach(grp, {
+      x: 0,
+      zStart: bHallZ + bPlatD * 0.5 - 0.05,
+      yStart: backHallFloorY,
+      zEnd: bHallZ + bPlatD * 0.5 + 1.35,
+      yEnd: yBack + 0.08,
+      width: 4.2,
+      withSpiritWay: false,
+      stepMat: sanctuaryMats.stoneLight,
+      railMat: sanctuaryMats.marbleWarm,
+    });
+    box(grp, [bW, bH, dWt], [0, backHallFloorY + bH * 0.5, bHallZ - bD * 0.5 + dWt * 0.5], sanctuaryMats.plasterWall);
+    box(grp, [dWt, bH, bD], [-bW * 0.5 + dWt * 0.5, backHallFloorY + bH * 0.5, bHallZ], sanctuaryMats.plasterWall);
+    box(grp, [dWt, bH, bD], [bW * 0.5 - dWt * 0.5, backHallFloorY + bH * 0.5, bHallZ], sanctuaryMats.plasterWall);
+    for (const side of [-1, 1]) {
+      box(grp, [bSideW, bH, dWt], [side * bSideX, backHallFloorY + bH * 0.5, bHallZ + bD * 0.5 - dWt * 0.5], sanctuaryMats.plasterWall);
+    }
+    box(grp, [bDoorW, 1.05, dWt], [0, backHallFloorY + bH - 0.525, bHallZ + bD * 0.5 - dWt * 0.5], sanctuaryMats.vermilion);
+    addOpenCarvedDoors(grp, { cx: 0, floorY: backHallFloorY, doorZ: bHallZ + bD * 0.5 - dWt * 0.5, openWidth: bDoorW - 0.2, doorHeight: 3.10, inwardSign: -1 });
+    furnishRearSanctumHall(grp, {
+      cx: 0,
+      floorY: backHallFloorY,
+      cz: bHallZ,
+      width: bW - 0.4,
+      depth: bD - 0.4,
+      height: bH,
+      mode: 'yuhuang',
+      withPointLight: aIdx < 3,
+      colliders,
+      colliderTransform: colTx,
+    });
+    for (const bx0 of [-6.8, -3.6, -2.0, 2.0, 3.6, 6.8]) {
+      beam(grp, [bx0, backHallFloorY, bHallZ + bD * 0.5 + 0.25], [bx0, backHallFloorY + bH, bHallZ + bD * 0.5 + 0.25], 0.15, sanctuaryMats.vermilion, 8);
+    }
+    roof(grp, bW + 3.0, bD + 2.8, 1.85, [0, backHallFloorY + bH - 0.05, bHallZ], mats, sanctuaryMats.celadonTile);
+    box(grp, [bW * 0.80, 2.65, bD * 0.78], [0, backHallFloorY + bH + 1.85, bHallZ], sanctuaryMats.cypressDark);
+    for (const ux of [-3.2, 0, 3.2]) {
+      addMullionedWindowOrDoor(grp, { width: 1.75, height: 1.45, pos: [ux, backHallFloorY + bH + 1.88, bHallZ + bD * 0.39 + 0.04], isDoor: false, bays: 4 });
+    }
+    addFramedPlaque(grp, [0, backHallFloorY + bH + 2.95, bHallZ + bD * 0.39 + 0.12], 2.50, 0.62, 0, '玉皇寶閣');
+    roof(grp, bW + 1.2, bD + 1.6, 3.05, [0, backHallFloorY + bH + 3.10, bHallZ], mats, sanctuaryMats.celadonTile);
 
     // 宫外苍松、玄门古柏、丹枫与翠竹掩映
     if (pine && branches) {
@@ -1631,7 +1854,6 @@ export function createSongMountainSanctuaries({
       addSongBambooClump(staticGroup, bamX, bamZ, 680 + aIdx * 19, mats, groundAt, detailScale);
     }
 
-    // 贴地顺坡青石盘道（零四米白柱！）
     buildPilgrimMountainTrail(ax, az, baseY + yFore, yaw, 20 + aIdx);
 
     for (let t = 0; t < 3; t++) {
@@ -1650,24 +1872,43 @@ export function createSongMountainSanctuaries({
       root.add(taoist);
     }
 
-    // 仅为主殿实墙加碰撞体，彻底开放前坪、中庭与登殿石阶供玩家顺步游览！
-    const [ahWx, ahWz] = toWorld(0, -9.2);
-    colliders.push({
-      type: 'box',
-      min: [ahWx - 7.4, baseY + yRear, ahWz - 5.2],
-      max: [ahWx + 7.4, baseY + yRear + 11.2, ahWz + 5.2],
-    });
+    // 三清宝殿 + 玉皇宝阁 + 四周院墙全套精确 OBB 防穿模碰撞体（两座大殿皆开放敞门自由步入且室内外 100% 不可穿墙！）
+    pushCol(0, yRear - 0.3, hallZ, platW - 0.4, 0.96, platD - 0.4);
+    pushCol(0, hallFloorY - 0.05, hallZ - hallD * 0.5 + dWt * 0.5, hallW, hallH + 0.25, 0.62);
+    pushCol(-hallW * 0.5 + dWt * 0.5, hallFloorY - 0.05, hallZ, 0.62, hallH + 0.25, hallD);
+    pushCol(hallW * 0.5 - dWt * 0.5, hallFloorY - 0.05, hallZ, 0.62, hallH + 0.25, hallD);
+    pushCol(-sideWallX, hallFloorY - 0.05, hallZ + hallD * 0.5 - dWt * 0.5, sideWallW, hallH + 0.25, 0.62);
+    pushCol(sideWallX, hallFloorY - 0.05, hallZ + hallD * 0.5 - dWt * 0.5, sideWallW, hallH + 0.25, 0.62);
+    pushCol(0, hallFloorY + hallH - 0.1, hallZ, hallW + 1.2, 6.8, hallD + 1.2);
+    // 第三进玉皇宝阁台基与分片四壁碰撞体
+    pushCol(0, yBack - 0.3, bHallZ, bPlatW - 0.4, 0.92, bPlatD - 0.4);
+    pushCol(0, backHallFloorY - 0.05, bHallZ - bD * 0.5 + dWt * 0.5, bW, bH + 0.25, 0.62);
+    pushCol(-bW * 0.5 + dWt * 0.5, backHallFloorY - 0.05, bHallZ, 0.62, bH + 0.25, bD);
+    pushCol(bW * 0.5 - dWt * 0.5, backHallFloorY - 0.05, bHallZ, 0.62, bH + 0.25, bD);
+    pushCol(-bSideX, backHallFloorY - 0.05, bHallZ + bD * 0.5 - dWt * 0.5, bSideW, bH + 0.25, 0.62);
+    pushCol(bSideX, backHallFloorY - 0.05, bHallZ + bD * 0.5 - dWt * 0.5, bSideW, bH + 0.25, 0.62);
+    pushCol(0, backHallFloorY + bH - 0.1, bHallZ, bW + 1.0, 6.4, bD + 1.0);
+    // 道宫外圈围墙碰撞体
+    pushCol(-9.0, yMid, 8.1, 9.2, 3.2, 0.68);
+    pushCol(9.0, yMid, 8.1, 9.2, 3.2, 0.68);
+    pushCol(-13.6, yMid, 2.4, 0.68, 3.4, 11.6);
+    pushCol(13.6, yMid, 2.4, 0.68, 3.4, 11.6);
+    pushCol(-13.6, yRear, -9.1, 0.68, 3.5, 12.4);
+    pushCol(13.6, yRear, -9.1, 0.68, 3.5, 12.4);
+    pushCol(-13.2, yBack, -20.6, 0.68, 3.5, 11.4);
+    pushCol(13.2, yBack, -20.6, 0.68, 3.5, 11.4);
+    pushCol(0, yBack, -26.0, 27.0, 3.5, 0.68);
     groundAt.collisionGuard?.registerObstacle({
       x: ax,
       z: az,
-      width: 28.0,
-      depth: 29.0,
+      width: 29.0,
+      depth: 40.0,
       yaw,
       kind: 'abbey-compound',
       ref: grp,
     });
-    abbeys.push({ id: spec.id, name: spec.name, x: ax, y: baseY, z: az });
-    placedSites.push({ kind: 'abbey', scrollX: Math.round(worldToScrollX(ax)), x: ax, z: az, houses: 6 });
+    abbeys.push({ id: spec.id, name: spec.name, x: ax, y: baseY, z: az, yaw, yRear, hallFloorY, yBack, backHallFloorY, enterable: true });
+    placedSites.push({ kind: 'abbey', scrollX: Math.round(worldToScrollX(ax)), x: ax, z: az, houses: 9 });
   }
 
   // ============================================================================

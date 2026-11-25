@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { getGlobalWindState } from './wind-field.js';
+import { getGlobalWindState, computeCookingSmokeFactor } from './wind-field.js';
 import { createVolumetricSmokePlumeSprite } from './tsl/vfx-world-node.js';
 
 // ============================================================================
@@ -249,19 +249,19 @@ export function createBianliangAtmosphereFX({ parent, groundAt, previewMode = fa
   // 3. 市井酒楼炊烟与古刹青烟（WebGPU 原生 FBM 体积羽化烟缕，精准锚定真实屋脊与香炉，绝无硬边圆圈！）
   // =========================================================================
   const smokeSources = [
-    { x: 342, y: 19.8, z: -172, tint: 0xd6d1c6, height: 22, baseSize: 1.25, maxSize: 4.6, alpha: 0.54 }, // 樊楼后厨屋脊
-    { x: 335, y: 5.2, z: -22, tint: 0xc2d4d5, height: 15, baseSize: 0.78, maxSize: 2.9, alpha: 0.48 },   // 大宋教坊司梨园正殿铜鼎檀香青烟
-    { x: 422, y: 16.5, z: 118, tint: 0xd5d0c6, height: 19, baseSize: 1.15, maxSize: 4.1, alpha: 0.50 },  // 潘楼酒肆屋脊
-    { x: 265, y: 5.4, z: 326, tint: 0xbdcecf, height: 18, baseSize: 0.90, maxSize: 3.4, alpha: 0.52 },   // 大相国寺殿前大铜香炉青烟
-    { x: 620, y: 5.8, z: -1008, tint: 0xbdcecf, height: 17, baseSize: 0.90, maxSize: 3.3, alpha: 0.50 }, // 开宝寺铁塔院香炉青烟
-    { x: 1612, y: 12.2, z: 1004, tint: 0xd8d1c4, height: 19, baseSize: 1.12, maxSize: 4.0, alpha: 0.52 },// 东郊大虹桥十千脚店炊烟
-    { x: 588, y: 12.2, z: 295, tint: 0xd6d0c4, height: 19, baseSize: 1.15, maxSize: 4.1, alpha: 0.50 },  // 桑家瓦子食肆
-    { x: -56, y: 9.2, z: 540, tint: 0xd8d1c4, height: 17, baseSize: 1.05, maxSize: 3.6, alpha: 0.50 },   // 州桥西岸临街食肆屋檐
-    { x: 56, y: 9.2, z: 575, tint: 0xd8d1c4, height: 17, baseSize: 1.05, maxSize: 3.6, alpha: 0.50 },    // 州桥东岸夜市酒肆屋檐
-    { x: 584, y: 12.6, z: 102, tint: 0xd6cfc4, height: 18, baseSize: 1.08, maxSize: 3.8, alpha: 0.48 },  // 翠红楼后厨
-    { x: -512, y: 9.8, z: 202, tint: 0xc8d3d2, height: 21, baseSize: 1.25, maxSize: 4.4, alpha: 0.54 },  // 西市大染坊蒸汽炊烟
-    { x: 860, y: 7.4, z: 1320, tint: 0xd3cbb9, height: 16, baseSize: 0.96, maxSize: 3.4, alpha: 0.48 },  // 东南贫民茅舍灶烟
-    { x: -1020, y: 7.4, z: 1260, tint: 0xd3cbb9, height: 16, baseSize: 0.96, maxSize: 3.4, alpha: 0.48 },// 西南农舍灶烟
+    { x: 342, y: 19.8, z: -172, kind: 'tavern', tint: 0xd6d1c6, height: 22, baseSize: 1.25, maxSize: 4.6, alpha: 0.54 }, // 樊楼后厨屋脊
+    { x: 335, y: 5.2, z: -22, kind: 'incense', tint: 0xc2d4d5, height: 15, baseSize: 0.78, maxSize: 2.9, alpha: 0.48 },  // 大宋教坊司梨园正殿铜鼎檀香青烟
+    { x: 422, y: 16.5, z: 118, kind: 'tavern', tint: 0xd5d0c6, height: 19, baseSize: 1.15, maxSize: 4.1, alpha: 0.50 },  // 潘楼酒肆屋脊
+    { x: 265, y: 5.4, z: 326, kind: 'incense', tint: 0xbdcecf, height: 18, baseSize: 0.90, maxSize: 3.4, alpha: 0.52 },  // 大相国寺殿前大铜香炉青烟
+    { x: 620, y: 5.8, z: -1008, kind: 'incense', tint: 0xbdcecf, height: 17, baseSize: 0.90, maxSize: 3.3, alpha: 0.50 },// 开宝寺铁塔院香炉青烟
+    { x: 1612, y: 12.2, z: 1004, kind: 'tavern', tint: 0xd8d1c4, height: 19, baseSize: 1.12, maxSize: 4.0, alpha: 0.52 },// 东郊大虹桥十千脚店炊烟
+    { x: 588, y: 12.2, z: 295, kind: 'tavern', tint: 0xd6d0c4, height: 19, baseSize: 1.15, maxSize: 4.1, alpha: 0.50 },  // 桑家瓦子食肆
+    { x: -56, y: 9.2, z: 540, kind: 'tavern', tint: 0xd8d1c4, height: 17, baseSize: 1.05, maxSize: 3.6, alpha: 0.50 },   // 州桥西岸临街食肆屋檐
+    { x: 56, y: 9.2, z: 575, kind: 'tavern', tint: 0xd8d1c4, height: 17, baseSize: 1.05, maxSize: 3.6, alpha: 0.50 },    // 州桥东岸夜市酒肆屋檐
+    { x: 584, y: 12.6, z: 102, kind: 'tavern', tint: 0xd6cfc4, height: 18, baseSize: 1.08, maxSize: 3.8, alpha: 0.48 },  // 翠红楼后厨
+    { x: -512, y: 9.8, z: 202, kind: 'dye', tint: 0xc8d3d2, height: 21, baseSize: 1.25, maxSize: 4.4, alpha: 0.54 },     // 西市大染坊蒸汽炊烟
+    { x: 860, y: 7.4, z: 1320, kind: 'hearth', tint: 0xd3cbb9, height: 16, baseSize: 0.96, maxSize: 3.4, alpha: 0.48 },  // 东南贫民茅舍灶烟
+    { x: -1020, y: 7.4, z: 1260, kind: 'hearth', tint: 0xd3cbb9, height: 16, baseSize: 0.96, maxSize: 3.4, alpha: 0.48 },// 西南农舍灶烟
   ];
   const puffsPerSource = previewMode ? 6 : 22;
   const smokePuffs = [];
@@ -272,6 +272,7 @@ export function createBianliangAtmosphereFX({ parent, groundAt, previewMode = fa
         sx: src.x + (rng() - 0.5) * 0.65,
         sy: src.y,
         sz: src.z + (rng() - 0.5) * 0.65,
+        kind: src.kind || 'hearth',
         phase: (k / puffsPerSource) + rng() * (0.45 / puffsPerSource),
         speed: 0.068 + rng() * 0.018,
         driftSeed: rng() * Math.PI * 2,
@@ -362,9 +363,11 @@ export function createBianliangAtmosphereFX({ parent, groundAt, previewMode = fa
   pullerInst.computeBoundingSphere();
   fxRoot.add(pullerInst);
 
-  const update = (dt, time, nightFactor = 0) => {
+  const update = (dt, time, nightFactor = 0, hour = null, rain = null) => {
     const nf = THREE.MathUtils.clamp(nightFactor, 0, 1);
     const wind = getGlobalWindState();
+    const rainVal = Number.isFinite(rain) ? rain : (wind.rain ?? 0);
+    const effHour = Number.isFinite(hour) ? hour : (nf > 0.55 ? 20.2 : 12.0);
 
     // 1) 入夜璀璨放河灯（白昼彻底隐藏，零 GPU 开销！）
     const showLanterns = nf > 0.22;
@@ -412,36 +415,55 @@ export function createBianliangAtmosphereFX({ parent, groundAt, previewMode = fa
       riverLanternFlameInst.instanceMatrix.needsUpdate = true;
     }
 
-    // 2) 市井酒楼炊烟与古刹青烟（FBM 体积羽化烟缕，随实时风向风速袅袅升腾、顶部渐溶入天！）
-    const windPush = 3.2 + wind.strength * 16.5;
-    smokeUniforms.uTime.value = time;
-    smokeUniforms.uNight.value = nf;
-    const nightAlphaMul = THREE.MathUtils.lerp(1.0, 0.72, nf);
-    for (let i = 0; i < smokePuffs.length; i++) {
-      const sp = smokePuffs[i];
-      const frac = (sp.phase + time * sp.speed) % 1.0;
-      const rise = Math.pow(frac, 0.88) * sp.maxH;
-      const curl = (0.32 + frac * 1.35);
-      const swayX = Math.sin(time * 0.95 + sp.driftSeed + frac * 4.8) * curl;
-      const swayZ = Math.cos(time * 0.82 + sp.driftSeed * 1.3 + frac * 4.2) * curl;
-      const bend = frac * frac * windPush;
-      const px = sp.sx + wind.dirX * bend + swayX;
-      const pz = sp.sz + wind.dirZ * bend + swayZ;
-      const py = sp.sy + rise;
+    // 2) 市井酒楼炊烟与古刹青烟（按早/午/晚三餐做饭、夜市与香火真实时段启停，随风向风速袅袅升腾！）
+    const kindFactor = {
+      hearth: computeCookingSmokeFactor(effHour, { kind: 'hearth', rain: rainVal }),
+      tavern: computeCookingSmokeFactor(effHour, { kind: 'tavern', rain: rainVal }),
+      incense: computeCookingSmokeFactor(effHour, { kind: 'incense', rain: rainVal }),
+      dye: computeCookingSmokeFactor(effHour, { kind: 'dye', rain: rainVal }),
+    };
+    const maxSmokeFactor = Math.max(kindFactor.hearth, kindFactor.tavern, kindFactor.incense, kindFactor.dye);
+    smokeSprite.visible = maxSmokeFactor > 0.01;
+    smokeSprite.userData.kindFactor = kindFactor;
+    const activeByKind = { hearth: 0, tavern: 0, incense: 0, dye: 0 };
+    if (smokeSprite.visible) {
+      const windPush = 3.2 + wind.strength * 16.5;
+      smokeUniforms.uTime.value = time;
+      smokeUniforms.uNight.value = nf;
+      const nightAlphaMul = THREE.MathUtils.lerp(1.0, 0.72, nf);
+      for (let i = 0; i < smokePuffs.length; i++) {
+        const sp = smokePuffs[i];
+        const kMul = kindFactor[sp.kind] ?? kindFactor.hearth;
+        if (kMul <= 0.01) {
+          smokeAttrs.aOpacity.setX(i, 0);
+          continue;
+        }
+        const frac = (sp.phase + time * sp.speed) % 1.0;
+        const rise = Math.pow(frac, 0.88) * sp.maxH;
+        const curl = (0.32 + frac * 1.35);
+        const swayX = Math.sin(time * 0.95 + sp.driftSeed + frac * 4.8) * curl;
+        const swayZ = Math.cos(time * 0.82 + sp.driftSeed * 1.3 + frac * 4.2) * curl;
+        const bend = frac * frac * windPush;
+        const px = sp.sx + wind.dirX * bend + swayX;
+        const pz = sp.sz + wind.dirZ * bend + swayZ;
+        const py = sp.sy + rise;
 
-      // 底部柔和出烟 -> 中段绵延袅娜 -> 顶部自然稀薄消散
-      const birth = THREE.MathUtils.smoothstep(frac, 0.0, 0.16);
-      const dissolve = 1.0 - THREE.MathUtils.smoothstep(frac, 0.42, 1.0);
-      const alpha = sp.baseAlpha * birth * dissolve * dissolve * nightAlphaMul;
-      const size = THREE.MathUtils.lerp(sp.baseSize, sp.maxSize, Math.pow(frac, 0.75));
+        // 底部柔和出烟 -> 中段绵延袅娜 -> 顶部自然稀薄消散
+        const birth = THREE.MathUtils.smoothstep(frac, 0.0, 0.16);
+        const dissolve = 1.0 - THREE.MathUtils.smoothstep(frac, 0.42, 1.0);
+        const alpha = sp.baseAlpha * birth * dissolve * dissolve * nightAlphaMul * kMul;
+        const size = THREE.MathUtils.lerp(sp.baseSize, sp.maxSize, Math.pow(frac, 0.75));
 
-      smokeAttrs.position.setXYZ(i, px, py, pz);
-      smokeAttrs.aOpacity.setX(i, alpha);
-      smokeAttrs.aSize.setX(i, size);
+        smokeAttrs.position.setXYZ(i, px, py, pz);
+        smokeAttrs.aOpacity.setX(i, alpha);
+        smokeAttrs.aSize.setX(i, size);
+        if (alpha > 0.005) activeByKind[sp.kind] = (activeByKind[sp.kind] || 0) + 1;
+      }
+      smokeAttrs.position.needsUpdate = true;
+      smokeAttrs.aOpacity.needsUpdate = true;
+      smokeAttrs.aSize.needsUpdate = true;
     }
-    smokeAttrs.position.needsUpdate = true;
-    smokeAttrs.aOpacity.needsUpdate = true;
-    smokeAttrs.aSize.needsUpdate = true;
+    smokeSprite.userData.activeByKind = activeByKind;
 
     // 3) 纤夫微节奏发力摇摆（极低开销，仅 16 实例！）
     for (let i = 0; i < pullerSpecs.length; i++) {

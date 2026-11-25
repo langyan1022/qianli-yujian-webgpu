@@ -1,6 +1,13 @@
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { addOpenCarvedDoors, furnishFanlouWineHall } from '../song-interiors.js';
+import {
+  addOpenCarvedDoors,
+  furnishFanlouWineHall,
+  furnishDaoistSanqingHall,
+  furnishTianwangOrLingguanHall,
+  furnishRearSanctumHall,
+} from '../song-interiors.js';
+import { pushLocalObbCollider } from '../landmarks/song-landmark-materials.js';
 import { computeYamenEnterableEntry } from '../song-interior-guide.js';
 import {
   getSongArchTextures,
@@ -630,6 +637,7 @@ export function buildBianliangPalaceAndGardens(ctx) {
 
   // (5d) 东北「艮岳（万岁山 / 华阳宫）」+「上清宝箓宫」（严合星球研究所《艮岳平面示意》& 孟凡人图 30-31！）
   //      位于宫城东北、景龙门大街以东 (X∈[+155..+425], Z∈[-726..-420])，左山右水、三池连贯、亭阁飞耸！
+  let shangqingPalaceRef = null;
   {
     const gC = BIANLIANG_SPEC.cityGroundY;
     // 艮岳苑墙与「阳华宫门」(+155, -505)
@@ -643,8 +651,150 @@ export function buildBianliangPalaceAndGardens(ctx) {
       brickMat: songPalaceWallBrick, darkBrickMat: songPalaceWallBrickDark, roofMat: songPalaceTile,
       plaqueMat: makePlaqueMat(plaqueTextures.yanghua), isPalace: true, dayOpen: 0.35, nightOpen: 0.0,
     });
-    // 西北角「上清宝箓宫」道宫主殿 (+196, -672)
-    buildSongImperialHall({ x: 196, z: -672, width: 38, depth: 22, terraceH: 2.8, tiers: 2, wallH: 6.8, doubleEave: true, tileMat: songEmeraldGlaze, baseY: gC });
+    // 西北角「上清宝箓宫」大宋皇家第一玄门大道宫 (+190, -666，三进宏伟可步入大殿：灵官宝殿 -> 三清宝殿 -> 玉皇通明宝阁 + 东西三官/斗姆配殿！)
+    {
+      const dx = 190, dz = -666;
+      const dBaseY = gC + 0.55;
+      addBox(staticGroup, [56, 1.1, 96], [dx, dBaseY - 0.52, dz], songStonePave, null, 5.0);
+      addBox(staticGroup, [8.5, 0.14, 88], [dx, dBaseY + 0.08, dz], songYuDaoStone, null, 4.0);
+      // 东西道宫院墙与实心防穿模碰撞
+      for (const sx of [-27.5, 27.5]) {
+        addBox(staticGroup, [0.95, 4.4, 92], [dx + sx, dBaseY + 2.2, dz], songPalaceWallWarm, null, 5.0);
+        pushLocalObbCollider(colliders, dx, dz, dBaseY, 0, 1, sx, -0.2, 0, 1.2, 4.8, 92);
+      }
+      addBox(staticGroup, [56, 4.4, 0.95], [dx, dBaseY + 2.2, dz - 47.5], songPalaceWallWarm, null, 5.0);
+      pushLocalObbCollider(colliders, dx, dz, dBaseY, 0, 1, 0, -0.2, -47.5, 56, 4.8, 1.2);
+
+      const buildDaoistPalaceHall = ({
+        hx, hz, width, depth, terraceH = 1.8, wallH = 6.0, doorW = 4.8,
+        doubleEave = true, passThrough = false, plaqueMat = null, furnishFn = null,
+      }) => {
+        const hg = new THREE.Group();
+        hg.position.set(hx, dBaseY, hz);
+        staticGroup.add(hg);
+        const platW = width + 4.4, platD = depth + 4.4;
+        addBox(hg, [platW, terraceH + 0.6, platD], [0, terraceH * 0.5 - 0.3, 0], km.marbleLight, null, 4.0);
+        addBox(hg, [platW + 0.3, 0.24, platD + 0.3], [0, terraceH - 0.12, 0], songYuDaoStone, null, 4.0);
+        registerWalkablePlatform(hg, { x: 0, z: 0, width: platW, depth: platD, topY: terraceH + 0.02, baseY: 0 });
+        const stairRun = Math.max(2.2, terraceH * 1.95);
+        const stairW = Math.min(8.0, doorW + 2.0);
+        buildSongSteppedApproach(hg, {
+          x: 0, zStart: platD * 0.5 - 0.06, yStart: terraceH, zEnd: platD * 0.5 + stairRun, yEnd: 0.04,
+          width: stairW, withSpiritWay: doubleEave && !passThrough, stepMat: songYuDaoStone, railMat: km.marbleLight,
+        });
+        if (passThrough) {
+          buildSongSteppedApproach(hg, {
+            x: 0, zStart: -platD * 0.5 + 0.06, yStart: terraceH, zEnd: -platD * 0.5 - stairRun, yEnd: 0.04,
+            width: stairW, withSpiritWay: false, stepMat: songYuDaoStone, railMat: km.marbleLight,
+          });
+        }
+        const wt = 0.56;
+        const sideW = (width - doorW) * 0.5;
+        const sideX = (doorW + sideW) * 0.5;
+        const doorH = Math.min(wallH - 1.15, 3.95);
+        addBox(hg, [wt, wallH, depth], [-width * 0.5 + wt * 0.5, terraceH + wallH * 0.5, 0], songPalaceWallWarm, null, 4.8);
+        addBox(hg, [wt, wallH, depth], [width * 0.5 - wt * 0.5, terraceH + wallH * 0.5, 0], songPalaceWallWarm, null, 4.8);
+        for (const sSide of [-1, 1]) {
+          addBox(hg, [sideW, wallH, wt], [sSide * sideX, terraceH + wallH * 0.5, depth * 0.5 - wt * 0.5], songPalaceWallWarm, null, 4.8);
+        }
+        addBox(hg, [doorW, wallH - doorH, wt], [0, terraceH + doorH + (wallH - doorH) * 0.5, depth * 0.5 - wt * 0.5], songPalaceTimber);
+        addOpenCarvedDoors(hg, { cx: 0, floorY: terraceH, doorZ: depth * 0.5 - wt * 0.5, openWidth: doorW - 0.25, doorHeight: doorH, inwardSign: -1 });
+        if (passThrough) {
+          for (const sSide of [-1, 1]) {
+            addBox(hg, [sideW, wallH, wt], [sSide * sideX, terraceH + wallH * 0.5, -depth * 0.5 + wt * 0.5], songPalaceWallWarm, null, 4.8);
+          }
+          addBox(hg, [doorW, wallH - doorH, wt], [0, terraceH + doorH + (wallH - doorH) * 0.5, -depth * 0.5 + wt * 0.5], songPalaceTimber);
+          addOpenCarvedDoors(hg, { cx: 0, floorY: terraceH, doorZ: -depth * 0.5 + wt * 0.5, openWidth: doorW - 0.25, doorHeight: doorH, inwardSign: 1 });
+        } else {
+          addBox(hg, [width, wallH, wt], [0, terraceH + wallH * 0.5, -depth * 0.5 + wt * 0.5], songPalaceWallWarm, null, 4.8);
+        }
+        const cols = Math.max(4, Math.round(width / 5.4));
+        for (let i = 0; i <= cols; i++) {
+          const cx0 = -width * 0.48 + (i / cols) * width * 0.96;
+          if (Math.abs(cx0) < doorW * 0.5 + 0.45) continue;
+          for (const sz of [-depth * 0.5 - 0.55, depth * 0.5 + 0.55]) {
+            addCyl(hg, 0.30, 0.35, wallH, [cx0, terraceH + wallH * 0.5, sz], songPalaceTimber, 8);
+          }
+        }
+        if (plaqueMat) {
+          addBox(hg, [4.8, 1.24, 0.18], [0, terraceH + wallH - 0.48, depth * 0.5 + 0.65], km.cypressDark);
+          addBox(hg, [4.45, 1.02, 0.22], [0, terraceH + wallH - 0.48, depth * 0.5 + 0.68], plaqueMat);
+        }
+        if (doubleEave) {
+          roofBuilder(hg, width + 7.2, depth + 6.4, 3.8, [0, terraceH + wallH - 0.12, 0], mats, songEmeraldGlaze, songPalaceTile);
+          const uW = width * 0.78, uD = depth * 0.74, uH = 3.6, uY = terraceH + wallH + 3.2;
+          addBox(hg, [uW, uH, uD], [0, uY, 0], songPalaceWallWarm, null, 5.0);
+          addBox(hg, [uW - 2.0, 1.9, 0.16], [0, uY + 0.08, uD * 0.5 + 0.10], nightWindowGlow);
+          roofBuilder(hg, uW + 5.8, uD + 5.4, 5.6, [0, uY + uH * 0.5 - 0.1, 0], mats, songEmeraldGlaze, songPalaceTile);
+        } else {
+          roofBuilder(hg, width + 5.8, depth + 5.2, 4.2, [0, terraceH + wallH - 0.10, 0], mats, songEmeraldGlaze, songPalaceTile);
+        }
+        const colTx = { ox: hx, oz: hz, baseY: dBaseY, yaw: 0, scale: 1 };
+        if (furnishFn) furnishFn(hg, colTx, terraceH, width - 1.1, depth - 1.1, wallH);
+
+        pushLocalObbCollider(colliders, hx, hz, dBaseY, 0, 1, 0, -0.4, 0, platW - 0.4, terraceH + 0.12, platD - 0.4);
+        pushLocalObbCollider(colliders, hx, hz, dBaseY, 0, 1, -width * 0.5 + wt * 0.5, terraceH - 0.05, 0, wt + 0.25, wallH + 0.3, depth);
+        pushLocalObbCollider(colliders, hx, hz, dBaseY, 0, 1, width * 0.5 - wt * 0.5, terraceH - 0.05, 0, wt + 0.25, wallH + 0.3, depth);
+        pushLocalObbCollider(colliders, hx, hz, dBaseY, 0, 1, -sideX, terraceH - 0.05, depth * 0.5 - wt * 0.5, sideW, wallH + 0.3, wt + 0.25);
+        pushLocalObbCollider(colliders, hx, hz, dBaseY, 0, 1, sideX, terraceH - 0.05, depth * 0.5 - wt * 0.5, sideW, wallH + 0.3, wt + 0.25);
+        if (passThrough) {
+          pushLocalObbCollider(colliders, hx, hz, dBaseY, 0, 1, -sideX, terraceH - 0.05, -depth * 0.5 + wt * 0.5, sideW, wallH + 0.3, wt + 0.25);
+          pushLocalObbCollider(colliders, hx, hz, dBaseY, 0, 1, sideX, terraceH - 0.05, -depth * 0.5 + wt * 0.5, sideW, wallH + 0.3, wt + 0.25);
+        } else {
+          pushLocalObbCollider(colliders, hx, hz, dBaseY, 0, 1, 0, terraceH - 0.05, -depth * 0.5 + wt * 0.5, width, wallH + 0.3, wt + 0.25);
+        }
+        pushLocalObbCollider(colliders, hx, hz, dBaseY, 0, 1, 0, terraceH + wallH - 0.1, 0, width + 2.4, doubleEave ? 11.5 : 5.2, depth + 2.4);
+        buildings.push({ x: hx, z: hz, width, depth, kind: 'shangqing-daoist-hall' });
+      };
+
+      const pShangqingLingguan = makePlaqueMat(createSongPlaqueTexture({ bgRgb: [26, 54, 52], borderRgb: [242, 204, 94], glyphs: ['靈', '官', '寶', '殿'] }));
+      const pShangqingSanqing = makePlaqueMat(createSongPlaqueTexture({ bgRgb: [22, 46, 58], borderRgb: [244, 206, 98], glyphs: ['三', '清', '寶', '殿'] }));
+      const pShangqingYuhuang = makePlaqueMat(createSongPlaqueTexture({ bgRgb: [24, 52, 54], borderRgb: [244, 206, 98], glyphs: ['玉', '皇', '寶', '閣'] }));
+      const pDaoFaZiRan = makePlaqueMat(createSongPlaqueTexture({ bgRgb: [20, 42, 54], borderRgb: [246, 210, 102], glyphs: ['道', '法', '自', '然'] }));
+
+      // 1) 一进穿堂可步入「灵官宝殿」 (z = -632)
+      buildDaoistPalaceHall({
+        hx: dx, hz: -632, width: 22, depth: 10, terraceH: 1.0, wallH: 4.8, doorW: 4.2,
+        doubleEave: false, passThrough: true, plaqueMat: pShangqingLingguan,
+        furnishFn: (hg, colTx, fy0, iw, id, ih) => furnishTianwangOrLingguanHall(hg, {
+          cx: 0, floorY: fy0, cz: 0, width: iw, depth: id, height: ih, mode: 'daoist', withPointLight: false, colliders, colliderTransform: colTx,
+        }),
+      });
+      // 2) 二进宏伟可步入主殿「三清宝殿」 (z = -666，三清尊神 + 太极八卦玉地 + 七星长明灯!)
+      buildDaoistPalaceHall({
+        hx: dx, hz: -666, width: 32, depth: 17, terraceH: 2.0, wallH: 6.6, doorW: 5.4,
+        doubleEave: true, passThrough: false, plaqueMat: pShangqingSanqing,
+        furnishFn: (hg, colTx, fy0, iw, id, ih) => furnishDaoistSanqingHall(hg, {
+          cx: 0, floorY: fy0, cz: 0, width: iw, depth: id, height: ih, plaqueMat: pDaoFaZiRan, statueScale: 1.30, withPointLight: true, colliders, colliderTransform: colTx,
+        }),
+      });
+      // 3) 三进宏伟可步入后阁「玉皇通明宝阁」 (z = -700，玉皇大帝 + 万寿道藏经橱!)
+      buildDaoistPalaceHall({
+        hx: dx, hz: -700, width: 26, depth: 13, terraceH: 2.0, wallH: 5.4, doorW: 4.2,
+        doubleEave: true, passThrough: false, plaqueMat: pShangqingYuhuang,
+        furnishFn: (hg, colTx, fy0, iw, id, ih) => furnishRearSanctumHall(hg, {
+          cx: 0, floorY: fy0, cz: 0, width: iw, depth: id, height: ih, mode: 'yuhuang', withPointLight: true, colliders, colliderTransform: colTx,
+        }),
+      });
+      // 东西配殿（「三官殿」 & 「斗姆殿」，紧贴东西苑墙）+ 庭心青铜大丹鼎
+      for (const sx of [-21.5, 21.5]) {
+        addBox(staticGroup, [6.8, 4.6, 18.0], [dx + sx, dBaseY + 2.3, dz], songPalaceWallWarm, null, 4.5);
+        roofBuilder(staticGroup, 8.6, 20.2, 2.4, [dx + sx, dBaseY + 4.65, dz], mats, songEmeraldGlaze, songPalaceTile);
+        pushLocalObbCollider(colliders, dx, dz, dBaseY, 0, 1, sx, -0.2, 0, 7.2, 7.2, 18.4);
+      }
+      addCyl(staticGroup, 0.85, 0.68, 1.45, [dx, dBaseY + 0.95, -648], gateIronStrapMat, 10);
+      addCyl(staticGroup, 0.96, 0.88, 0.22, [dx, dBaseY + 1.72, -648], gateBronzeStudMat, 10);
+      pushLocalObbCollider(colliders, dx, -648, dBaseY, 0, 1, 0, 0, 0, 2.0, 2.0, 2.0);
+
+      shangqingPalaceRef = {
+        x: dx,
+        y: dBaseY,
+        z: dz,
+        mainDoorPos: [dx, dBaseY + 2.0, -666 + 8.9],
+        mainLabelPos: [dx, dBaseY + 22.0, -666],
+        arrivalPos: [dx, dBaseY + 0.16, -650.5],
+      };
+    }
 
     // 万岁山北主峰（36m 高巅「介亭」+360, -650）& 寿山南次峰（24m「巢云亭 / 芙蓉城」+360, -508）& 西岭亭 (+196, -576)
     const buildGenyuePeakTower = (px, pz, { stories, width, depth, seed, name }) => {
@@ -686,5 +836,5 @@ export function buildBianliangPalaceAndGardens(ctx) {
       addGardenLanternPost(lx, lz, (lx + lz) % 2 === 0);
     }
   }
-  return { buildSongImperialHall, addFloweringBlossomTree, addGardenLanternPost, addSongGardenPavilion };
+  return { buildSongImperialHall, addFloweringBlossomTree, addGardenLanternPost, addSongGardenPavilion, shangqingPalaceRef };
 }

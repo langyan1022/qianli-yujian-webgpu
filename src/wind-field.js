@@ -68,6 +68,45 @@ export function getGlobalWindState() {
   return windState;
 }
 
+/**
+ * 写实炊烟与香火时段曲线：仅在三餐生火做饭时段（早 05:45-08:30 / 午 11:00-13:15 / 晚 16:45-19:15）袅袅升烟，
+ * 非饭点自动熄灶止烟；酒肆夜市延至亥初 (21:45)；大雨时室外炊烟自然受压减弱。
+ */
+export function computeCookingSmokeFactor(hour = 12, { kind = 'hearth', rain = 0 } = {}) {
+  const h = Number.isFinite(hour) ? (((hour % 24) + 24) % 24) : 12;
+  const band = (a0, a1, b0, b1) => {
+    if (h <= a0 || h >= b1) return 0;
+    const rise = THREE.MathUtils.smoothstep(h, a0, a1);
+    const fall = 1 - THREE.MathUtils.smoothstep(h, b0, b1);
+    return rise * fall;
+  };
+  let base = 0;
+  if (kind === 'tavern') {
+    // 市井酒楼、食肆与夜市：三餐正灶 + 傍晚至夜市 (16:45-21:45)
+    base = Math.max(
+      band(5.85, 6.45, 8.0, 8.65) * 0.82,
+      band(10.85, 11.45, 12.95, 13.60) * 1.0,
+      band(16.65, 17.25, 21.15, 21.95) * 1.0,
+    );
+  } else if (kind === 'incense') {
+    // 佛寺、道观与教坊司铜鼎檀香：日间香客朝拜时段 (05:30-21:30)，深夜息炉
+    base = band(5.4, 6.2, 20.6, 21.6) * 0.92;
+  } else if (kind === 'dye') {
+    // 西市大染坊煮染工坊蒸汽：白昼作坊开工时段 (06:30-18:00)
+    base = band(6.4, 7.1, 17.2, 18.1) * 0.95;
+  } else {
+    // 乡野村落与坊间民居炊烟：仅早、午、晚三餐做饭时升起袅袅炊烟！
+    base = Math.max(
+      band(5.75, 6.35, 7.85, 8.50) * 0.92,
+      band(11.00, 11.50, 12.65, 13.25) * 1.0,
+      band(16.75, 17.30, 18.60, 19.25) * 1.0,
+    );
+  }
+  const rainVal = Number.isFinite(rain) ? THREE.MathUtils.clamp(rain, 0, 1) : 0;
+  const rainAtten = Math.max(0.18, 1 - rainVal * 0.72);
+  return THREE.MathUtils.clamp(base * rainAtten, 0, 1);
+}
+
 export function updateGlobalWind(dt, {
   targetStrength = 0.22,
   rainIntensity = 0.0,

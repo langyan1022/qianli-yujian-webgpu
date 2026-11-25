@@ -401,6 +401,8 @@ export function freezeStaticSubtree(rootObj, { freezeUpdate = false } = {}) {
 
 export function consolidate(parent, excluded = new Set()) {
   parent.updateWorldMatrix(true, true);
+  // 合并并剥离建筑子 Group 前必须先结算所有已挂接的台阶/月台世界矩阵，否则合批后子 Group 脱链导致楼梯高度落空！
+  finalizeWalkableArchitectureSurfaces();
   const inverse = parent.matrixWorld.clone().invert();
   const groups = new Map();
   const originals = [];

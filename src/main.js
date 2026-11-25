@@ -36,6 +36,7 @@ import {
   createSongInteriorGuide,
   computeYamenEnterableEntry,
   computeTempleEnterableEntry,
+  computeAbbeyEnterableEntry,
 } from './song-interior-guide.js';
 import {sampleRiverSurfaceY} from './river.js';
 import {sampleWalkableArchitectureY} from './song-architecture-kit.js';
@@ -1074,7 +1075,7 @@ function toggleBoatMode(){
   touring.toggleBoat();
 }
 
-// 千里江山主世界「可步入精装殿宇」双轨导引系统（4 座深山古刹大雄宝殿 + 清溪县衙/云朔知州衙明镜高悬正堂）
+// 千里江山主世界「可步入精装殿宇」双轨导引系统（宏伟三进禅寺 + 三进玄门道宫 + 北宋官衙均衡收录！）
 const templeRegionById = {
   'lingyan-temple': '主峰深山 · 灵岩禅境',
   'yunlin-waterfall-temple': '东岭幽谷 · 飞瀑禅院',
@@ -1083,21 +1084,45 @@ const templeRegionById = {
   'tiantai-temple': '东海仙山 · 天台宝华',
   'beiyue-hanging-temple': '北岳绝壁 · 悬空古寺',
 };
+const abbeyRegionById = {
+  'qingcheng-abbey': '西山幽壑 · 玄门仙宫',
+  'zixia-abbey': '中段峻岭 · 紫霞道院',
+  'xuanzhen-abbey': '东岭云台 · 玉清仙观',
+  'qixia-abbey': '南山叠翠 · 栖霞道院',
+  'penglai-abbey': '东海蓬莱 · 沧海仙观',
+  'yunshuo-beiji-abbey': '北疆云朔 · 北极道宫',
+};
+const featuredTempleIds = new Set(['lingyan-temple', 'yunlin-waterfall-temple', 'hanshan-temple', 'beiyue-hanging-temple']);
+const featuredAbbeyIds = new Set(['qingcheng-abbey', 'zixia-abbey', 'xuanzhen-abbey', 'penglai-abbey']);
 const mainEnterableHalls = [
-  ...(world.mountainSanctuaries?.temples || []).map(t => computeTempleEnterableEntry({
-    id: `main-${t.id}`,
-    name: `${t.name} · 大雄宝殿`,
-    shortName: `${t.name}宝殿`,
-    region: templeRegionById[t.id] || '深山古刹',
-    desc: '三进重檐九脊歇山禅宗正殿，大敞朱漆雕花佛门，殿内供奉精雕鎏金释迦牟尼坐佛、莲花须弥座、博山铜香炉与礼佛蒲团。',
-    temple: t,
-  })),
+  ...(world.mountainSanctuaries?.abbeys || [])
+    .filter(a => featuredAbbeyIds.has(a.id))
+    .map(a => computeAbbeyEnterableEntry({
+      id: `main-${a.id}`,
+      name: `${a.name} · 三清宝殿 / 玉皇阁`,
+      shortName: `${a.name}`,
+      region: abbeyRegionById[a.id] || '深山道宫',
+      desc: '三进重院玄门大道宫（冲天牌坊 -> 钟鼓八卦丹墀 -> 宏伟可步入「三清宝殿」-> 后进可步入「玉皇宝阁」），内供三清尊神、太极八卦地雕、七星长明灯与万寿道藏。',
+      abbey: a,
+    })),
+  ...(world.mountainSanctuaries?.temples || [])
+    .filter(t => featuredTempleIds.has(t.id))
+    .map(t => computeTempleEnterableEntry({
+      id: `main-${t.id}`,
+      name: t.hanging ? `${t.name} · 悬空大雄宝殿` : `${t.name} · 大雄宝殿 / 藏经阁`,
+      shortName: `${t.name}`,
+      region: templeRegionById[t.id] || '深山古刹',
+      desc: t.hanging
+        ? '绝壁凌空三进禅宗古刹，大敞朱漆雕花佛门，殿内供奉精雕鎏金释迦牟尼坐佛、莲花须弥座与博山铜香炉。'
+        : '三进重檐宏伟古刹（山门天王殿 -> 钟鼓二楼 -> 宏伟「大雄宝殿」横三世佛 -> 后进可步入「藏经宝阁」观音与满架经橱）。',
+      temple: t,
+    })),
   computeYamenEnterableEntry({
     id: 'main-qingxi-yamen',
     name: '清溪县衙 · 亲民正堂',
     shortName: '清溪县衙正堂',
     region: '清溪县城 · 北御街',
-    desc: '北宋三进县署大院，跨入敞开朱门即见「明镜高悬」公堂巨匾、知县公案、惊堂木与肃立衙役。',
+    desc: '北宋三进县署大院，跨入敞开朱门即见「明镜高悬」公堂巨匾、知县公案、龙虎狗三铡与肃立衙役。',
     yamen: world.countyTown?.yamen,
   }),
   computeYamenEnterableEntry({
@@ -1665,12 +1690,16 @@ function frame(now){
   const firstPersonActive=mode==='playing'&&cameraMode==='first'&&!orbit.active&&!teleportRitual?.active;
   if(world.player?.userData?.hero?.rider){world.player.userData.hero.rider.visible=!firstPersonActive;}
   if(!firstPersonActive&&camera.up.y<0.999){camera.up.set(0,1,0);}
-  world.update(mode==='paused'||photoMode?0:dt,time,state);
-  updateSkinnedShowcaseActors(mode==='paused'||photoMode?0:dt,camera.position,54);
   dayNight.update(mode==='paused'||photoMode?0:dt,state.player.position,{photoMode});
   weather.update(mode==='paused'||photoMode?0:dt,state.player.position,{photoMode});
-  ui.setWeatherState(weather.getState());
-  ui.setDayNightState(dayNight.getState());
+  const liveDayNight=dayNight.getState();
+  const liveWeather=weather.getState();
+  state.dayNight=liveDayNight;
+  state.weather=liveWeather;
+  world.update(mode==='paused'||photoMode?0:dt,time,state);
+  updateSkinnedShowcaseActors(mode==='paused'||photoMode?0:dt,camera.position,54);
+  ui.setWeatherState(liveWeather);
+  ui.setDayNightState(liveDayNight);
   seals.update(mode==='playing'?dt:0,state.player.position);
   if(teleportFormations){
     const canActivateFormation=mode==='playing'&&!photoMode&&!teleportRitual?.active&&(freeFlight||challenge.state.phase!=='active');
@@ -1755,7 +1784,7 @@ mountWebGPUBadge(backendLabel);
 ui.setMode('intro');
 world.player.position.fromArray(sim.state.player.position);
 world.player.rotation.set(sim.state.player.pitch*.4,-sim.state.player.yaw,sim.state.player.bank*.35,'YXZ');
-world.update(0,0,{player:sim.state.player});
+world.update(0,0,{player:sim.state.player,dayNight:dayNight.getState(),weather:weather.getState()});
 introCamera();
 opening.update(0,true);
 rendering.update(sim.state.player);

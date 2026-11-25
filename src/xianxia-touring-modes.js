@@ -27,6 +27,7 @@ import { hitsWalkablePlinthWall } from './song-architecture-kit.js';
 import { getGlobalWindState } from './wind-field.js';
 import { tslNoise2 } from './tsl/material-base.js';
 import { loadRealSongCarriagePack, createSongCarriagePBRMaterial } from './instanced-morph-pipeline.js';
+import { precompileObjectAsync } from './tsl/webgpu-core.js';
 
 // ============================================================================
 // 仙侠三态游览引擎（御剑飞行 / 落地漫步 + 踏水凌波 / 泛舟游江）
@@ -1019,20 +1020,23 @@ function buildSongRideableCarriage(scene) {
       mesh.position.set(0, 0, 0.46 + (cEntry.wheelCenterZ ?? 0) * sc);
       mesh.castShadow = false;
       mesh.receiveShadow = true;
-      root.add(mesh);
+      // 异步预编译马车 PBR 管线后再挂入场景，彻底消除唤车瞬间 270ms WebGPU 同步编译卡顿！
+      precompileObjectAsync(mesh).then(() => {
+        root.add(mesh);
 
-      // 隐藏旧程序化方块车厢与程序化车轮，保留精雕骏马、车夫与宫灯！
-      body.visible = false;
-      wheelL.visible = false;
-      wheelR.visible = false;
-      // 把车夫与宫灯微移至 root 以便随精雕敞轩车同行
-      if (driverGroup && driverGroup.parent === body) {
-        body.remove(driverGroup);
-        driverGroup.position.set(0, 0.14, -0.58);
-        root.add(driverGroup);
-      }
-      asset.sculptedMat = cMat;
-      asset.sculptedWheelR = (cEntry.wheelRadius ?? 0.66) * sc;
+        // 隐藏旧程序化方块车厢与程序化车轮，保留精雕骏马、车夫与宫灯！
+        body.visible = false;
+        wheelL.visible = false;
+        wheelR.visible = false;
+        // 把车夫与宫灯微移至 root 以便随精雕敞轩车同行
+        if (driverGroup && driverGroup.parent === body) {
+          body.remove(driverGroup);
+          driverGroup.position.set(0, 0.14, -0.58);
+          root.add(driverGroup);
+        }
+        asset.sculptedMat = cMat;
+        asset.sculptedWheelR = (cEntry.wheelRadius ?? 0.66) * sc;
+      });
     });
   }
 
@@ -1332,7 +1336,14 @@ export function createXianxiaTouringController({
             && nz > b.min[2] - radius && nz < b.max[2] + radius
             && floorY + 1.68 > b.min[1] && floorY + 0.36 < b.max[1]
           ) {
-            return true;
+            if (b.type === 'obb') {
+              const ddx = nx - b.cx, ddz = nz - b.cz;
+              const lx = ddx * b.cos - ddz * b.sin;
+              const lz = ddx * b.sin + ddz * b.cos;
+              if (Math.abs(lx) < b.hx + radius && Math.abs(lz) < b.hz + radius) return true;
+            } else {
+              return true;
+            }
           }
         }
       }
@@ -1418,7 +1429,14 @@ export function createXianxiaTouringController({
             && b.max[1] <= maxTop
             && b.max[1] > best
           ) {
-            best = b.max[1];
+            if (b.type === 'obb') {
+              const ddx = x - b.cx, ddz = z - b.cz;
+              const lx = ddx * b.cos - ddz * b.sin;
+              const lz = ddx * b.sin + ddz * b.cos;
+              if (Math.abs(lx) <= b.hx + pad && Math.abs(lz) <= b.hz + pad) best = b.max[1];
+            } else {
+              best = b.max[1];
+            }
           }
         }
       }
@@ -2241,7 +2259,7 @@ export function createXianxiaTouringController({
     }
 
     if (mode === 'carriage') {
-      const steerRate = 1.42 * (0.55 + 0.45 * Math.min(1, Math.abs(carriageSpeed) / 7.5));
+      const steerRate = 1.62 * (0.78 + 0.22 * Math.min(1, Math.abs(carriageSpeed) / 7.5));
       p.yaw += turn * steerRate * dt;
       p.yaw = Math.atan2(Math.sin(p.yaw), Math.cos(p.yaw));
       p.pitch = THREE.MathUtils.clamp(
@@ -2256,11 +2274,11 @@ export function createXianxiaTouringController({
         targetSpeed = (boost ? 16.5 : 10.5) * THREE.MathUtils.clamp(speedScale, 0.6, 1.4);
       } else if (forward < -0.05) {
         carriageAutoCruise = false;
-        targetSpeed = -3.4;
+        targetSpeed = -4.2;
       } else if (carriageAutoCruise) {
         targetSpeed = 6.8 * THREE.MathUtils.clamp(speedScale, 0.6, 1.4);
       }
-      carriageSpeed += (targetSpeed - carriageSpeed) * (1 - Math.exp(-3.4 * dt));
+      carriageSpeed += (targetSpeed - carriageSpeed) * (1 - Math.exp(-3.8 * dt));
 
       const fx = Math.sin(p.yaw), fz = -Math.cos(p.yaw);
       const stepX = fx * carriageSpeed * dt;
@@ -2268,32 +2286,32 @@ export function createXianxiaTouringController({
       const curY = surfaceYAt(p.position[0], p.position[2]);
       const isReversing = forward < -0.05 || carriageSpeed < -0.02;
 
-      // 检测是否恰被行进中的圣驾卤簿或闭合城门动态包络（彻底根除遇圣驾时马车 W/S/A/D 全锁死假卡屏！）
-      const inDynamicNow = typeof extraObstacleAt === 'function' && (
-        extraObstacleAt(p.position[0], p.position[2], curY, 1.02)
-        || extraObstacleAt(p.position[0] + fx * 2.15, p.position[2] + fz * 2.15, curY, 0.72)
-      );
+      // 检测是否恰被行进中的圣驾卤簿/闭合城门动态包络，或因擦边陷入沟沿/桥头边缘（彻底根除桥前冲撞圣驾卡死！）
+      const dynBodyNow = typeof extraObstacleAt === 'function' && extraObstacleAt(p.position[0], p.position[2], curY, 1.05);
+      const dynNoseNow = typeof extraObstacleAt === 'function' && extraObstacleAt(p.position[0] + fx * 2.15, p.position[2] + fz * 2.15, curY, 0.78);
+      const inDynamicNow = dynBodyNow || dynNoseNow;
+      const curRoadOk = isDrivableRoad(p.position[0], p.position[2], 0.92, { ignoreDynamic: true });
 
       const canCarriageDrive = (tx, tz) => {
-        // 若已被移动中的圣驾仪仗包络，只要正在远离御道中轴 (|tx| > |curX|) 或倒车退离，立即放行动态屏障（仍严守静态坊墙/河岸/桥栏！）
+        // 若已被移动中的圣驾仪仗包络，只要正在远离御道中轴 (|tx| > |curX|)、倒车退离或驶出动态障碍，立即放行动态屏障（仍严守静态坊墙/河岸/桥栏！）
         const escapingDynamic = inDynamicNow && (
           isReversing
           || Math.abs(tx) > Math.abs(p.position[0]) + 0.002
           || !extraObstacleAt(tx, tz, curY, 0.96)
         );
         const roadOpts = escapingDynamic ? { ignoreDynamic: true } : undefined;
-        if (!isDrivableRoad(tx, tz, 1.02, roadOpts)) return false;
+        if (!isDrivableRoad(tx, tz, 0.96, roadOpts)) return false;
         const ny = surfaceYAt(tx, tz);
-        if (Math.abs(ny - curY) > 1.25) return false;
+        if (Math.abs(ny - curY) > 1.35) return false;
         // 前进时检马首 (fx*2.15)，倒车 (S 键) 时改检车尾 (-fx*1.25)，彻底根除原版倒车被马首卡死在 0 速的死锁 Bug！
         if (!isReversing) {
           const hx = tx + fx * 2.15;
           const hz = tz + fz * 2.15;
-          if (!isDrivableRoad(hx, hz, 0.72, roadOpts)) return false;
+          if (!isDrivableRoad(hx, hz, 0.70, roadOpts)) return false;
         } else {
           const bx = tx - fx * 1.25;
           const bz = tz - fz * 1.25;
-          if (!isDrivableRoad(bx, bz, 0.72, roadOpts)) return false;
+          if (!isDrivableRoad(bx, bz, 0.70, roadOpts)) return false;
         }
         return true;
       };
@@ -2320,24 +2338,65 @@ export function createXianxiaTouringController({
         }
       }
 
-      // 礼让圣驾自动侧移脱困：若圣驾出巡行进中抵近/包络我方马车，自动顺滑侧让至御道外侧安全车道（绝不压入河渠或坊墙，禁军零穿马头，绝不锁死！）
+      // 礼让圣驾安全侧移：同步检验车身与马首双点，且严禁将马车推入御沟 (|x|>8.2) 或桥栏边沿；若侧翼受窄则顺路轻柔后退留出通道！
       if (inDynamicNow) {
         const prefDir = p.position[0] >= 0 ? 1 : -1;
-        const yieldStep = Math.min(0.42, 4.6 * dt);
+        const yieldStep = Math.min(0.45, 5.2 * dt);
+        const safeYieldAt = (nx, nz) => {
+          if (!isDrivableRoad(nx, nz, 0.98, { ignoreDynamic: true })) return false;
+          if (Math.abs(surfaceYAt(nx, nz) - curY) > 1.15) return false;
+          if (!isDrivableRoad(nx + fx * 2.15, nz + fz * 2.15, 0.72, { ignoreDynamic: true })) return false;
+          return true;
+        };
         let yielded = false;
         for (const sgn of [prefDir, -prefDir]) {
           const nx = p.position[0] + sgn * yieldStep;
           const nz = p.position[2];
-          if (isDrivableRoad(nx, nz, 0.96, { ignoreDynamic: true }) && Math.abs(surfaceYAt(nx, nz) - curY) <= 1.1) {
+          if (safeYieldAt(nx, nz)) {
             p.position[0] = nx;
             movedX += sgn * yieldStep;
             yielded = true;
             break;
           }
         }
+        // 桥口窄道双侧临沟栏时，沿路背离仪仗方向顺畅滑退避让，绝不原地死锁！
+        if (!yielded) {
+          for (const backSign of [-1, 1]) {
+            const nx = p.position[0] + fx * backSign * yieldStep;
+            const nz = p.position[2] + fz * backSign * yieldStep;
+            if (safeYieldAt(nx, nz) && !extraObstacleAt(nx, nz, curY, 0.92)) {
+              p.position[0] = nx;
+              p.position[2] = nz;
+              movedX += fx * backSign * yieldStep;
+              movedZ += fz * backSign * yieldStep;
+              yielded = true;
+              break;
+            }
+          }
+        }
         if (yielded && bankToastCooldown <= 0) {
-          onToast('圣驾仪仗临近 · 香车已礼让至御道外侧，可随时倒车或驶离', 2.8);
+          onToast('圣驾仪仗临近 · 香车已礼让至安全车道，可随时倒车或转向驶离', 2.8);
           bankToastCooldown = 4.5;
+        }
+      }
+
+      // 应急路缘脱困：若因碰撞挤压意外偏离可行驶路面，自动向最近开阔路面平滑回正，100% 杜绝 W/S 双向锁死！
+      if (!curRoadOk) {
+        let rescued = false;
+        for (const r of [0.85, 1.8, 3.2, 5.0]) {
+          for (let a = 0; a < 12; a++) {
+            const ang = (a / 12) * Math.PI * 2;
+            const tx = p.position[0] + Math.cos(ang) * r;
+            const tz = p.position[2] + Math.sin(ang) * r;
+            if (isDrivableRoad(tx, tz, 1.02, { ignoreDynamic: true }) && Math.abs(surfaceYAt(tx, tz) - curY) <= 1.4) {
+              const pull = Math.min(1, (6.0 * dt) / r);
+              p.position[0] += (tx - p.position[0]) * pull;
+              p.position[2] += (tz - p.position[2]) * pull;
+              rescued = true;
+              break;
+            }
+          }
+          if (rescued) break;
         }
       }
 

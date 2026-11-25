@@ -30,7 +30,7 @@ import { createWoodlandStiltHomes } from './song-woodland-stilts.js';
 import { createSongWoodlands } from './song-woodlands.js';
 import { createPaintedMeadows } from './painted-meadows.js';
 import { createSongFisherfolk } from './song-fisherfolk.js';
-import { GLOBAL_WIND_UNIFORMS, getGlobalWindState } from './wind-field.js';
+import { GLOBAL_WIND_UNIFORMS, getGlobalWindState, computeCookingSmokeFactor } from './wind-field.js';
 import {
   createSongMountainSanctuaries,
   MOUNTAIN_TEMPLE_SPECS,
@@ -3160,9 +3160,12 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     }
     const hasViewer = Boolean(state?.player?.position);
     const activeViewer = hasViewer ? viewerPosition : null;
+    const smokeHour = state?.dayNight?.hour ?? 12.0;
+    const smokeRain = state?.weather?.rain ?? getGlobalWindState().rain ?? 0;
+    const hearthSmokeFactor = computeCookingSmokeFactor(smokeHour, { kind: 'hearth', rain: smokeRain });
     ambient.update(dt, activeViewer);
-    villageLife.update(dt, activeViewer);
-    livingWorld.update(dt, activeViewer);
+    villageLife.update(dt, activeViewer, hearthSmokeFactor);
+    livingWorld.update(dt, activeViewer, hearthSmokeFactor);
     details.update(dt, time);
     songVignettes.update(dt);
     countyTown.update(dt);

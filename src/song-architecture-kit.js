@@ -1759,7 +1759,7 @@ export function buildSongSteppedApproach(parent, {
     zEnd: effZEnd,
     yStart,
     yEnd,
-    stepPad: 0.03,
+    stepPad: 0.06,
   });
 
   const stepParts = [];

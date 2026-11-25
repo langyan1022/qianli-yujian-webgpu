@@ -154,29 +154,29 @@ export function house(parent, x, z, size, mats, colliders, groundAt, angle = 0, 
   let resolvedWallMat = mudMat;
 
   if (variant === 5) {
-    // 形制 5：带偏厦柴草棚的农家茅草屋（夯土台垫 + 地栿枕木 + 版筑黄泥墙 + 直檐折脊茅草顶，右侧敞口原木单坡柴草披厦）
-    const mainW = 3.16, mainH = 2.30, mainD = 3.10, mainX = -.52;
+    // 形制 5：带偏厦柴草棚的农家茅草屋（按 1.78m 真人人体工学尺度校核：檐高 ~3.0m，正门 ~2.25m！）
+    const mainW = 3.16, mainH = 2.92, mainD = 3.10, mainX = -.52;
     resolvedWallMat = mudMat;
     box(group, [4.36, .22, 3.34], [0, .11, 0], mudMat);
     box(group, [mainW + .12, .12, mainD + .10], [mainX, .24, 0], mats.darkWood);
     box(group, [mainW + .08, .38, mainD + .06], [mainX, .44, 0], wattleMat);
-    box(group, [mainW + .06, .08, mainD + .06], [mainX, 1.16, 0], timberMat);
+    box(group, [mainW + .06, .08, mainD + .06], [mainX, 1.32, 0], timberMat);
     box(group, [mainW, mainH, mainD], [mainX, mainH / 2 + .12, 0], mudMat);
-    box(group, [.78, 1.72, .07], [mainX - .15, .98, mainD / 2 + .03], timberMat);
-    beam(group, [mainX - .66, 1.88, mainD / 2 + .06], [mainX + .36, 1.88, mainD / 2 + .06], .052, timberMat, 5);
+    box(group, [.86, 2.24, .07], [mainX - .15, 1.24, mainD / 2 + .03], timberMat);
+    beam(group, [mainX - .72, 2.40, mainD / 2 + .06], [mainX + .42, 2.40, mainD / 2 + .06], .052, timberMat, 5);
     for (const px of [mainX - mainW / 2 + .16, mainX + mainW / 2 - .16]) for (const pz of [-1.38, 1.38]) {
       beam(group, [px, .2, pz], [px, mainH + .16, pz], .078, timberMat, 6);
     }
-    box(group, [.68, .66, .05], [mainX + .88, 1.46, mainD / 2 + .04], mats.window);
-    const shutter5 = box(group, [.72, .44, .04], [mainX + .88, 1.70, mainD / 2 + .20], mats.woodLight);
+    box(group, [.72, .74, .05], [mainX + .88, 1.76, mainD / 2 + .04], mats.window);
+    const shutter5 = box(group, [.76, .48, .04], [mainX + .88, 2.04, mainD / 2 + .20], mats.woodLight);
     shutter5.rotation.x = -.76;
-    roof(group, 4.52, 4.62, 1.24, [mainX, mainH + .14, 0], mats, mats.thatch, mudMat);
+    roof(group, 4.52, 4.62, 1.36, [mainX, mainH + .14, 0], mats, mats.thatch, mudMat);
     // 右侧偏厦柴棚（方正直檐单坡斜披茅草小顶，收在 4.6×3.6 台基内）
     for (const pz of [-1.24, 0, 1.24]) {
-      beam(group, [1.96, .20, pz], [1.96, 1.56, pz], .068, timberMat, 6);
+      beam(group, [1.96, .20, pz], [1.96, 2.05, pz], .068, timberMat, 6);
     }
-    beam(group, [1.96, 1.54, -1.42], [1.96, 1.54, 1.42], .055, timberMat, 6);
-    buildAuthenticThatchRoof(group, 1.66, 3.68, .46, [1.46, 1.52, 0], mats, mats.thatchDark ?? mats.thatch, { mesh, beam, box }, mudMat, { style: 'shed-side' });
+    beam(group, [1.96, 2.02, -1.42], [1.96, 2.02, 1.42], .055, timberMat, 6);
+    buildAuthenticThatchRoof(group, 1.66, 3.68, .50, [1.46, 2.00, 0], mats, mats.thatchDark ?? mats.thatch, { mesh, beam, box }, mudMat, { style: 'shed-side' });
     // 棚下劈柴垛与散束干草捆
     box(group, [.76, .62, 1.65], [1.46, .52, -.32], mats.wood);
     for (let sb = 0; sb < 3; sb++) {
@@ -185,29 +185,29 @@ export function house(parent, x, z, size, mats, colliders, groundAt, angle = 0, 
       bdl.rotation.z = (sb - 1) * .14;
     }
   } else if (variant === 8) {
-    // 形制 8：敞廊竹阑茅草堂（夯土垫基 + 原木地栿 + 竹篾编壁抹泥墙 + 前檐退进敞廊竹阑干 + 悬山/歇山直檐茅草顶）
-    const hallW = 4.08, hallH = 2.26, hallD = 2.48, hallZ = -.30;
+    // 形制 8：敞廊竹阑茅草堂（檐高 ~2.90m，正门 ~2.22m）
+    const hallW = 4.08, hallH = 2.88, hallD = 2.48, hallZ = -.30;
     resolvedWallMat = wattleMat;
     box(group, [4.36, .22, 3.36], [0, .11, 0], mudMat);
     box(group, [hallW + .12, .12, hallD + .10], [0, .24, hallZ], mats.darkWood);
     box(group, [hallW + .08, .36, hallD + .06], [0, .42, hallZ], mudMat);
-    box(group, [hallW + .06, .08, hallD + .06], [0, 1.16, hallZ], timberMat);
+    box(group, [hallW + .06, .08, hallD + .06], [0, 1.32, hallZ], timberMat);
     box(group, [hallW, hallH, hallD], [0, hallH / 2 + .14, hallZ], wattleMat);
-    box(group, [.84, 1.72, .07], [0, 1.0, hallZ + hallD / 2 + .03], timberMat);
+    box(group, [.92, 2.22, .07], [0, 1.24, hallZ + hallD / 2 + .03], timberMat);
     for (const wx of [-1.18, 1.18]) {
-      box(group, [.68, .66, .05], [wx, 1.46, hallZ + hallD / 2 + .04], mats.window);
-      const shutter8 = box(group, [.72, .44, .04], [wx, 1.70, hallZ + hallD / 2 + .20], mats.woodLight);
+      box(group, [.72, .74, .05], [wx, 1.78, hallZ + hallD / 2 + .04], mats.window);
+      const shutter8 = box(group, [.76, .48, .04], [wx, 2.06, hallZ + hallD / 2 + .20], mats.woodLight);
       shutter8.rotation.x = -.74;
     }
     // 前檐四根原木廊柱与竹木坐槛栏杆
     for (const vx of [-1.88, -.72, .72, 1.88]) {
       beam(group, [vx, .20, 1.46], [vx, hallH + .16, 1.46], .068, timberMat, 6);
     }
-    beam(group, [-1.88, .72, 1.46], [-.72, .72, 1.46], .042, mats.woodLight, 6);
-    beam(group, [.72, .72, 1.46], [1.88, .72, 1.46], .042, mats.woodLight, 6);
-    roof(group, 5.88, 4.88, 1.30, [0, hallH + .14, -.02], mats, mats.thatch, wattleMat);
+    beam(group, [-1.88, .78, 1.46], [-.72, .78, 1.46], .042, mats.woodLight, 6);
+    beam(group, [.72, .78, 1.46], [1.88, .78, 1.46], .042, mats.woodLight, 6);
+    roof(group, 5.88, 4.88, 1.42, [0, hallH + .14, -.02], mats, mats.thatch, wattleMat);
   } else {
-    const wallHeight = variant === 3 ? 2.18 : variant === 7 ? 2.18 : isThatchHouse ? 2.28 : 2.45;
+    const wallHeight = variant === 3 ? 2.92 : variant === 7 ? 2.86 : isThatchHouse ? 2.94 : 3.22;
     const wallWidth = variant === 4 ? 3.45 : variant === 3 ? 4.42 : variant === 7 ? 3.86 : isThatchHouse ? 4.06 : 4.2;
     // 彻底杜绝茅草屋配粉白墙（variant === 6 采用山乡原木杉板壁，1/7 采用版筑黄泥墙，2 采用竹篾泥墙；仅瓦房 0/3/4/9 用粉墙）
     const wallMaterial = isThatchHouse
@@ -227,34 +227,34 @@ export function house(parent, x, z, size, mats, colliders, groundAt, angle = 0, 
       box(group, [wallWidth + .26, .20, 3.34], [0, .10, 0], mudMat);
       box(group, [wallWidth + .12, .12, 3.24], [0, .22, 0], mats.darkWood);
       box(group, [wallWidth + .08, .34, 3.20], [0, .40, 0], variant === 6 ? mudMat : wattleMat);
-      box(group, [wallWidth + .06, .08, 3.22], [0, 1.18, 0], timberMat);
+      box(group, [wallWidth + .06, .08, 3.22], [0, 1.32, 0], timberMat);
     } else {
       box(group, [wallWidth + .28, .42, 3.36], [0, .21, 0], mats.rock);
     }
     box(group, [wallWidth, wallHeight, 3.16], [0, wallHeight / 2 + .06, 0], wallMaterial);
-    box(group, [.86, 1.80, .07], [0, .94, 1.61], frameMat);
+    box(group, [.96, 2.28, .07], [0, 1.20, 1.61], frameMat);
     if (isThatchHouse) {
       // 原木粗过梁门楣
-      beam(group, [-.58, 1.86, 1.64], [.58, 1.86, 1.64], .055, timberMat, 5);
+      beam(group, [-.64, 2.38, 1.64], [.64, 2.38, 1.64], .055, timberMat, 5);
     } else {
       // 瓦房/市宅精细正门（双扇门缝 + 门坎 + 门前青石踏阶 + 门楣门簪 + 铜铺首门钹）与后墙（-Z）木门格窗，彻底告别白板无门窗墙！
-      box(group, [1.26, .16, .38], [0, .08, 1.82], mats.rock);
-      box(group, [.98, .12, .14], [0, .14, 1.63], mats.rock);
-      box(group, [1.04, .11, .13], [0, 1.88, 1.64], frameMat);
-      box(group, [.03, 1.76, .09], [0, .94, 1.63], mats.darkWood);
-      box(group, [.08, .08, .06], [-.13, 1.02, 1.65], mats.woodLight);
-      box(group, [.08, .08, .06], [.13, 1.02, 1.65], mats.woodLight);
+      box(group, [1.34, .16, .38], [0, .08, 1.82], mats.rock);
+      box(group, [1.08, .12, .14], [0, .14, 1.63], mats.rock);
+      box(group, [1.14, .12, .13], [0, 2.38, 1.64], frameMat);
+      box(group, [.03, 2.24, .09], [0, 1.20, 1.63], mats.darkWood);
+      box(group, [.08, .08, .06], [-.15, 1.26, 1.65], mats.woodLight);
+      box(group, [.08, .08, .06], [.15, 1.26, 1.65], mats.woodLight);
       // 檐下木构额枋与转角托木
       box(group, [wallWidth + .16, .12, .12], [0, wallHeight - .18, 1.62], mats.darkWood);
       box(group, [wallWidth + .16, .12, .12], [0, wallHeight - .18, -1.62], mats.darkWood);
       if (variant === 0 || variant === 3 || variant === 4 || variant === 8) {
-        box(group, [1.24, .28, .08], [0, 2.16, 1.65], mats.darkWood);
-        box(group, [1.06, .18, .10], [0, 2.16, 1.66], mats.woodLight);
+        box(group, [1.34, .30, .08], [0, wallHeight - .44, 1.65], mats.darkWood);
+        box(group, [1.14, .20, .10], [0, wallHeight - .44, 1.66], mats.woodLight);
       }
       // 后墙（-Z）对景木门与门楣
-      box(group, [.82, 1.74, .07], [0, .91, -1.61], frameMat);
-      box(group, [.96, .10, .12], [0, 1.82, -1.63], frameMat);
-      box(group, [.03, 1.70, .09], [0, .91, -1.63], mats.darkWood);
+      box(group, [.90, 2.18, .07], [0, 1.15, -1.61], frameMat);
+      box(group, [1.04, .10, .12], [0, 2.28, -1.63], frameMat);
+      box(group, [.03, 2.14, .09], [0, 1.15, -1.63], mats.darkWood);
     }
     for (const px of [-wallWidth / 2 + .20, wallWidth / 2 - .20]) for (const pz of [-1.40, 1.40]) {
       beam(group, [px, .18, pz], [px, wallHeight + .16, pz], isThatchHouse ? .078 : .09, frameMat, 6);
@@ -286,8 +286,8 @@ export function house(parent, x, z, size, mats, colliders, groundAt, angle = 0, 
     }
     if (variant === 2) {
       // 门前斜支竹木单坡茅草小披檐
-      buildAuthenticThatchRoof(group, 1.88, .92, .34, [0, 1.78, 1.94], mats, mats.thatch, { mesh, beam, box }, wattleMat, { style: 'shed-front' });
-      for (const ax of [-.78, .78]) beam(group, [ax, .18, 2.22], [ax, 1.70, 2.22], .038, timberMat, 5);
+      buildAuthenticThatchRoof(group, 1.88, .92, .34, [0, 2.34, 1.94], mats, mats.thatch, { mesh, beam, box }, wattleMat, { style: 'shed-front' });
+      for (const ax of [-.78, .78]) beam(group, [ax, .18, 2.22], [ax, 2.26, 2.22], .038, timberMat, 5);
     }
     if (variant === 6) {
       // 杉木板壁茅舍门畔双陶瓮
@@ -313,20 +313,20 @@ export function house(parent, x, z, size, mats, colliders, groundAt, angle = 0, 
         const sideSkirt = box(group, [.62, .09, 3.88], [sideX * (wallWidth / 2 + .22), wallHeight + .06, 0], mats.roof);
         sideSkirt.rotation.z = -sideX * .24;
       }
-      const upperW = 4.02, upperH = 1.46, upperD = 2.86;
+      const upperW = 4.02, upperH = 2.08, upperD = 2.86;
       box(group, [upperW, upperH, upperD], [0, wallHeight + upperH / 2, 0], wallMaterial);
       for (const px of [-upperW / 2 + .16, upperW / 2 - .16]) for (const pz of [-upperD / 2 + .12, upperD / 2 - .12]) {
         beam(group, [px, wallHeight, pz], [px, wallHeight + upperH + .08, pz], .075, mats.darkWood);
       }
-      beam(group, [-upperW / 2 - .12, wallHeight + .52, 1.62], [upperW / 2 + .12, wallHeight + .52, 1.62], .045, mats.wood);
+      beam(group, [-upperW / 2 - .12, wallHeight + .68, 1.62], [upperW / 2 + .12, wallHeight + .68, 1.62], .045, mats.wood);
       for (const rx of [-1.8, -.9, 0, .9, 1.8]) {
-        beam(group, [rx, wallHeight + .08, 1.62], [rx, wallHeight + .54, 1.62], .035, mats.darkWood);
+        beam(group, [rx, wallHeight + .08, 1.62], [rx, wallHeight + .70, 1.62], .035, mats.darkWood);
       }
       for (const ux of [-1.05, 0, 1.05]) {
-        box(group, [.68, .72, .05], [ux, wallHeight + .86, upperD / 2 + .03], mats.window);
-        box(group, [.74, .05, .07], [ux, wallHeight + .86, upperD / 2 + .05], mats.darkWood);
+        box(group, [.72, .84, .05], [ux, wallHeight + 1.18, upperD / 2 + .03], mats.window);
+        box(group, [.78, .05, .07], [ux, wallHeight + 1.18, upperD / 2 + .05], mats.darkWood);
       }
-      roof(group, 5.75, 4.75, 1.26, [0, wallHeight + upperH, 0], mats);
+      roof(group, 5.75, 4.75, 1.40, [0, wallHeight + upperH, 0], mats);
     } else if (variant === 4) {
       for (const side of [-1, 1]) {
         box(group, [.18, .92, 3.32], [side * 2.04, .46, 0], mats.rock);
@@ -362,7 +362,7 @@ export function house(parent, x, z, size, mats, colliders, groundAt, angle = 0, 
   }
 
   const xs = footprint.map(p => p[0]), zs = footprint.map(p => p[1]);
-  colliders.push({ type: 'box', min: [Math.min(...xs), bottom, Math.min(...zs)], max: [Math.max(...xs), baseY + (variant === 3 ? 4.9 : 3.78) * size, Math.max(...zs)] });
+  colliders.push({ type: 'box', min: [Math.min(...xs), bottom, Math.min(...zs)], max: [Math.max(...xs), baseY + (variant === 3 ? 6.2 : 4.55) * size, Math.max(...zs)] });
   groundAt.collisionGuard?.registerObstacle({
     x,
     z,

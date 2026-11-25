@@ -637,22 +637,35 @@ export function createVillageLife(parent,{groundAt,buildings,roads,surfaces,coll
       actorMeshes.forEach(mesh=>{mesh.instanceMatrix.needsUpdate=true;});
     }
     }
-    const positions=smokeGeometry.attributes.position,opacity=smokeGeometry.attributes.aOpacity,sizes=smokeGeometry.attributes.aSize;
-    let smokeDirty=false;
-    for(let index=0;index<smokeCount;index++){
-      const source=smokeSources[Math.floor(index/puffsPerChimney)];
-      if(hasViewer){
-        const dx=source.x-vx,dz=source.z-vz;
-        if(dx*dx+dz*dz>SMOKE_R2)continue;
+    const sFactor=Number.isFinite(currentSmokeFactor)?Math.max(0,Math.min(1,currentSmokeFactor)):1;
+    smoke.visible=sFactor>0.01;
+    if(smoke.visible){
+      const positions=smokeGeometry.attributes.position,opacity=smokeGeometry.attributes.aOpacity,sizes=smokeGeometry.attributes.aSize;
+      let smokeDirty=false;
+      for(let index=0;index<smokeCount;index++){
+        const source=smokeSources[Math.floor(index/puffsPerChimney)];
+        if(hasViewer){
+          const dx=source.x-vx,dz=source.z-vz;
+          if(dx*dx+dz*dz>SMOKE_R2)continue;
+        }
+        smokeDirty=true;
+        const phase=((elapsed*.11+(index%puffsPerChimney)/puffsPerChimney+Math.floor(index/puffsPerChimney)*.13)%1),age=phase*12.5;
+        positions.setXYZ(index,source.x+age*.34+Math.sin(age*.75+index)*age*.09,source.y+age*1.05,source.z+Math.sin(age*.55+source.x)*age*.15);
+        opacity.setX(index,Math.sin(phase*Math.PI)*.24*sFactor);sizes.setX(index,.48+age*.28);
       }
-      smokeDirty=true;
-      const phase=((elapsed*.11+(index%puffsPerChimney)/puffsPerChimney+Math.floor(index/puffsPerChimney)*.13)%1),age=phase*12.5;
-      positions.setXYZ(index,source.x+age*.34+Math.sin(age*.75+index)*age*.09,source.y+age*1.05,source.z+Math.sin(age*.55+source.x)*age*.15);
-      opacity.setX(index,Math.sin(phase*Math.PI)*.24);sizes.setX(index,.48+age*.28);
+      if(smokeDirty){positions.needsUpdate=true;opacity.needsUpdate=true;sizes.needsUpdate=true;}
     }
-    if(smokeDirty){positions.needsUpdate=true;opacity.needsUpdate=true;sizes.needsUpdate=true;}
   }
-  function update(dt,viewerPos=null){if(!Number.isFinite(dt)||dt<0)throw new RangeError('Village animation dt must be finite and nonnegative.');if(dt===0)return;elapsed+=dt;windTime.value=elapsed;render(dt,viewerPos);}
+  let currentSmokeFactor=1;
+  function update(dt,viewerPos=null,smokeFactor=1){
+    if(!Number.isFinite(dt)||dt<0)throw new RangeError('Village animation dt must be finite and nonnegative.');
+    const nextSmoke=Number.isFinite(smokeFactor)?Math.max(0,Math.min(1,smokeFactor)):1;
+    const smokeChanged=Math.abs(nextSmoke-currentSmokeFactor)>0.01;
+    currentSmokeFactor=nextSmoke;
+    smoke.visible=currentSmokeFactor>0.01;
+    if(dt===0&&!smokeChanged)return;
+    elapsed+=dt;windTime.value=elapsed;render(dt,viewerPos);
+  }
   render(0,null);
   return {root,update,villagers,workers,paths,grass,reeds,flowers,forest,bamboo,vegetation,smoke,smokeSources,windTime,actorMeshes};
 }

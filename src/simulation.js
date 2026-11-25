@@ -7,6 +7,14 @@ const inputNames = new Set(['forward', 'turn', 'pitch', 'lift', 'boost', 'brake'
 
 export function insideCollider(point, collider, radius = 0) {
   if (collider.type === 'box') return point.every((value, axis) => value > collider.min[axis] - radius && value < collider.max[axis] + radius);
+  if (collider.type === 'obb') {
+    if (point[1] <= collider.minY - radius || point[1] >= collider.maxY + radius) return false;
+    const dx = point[0] - collider.cx;
+    const dz = point[2] - collider.cz;
+    const lx = dx * collider.cos - dz * collider.sin;
+    const lz = dx * collider.sin + dz * collider.cos;
+    return Math.abs(lx) < collider.hx + radius && Math.abs(lz) < collider.hz + radius;
+  }
   if (collider.type === 'trunkGrid') {
     const cell = collider.cell || 16;
     const px = point[0], py = point[1], pz = point[2];
@@ -79,21 +87,36 @@ export class Simulation {
     this.nonBoxColliders = [];
     this._queryStamp = 0;
     for (const collider of colliders) {
-      if (!['box', 'mountain', 'heightfield', 'trunkGrid'].includes(collider.type)) throw new TypeError(`Unsupported collider type: ${collider.type}`);
+      if (!['box', 'obb', 'mountain', 'heightfield', 'trunkGrid'].includes(collider.type)) throw new TypeError(`Unsupported collider type: ${collider.type}`);
       if (collider.type === 'heightfield' && typeof collider.heightAt !== 'function') throw new TypeError('Heightfield requires heightAt(x, z).');
-      if (collider.type === 'box') {
-        // Normalize box min/max so inverted wall/bridge coordinates can never silently disappear!
-        const min = [
-          Math.min(collider.min[0], collider.max[0]),
-          Math.min(collider.min[1], collider.max[1]),
-          Math.min(collider.min[2], collider.max[2]),
-        ];
-        const max = [
-          Math.max(collider.min[0], collider.max[0]),
-          Math.max(collider.min[1], collider.max[1]),
-          Math.max(collider.min[2], collider.max[2]),
-        ];
-        const normBox = collider.isBridgeDeck ? { type: 'box', isBridgeDeck: true, min, max } : { type: 'box', min, max };
+      if (collider.type === 'box' || collider.type === 'obb') {
+        let min, max, normBox;
+        if (collider.type === 'obb') {
+          const cx = collider.cx, cz = collider.cz;
+          const hx = Math.abs(collider.hx), hz = Math.abs(collider.hz);
+          const cos = collider.cos ?? Math.cos(collider.yaw || 0);
+          const sin = collider.sin ?? Math.sin(collider.yaw || 0);
+          const minY = Math.min(collider.minY, collider.maxY);
+          const maxY = Math.max(collider.minY, collider.maxY);
+          const extX = hx * Math.abs(cos) + hz * Math.abs(sin);
+          const extZ = hx * Math.abs(sin) + hz * Math.abs(cos);
+          min = [cx - extX, minY, cz - extZ];
+          max = [cx + extX, maxY, cz + extZ];
+          normBox = { type: 'obb', cx, cz, hx, hz, cos, sin, minY, maxY, min, max, isBridgeDeck: Boolean(collider.isBridgeDeck) };
+        } else {
+          // Normalize box min/max so inverted wall/bridge coordinates can never silently disappear!
+          min = [
+            Math.min(collider.min[0], collider.max[0]),
+            Math.min(collider.min[1], collider.max[1]),
+            Math.min(collider.min[2], collider.max[2]),
+          ];
+          max = [
+            Math.max(collider.min[0], collider.max[0]),
+            Math.max(collider.min[1], collider.max[1]),
+            Math.max(collider.min[2], collider.max[2]),
+          ];
+          normBox = collider.isBridgeDeck ? { type: 'box', isBridgeDeck: true, min, max } : { type: 'box', min, max };
+        }
         const cell = this.boxCellSize;
         const gx0 = Math.floor((min[0] - 1.5) / cell);
         const gx1 = Math.floor((max[0] + 1.5) / cell);
@@ -207,11 +230,14 @@ export class Simulation {
     if (bucket) {
       for (let i = 0; i < bucket.length; i++) {
         const collider = bucket[i];
-        if (x >= collider.min[0] && x <= collider.max[0]
-          && z >= collider.min[2] && z <= collider.max[2]
-          && collider.min[1] <= py + 1.2) {
-          best = Math.max(best, collider.max[1]);
+        if (x < collider.min[0] || x > collider.max[0] || z < collider.min[2] || z > collider.max[2] || collider.min[1] > py + 1.2) continue;
+        if (collider.type === 'obb') {
+          const dx = x - collider.cx, dz = z - collider.cz;
+          const lx = dx * collider.cos - dz * collider.sin;
+          const lz = dx * collider.sin + dz * collider.cos;
+          if (Math.abs(lx) > collider.hx || Math.abs(lz) > collider.hz) continue;
         }
+        best = Math.max(best, collider.max[1]);
       }
     }
     return best;
@@ -225,12 +251,15 @@ export class Simulation {
     if (bucket) {
       for (let i = 0; i < bucket.length; i++) {
         const collider = bucket[i];
-        if (x >= collider.min[0] && x <= collider.max[0]
-          && z >= collider.min[2] && z <= collider.max[2]
-          && collider.min[1] <= maxTop
-          && collider.max[1] <= maxTop) {
-          best = Math.max(best, collider.max[1]);
+        if (x < collider.min[0] || x > collider.max[0] || z < collider.min[2] || z > collider.max[2]
+          || collider.min[1] > maxTop || collider.max[1] > maxTop) continue;
+        if (collider.type === 'obb') {
+          const dx = x - collider.cx, dz = z - collider.cz;
+          const lx = dx * collider.cos - dz * collider.sin;
+          const lz = dx * collider.sin + dz * collider.cos;
+          if (Math.abs(lx) > collider.hx || Math.abs(lz) > collider.hz) continue;
         }
+        best = Math.max(best, collider.max[1]);
       }
     }
     return best;
@@ -270,7 +299,14 @@ export class Simulation {
             && y > b.min[1] - radius && y < b.max[1] + radius
             && z > b.min[2] - radius && z < b.max[2] + radius
           ) {
-            return true;
+            if (b.type === 'obb') {
+              const dx = x - b.cx, dz = z - b.cz;
+              const lx = dx * b.cos - dz * b.sin;
+              const lz = dx * b.sin + dz * b.cos;
+              if (Math.abs(lx) < b.hx + radius && Math.abs(lz) < b.hz + radius) return true;
+            } else {
+              return true;
+            }
           }
         }
       }

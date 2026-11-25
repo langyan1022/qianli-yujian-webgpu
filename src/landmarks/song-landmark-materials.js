@@ -21,20 +21,40 @@ import { addOpenCarvedDoors, furnishYamenCourtroom } from '../song-interiors.js'
 export const TAU = Math.PI * 2;
 export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-// 局部建筑实墙包围盒 -> 精确世界坐标系 AABB（仅阻挡殿堂/楼阁实墙，彻底开放院落、敞门与登殿踏道！）
-export function pushLocalBoxCollider(colliders, ox, oz, baseY, yaw, scale, lx, ly0, lz, w, h, d) {
+// 局部建筑实墙/陈设包围盒 -> 精确世界坐标系 OBB（旋转建筑贴合实墙零穿模；轴对齐建筑保持轻量 AABB！）
+export function pushLocalObbCollider(colliders, ox, oz, baseY, yaw, scale, lx, ly0, lz, w, h, d) {
   if (!colliders) return;
   const c = Math.cos(yaw);
   const s = Math.sin(yaw);
   const wx = ox + (lx * c + lz * s) * scale;
   const wz = oz + (-lx * s + lz * c) * scale;
-  const hw = (Math.abs(w * c) + Math.abs(d * s)) * 0.5 * scale;
-  const hd = (Math.abs(w * s) + Math.abs(d * c)) * 0.5 * scale;
+  const minY = baseY + ly0 * scale;
+  const maxY = baseY + (ly0 + h) * scale;
+  if (Math.abs(s) <= 1e-4) {
+    const hw = Math.abs(w * 0.5 * scale);
+    const hd = Math.abs(d * 0.5 * scale);
+    colliders.push({
+      type: 'box',
+      min: [wx - hw, minY, wz - hd],
+      max: [wx + hw, maxY, wz + hd],
+    });
+    return;
+  }
   colliders.push({
-    type: 'box',
-    min: [wx - hw, baseY + ly0 * scale, wz - hd],
-    max: [wx + hw, baseY + (ly0 + h) * scale, wz + hd],
+    type: 'obb',
+    cx: wx,
+    cz: wz,
+    hx: Math.abs(w * 0.5 * scale),
+    hz: Math.abs(d * 0.5 * scale),
+    cos: c,
+    sin: s,
+    minY,
+    maxY,
   });
+}
+
+export function pushLocalBoxCollider(colliders, ox, oz, baseY, yaw, scale, lx, ly0, lz, w, h, d) {
+  return pushLocalObbCollider(colliders, ox, oz, baseY, yaw, scale, lx, ly0, lz, w, h, d);
 }
 
 // 纯 Uint8Array DataTexture 生成器（无 DOM Canvas 依赖，Node 单元测试与浏览器 WebGL 100% 通用）
