@@ -446,6 +446,70 @@ test('仙侠三态游览引擎（落地漫步 / 自动踏水凌波绝不水中�
   assert.equal(touring.setMode('flight', { silent: true }), true);
   assert.equal(dummyHero.userData.hero.sword.visible, true, '重返御剑飞行时必须恢复飞剑可见');
   assert.ok(sim.state.player.position[1] >= 2.2, '收舟升空后高度应抬离水面');
+
+  // 5) 真实三维跳跃与高低差物理回归门禁：
+  //    (a) 踏水凌渡城内河道时，不得平走直接穿墙走上高出水面 2.5m 的青石岸堤路面；
+  //    (b) 按空格起跳 + 空中二段轻功可优雅跃上高出河道的青石路面；
+  //    (c) 御街荷花御沟平走被红杈子拦挡，按空格起跳可干净越过荷花御沟；
+  //    (d) 低矮台阶/教坊司霓裳露台 (+1.2m) 平走被台壁拦挡，起跳可稳步跃上台面！
+  const jumpTour = createXianxiaTouringController({
+    scene: testScene,
+    sim,
+    heroPlayer: dummyHero,
+    surfaceYAt: (x, z) => world.surfaceYAt(x, z),
+    waterYAt: (x, z) => world.walkWaterYAt(x, z),
+    isWaterAt: (x, z) => world.groundAt.isWater(x, z, 0),
+    isWalkWaterAt: (x, z) => world.isWalkWaterAt(x, z),
+  });
+
+  // (a) 汴河河面 (x=120, z=bianCenter) 朝南岸高出河面 2.5m 的路面直走：绝不可无跳直接走上高堤！
+  const bianZ = world.groundAt.bianRiverCenterZ(120);
+  const bianHW = world.groundAt.bianRiverHalfWAt(120);
+  sim.state.player.position = [120, 4.0, bianZ + bianHW - 3.5];
+  sim.state.player.yaw = Math.PI; // 朝 +Z 南岸直走
+  assert.equal(jumpTour.setMode('walk', { silent: true }), true);
+  assert.equal(jumpTour.isWaterWalking, true, '汴河水面应自动踏水凌波');
+  for (let i = 0; i < 45; i++) {
+    jumpTour.update(1 / 30, i * 0.033, { forward: 1, turn: 0, jump: false });
+  }
+  assert.ok(sim.state.player.position[1] < 1.2, `凌渡城内河渠时不得无跳直接走上高出河道的岸堤路面：y=${sim.state.player.position[1]}`);
+
+  // (b) 紧贴岸边起跳 + 二段轻功跃上南岸路面 (y ≈ 2.74)
+  for (let i = 0; i < 55; i++) {
+    const pressJump = i === 1 || i === 12;
+    jumpTour.update(1 / 30, 2.0 + i * 0.033, { forward: 1, turn: 0, jump: pressJump });
+  }
+  assert.ok(sim.state.player.position[1] >= 2.4, `按空格二段轻功应能从河渠稳健跃上高岸路面：y=${sim.state.player.position[1]}`);
+
+  // (c) 十里御街荷花双御沟 (x=+11.2, z=320)：平走被护栏阻挡，按空格+疾步/二段跃可干净飞跃至东侧便道 (x > 13.6)！
+  sim.state.player.position = [8.1, 4.0, 320];
+  sim.state.player.yaw = Math.PI * 0.5; // 朝 +X 跨东侧荷花御沟
+  assert.equal(jumpTour.setMode('flight', { silent: true }), true);
+  assert.equal(jumpTour.setMode('walk', { silent: true }), true);
+  for (let i = 0; i < 20; i++) {
+    jumpTour.update(1 / 30, 5.0 + i * 0.033, { forward: 1, turn: 0, jump: false });
+  }
+  assert.ok(sim.state.player.position[0] < 9.1, `平走应被御沟红杈子拦在沟外：x=${sim.state.player.position[0]}`);
+  for (let i = 0; i < 60; i++) {
+    const pressJump = i === 1 || i === 14;
+    jumpTour.update(1 / 30, 6.0 + i * 0.033, { forward: 1, turn: 0, boost: true, jump: pressJump });
+  }
+  assert.ok(sim.state.player.position[0] > 13.6, `按空格起跳应能干净越过御街荷花窄渠抵达东侧路面：x=${sim.state.player.position[0]}`);
+
+  // (d) 教坊司中庭低矮台基「霓裳露台」(y = 3.94, 距池面仅 +0.98m)：从东侧荷花池起跳一跃即可稳登台面！
+  sim.state.player.position = [345.0, 5.0, -4.0];
+  sim.state.player.yaw = -Math.PI * 0.5; // 朝 -X 面向霓裳露台
+  assert.equal(jumpTour.setMode('flight', { silent: true }), true);
+  assert.equal(jumpTour.setMode('walk', { silent: true }), true);
+  for (let i = 0; i < 45; i++) {
+    const pressJump = i === 2;
+    jumpTour.update(1 / 30, 9.0 + i * 0.033, { forward: 1, turn: 0, jump: pressJump });
+  }
+  assert.ok(
+    Math.hypot(sim.state.player.position[0] - 335, sim.state.player.position[2] - (-4)) < 9.0
+      && sim.state.player.position[1] >= 3.85,
+    `单次起跳应能稳登低矮台阶/露台：pos=${sim.state.player.position.map(v => v.toFixed(2)).join(',')}`,
+  );
 });
 
 test('天际线式路网建筑节点图零瞬移 + 十二时辰分阶层编排 + 皇帝每日至多出巡一次 + 真实撑船鼓帆慢航审计', () => {

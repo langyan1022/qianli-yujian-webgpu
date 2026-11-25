@@ -2899,13 +2899,15 @@ export function updateHero(player, dt, time, state = {}) {
   if (!hero) throw new Error('人物缺少 hero 动画状态');
 
   const speed = Math.abs(state.player?.speed || 0);
+  const velY = state.player?.velocity?.[1] || 0;
   const boosting = Boolean(state.player?.boosting);
   const touringMode = state.touringMode || (hero.sword && !hero.sword.visible ? 'walk' : 'flight');
   const isWalk = touringMode === 'walk';
+  const isWalkJumping = isWalk && Math.abs(velY) > 1.15;
   const isWaterWalk = Boolean(state.waterWalking) && isWalk;
   const isBoat = touringMode === 'boat';
 
-  const targetWind = clamp(speed / 34 + (boosting ? 0.26 : 0) + (isWaterWalk ? 0.28 : 0), 0, 1.35);
+  const targetWind = clamp(speed / 34 + (boosting ? 0.26 : 0) + (isWaterWalk ? 0.28 : 0) + (isWalkJumping ? 0.32 : 0), 0, 1.35);
   const blend = dt > 0 ? 1 - Math.exp(-Math.max(0, dt) * 6.5) : 1;
 
   hero.wind = THREE.MathUtils.lerp(hero.wind, targetWind, blend);
@@ -2916,9 +2918,11 @@ export function updateHero(player, dt, time, state = {}) {
   const movingWalk = isWalk && speed > 0.14;
   const targetWalkAmp = !movingWalk
     ? 0
-    : (isWaterWalk
-      ? clamp(0.36 + speed / 11.5, 0.36, 0.94)
-      : clamp(0.58 + (speed - 0.8) * 0.22, 0.48, 1.34));
+    : (isWalkJumping
+      ? 0.22
+      : (isWaterWalk
+        ? clamp(0.36 + speed / 11.5, 0.36, 0.94)
+        : clamp(0.58 + (speed - 0.8) * 0.22, 0.48, 1.34)));
   const targetGlideW = isWaterWalk ? (speed > 0.35 ? 1.0 : 0.45) : 0.0;
   const targetWalkModeBlend = isWalk ? 1.0 : 0.0;
 

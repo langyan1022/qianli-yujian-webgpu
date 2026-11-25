@@ -802,8 +802,11 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
           addBox(staticGroup, [0.46, 0.64, rLen], [dx + 2.22, 2.94, rm], km.marbleLight, null, 4.0);
           addBox(staticGroup, [0.14, 0.16, rLen], [sx * 8.92, 3.52, rm], songPalaceTimber);
           addBox(staticGroup, [0.10, 0.12, rLen], [sx * 8.92, 3.24, rm], songPalaceTimber);
-          // 双御沟栏杆实体防穿模碰撞体（横跨石桥口完全留空，绝不阻断过街！）
-          colliders.push({ type: 'box', min: [dx - 2.35, 1.5, ra], max: [dx + 2.35, 3.62, rb] });
+          // 双御沟两侧汉白玉沟帮与红漆杈子实体防穿模碰撞体（两侧护栏挡步防车马坠沟，腾空御沟水面可轻功飞跃跨沟或踏水戏莲！）
+          const innerTopY = 3.56;
+          const outerTopY = 3.28;
+          colliders.push({ type: 'box', min: [dx - 2.42, 1.5, ra], max: [dx - 1.98, sx > 0 ? innerTopY : outerTopY, rb] });
+          colliders.push({ type: 'box', min: [dx + 1.98, 1.5, ra], max: [dx + 2.42, sx < 0 ? innerTopY : outerTopY, rb] });
         }
       }
     }
@@ -5550,9 +5553,88 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
   // 全城动态烟火氛围：1,400+ 水岸芦苇菖蒲 + 260 盏东京夜市河灯 + 180 缕随风炊烟古刹青烟 + 汴河纤夫拉纤队！
   const atmosphereFX = createBianliangAtmosphereFX({ parent: dynamicGroup, groundAt, previewMode });
 
-  // 精确地面/桥面/水殿台阶高度查询（优先采样建筑可通行台基与石阶，再回落开阔河湖水底以催动「踏水凌波」！）
+  // 城内小河与内金水河人行石拱桥精确桥面采样（供漫步/跳跃顺坡过桥而不平穿桥腹！）
+  const sampleCanalFootbridgeY = (x, z) => {
+    const baseCity = BIANLIANG_SPEC.cityGroundY + 0.2;
+    const basePal = BIANLIANG_SPEC.palaceGroundY + 0.2;
+    // ① 东内城青楼水巷小河 (x = 530, width 10.6 -> span 15.6)
+    if (Math.abs(x - 530) <= 7.8) {
+      for (const bz of [42, 110, 295, 472]) {
+        if (Math.abs(z - bz) <= 2.45) {
+          const t = (x - (530 - 7.8)) / 15.6;
+          return baseCity + 0.42 + Math.sin(t * Math.PI) * 1.45;
+        }
+      }
+    }
+    // ② 西内城染坊小河 (x = -560, width 10.2 -> span 15.2)
+    if (Math.abs(x - (-560)) <= 7.6) {
+      for (const bz of [85, 290]) {
+        if (Math.abs(z - bz) <= 2.45) {
+          const t = (x - (-560 - 7.6)) / 15.2;
+          return baseCity + 0.42 + Math.sin(t * Math.PI) * 1.45;
+        }
+      }
+    }
+    // ③ 南外城蔡河北岸花柳小河 (z = 985, width 10.2 -> span 15.2)
+    if (Math.abs(z - 985) <= 7.6) {
+      for (const bx of [-310, -160, 165, 325]) {
+        if (Math.abs(x - bx) <= 2.45) {
+          const t = (z - (985 - 7.6)) / 15.2;
+          return baseCity + 0.42 + Math.sin(t * Math.PI) * 1.45;
+        }
+      }
+    }
+    // ④ 皇城内金水河十座汉白玉御桥 (x = -214 span 12.2 / z = 112 span 12.4)
+    if (Math.abs(x - (-214)) <= 6.1) {
+      for (const bz of [-310, -162, -90, -18, 58]) {
+        if (Math.abs(z - bz) <= 4.15) {
+          const t = (x - (-214 - 6.1)) / 12.2;
+          return basePal + 0.42 + Math.sin(t * Math.PI) * 1.85;
+        }
+      }
+    }
+    if (Math.abs(z - 112) <= 6.2) {
+      for (const bx of [-150, -48, 0, 48, 150]) {
+        if (Math.abs(x - bx) <= 4.15) {
+          const t = (z - (112 - 6.2)) / 12.4;
+          return basePal + 0.42 + Math.sin(t * Math.PI) * 1.85;
+        }
+      }
+    }
+    return -Infinity;
+  };
+
+  // 大宋教坊司中庭汉白玉荷花池水域判定（排除中央八角霓裳露台与南北玉桥）
+  const isInJiaofangLotusPool = (x, z) => {
+    if (Math.abs(x - 335) >= 14.3 || Math.abs(z - (-4)) >= 12.3) return false;
+    if (Math.hypot(x - 335, z - (-4)) <= 8.95) return false;
+    if (Math.abs(x - 335) <= 2.85 && z >= -18 && z <= 10) return false;
+    return true;
+  };
+
+  const isWalkWaterAt = (x, z) => {
+    if (groundAt.isWater(x, z, 0)) return true;
+    if (livingCrowd.waterGuard?.isInYujieDitch?.(x, z, -0.36)) return true;
+    if (groundAt.isInPalaceCanal?.(x, z, -0.25)) return true;
+    if (groundAt.isInUrbanCreek?.(x, z, -0.35)) return true;
+    if (isInJiaofangLotusPool(x, z)) return true;
+    return false;
+  };
+
+  const walkWaterYAt = (x, z) => {
+    if (groundAt.isInPalaceCanal?.(x, z, 0)) return 3.68;
+    if (livingCrowd.waterGuard?.isInYujieDitch?.(x, z, 0.25) || isInJiaofangLotusPool(x, z)) return 2.96;
+    if (groundAt.isInUrbanCreek?.(x, z, 0)) return 2.94;
+    return 0.0;
+  };
+
+  // 精确地面/桥面/水殿台阶高度查询（优先采样建筑可通行台基与石阶，再回落开阔河湖/御沟/莲池水底以催动「踏水凌波」与真实跃沟！）
   const surfaceYAt = (x, z) => {
     const archY = sampleWalkableArchitectureY(x, z);
+    const canalBridgeY = sampleCanalFootbridgeY(x, z);
+    if (canalBridgeY > -100) {
+      return Math.max(archY, canalBridgeY);
+    }
     // 金明池东岸「骆驼虹仙桥」(x ∈ [-1676..-1526], z = 385 ± 4.0)
     if (x >= -1676 && x <= -1526 && Math.abs(z - 385) <= 4.0) {
       const t = (x - (-1676)) / 150;
@@ -5572,6 +5654,19 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
         const t = 1 - (distStage - 8.2) / 5.8;
         return Math.max(archY, BIANLIANG_SPEC.cityGroundY + 0.18 + t * 1.16);
       }
+    }
+    // 教坊司莲池 / 双御沟 / 城内小河 / 内金水河非桥面水域：返回真实凹槽池底高程，供轻功越沟与踏水凌波精准识别！
+    if (isInJiaofangLotusPool(x, z)) {
+      return Math.max(archY, BIANLIANG_SPEC.cityGroundY - 0.08);
+    }
+    if (livingCrowd.waterGuard?.isInYujieDitch?.(x, z, -0.36)) {
+      return Math.max(archY, 2.54);
+    }
+    if (groundAt.isInPalaceCanal?.(x, z, -0.25) && livingCrowd.waterGuard?.isOnForbiddenWater(x, z, 0)) {
+      return Math.max(archY, 3.22);
+    }
+    if (groundAt.isInUrbanCreek?.(x, z, -0.35) && livingCrowd.waterGuard?.isOnForbiddenWater(x, z, 0)) {
+      return Math.max(archY, 2.48);
     }
     // 亲水楼阁、湖心水殿踏道与月台（如金明池水心殿、延福宫湖殿）必须优先于水域返回真实石阶高程！
     if (archY > 0.5) {
@@ -6895,6 +6990,8 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     root,
     groundAt,
     surfaceYAt,
+    isWalkWaterAt,
+    walkWaterYAt,
     isBlockedDynamic,
     colliders,
     buildings,

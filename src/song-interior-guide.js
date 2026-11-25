@@ -469,10 +469,12 @@ export function createSongInteriorGuide({
   const beaconRoot = new THREE.Group();
   beaconRoot.name = 'song-interior-guide-beacons';
   const beaconItems = [];
+  let haloTex = null;
+  let veilTex = null;
 
   if (scene && validEntries.length > 0 && typeof document !== 'undefined') {
-    const haloTex = createSongHaloTexture();
-    const veilTex = createDoorVeilTexture();
+    haloTex = createSongHaloTexture();
+    veilTex = createDoorVeilTexture();
     for (let i = 0; i < validEntries.length; i++) {
       const e = validEntries[i];
       const r = e.haloRadius ?? 2.2;
@@ -750,6 +752,26 @@ export function createSongInteriorGuide({
     }
   }
 
+  function dispose() {
+    closePanel();
+    if (beaconRoot.parent) beaconRoot.parent.remove(beaconRoot);
+    for (const b of beaconItems) {
+      b.ringMesh.geometry?.dispose?.();
+      b.ringMat?.dispose?.();
+      b.veilMesh.geometry?.dispose?.();
+      b.veilMat?.dispose?.();
+    }
+    beaconItems.length = 0;
+    haloTex?.dispose?.();
+    veilTex?.dispose?.();
+    haloTex = null;
+    veilTex = null;
+    tagsLayerEl?.remove?.();
+    modalEl?.remove?.();
+    tagsLayerEl = null;
+    modalEl = null;
+  }
+
   return {
     entries: validEntries,
     beaconRoot,
@@ -761,5 +783,6 @@ export function createSongInteriorGuide({
     closePanel,
     togglePanel,
     update,
+    dispose,
   };
 }

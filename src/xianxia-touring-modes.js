@@ -1047,6 +1047,7 @@ export function createXianxiaTouringController({
   surfaceYAt,
   waterYAt = () => 0,
   isWaterAt,
+  isWalkWaterAt = null,
   extraObstacleAt = null,
   maxBounds = [-2720, 2720, -2720, 2720],
   onToast = () => {},
@@ -1056,6 +1057,10 @@ export function createXianxiaTouringController({
   let mode = 'flight'; // 'flight' | 'walk' | 'boat' | 'carriage'
   let waterWalking = false;
   let walkVelY = 0;
+  let prevJumpHeld = false;
+  let jumpBufferTimer = 0;
+  let coyoteTimer = 0;
+  let airJumpsLeft = 0;
   let boatSpeed = 0;
   let boatYawVel = 0;
   let boatAutoCruise = false;
@@ -1394,10 +1399,46 @@ export function createXianxiaTouringController({
     return desiredVec;
   }
 
-  function isOnWaterSurface(x, z) {
-    const sy = surfaceYAt(x, z);
+  // 查询可供跳跃落脚站立的低矮石阶/池帮/台面顶高（严控 b.max[1] <= refFootY + maxStepUp，绝不瞬移上高墙屋顶！）
+  function sampleStandableBoxY(x, z, refFootY, maxStepUp = 0.52, pad = 0.24) {
+    const cell = sim.boxCellSize || 24;
+    const gx = Math.floor(x / cell), gz = Math.floor(z / cell);
+    const maxTop = refFootY + maxStepUp;
+    let best = -Infinity;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const bucket = sim.boxGrid?.get(`${gx + dx},${gz + dz}`);
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const b = bucket[i];
+          if (b.isBridgeDeck) continue;
+          if (
+            x >= b.min[0] - pad && x <= b.max[0] + pad
+            && z >= b.min[2] - pad && z <= b.max[2] + pad
+            && b.max[1] <= maxTop
+            && b.max[1] > best
+          ) {
+            best = b.max[1];
+          }
+        }
+      }
+    }
+    return best;
+  }
+
+  function effectiveSurfaceYAt(x, z, refFootY = Infinity, maxStepUp = 0.52) {
+    const baseY = surfaceYAt(x, z);
+    if (!Number.isFinite(refFootY)) return baseY;
+    const boxTop = sampleStandableBoxY(x, z, refFootY, maxStepUp, 0.22);
+    return boxTop > baseY ? boxTop : baseY;
+  }
+
+  function isOnWaterSurface(x, z, refFootY = Infinity, maxStepUp = 0.45) {
+    const walkWaterCheck = isWalkWaterAt || isWaterAt;
+    if (!walkWaterCheck(x, z)) return false;
+    const sy = effectiveSurfaceYAt(x, z, refFootY, maxStepUp);
     const wy = waterYAt(x, z);
-    return Boolean(isWaterAt(x, z)) && sy < wy + 0.22;
+    return sy < wy + 0.16;
   }
 
   function isDrivableRoad(x, z, clearance = 1.08, opts = undefined) {
@@ -1453,12 +1494,15 @@ export function createXianxiaTouringController({
       boatSpeed = 0;
       carriageSpeed = 0;
       walkVelY = 0;
+      prevJumpHeld = false;
+      jumpBufferTimer = 0;
+      coyoteTimer = 0;
+      airJumpsLeft = 0;
       waterWakeState.active = false;
       waterWakeState.mode = 'flight';
       if (lotusVfx) lotusVfx.group.visible = false;
       if (skiffAsset) skiffAsset.skiff.visible = false;
       if (carriageAsset) carriageAsset.root.visible = false;
-      if (heroPlayer) heroPlayer.scale.set(1, 1, 1);
       if (heroPlayer) heroPlayer.scale.set(1, 1, 1);
       clearGlideRibbons();
       setFlightVisualsVisible(true);
@@ -1607,6 +1651,10 @@ export function createXianxiaTouringController({
       boatSpeed = 0;
       carriageSpeed = 0;
       walkVelY = 0;
+      prevJumpHeld = false;
+      jumpBufferTimer = 0;
+      coyoteTimer = 0.12;
+      airJumpsLeft = 1;
       if (skiffAsset) skiffAsset.skiff.visible = false;
       if (carriageAsset) carriageAsset.root.visible = false;
       if (heroPlayer) heroPlayer.scale.set(1, 1, 1);
@@ -1772,30 +1820,97 @@ export function createXianxiaTouringController({
 
       const fx = Math.sin(p.yaw), fz = -Math.cos(p.yaw);
       const rx = Math.cos(p.yaw), rz = Math.sin(p.yaw);
-      // 地面漫步严合真人真实步速 (1.62 m/s 舒缓稳步 / 4.4 m/s Shift 健步奔跑)，水上轻功凌波微步保持灵动 (5.5 / 11.2 m/s)，彻底告别“八步赶蝉”滑行感！
-      const baseSpeed = waterWalking ? (boost ? 11.2 : 5.5) : (boost ? 4.4 : 1.62);
+
+      // 采样当前脚下基准高度与真实三维起跳脚高（含低矮石阶/池帮可站立顶面！）
+      const curWy = waterYAt(p.position[0], p.position[2]);
+      const curOnWaterRaw = isOnWaterSurface(p.position[0], p.position[2], p.position[1], 0.48);
+      const curSurfY = effectiveSurfaceYAt(p.position[0], p.position[2], p.position[1], 0.48);
+      const curFloorY = curOnWaterRaw ? curWy + 0.12 : curSurfY;
+      const isGroundedNow = p.position[1] <= curFloorY + 0.14 && walkVelY <= 0.25;
+      const isAirborne = !isGroundedNow;
+      const curFootY = Math.max(curFloorY, p.position[1]);
+
+      // 常见动作游戏级跳跃手感：边沿触发 + 0.14s 预输入缓冲 + 0.12s 土狼时间 + 轻功二段跃（单跳 1.40m 稳上低矮台阶/越荷花池栏，二段轻功 2.65m 优雅跃出高岸河渠！）
+      const jumpPressed = Boolean(jump) && !prevJumpHeld;
+      prevJumpHeld = Boolean(jump);
+      if (jumpPressed) jumpBufferTimer = 0.14;
+      else jumpBufferTimer = Math.max(0, jumpBufferTimer - dt);
+
+      if (isGroundedNow) {
+        coyoteTimer = 0.12;
+        airJumpsLeft = 1;
+      } else {
+        coyoteTimer = Math.max(0, coyoteTimer - dt);
+      }
+
+      let jumpedThisFrame = false;
+      if (jumpBufferTimer > 0 && coyoteTimer > 0) {
+        walkVelY = waterWalking ? 8.2 : 7.4;
+        coyoteTimer = 0;
+        jumpBufferTimer = 0;
+        airJumpsLeft = 1;
+        jumpedThisFrame = true;
+        if (waterWalking) {
+          spawnRipple(p.position[0], curWy, p.position[2], { baseScale: 0.78, growScale: 3.4, maxAge: 1.3, opacity: 0.72, foamTint: 0.15 });
+          for (let k = 0; k < 10; k++) {
+            const ang = (k / 10) * Math.PI * 2 + nextRand() * 0.3;
+            const spd = 1.6 + nextRand() * 2.2;
+            spawnSpray(p.position[0], curWy + 0.12, p.position[2], Math.cos(ang) * spd, 2.2 + nextRand() * 2.1, Math.sin(ang) * spd, 0.52, 0.11 + nextRand() * 0.05);
+          }
+        }
+      } else if (jumpPressed && airJumpsLeft > 0 && !isGroundedNow) {
+        // 空中二段轻功纵跃：轻松跨过较宽荷花池/窄渠，或由低洼城内河渠一跃登上高出河道 2.5m 的青石岸堤！
+        walkVelY = 6.9;
+        airJumpsLeft -= 1;
+        jumpBufferTimer = 0;
+        jumpedThisFrame = true;
+        spawnRipple(p.position[0], p.position[1] - 0.04, p.position[2], { baseScale: 0.55, growScale: 2.2, maxAge: 0.85, opacity: 0.56, foamTint: 0.0 });
+      }
+
+      // 地面漫步严合真人真实步速 (1.62 m/s 舒缓稳步 / 4.4 m/s Shift 健步奔跑)；
+      // 起跳腾空前进时赋予自然前跃初速（3.9 m/s / 疾步 5.4 m/s），确保轻松飞跃荷花池与城内窄渠！
+      const airborneMove = isAirborne || jumpedThisFrame;
+      const baseSpeed = waterWalking
+        ? (boost ? 11.2 : 5.5)
+        : (airborneMove ? (boost ? 5.4 : 3.9) : (boost ? 4.4 : 1.62));
       const moveSpeed = forward * baseSpeed * THREE.MathUtils.clamp(speedScale, 0.6, 1.4);
       const dx = fx * moveSpeed * dt;
       const dz = fz * moveSpeed * dt;
 
-      const curOnWater = isOnWaterSurface(p.position[0], p.position[2]);
-      const curFloorY = curOnWater ? waterYAt(p.position[0], p.position[2]) + 0.12 : surfaceYAt(p.position[0], p.position[2]);
+      // 先积分本帧竖向跳跃位移，再以最新三维脚高判定水平越障（彻底解决低矮台阶、池帮与护栏起跳后仍被地面隐形墙卡住的 Bug！）
+      walkVelY -= 19.6 * dt;
+      const nextFootY = p.position[1] + walkVelY * dt;
+      const stepFootY = Math.max(curFootY, nextFootY);
+      const inAirForStep = stepFootY > curFloorY + 0.10;
+      // 严守高低差边界：平地/水面漫步仅允许自然迈上 <= 0.56m 低台阶与缓坡（彻底禁止在河道水面直接走上高出 2m 的岸堤路面！）；
+      // 腾空跳跃时依据实时脚底高程提供 0.48m 登阶落脚容差，一跃即稳落低矮台阶、台基与河岸！
+      const maxStepUp = inAirForStep ? 0.48 : 0.56;
 
       const canStepTo = (tx, tz) => {
-        // 先用当前脚底高度检测实心台基侧壁，杜绝未走踏道直接从侧面穿入高台底腹！
-        if (hitsWalkablePlinthWall(tx, tz, curFloorY, 0.44)) {
+        // 1) 以实时三维脚高检测实心台基侧壁：平地禁穿台腹，跃至台面高度即可稳登低矮台阶与露台！
+        if (hitsWalkablePlinthWall(tx, tz, stepFootY + (inAirForStep ? 0.18 : 0), 0.42)) {
           return false;
         }
-        const nextOnWater = isOnWaterSurface(tx, tz);
-        const nextFloorY = nextOnWater ? waterYAt(tx, tz) + 0.12 : surfaceYAt(tx, tz);
-        if (!nextOnWater && !curOnWater && (nextFloorY - curFloorY) > 0.68) {
+        const nextOnWater = isOnWaterSurface(tx, tz, stepFootY, maxStepUp);
+        const nextFloorY = nextOnWater
+          ? waterYAt(tx, tz) + 0.12
+          : effectiveSurfaceYAt(tx, tz, stepFootY, maxStepUp);
+        // 2) 无论陆地还是河道水面（取消原 !curOnWater 漏洞！），凡前方路面/岸堤高于当前脚高超限均阻挡直走，需按空格跳跃或二段轻功登岸！
+        if (!nextOnWater && (nextFloorY - stepFootY) > maxStepUp) {
           if (cliffToastCooldown <= 0) {
-            onToast(`前方台壁或山崖陡峻，请沿青石阶登临或按 ${flightKeyHint} 御剑飞越`, 2.4);
-            cliffToastCooldown = 5.5;
+            onToast(
+              curOnWaterRaw
+                ? `前方岸堤高于水面，按空格跃上河岸（空中再按可二段轻功跃）或沿桥阶登岸`
+                : `前方台阶或岸壁较高，按空格跳跃登临（可二段轻功跃）或按 ${flightKeyHint} 御剑`,
+              2.6,
+            );
+            cliffToastCooldown = 5.0;
           }
           return false;
         }
-        return !hitsSolidWall(tx, tz, nextFloorY, 0.48);
+        // 3) 碰撞盒按真实三维脚高检测：平地阻挡栏杆/石帮防跌入，起跳后脚越栏顶即可飞跃荷花池/窄渠与低矮台阶！
+        const wallCheckY = inAirForStep ? stepFootY : Math.max(stepFootY, nextFloorY);
+        return !hitsSolidWall(tx, tz, wallCheckY, inAirForStep ? 0.42 : 0.46);
       };
 
       // 多步细分防穿模滑移（杜绝疾步或帧波动时穿透薄院墙、桥栏、摊铺与闭合城门！）
@@ -1818,14 +1933,15 @@ export function createXianxiaTouringController({
         if (!stepped) break;
       }
       // 若不慎身处障碍体边缘（例如圣驾仪仗临近或刚闭城门），自动沿最近空地轻柔推离防卡模
-      if (hitsSolidWall(p.position[0], p.position[2], curFloorY, 0.36)) {
+      if (hitsSolidWall(p.position[0], p.position[2], stepFootY, 0.36)) {
         for (const pr of [0.65, 1.35, 2.4]) {
           let escaped = false;
           for (let k = 0; k < 8; k++) {
             const ang = (k / 8) * Math.PI * 2;
             const ex = p.position[0] + Math.cos(ang) * pr;
             const ez = p.position[2] + Math.sin(ang) * pr;
-            if (!hitsSolidWall(ex, ez, surfaceYAt(ex, ez), 0.48)) {
+            const eSurf = effectiveSurfaceYAt(ex, ez, stepFootY, 0.56);
+            if (!hitsSolidWall(ex, ez, Math.max(stepFootY, eSurf), 0.46)) {
               p.position[0] = ex;
               p.position[2] = ez;
               escaped = true;
@@ -1836,40 +1952,36 @@ export function createXianxiaTouringController({
         }
       }
 
-      const nowOnWater = isOnWaterSurface(p.position[0], p.position[2]);
       const wy = waterYAt(p.position[0], p.position[2]);
-      const sy = surfaceYAt(p.position[0], p.position[2]);
+      const nowOverWater = isOnWaterSurface(p.position[0], p.position[2], stepFootY, maxStepUp);
+      const sy = effectiveSurfaceYAt(p.position[0], p.position[2], stepFootY, maxStepUp);
       const hSpeed = dt > 1e-4 ? Math.hypot(movedX, movedZ) / dt : 0;
+      // 凌空飞跃荷花池/窄渠时（脚底高于水面 > 0.30m）保持干爽跃姿，不中途切入踏水；仅实际落足水面时才催动「踏水凌波」！
+      const nowOnWater = nowOverWater && (nextFootY <= wy + 0.30 || waterWalking);
       const glideLift = nowOnWater ? (boost && hSpeed > 5 ? 0.16 : Math.min(0.08, hSpeed * 0.008)) : 0;
-      const targetFloor = nowOnWater
+      const targetFloor = nowOverWater
         ? wy + 0.14 + glideLift + Math.sin(elapsed * 3.8) * 0.025
-        : Math.max(sy, wy + 0.10);
+        : sy;
 
       if (nowOnWater !== waterWalking) {
         waterWalking = nowOnWater;
         if (waterWalking && waterWalkToastCooldown <= 0) {
-          onToast('踏水凌波 · 催动轻功浮行水面，步步生莲（Shift 凌波飞渡）', 2.8);
+          onToast('踏水凌波 · 催动轻功浮行水面，步步生莲（Shift 凌波飞渡 · 空格跃上河岸）', 2.8);
           waterWalkToastCooldown = 9.0;
         }
         emitMode();
       }
 
-      if (jump && p.position[1] <= targetFloor + 0.12) {
-        walkVelY = waterWalking ? 7.4 : 5.6;
-        if (waterWalking) {
-          spawnRipple(p.position[0], wy, p.position[2], { baseScale: 0.78, growScale: 3.4, maxAge: 1.3, opacity: 0.72, foamTint: 0.15 });
-          for (let k = 0; k < 10; k++) {
-            const ang = (k / 10) * Math.PI * 2 + nextRand() * 0.3;
-            const spd = 1.6 + nextRand() * 2.2;
-            spawnSpray(p.position[0], wy + 0.12, p.position[2], Math.cos(ang) * spd, 2.2 + nextRand() * 2.1, Math.sin(ang) * spd, 0.52, 0.11 + nextRand() * 0.05);
-          }
-        }
-      }
-      walkVelY -= 17.2 * dt;
-      p.position[1] += walkVelY * dt;
+      p.position[1] = nextFootY;
       if (p.position[1] <= targetFloor) {
         p.position[1] = targetFloor;
-        if (walkVelY < -2.2 && waterWalking) {
+        airJumpsLeft = 1;
+        coyoteTimer = 0.12;
+        if (walkVelY < -2.2 && nowOverWater) {
+          if (!waterWalking) {
+            waterWalking = true;
+            emitMode();
+          }
           spawnRipple(p.position[0], wy, p.position[2], { baseScale: 0.85, growScale: 3.8, maxAge: 1.4, opacity: 0.76, foamTint: 0.25 });
           for (let k = 0; k < 12; k++) {
             const ang = (k / 12) * Math.PI * 2 + nextRand() * 0.3;

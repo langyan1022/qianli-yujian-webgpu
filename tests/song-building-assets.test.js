@@ -71,11 +71,19 @@ test('Main World integrates all 15 Song buildings grounded on dry terrain with z
   assert.ok(stats.placedCount >= 50, `Expected >=50 sculpted Song building placements in Main World, got ${stats.placedCount}`);
 
   let waterViolations = 0;
+  let dryBridgeViolations = 0;
+  let bridgeCount = 0;
   for (const p of world.songBuildingInstancer.placements) {
     const spec = SONG_BUILDING_BY_ID[p.id];
-    if (spec.category === 'bridge') continue;
     const g = world.landscape.groundAt(p.x, p.z);
+    if (spec.category === 'bridge') {
+      bridgeCount++;
+      if (g >= 0.35) dryBridgeViolations++;
+      continue;
+    }
     if (g < 0.55) waterViolations++;
   }
   assert.equal(waterViolations, 0, `Expected 0 water-submerged land sculpted buildings in Main World, got ${waterViolations}`);
+  assert.ok(bridgeCount >= 2, `Expected >=2 real water-spanning bridges in Main World, got ${bridgeCount}`);
+  assert.equal(dryBridgeViolations, 0, `Expected 0 dry-grass bridges in Main World, got ${dryBridgeViolations}`);
 });

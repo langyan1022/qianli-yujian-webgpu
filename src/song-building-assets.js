@@ -91,9 +91,9 @@ export const SONG_BUILDING_CATALOG = Object.freeze([
     tag: 'b07',
     label: '宋式青绿琉璃风雨廊桥',
     category: 'bridge',
-    width: 9.5,
+    width: 9.92,
     height: 7.4,
-    depth: 9.4,
+    depth: 9.83,
     roles: ['bridge', 'canal', 'garden', 'watercity'],
     nearR: 220,
     farR: 820,
@@ -641,9 +641,21 @@ export function planMainWorldSongBuildings({
       for (let i = 0; i < obs.length; i++) {
         const o = obs[i];
         if (!o) continue;
-        const or = Math.hypot((o.halfW ?? (o.width ? o.width * 0.5 : 3.2)), (o.halfD ?? (o.depth ? o.depth * 0.5 : 3.2)));
-        const minD = r + or + 1.8;
-        if ((x - o.x) ** 2 + (z - o.z) ** 2 < minD * minD) return true;
+        const hw = o.halfW ?? (o.width ? o.width * 0.5 : 3.2);
+        const hd = o.halfD ?? (o.depth ? o.depth * 0.5 : 3.2);
+        const dx = x - o.x;
+        const dz = z - o.z;
+        const maxR = Math.max(hw, hd) + r + 2.0;
+        if (Math.abs(dx) > maxR && Math.abs(dz) > maxR) continue;
+        // 精确旋转矩形距离（避免 160m 长城墙用外接大圆误封 80m 外的护城河！）
+        const yawO = o.yaw || 0;
+        const cO = Math.cos(-yawO), sO = Math.sin(-yawO);
+        const lx = dx * cO - dz * sO;
+        const lz = dx * sO + dz * cO;
+        const ox = Math.max(0, Math.abs(lx) - hw);
+        const oz = Math.max(0, Math.abs(lz) - hd);
+        const minGap = r + 1.6;
+        if (ox * ox + oz * oz < minGap * minGap) return true;
       }
     }
     return false;
@@ -753,61 +765,61 @@ export function planMainWorldSongBuildings({
     return rec;
   };
 
-  // 桥类（风雨廊桥 b07 / 青石单孔拱桥 b10）：寻找水岸/浅溪处跨水落座或干爽河湾景观桥（确保桥头稳坐岸面、无悬空！）
-  const tryPlaceScenicBridge = ({ id, tx, tz, yaw = 0, scale = 1.0, searchR = 64 }) => {
+  // 桥类（风雨廊桥 b07 / 青石单孔拱桥 b10）：寻找水岸/护城河/城内运河跨水落座（确保桥心临水、左右桥头稳坐两岸干土、绝不落旱地！）
+  const tryPlaceScenicBridge = ({ id, tx, tz, yaw = 0, scale = 1.0, scaleXZ = null, scaleY = null, searchR = 48 }) => {
     const spec = SONG_BUILDING_BY_ID[id];
     if (!spec) return null;
-    const halfSpan = spec.width * 0.45 * scale;
-    const rad = Math.hypot(halfSpan, spec.depth * 0.5 * scale);
+    const sXZ = scaleXZ ?? scale;
+    const sY = scaleY ?? scale;
+    const halfSpan = spec.width * 0.48 * sXZ;
+    const rad = Math.hypot(halfSpan, spec.depth * 0.5 * sXZ);
     const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
 
     let best = null;
-    for (let ring = 0; ring <= searchR; ring += 4) {
-      const steps = ring === 0 ? 1 : Math.max(10, Math.round((Math.PI * 2 * ring) / 5));
+    for (let ring = 0; ring <= searchR; ring += 3) {
+      const steps = ring === 0 ? 1 : Math.max(10, Math.round((Math.PI * 2 * ring) / 4));
       for (let k = 0; k < steps; k++) {
         const ang = (k / steps) * Math.PI * 2;
         const px = tx + Math.cos(ang) * ring;
         const pz = tz + Math.sin(ang) * ring;
-        if (roadCorridorGuard?.isBlocked(px, pz, rad * 0.65)) continue;
-        if (overlapsExistingObstacle(px, pz, rad * 0.72)) continue;
-
         const gCenter = groundAt(px, pz);
+        if (gCenter >= 0.32) continue;
         // 桥体沿着局部 X 轴跨越：(-halfSpan, 0) 与 (+halfSpan, 0) 分别为左右桥头
         const lx = px - halfSpan * cosY, lz = pz + halfSpan * sinY;
         const rx = px + halfSpan * cosY, rz = pz - halfSpan * sinY;
         const gL = groundAt(lx, lz);
         const gR = groundAt(rx, rz);
+        if (gL < 0.42 || gR < 0.42 || Math.abs(gL - gR) > 1.65) continue;
+        if (roadCorridorGuard?.isBlocked(px, pz, rad * 0.45, { ignoreWater: true })) continue;
+        if (overlapsExistingObstacle(px, pz, rad * 0.42)) continue;
 
-        // 优先真跨溪（桥心为水/浅滩 < 0.35，左右桥头干爽 >= 0.45 且高差 <= 1.2m）
-        if (gCenter < 0.35 && gL >= 0.42 && gR >= 0.42 && Math.abs(gL - gR) <= 1.2) {
-          const score = ring * 0.25 + Math.abs(gL - gR) * 6.0 - 25.0;
-          if (!best || score < best.score) {
-            best = { x: px, z: pz, y: Math.min(gL, gR) - (id === 'song-covered-arch-bridge' ? 1.55 : 0.45), score };
-          }
+        const score = ring * 0.25 + Math.abs(gL - gR) * 6.0 - 25.0;
+        if (!best || score < best.score) {
+          best = { x: px, z: pz, y: Math.min(gL, gR) - (id === 'song-covered-arch-bridge' ? 1.55 : 0.42), score };
         }
       }
       if (best) break;
     }
 
-    // 绝不将桥梁落于旱地干草上！若目标半径内无真实跨溪/水口，再扩搜附近水岸浅湾，否则严拒落位！
+    // 绝不将桥梁落于旱地干草上！若目标半径内无真实跨溪/水口，再扩搜附近水岸运河，否则严拒落位！
     if (!best) {
-      for (let ring = searchR + 6; ring <= searchR + 96; ring += 8) {
-        const steps = Math.max(16, Math.round((Math.PI * 2 * ring) / 10));
+      for (let ring = searchR + 6; ring <= searchR + 72; ring += 6) {
+        const steps = Math.max(16, Math.round((Math.PI * 2 * ring) / 8));
         for (let k = 0; k < steps; k++) {
           const ang = (k / steps) * Math.PI * 2;
           const px = tx + Math.cos(ang) * ring;
           const pz = tz + Math.sin(ang) * ring;
-          if (roadCorridorGuard?.isBlocked(px, pz, rad * 0.65)) continue;
-          if (overlapsExistingObstacle(px, pz, rad * 0.72)) continue;
           const gCenter = groundAt(px, pz);
           if (gCenter >= 0.28) continue;
+          if (roadCorridorGuard?.isBlocked(px, pz, rad * 0.45, { ignoreWater: true })) continue;
+          if (overlapsExistingObstacle(px, pz, rad * 0.42)) continue;
           // 自动测试 4 个跨水朝向（0, 45°, 90°, 135°），确保左右桥头双双踏实落于两岸干土！
           for (const testYaw of [yaw, yaw + Math.PI * 0.25, yaw + Math.PI * 0.5, yaw + Math.PI * 0.75]) {
             const cT = Math.cos(testYaw), sT = Math.sin(testYaw);
             const gL = groundAt(px - halfSpan * cT, pz + halfSpan * sT);
             const gR = groundAt(px + halfSpan * cT, pz - halfSpan * sT);
-            if (gL >= 0.42 && gR >= 0.42 && Math.abs(gL - gR) <= 1.25) {
-              best = { x: px, z: pz, yaw: testYaw, y: Math.min(gL, gR) - (id === 'song-covered-arch-bridge' ? 1.55 : 0.45), score: ring };
+            if (gL >= 0.42 && gR >= 0.42 && Math.abs(gL - gR) <= 1.65) {
+              best = { x: px, z: pz, yaw: testYaw, y: Math.min(gL, gR) - (id === 'song-covered-arch-bridge' ? 1.55 : 0.42), score: ring };
               break;
             }
           }
@@ -825,7 +837,8 @@ export function planMainWorldSongBuildings({
       y: best.y,
       z: best.z,
       yaw: finalYaw,
-      scale,
+      scaleXZ: sXZ,
+      scaleY: sY,
       region: 'water',
       nearR: spec.nearR,
       farR: spec.farR,
@@ -835,8 +848,8 @@ export function planMainWorldSongBuildings({
     collisionGuard?.registerObstacle?.({
       x: best.x,
       z: best.z,
-      width: spec.width * scale,
-      depth: spec.depth * scale,
+      width: spec.width * sXZ,
+      depth: spec.depth * sXZ,
       yaw: finalYaw,
       kind: `sculpted-${spec.category}`,
     });
@@ -948,14 +961,14 @@ export function planMainWorldSongBuildings({
     tryPlaceLand(cfg);
   }
 
-  // ⑦ 宋式青绿琉璃风雨廊桥 (b07) & 宋式青石单孔拱桥 (b10)：跨溪/水岸景观桥
+  // ⑦ 宋式青绿琉璃风雨廊桥 (b07) & 宋式青石单孔拱桥 (b10)：严跨清溪县城护城河/南溪与锦溪州城护城河直段（桥心临水、两头稳坐干岸！）
   const bridgePlans = [
-    { id: 'song-covered-arch-bridge', tx: 60,   tz: 790,  yaw: 0.0,  scale: 1.15 },
-    { id: 'song-covered-arch-bridge', tx: 4105, tz: 870,  yaw: 0.0,  scale: 1.18 },
-    { id: 'song-covered-arch-bridge', tx: 3145, tz: 960,  yaw: 0.2,  scale: 1.12 },
-    { id: 'song-stone-arch-bridge',   tx: 295,  tz: 795,  yaw: 0.0,  scale: 1.0  },
-    { id: 'song-stone-arch-bridge',   tx: 4610, tz: 880,  yaw: 0.0,  scale: 1.02 },
-    { id: 'song-stone-arch-bridge',   tx: -4120,tz: 895,  yaw: -0.15,scale: 1.0  },
+    { id: 'song-covered-arch-bridge', tx: 59,     tz: 846,  yaw: 0.0,           scaleXZ: 1.92, scaleY: 1.32 },
+    { id: 'song-covered-arch-bridge', tx: 120,    tz: 787,  yaw: Math.PI * 0.5, scaleXZ: 1.84, scaleY: 1.30 },
+    { id: 'song-covered-arch-bridge', tx: 4111.5, tz: 924,  yaw: 0.0,           scaleXZ: 2.30, scaleY: 1.38 },
+    { id: 'song-stone-arch-bridge',   tx: 297,    tz: 932,  yaw: 0.0,           scaleXZ: 1.24, scaleY: 1.15 },
+    { id: 'song-stone-arch-bridge',   tx: 136,    tz: 1012, yaw: 0.0,           scaleXZ: 1.08, scaleY: 1.08 },
+    { id: 'song-stone-arch-bridge',   tx: 4608.5, tz: 924,  yaw: 0.0,           scaleXZ: 1.54, scaleY: 1.22 },
   ];
   for (const bp of bridgePlans) {
     tryPlaceScenicBridge(bp);
@@ -968,7 +981,7 @@ export function planMainWorldSongBuildings({
   ];
   let fbIdx = 0;
   for (const entry of SONG_BUILDING_CATALOG) {
-    if (placedSet.has(entry.id)) continue;
+    if (placedSet.has(entry.id) || entry.category === 'bridge') continue;
     for (let attempt = 0; attempt < fallbackHubs.length; attempt++) {
       const [fx, fz] = fallbackHubs[(fbIdx + attempt) % fallbackHubs.length];
       const placed = tryPlaceLand({

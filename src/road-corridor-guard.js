@@ -140,9 +140,9 @@ export function createRoadCorridorGuard({ cellSize = 24, waterCheck = null } = {
     return added;
   }
 
-  function checkPoint(x, z, propRadius = 0) {
+  function checkPoint(x, z, propRadius = 0, { ignoreWater = false } = {}) {
     const r = Math.max(0, propRadius);
-    if (typeof waterCheck === 'function' && waterCheck(x, z, r)) {
+    if (!ignoreWater && typeof waterCheck === 'function' && waterCheck(x, z, r)) {
       return { blocked: true, reason: 'water', kind: 'water', dist: 0, pushX: 0, pushZ: 0 };
     }
 
@@ -234,8 +234,8 @@ export function createRoadCorridorGuard({ cellSize = 24, waterCheck = null } = {
     return worstHit ?? { blocked: false, reason: null, kind: null, dist: Infinity, pushX: 0, pushZ: 0 };
   }
 
-  function isBlocked(x, z, propRadius = 0) {
-    return checkPoint(x, z, propRadius).blocked;
+  function isBlocked(x, z, propRadius = 0, opts = undefined) {
+    return checkPoint(x, z, propRadius, opts).blocked;
   }
 
   function resolvePropPosition(x, z, propRadius = 0, { maxPush = 5.5, allowPush = true } = {}) {

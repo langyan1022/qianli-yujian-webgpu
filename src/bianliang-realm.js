@@ -612,8 +612,9 @@ async function initBianliangRealm() {
     heroPlayer,
     effects,
     surfaceYAt: (x, z) => (typeof world.surfaceYAt === 'function' ? world.surfaceYAt(x, z) : world.groundAt(x, z)),
-    waterYAt: (x, z) => (world.groundAt.isInPalaceCanal?.(x, z, 0) ? 3.68 : (world.groundAt.isInUrbanCreek?.(x, z, 0) ? 2.94 : 0.0)),
+    waterYAt: (x, z) => (typeof world.walkWaterYAt === 'function' ? world.walkWaterYAt(x, z) : (world.groundAt.isInPalaceCanal?.(x, z, 0) ? 3.68 : (world.groundAt.isInUrbanCreek?.(x, z, 0) ? 2.94 : 0.0))),
     isWaterAt: (x, z) => Boolean(world.groundAt.isWater(x, z, 0)),
+    isWalkWaterAt: (x, z) => Boolean(typeof world.isWalkWaterAt === 'function' ? world.isWalkWaterAt(x, z) : world.groundAt.isWater(x, z, 0)),
     extraObstacleAt: world.isBlockedDynamic,
     maxBounds: [-2720, 2720, -2720, 2720],
     onToast: (msg, sec) => showToast(msg, sec),
@@ -1055,7 +1056,7 @@ async function initBianliangRealm() {
       openMainTeleportPicker();
       return;
     }
-    if (paused || uiKit.isPhotoOpen) return;
+    if (paused || uiKit.isPhotoOpen || interiorGuide.isPanelOpen) return;
     if (e.code === 'KeyF') { toggleWalkingMode(); return; }
     if (e.code === 'KeyC') { toggleCarriageMode(); return; }
     if (e.code === 'KeyB') { toggleBoatingMode(); return; }
@@ -1071,7 +1072,7 @@ async function initBianliangRealm() {
   addEventListener('blur', () => { keys.clear(); pointer.x = pointer.y = 0; endOrbitDrag(); endSteerDrag(); });
 
   addEventListener('mousemove', e => {
-    if (paused || introActive || uiKit.isPhotoOpen) return;
+    if (paused || introActive || uiKit.isPhotoOpen || interiorGuide.isPanelOpen) return;
     if (orbit.dragging) {
       if (!(e.buttons & 4)) { endOrbitDrag(); return; }
       orbit.yaw -= (e.clientX - orbit.x) * 0.007;
@@ -1093,7 +1094,7 @@ async function initBianliangRealm() {
       return;
     }
     if (orbit.active) return;
-    if (e.target?.closest?.('.bl-hud button, .bl-title-card, .bl-pause-card, .bl-skip-btn, .bl-map-panel, .bl-photo-bar')) {
+    if (e.target?.closest?.('.bl-hud button, .bl-title-card, .bl-pause-card, .bl-skip-btn, .bl-map-panel, .bl-photo-bar, .sig-modal-backdrop, .sig-modal-card')) {
       pointer.x = 0;
       pointer.y = 0;
       return;
@@ -1105,7 +1106,7 @@ async function initBianliangRealm() {
   renderer.domElement.addEventListener('pointerleave', () => { pointer.x = pointer.y = 0; });
   renderer.domElement.addEventListener('pointerdown', e => {
     audio.unlock();
-    if (paused || introActive || uiKit.isPhotoOpen) return;
+    if (paused || introActive || uiKit.isPhotoOpen || interiorGuide.isPanelOpen) return;
     if (e.button === 1) {
       e.preventDefault();
       orbit.active = orbit.dragging = true;
@@ -1138,7 +1139,7 @@ async function initBianliangRealm() {
   renderer.domElement.addEventListener('lostpointercapture', () => { endOrbitDrag(); endSteerDrag(); });
   renderer.domElement.addEventListener('auxclick', e => { if (e.button === 1) e.preventDefault(); });
   renderer.domElement.addEventListener('wheel', e => {
-    if (paused || introActive || !orbit.active) return;
+    if (paused || introActive || interiorGuide.isPanelOpen || !orbit.active) return;
     e.preventDefault();
     const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1);
     orbit.distance = THREE.MathUtils.clamp(orbit.distance * Math.exp(delta * 0.0015), 2.4, 24);
@@ -1147,16 +1148,29 @@ async function initBianliangRealm() {
     if (introActive) finishOpeningIntro();
   });
 
-  // 监听主世界发来的指令（卸载/切回）
+  // 监听主世界发来的指令（卸载/切回/跨框键位转发）
+  let disposedRealm = false;
+  let rafId = 0;
   addEventListener('message', e => {
     const d = e?.data;
     if (!d || typeof d !== 'object') return;
     if (d.type === 'dispose-bianliang-realm') {
+      disposedRealm = true;
+      if (rafId) cancelAnimationFrame(rafId);
       try {
+        interiorGuide.dispose();
         if (envRT) envRT.dispose();
         pipeline.dispose();
         renderer.dispose();
       } catch (err) {}
+    } else if (d.type === 'realm-key-event' && d.code) {
+      window.dispatchEvent(new KeyboardEvent(d.down ? 'keydown' : 'keyup', {
+        code: d.code,
+        key: d.key || '',
+        repeat: Boolean(d.repeat),
+        bubbles: true,
+        cancelable: true,
+      }));
     } else if (d.type === 'start-realm-teleport-ritual') {
       showToast(`乾坤化虹 · 正在前往 ${d.targetName || '千里江山'}…`, 2.0);
       setTimeout(() => {
@@ -1239,7 +1253,8 @@ async function initBianliangRealm() {
   let returnPortalCooldown = 1.2;
 
   function frame(now) {
-    requestAnimationFrame(frame);
+    if (disposedRealm) return;
+    rafId = requestAnimationFrame(frame);
     const dt = lastT === null ? 0.016 : Math.min(0.05, Math.max(0, (now - lastT) / 1000));
     lastT = now;
 
@@ -1532,7 +1547,7 @@ async function initBianliangRealm() {
 
     pipeline.render();
   }
-  requestAnimationFrame(frame);
+  rafId = requestAnimationFrame(frame);
 
   window.__bianliang = {
     sim, world, timeSystem, effects, audio, uiKit, touring, camera, renderer, pipeline, interiorGuide,

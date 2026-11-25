@@ -182,8 +182,9 @@ export class Simulation {
     return best;
   }
 
-  boxSurfaceBelow(x, z, refY = null) {
+  boxSurfaceBelow(x, z, refY = null, maxStepAbove = 0.65) {
     const py = Number.isFinite(refY) ? refY : (this.state?.player?.position?.[1] ?? Infinity);
+    const maxTop = Number.isFinite(py) ? (py + maxStepAbove) : Infinity;
     let best = -Infinity;
     const bucket = this.boxGrid.get(`${Math.floor(x / this.boxCellSize)},${Math.floor(z / this.boxCellSize)}`);
     if (bucket) {
@@ -191,7 +192,8 @@ export class Simulation {
         const collider = bucket[i];
         if (x >= collider.min[0] && x <= collider.max[0]
           && z >= collider.min[2] && z <= collider.max[2]
-          && collider.min[1] <= py + 1.2) {
+          && collider.min[1] <= maxTop
+          && collider.max[1] <= maxTop) {
           best = Math.max(best, collider.max[1]);
         }
       }

@@ -400,7 +400,7 @@ ui=new UI({
   replay:()=>{resetFlight();mode='intro';introTime=0;ui.setMode('intro');},
   fullscreen:()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen(),
   codex:()=>ui.toggleCodex(),
-  enterableHalls:()=>{if(mode==='intro')begin();if(mode==='paused')resume();interiorGuide?.togglePanel(sim.state.player.position);},
+  enterableHalls:()=>{if(mode==='intro')begin();if(mode==='paused')resume();releaseCanvasPointerLock();keys.clear();pointer.x=pointer.y=0;interiorGuide?.togglePanel(sim.state.player.position);},
   rendererToggle:()=>{ui.toast(`当前渲染管线 · ${backendLabel}`,2.4);},
   photo:()=>{photoMode?exitPhoto():enterPhoto();},
   gallery:()=>{if(mode==='paused')resume();ui.toggleGallery(galleryEntries);},
@@ -1027,11 +1027,12 @@ const touring=createXianxiaTouringController({
   heroPlayer:world.player,
   effects,
   surfaceYAt:(x,z)=>{
-    const refY=(sim.state.player.position[1]??10)+1.6;
+    const footY=sim.state.player.position[1]??10;
+    const refY=footY+1.6;
     const worldY=world.surfaceYAt
       ? world.surfaceYAt(x,z,refY)
       : Math.max(world.landscape.groundAt(x,z),sampleWalkableArchitectureY(x,z,refY));
-    const boxY=sim.boxSurfaceBelow(x,z,refY);
+    const boxY=sim.boxSurfaceBelow(x,z,footY,0.58);
     return Math.max(worldY,boxY);
   },
   waterYAt:(x,z)=>sampleRiverSurfaceY(x,z,time),
@@ -1071,6 +1072,8 @@ const templeRegionById = {
   'yunlin-waterfall-temple': '东岭幽谷 · 飞瀑禅院',
   'hanshan-temple': '远山青峦 · 钟声古刹',
   'xiling-temple': '西岭深壑 · 栖禅古寺',
+  'tiantai-temple': '东海仙山 · 天台宝华',
+  'beiyue-hanging-temple': '北岳绝壁 · 悬空古寺',
 };
 const mainEnterableHalls = [
   ...(world.mountainSanctuaries?.temples || []).map(t => computeTempleEnterableEntry({
@@ -1343,7 +1346,7 @@ addEventListener('keydown',event=>{
     return;
   }
   if(event.code==='KeyO'&&mode==='playing'){enterPhoto();return;}
-  if(event.code==='KeyI'&&(mode==='playing'||mode==='paused')){if(mode==='paused')resume();interiorGuide.togglePanel(sim.state.player.position);return;}
+  if(event.code==='KeyI'&&(mode==='playing'||mode==='paused')){if(mode==='paused')resume();releaseCanvasPointerLock();keys.clear();pointer.x=pointer.y=0;interiorGuide.togglePanel(sim.state.player.position);return;}
   if((event.code==='KeyG'||event.code==='KeyJ')&&(mode==='playing'||mode==='paused')){if(ui.teleportPickerVisible)ui.hideTeleportPicker();else if(teleportFormations?.getCurrentFormation(sim.state.player.position))openTeleportModal();return;}
   if(event.code==='Escape'||event.code==='KeyP'){if(interiorGuide.isPanelOpen){interiorGuide.closePanel();return;}if(ui.teleportPickerVisible){ui.hideTeleportPicker();return;}if(ui.routePickerVisible){ui.hideRoutePicker();return;}mode==='paused'?resume():pause();return;}
   if(event.code==='KeyF'){if(touring.mode!=='flight')touring.setMode('flight',{silent:true});freeFlight?exitFreeFlight():enterFreeFlight();return;}
@@ -1384,7 +1387,7 @@ addEventListener('keyup',event=>{
 });
 addEventListener('blur',()=>{if(inSecretRealm)return;keys.clear();pause();});
 addEventListener('mousemove',event=>{
-  if(mode!=='playing')return;
+  if(mode!=='playing'||interiorGuide.isPanelOpen){pointer.x=pointer.y=0;return;}
   if(touch.enabled){pointer.x=pointer.y=0;return;}
   const locked=isPointerLocked();
   if(orbit.dragging){
@@ -1402,13 +1405,13 @@ addEventListener('mousemove',event=>{
     pointerActiveUntil=performance.now()+1200;
     return;
   }
-  if(event.target?.closest?.('button,.touch-controls,.menu-card,.flight-help,.map-panel,.flight-result,.teleport-picker,.teleport-prompt-btn,.crimson-loong-hud')){pointer.x=pointer.y=0;return;}
+  if(event.target?.closest?.('button,.touch-controls,.menu-card,.flight-help,.map-panel,.flight-result,.teleport-picker,.teleport-prompt-btn,.crimson-loong-hud,.sig-modal-backdrop,.sig-modal-card')){pointer.x=pointer.y=0;return;}
   pointer.x=(event.clientX/innerWidth-.5)*2;
   pointer.y=(.5-event.clientY/innerHeight)*2;
   pointerActiveUntil=performance.now()+2500;
 });
 renderer.domElement.addEventListener('pointerdown',event=>{
-  if(event.button!==1||mode!=='playing')return;
+  if(event.button!==1||mode!=='playing'||interiorGuide.isPanelOpen)return;
   event.preventDefault();orbit.active=orbit.dragging=true;orbit.x=event.clientX;orbit.y=event.clientY;
   pointer.x=pointer.y=0;orbit.pointerId=event.pointerId;renderer.domElement.setPointerCapture(event.pointerId);
 });
@@ -1422,13 +1425,13 @@ renderer.domElement.addEventListener('pointercancel',endOrbitDrag);
 renderer.domElement.addEventListener('lostpointercapture',endOrbitDrag);
 renderer.domElement.addEventListener('auxclick',event=>{if(event.button===1)event.preventDefault();});
 renderer.domElement.addEventListener('wheel',event=>{
-  if(mode!=='playing'||!orbit.active)return;
+  if(mode!=='playing'||interiorGuide.isPanelOpen||!orbit.active)return;
   event.preventDefault();
   const delta=event.deltaY*(event.deltaMode===1?16:event.deltaMode===2?innerHeight:1);
   orbit.distance=THREE.MathUtils.clamp(orbit.distance*Math.exp(delta*.0015),2.4,10);
 },{passive:false});
 renderer.domElement.addEventListener('pointerleave',()=>{if(!isPointerLocked())pointer.x=pointer.y=0;});
-renderer.domElement.addEventListener('click',()=>{audio.unlock();if(mode==='playing'&&!photoMode)requestCanvasPointerLock();});
+renderer.domElement.addEventListener('click',()=>{audio.unlock();if(mode==='playing'&&!photoMode&&!interiorGuide.isPanelOpen)requestCanvasPointerLock();});
 const syncViewportSize=()=>{
   const el=renderer.domElement;
   const w=Math.max(1,Math.round(el?.clientWidth||window.innerWidth||1280));
