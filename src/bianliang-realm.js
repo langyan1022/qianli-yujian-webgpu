@@ -9,6 +9,7 @@ import { BianliangAudioSystem } from './bianliang-audio.js';
 import { createBianliangUIKit } from './bianliang-ui-kit.js';
 import { createXianxiaTouringController } from './xianxia-touring-modes.js';
 import { BianliangTimeSystem } from './bianliang-time-system.js';
+import { createSongInteriorGuide } from './song-interior-guide.js';
 import {
   createSongWebGPURenderer,
   createSongRenderPipeline,
@@ -492,6 +493,7 @@ async function initBianliangRealm() {
       </div>
       <div class="bl-actions">
         <button class="bl-btn" id="bl-map-btn" title="按 Tab 展开宋刻《东京城坊舆图》与风物图鉴（点击即直飞！）">舆图 (Tab)</button>
+        <button class="bl-btn" id="bl-halls-btn" title="按 I 打开「可步入精装殿宇」清单（一键直抵敞开正门并落地漫步，可开关光环与名签）">入殿 (I)</button>
         <button class="bl-btn" id="bl-walk-btn" title="按 F 切换「收剑入市·落地漫步（遇水自动踏水凌波！）」">漫步：<span>御剑</span></button>
         <button class="bl-btn" id="bl-carriage-btn" title="按 C 登乘北宋彩棚马车「坐车巡汴（默认车厢内坐乘视角，按 V 切车外/车内，空格自动巡城！）」">乘车 (C)</button>
         <button class="bl-btn" id="bl-boat-btn" title="按 B 召唤宋式青篷仙舟「泛舟汴河/金明池」">泛舟 (B)</button>
@@ -539,6 +541,7 @@ async function initBianliangRealm() {
       <h2>东京歇剑</h2>
       <p class="bl-pause-sub">京都汴梁 · 三重城郭独立皇都</p>
       <button class="bl-pause-btn primary" id="bl-resume-btn">继续御剑游览</button>
+      <button class="bl-pause-btn" id="bl-open-halls">可步入精装殿宇 · 直抵敞门步入 <small>樊楼正殿 / 开封府包公正堂 / 教坊司 (I 键)</small></button>
       <button class="bl-pause-btn" id="bl-jump-fourrivers">九天俯瞰 · 四河贯都全城水网 <small>汴河 / 蔡河 / 金水河 / 五丈河</small></button>
       <button class="bl-pause-btn" id="bl-jump-market">低空穿行 · 州桥夜市与十里御街御廊 <small>桃李垂柳 / 莲荷御沟 / 行人车马</small></button>
       <button class="bl-pause-btn" id="bl-jump-commercial-street">直飞商业长街 · 州桥东市十里繁华商街 <small>临街酒楼店铺 / 彩灯长廊 / 古戏台水巷</small></button>
@@ -899,6 +902,44 @@ async function initBianliangRealm() {
     measureTopHud();
     uiKit.toggleMap(sim.state.player);
   });
+  const interiorGuide = createSongInteriorGuide({
+    scene,
+    appEl,
+    entries: world.enterableHalls || [],
+    theme: 'bianliang',
+    onEnterHall: entry => {
+      audio.unlock();
+      if (introActive) finishOpeningIntro();
+      if (uiKit.isMapOpen) uiKit.setMapOpen(false);
+      if (uiKit.isPhotoOpen) uiKit.setPhotoOpen(false);
+      const ax = entry.arrivalPos[0], az = entry.arrivalPos[2];
+      const groundY = world.surfaceYAt ? world.surfaceYAt(ax, az, entry.arrivalPos[1] + 2.2) : entry.arrivalPos[1];
+      sim.state.player.position = [ax, groundY + 0.08, az];
+      sim.state.player.velocity = [0, 0, 0];
+      sim.state.player.yaw = entry.arrivalYaw ?? 0;
+      sim.state.player.pitch = -0.04;
+      sim.forwardSpeed = 0;
+      orbit.active = false;
+      endOrbitDrag();
+      setPaused(false);
+      if (touring.mode !== 'walk') touring.setMode('walk', { silent: true });
+      snapCameraNow();
+      updateFollowingSunShadow(ax, groundY, az, true);
+      showToast(`已抵「${entry.name}」正门 · 按 W 跨槛步入游赏`, 3.4);
+    },
+  });
+  document.getElementById('bl-halls-btn').addEventListener('click', () => {
+    audio.unlock();
+    if (uiKit.isMapOpen) uiKit.setMapOpen(false);
+    if (uiKit.isPhotoOpen) uiKit.setPhotoOpen(false);
+    if (paused) setPaused(false);
+    interiorGuide.togglePanel(sim.state.player.position);
+  });
+  document.getElementById('bl-open-halls').addEventListener('click', () => {
+    audio.unlock();
+    setPaused(false);
+    interiorGuide.openPanel(sim.state.player.position);
+  });
   walkBtnEl.addEventListener('click', () => { audio.unlock(); toggleWalkingMode(); });
   carriageBtnEl.addEventListener('click', () => { audio.unlock(); toggleCarriageMode(); });
   boatBtnEl.addEventListener('click', () => { audio.unlock(); toggleBoatingMode(); });
@@ -972,8 +1013,17 @@ async function initBianliangRealm() {
     if (e.repeat) return;
     if (e.code === 'Escape' || e.code === 'KeyP') {
       e.preventDefault();
+      if (interiorGuide.isPanelOpen) { interiorGuide.closePanel(); return; }
       if (uiKit.isPhotoOpen) { uiKit.setPhotoOpen(false); return; }
       setPaused(!paused);
+      return;
+    }
+    if (e.code === 'KeyI') {
+      e.preventDefault();
+      if (uiKit.isMapOpen) uiKit.setMapOpen(false);
+      if (uiKit.isPhotoOpen) uiKit.setPhotoOpen(false);
+      if (paused) setPaused(false);
+      interiorGuide.togglePanel(sim.state.player.position);
       return;
     }
     if (e.code === 'Tab') {
@@ -1469,6 +1519,10 @@ async function initBianliangRealm() {
       }
     }
 
+    interiorGuide.update(dt, elapsed, camera, sim.state.player.position, {
+      hidden: introActive || uiKit.isPhotoOpen || uiKit.isUIHidden || paused,
+    });
+
     audio.update(dt, sim.state.player, {
       paused: paused || introActive,
       walking: (touring.isWalking && !touring.isWaterWalking) || touring.isCarriage,
@@ -1481,7 +1535,7 @@ async function initBianliangRealm() {
   requestAnimationFrame(frame);
 
   window.__bianliang = {
-    sim, world, timeSystem, effects, audio, uiKit, touring, camera, renderer, pipeline,
+    sim, world, timeSystem, effects, audio, uiKit, touring, camera, renderer, pipeline, interiorGuide,
     setPaused, cycleCameraMode, cycleTimeOfDay, cycleTimeFlowSpeed, cycleWeather, cycleQuality,
     cycleSpeedScale, toggleAudioMute, toggleWalkingMode, toggleBoatingMode, toggleCarriageMode,
     teleportLocal, startOpeningIntro, finishOpeningIntro,

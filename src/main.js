@@ -27,6 +27,11 @@ import {createWeatherSystem} from './weather-system.js';
 import {createDayNightSystem} from './day-night-system.js';
 import {createTeleportFormations} from './teleport-formations.js';
 import {createXianxiaTouringController} from './xianxia-touring-modes.js';
+import {
+  createSongInteriorGuide,
+  computeYamenEnterableEntry,
+  computeTempleEnterableEntry,
+} from './song-interior-guide.js';
 import {sampleRiverSurfaceY} from './river.js';
 import {sampleWalkableArchitectureY} from './song-architecture-kit.js';
 import {
@@ -395,6 +400,7 @@ ui=new UI({
   replay:()=>{resetFlight();mode='intro';introTime=0;ui.setMode('intro');},
   fullscreen:()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen(),
   codex:()=>ui.toggleCodex(),
+  enterableHalls:()=>{if(mode==='intro')begin();if(mode==='paused')resume();interiorGuide?.togglePanel(sim.state.player.position);},
   rendererToggle:()=>{ui.toast(`当前渲染管线 · ${backendLabel}`,2.4);},
   photo:()=>{photoMode?exitPhoto():enterPhoto();},
   gallery:()=>{if(mode==='paused')resume();ui.toggleGallery(galleryEntries);},
@@ -1059,6 +1065,66 @@ function toggleBoatMode(){
   touring.toggleBoat();
 }
 
+// 千里江山主世界「可步入精装殿宇」双轨导引系统（4 座深山古刹大雄宝殿 + 清溪县衙/云朔知州衙明镜高悬正堂）
+const templeRegionById = {
+  'lingyan-temple': '主峰深山 · 灵岩禅境',
+  'yunlin-waterfall-temple': '东岭幽谷 · 飞瀑禅院',
+  'hanshan-temple': '远山青峦 · 钟声古刹',
+  'xiling-temple': '西岭深壑 · 栖禅古寺',
+};
+const mainEnterableHalls = [
+  ...(world.mountainSanctuaries?.temples || []).map(t => computeTempleEnterableEntry({
+    id: `main-${t.id}`,
+    name: `${t.name} · 大雄宝殿`,
+    shortName: `${t.name}宝殿`,
+    region: templeRegionById[t.id] || '深山古刹',
+    desc: '三进重檐九脊歇山禅宗正殿，大敞朱漆雕花佛门，殿内供奉精雕鎏金释迦牟尼坐佛、莲花须弥座、博山铜香炉与礼佛蒲团。',
+    temple: t,
+  })),
+  computeYamenEnterableEntry({
+    id: 'main-qingxi-yamen',
+    name: '清溪县衙 · 亲民正堂',
+    shortName: '清溪县衙正堂',
+    region: '清溪县城 · 北御街',
+    desc: '北宋三进县署大院，跨入敞开朱门即见「明镜高悬」公堂巨匾、知县公案、惊堂木与肃立衙役。',
+    yamen: world.countyTown?.yamen,
+  }),
+  computeYamenEnterableEntry({
+    id: 'main-yunshuo-yamen',
+    name: '云朔知州衙 · 明镜高悬正堂',
+    shortName: '云朔知州衙',
+    region: '北疆云朔山城 · 上城西翼',
+    desc: '边关雄城三进州署正堂，殿门洞开，堂内陈设公案仪仗、虎头牌与暖纱宫灯。',
+    yamen: world.northernFrontier?.yamen,
+  }),
+].filter(Boolean);
+
+const interiorGuide = createSongInteriorGuide({
+  scene,
+  appEl: document.body,
+  entries: mainEnterableHalls,
+  theme: 'main',
+  onEnterHall: entry => {
+    audio.unlock();
+    ensureFreeForTouring();
+    const ax = entry.arrivalPos[0], az = entry.arrivalPos[2];
+    const groundY = world.surfaceYAt
+      ? world.surfaceYAt(ax, az, entry.arrivalPos[1] + 2.4)
+      : Math.max(world.landscape.groundAt(ax, az), sampleWalkableArchitectureY(ax, az, entry.arrivalPos[1] + 2.4));
+    sim.state.player.position = [ax, groundY + 0.08, az];
+    sim.state.player.yaw = entry.arrivalYaw ?? 0;
+    sim.state.player.pitch = -0.04;
+    sim.state.player.bank = 0;
+    sim.state.player.velocity = [0, 0, 0];
+    sim.forwardSpeed = 0;
+    endOrbitDrag();
+    orbit.active = false;
+    if (touring.mode !== 'walk') touring.setMode('walk', { silent: true });
+    snapCamera();
+    ui.toast(`已抵「${entry.name}」正门 · 按 W 跨槛步入游赏`, 3.4);
+  },
+});
+
 function resetFlight(){if(touring.mode!=='flight')touring.setMode('flight',{silent:true});freeFlight=false;ui.setFreeFlight(false);sim.returnToStart();sim.state.player.position=[...route.start];challenge.reset();guide.reset(challenge.course[0].position);keys.clear();pointer.x=pointer.y=0;endOrbitDrag();orbit.active=false;orbit.yaw=0;orbit.pitch=.15;orbit.distance=5.2;}
 function enterFreeFlight(){
   if(mode==='intro')begin();
@@ -1277,8 +1343,9 @@ addEventListener('keydown',event=>{
     return;
   }
   if(event.code==='KeyO'&&mode==='playing'){enterPhoto();return;}
+  if(event.code==='KeyI'&&(mode==='playing'||mode==='paused')){if(mode==='paused')resume();interiorGuide.togglePanel(sim.state.player.position);return;}
   if((event.code==='KeyG'||event.code==='KeyJ')&&(mode==='playing'||mode==='paused')){if(ui.teleportPickerVisible)ui.hideTeleportPicker();else if(teleportFormations?.getCurrentFormation(sim.state.player.position))openTeleportModal();return;}
-  if(event.code==='Escape'||event.code==='KeyP'){if(ui.teleportPickerVisible){ui.hideTeleportPicker();return;}if(ui.routePickerVisible){ui.hideRoutePicker();return;}mode==='paused'?resume():pause();return;}
+  if(event.code==='Escape'||event.code==='KeyP'){if(interiorGuide.isPanelOpen){interiorGuide.closePanel();return;}if(ui.teleportPickerVisible){ui.hideTeleportPicker();return;}if(ui.routePickerVisible){ui.hideRoutePicker();return;}mode==='paused'?resume():pause();return;}
   if(event.code==='KeyF'){if(touring.mode!=='flight')touring.setMode('flight',{silent:true});freeFlight?exitFreeFlight():enterFreeFlight();return;}
   if(event.code==='KeyR'&&mode==='playing'){toggleWalkMode();return;}
   if(event.code==='KeyU'){document.body.classList.toggle('is-ui-hidden');return;}
@@ -1618,6 +1685,9 @@ function frame(now){
   gates.update(mode==='playing'?dt:0,time,challenge.state);
   gates.root.visible=!freeFlight&&mode!=='intro';
   opening.update(introTime,mode==='intro');
+  interiorGuide.update(dt,time,camera,state.player.position,{
+    hidden:mode!=='playing'||inSecretRealm||photoMode||document.body.classList.contains('is-ui-hidden'),
+  });
   rendering.update(state.player);
   if(renderer.info?.reset)renderer.info.reset();
   if(altitudeHaze){const playerHeight=sim.state.player.position[1];altitudeHaze.style.opacity=String(Math.max(0,Math.min(1,(70-playerHeight)/70))*.38);}
@@ -1784,7 +1854,7 @@ requestAnimationFrame(frame);
 // 入画稳定渲染数帧后再温和流式加载异步精雕人物/生灵/马车包（仅新增 ~6 条共享管线，零冻屏！）
 setTimeout(() => releaseAsyncAssetPacksAfterBoot(), 900);
 bootMark('game-ready');
-window.__game={sim,world,weather,dayNight,touring,toggleWalkMode,toggleBoatMode,enterCrimsonLoongRealm,enterBianliangRealm,exitCrimsonLoongRealm,get inSecretRealm(){return inSecretRealm;},get activeSecretRealm(){return activeSecretRealm;},get realmIframe(){return realmIframeEl;},scene,camera,renderer,isWebGPU,touch,seals,teleportFormations,teleportToFormation,openTeleportModal,getTeleportRitual:()=>teleportRitual,progression,encounters,effects,codex,orbit,getFreeFlight:()=>freeFlight,gateVisibility:()=>gates.root.visible,viewpoints,get challenge(){return challenge;},get route(){return route;},get mode(){return mode;},snapshot:()=>sim.snapshot(),get controls(){return controls();}};
+window.__game={sim,world,weather,dayNight,touring,interiorGuide,toggleWalkMode,toggleBoatMode,enterCrimsonLoongRealm,enterBianliangRealm,exitCrimsonLoongRealm,get inSecretRealm(){return inSecretRealm;},get activeSecretRealm(){return activeSecretRealm;},get realmIframe(){return realmIframeEl;},scene,camera,renderer,isWebGPU,touch,seals,teleportFormations,teleportToFormation,openTeleportModal,getTeleportRitual:()=>teleportRitual,progression,encounters,effects,codex,orbit,getFreeFlight:()=>freeFlight,gateVisibility:()=>gates.root.visible,viewpoints,get challenge(){return challenge;},get route(){return route;},get mode(){return mode;},snapshot:()=>sim.snapshot(),get controls(){return controls();}};
 const paintingImages=[...ui.elements.painting.querySelectorAll('img')];
 Promise.all(paintingImages.map(img=>img.decode()).concat(document.fonts.ready)).then(()=>{
   if(paintingImages.some(img=>img.complete&&img.naturalWidth===0)){

@@ -65,6 +65,7 @@ export class UI {
           <button class="boat-mode-button" data-action="boatMode" aria-pressed="false" title="按 B 召唤青篷仙舟泛游江河湖泊（空格随波自流）">泛舟 <span>B</span></button>
           <button class="photo-button" data-action="photo">拍照</button>
           <button class="map-toggle" data-action="map" aria-expanded="false">舆图</button>
+          <button class="halls-button" data-action="enterableHalls" title="按 I 打开「可步入精装殿宇」清单（一键直抵敞开正门并落地漫步，可开关门前光环与名签）">入殿</button>
           <button class="codex-button" data-action="codex" aria-expanded="false">图鉴</button>
           <button class="touch-button-ui" data-action="touch" aria-pressed="false">触屏</button>
           <span class="fps-badge" hidden>0 FPS</span>
@@ -161,6 +162,7 @@ export class UI {
         <div class="menu-card">
           <h2>歇剑</h2><p class="pause-location">停在江上，山河仍在。</p>
           <button class="menu-primary" data-action="resume">继续游览</button>
+          <button class="menu-choice" data-action="enterableHalls">可步入精装殿宇 · 禅寺大雄宝殿与北宋官衙 <small>I 键 · 一键直抵敞开正门并自动落地漫步</small></button>
           <button class="menu-choice" data-action="walkMode">收剑落地 · 徒步漫游 / 踏水凌波 <small>R 键 · 步履山川桥巷，入水轻功浮莲</small></button>
           <button class="menu-choice" data-action="boatMode">召舟泛游 · 宋式青篷画舫仙舟 <small>B 键 · 泛舟千里江河，空格随波自流</small></button>
           <button class="menu-choice" data-action="routes">选择路线 <small>入门 · 贴水 · 云海</small></button>

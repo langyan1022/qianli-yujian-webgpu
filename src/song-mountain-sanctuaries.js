@@ -1464,7 +1464,7 @@ export function createSongMountainSanctuaries({
       kind: 'temple-compound',
       ref: grp,
     });
-    temples.push({ id: spec.id, name: spec.name, x: tx, y: baseY, z: tz, hanging: spec.hanging });
+    temples.push({ id: spec.id, name: spec.name, x: tx, y: baseY, z: tz, yaw, yRear, hallFloorY, hanging: spec.hanging });
     placedSites.push({ kind: 'temple', scrollX: Math.round(worldToScrollX(tx)), x: tx, z: tz, houses: 6 });
   }
 

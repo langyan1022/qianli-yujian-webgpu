@@ -3211,6 +3211,7 @@ export function createSongCountyTown({
     multiStoryShopCount,
     monuments: landmarkMap,
     landmarks: landmarkMap,
+    yamen: yamenLandmark,
     patrols: patrolController,
     patrolController,
     dynamicExclusions: [

@@ -1736,7 +1736,7 @@ export function createSongNorthernFrontier({
   })) yunshuoHouses++;
 
   // 上城西翼「云朔知州衙」（三进北宋州衙）
-  if (buildSongYamenCompound({
+  const yunshuoYamen = buildSongYamenCompound({
     parent: staticGroup,
     x: cx - 46,
     z: -1734,
@@ -1746,7 +1746,8 @@ export function createSongNorthernFrontier({
     groundAt,
     colliders,
     builders: { roof },
-  })) yunshuoHouses += 4;
+  });
+  if (yunshuoYamen) yunshuoHouses += 4;
 
   // 上城东翼「云朔州学文庙」（棂星门 + 半月泮池 + 大成殿）
   if (buildSongConfucianTemple({
@@ -3200,6 +3201,7 @@ export function createSongNorthernFrontier({
     yunshuoHouses,
     placedSites,
     landmarks: frontierLandmarks,
+    yamen: yunshuoYamen,
     waterfalls: frontierWaterfalls,
     patrols,
     dynamicExclusions: [

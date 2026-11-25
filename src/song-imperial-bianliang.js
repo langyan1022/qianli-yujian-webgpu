@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { addOpenCarvedDoors, furnishFanlouWineHall } from './song-interiors.js';
+import { computeYamenEnterableEntry } from './song-interior-guide.js';
 import {
   getSongArchTextures,
   getSongArchKitMaterials,
@@ -2896,11 +2897,13 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
 
   // ★ (1) 樊楼（白矾楼 / 丰乐楼）— 历史真址在「东华门外景明坊宫市」at (+335, -165)！
   //       五楼相向、三层相高、飞桥连阁 + 门首正宗北宋竹木「彩楼欢门」迎东华门横街 (z=-90)！
+  let fanlouPlinthH = 1.62;
   {
     const fx = 335, fz = -165, fy = BIANLIANG_SPEC.cityGroundY;
     reserveBox(fx, fz, 64, 58);
     addBox(staticGroup, [120, 0.65, 108], [fx, fy + 0.18, fz], songStonePave, null, 6.0);
     const mainTower = buildSongGrandTower({ parent: staticGroup, x: fx, y: fy, z: fz, stories: 5, width: 22.0, depth: 19.0, style: 'northern', openSouthEntrance: true, mats, colliders, seed: 1 });
+    fanlouPlinthH = mainTower.plinthH ?? fanlouPlinthH;
     addOpenCarvedDoors(mainTower.group, { cx: 0, floorY: mainTower.plinthH, doorZ: 9.06, openWidth: 5.0, doorHeight: 3.05, inwardSign: -1 });
     furnishFanlouWineHall(mainTower.group, { floorY: mainTower.plinthH, width: 21.1, depth: 18.1, height: 3.85, withPointLight: true });
     const wings = [[fx - 34, fz - 28], [fx + 34, fz - 28], [fx - 34, fz + 28], [fx + 34, fz + 28]];
@@ -3219,9 +3222,10 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
   }
 
   // ★ (3) 开封府署（包拯府衙）— 历史真址在「州桥之西、浚仪桥西北」at (-255, +305)！
+  let kaifengYamenRef = null;
   {
     reserveBox(-255, 305, 50, 52);
-    buildSongYamenCompound({ parent: staticGroup, x: -255, z: 305, yaw: 0, scale: 1.85, mats, groundAt, colliders, builders: { roof: roofBuilder } });
+    kaifengYamenRef = buildSongYamenCompound({ parent: staticGroup, x: -255, z: 305, yaw: 0, scale: 1.85, mats, groundAt, colliders, builders: { roof: roofBuilder } });
   }
 
   // ★ (4) 左祖右社与准 T 字广场官署：景灵东宫/太庙 (+118, +295) & 景灵西宫/尚书省 (-118, +295)！
@@ -6848,6 +6852,45 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     }
   };
 
+  const enterableHalls = [
+    {
+      id: 'bianliang-fanlou-hall',
+      name: '樊楼 · 正殿大堂',
+      shortName: '樊楼正殿',
+      seal: '室内精装',
+      sealShort: '可步入',
+      region: '东华门外 · 景明坊',
+      desc: '北宋天下第一茶酒雅楼，大敞五米朱漆雕花隔扇门，内设雅座茶案、酒肆账房、山水挂画、暖纱宫灯与饮宴宾客。',
+      doorPos: [335, BIANLIANG_SPEC.cityGroundY + fanlouPlinthH, -155.1],
+      labelPos: [335, BIANLIANG_SPEC.cityGroundY + 26.8, -165],
+      arrivalPos: [335, BIANLIANG_SPEC.cityGroundY + 0.22, -146.5],
+      arrivalYaw: 0,
+      haloRadius: 2.55,
+    },
+    computeYamenEnterableEntry({
+      id: 'bianliang-kaifengfu-hall',
+      name: '开封府署 · 明镜高悬正堂',
+      shortName: '开封府正堂',
+      region: '州桥西 · 浚仪桥北',
+      desc: '包拯权知开封府审案正堂，拾阶跨入大敞朱门，可见「明镜高悬」巨匾、公案惊堂木、虎头龙虎狗三铡与堂前衙役。',
+      yamen: kaifengYamenRef,
+    }),
+    {
+      id: 'bianliang-jiaofangsi-court',
+      name: '大宋教坊司 · 梨园霓裳露台',
+      shortName: '大宋教坊司',
+      seal: '入苑赏舞',
+      sealShort: '入苑赏舞',
+      region: '东华门外 · 樊楼之南',
+      desc: '宣徽院教坊司开放乐舞大院，步入彩门牌楼即可近赏莲池水榭八角霓裳露台上的水袖舞姬与琵琶古筝四部乐工。',
+      doorPos: [335, BIANLIANG_SPEC.cityGroundY + 0.20, 34.5],
+      labelPos: [335, BIANLIANG_SPEC.cityGroundY + 16.2, 34.5],
+      arrivalPos: [335, BIANLIANG_SPEC.cityGroundY + 0.22, 42.2],
+      arrivalYaw: 0,
+      haloRadius: 2.65,
+    },
+  ].filter(Boolean);
+
   return {
     root,
     groundAt,
@@ -6863,6 +6906,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     trafficGraph: livingCrowd.trafficGraph ?? null,
     roadCorridorGuard,
     songBuildingInstancer,
+    enterableHalls,
     returnPortal: portalPos,
     syncAtmosphere,
     updateWaterWake,

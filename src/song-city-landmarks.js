@@ -2483,7 +2483,7 @@ export function buildSongYamenCompound({
   pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, -10.8, -0.2, -0.5, 4.2, 3.6, 15.0);
   pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, 10.8, -0.2, -0.5, 4.2, 3.6, 15.0);
 
-  return { group: g, x, z, kind: 'yamen-compound' };
+  return { group: g, x, y: baseG, z, scale, yaw, kind: 'yamen-compound' };
 }
 
 // ============================================================================
