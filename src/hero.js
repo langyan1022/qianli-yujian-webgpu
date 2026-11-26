@@ -2995,13 +2995,11 @@ export function updateHero(player, dt, time, state = {}) {
   const targetRunBlend = (movingWalk && !isWaterWalk && !isWalkJumping)
     ? THREE.MathUtils.smoothstep(speed, 2.05, 3.25)
     : 0.0;
-  const targetWalkAmp = !movingWalk
+  const targetWalkAmp = !movingWalk || isWaterWalk
     ? 0
     : (isWalkJumping
       ? 0.24
-      : (isWaterWalk
-        ? clamp(0.38 + speed / 11.5, 0.38, 0.96)
-        : clamp(0.56 + (speed - 0.8) * 0.16, 0.48, 1.08)));
+      : clamp(0.56 + (speed - 0.8) * 0.16, 0.48, 1.08));
   const targetGlideW = isWaterWalk ? (speed > 0.35 ? 1.0 : 0.45) : 0.0;
   const targetWalkModeBlend = isWalk ? 1.0 : 0.0;
 
@@ -3084,10 +3082,9 @@ export function updateHero(player, dt, time, state = {}) {
         targets.Idle = 1.0;
       } else if (isWalkJumping && acts.Jump) {
         targets.Jump = 1.0;
-      } else if (isWaterWalk && acts.SwordFlight) {
-        const dashMix = THREE.MathUtils.smoothstep(speed, 2.0, 7.5);
-        targets.SwordFlight = 1.0 - dashMix * 0.25;
-        targets[acts.Run ? 'Run' : 'Idle'] = dashMix * 0.25;
+      } else if (isWaterWalk) {
+        // 踏水凌波保持仙姿滑行，双足稳立莲光之上绝不迈步或混入奔跑动画！
+        targets[acts.SwordFlight ? 'SwordFlight' : 'Idle'] = 1.0;
       } else {
         const moveFactor = THREE.MathUtils.smoothstep(speed, 0.12, 0.65);
         targets.Idle = 1.0 - moveFactor;

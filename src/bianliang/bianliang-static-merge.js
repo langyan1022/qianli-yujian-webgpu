@@ -438,6 +438,128 @@ export function createBianliangBuildPrimitives({ km, songPalaceTile, songEmerald
     addCyl(parent, 0.038, 0.015, Math.min(0.42, height * 0.36), [x, bodyTop - height - 0.22, z], songPalaceTimber, 5);
   };
 
+  // 正统宋制「三足双耳青铜礼鼎 / 宝鼎香炉」（汉白玉两重须弥莲座 + 三 splayed 兽蹄铜足 + 旋削鼓腹圆鼎身 + 鎏金云雷腰箍与乳钉 + 冲天双立耳 + 香灰红炭三柱高香）
+  // 100% 复用已有铜绿/鎏金/汉白玉共享 PBR 材质，零新增合批桶、绝不使用灰砖贴图冒充青铜！
+  let sharedCauldronLatheGeo = null;
+  let sharedCauldronEarGeo = null;
+  const getCauldronGeos = () => {
+    if (!sharedCauldronLatheGeo) {
+      const pts = [
+        new THREE.Vector2(0.0, 1.32),
+        new THREE.Vector2(0.48, 1.35),
+        new THREE.Vector2(0.86, 1.50),
+        new THREE.Vector2(1.12, 1.76),
+        new THREE.Vector2(1.22, 2.04),
+        new THREE.Vector2(1.16, 2.30),
+        new THREE.Vector2(1.00, 2.48),
+        new THREE.Vector2(1.22, 2.66),
+        new THREE.Vector2(1.18, 2.74),
+        new THREE.Vector2(0.96, 2.72),
+        new THREE.Vector2(0.92, 2.44),
+        new THREE.Vector2(0.0, 2.42),
+      ];
+      sharedCauldronLatheGeo = new THREE.LatheGeometry(pts, 18);
+      sharedCauldronLatheGeo.computeVertexNormals();
+      sharedCauldronEarGeo = new THREE.TorusGeometry(0.24, 0.078, 7, 14, Math.PI);
+    }
+    return { bellyGeo: sharedCauldronLatheGeo, earGeo: sharedCauldronEarGeo };
+  };
+
+  const addSongBronzeCauldron = (parent, {
+    x = 0,
+    y = 0,
+    z = 0,
+    scale = 1.0,
+    rotY = 0,
+    colliders = null,
+    worldOffset = null,
+  } = {}) => {
+    const cg = new THREE.Group();
+    cg.position.set(x, y, z);
+    if (rotY) cg.rotation.y = rotY;
+    if (scale !== 1.0) cg.scale.setScalar(scale);
+    parent.add(cg);
+
+    const bronzeMat = km.bronzePatina;
+    const goldMat = km.goldTrim;
+    const { bellyGeo, earGeo } = getCauldronGeos();
+
+    // 1) 汉白玉两重须弥莲花底座（底盘宽 3.2m，与顶面明确分层零 Z-fighting）
+    addBox(cg, [3.2, 0.28, 3.2], [0, 0.14, 0], km.marbleLight);
+    addBox(cg, [2.72, 0.22, 2.72], [0, 0.39, 0], km.marbleWarm);
+    addCyl(cg, 1.38, 1.54, 0.20, [0, 0.60, 0], km.marbleLight, 12);
+
+    // 2) 三根高挑外撇「兽蹄青铜鼎足」（鼎腹下方镂空透光，一眼即识青铜礼鼎！）
+    for (let k = 0; k < 3; k++) {
+      const ang = Math.PI * 0.5 + (k * Math.PI * 2) / 3;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      const footX = ca * 0.94, footZ = sa * 0.94;
+      const topX = ca * 0.72, topZ = sa * 0.72;
+      addCyl(cg, 0.20, 0.25, 0.14, [footX, 0.77, footZ], bronzeMat, 8);
+      addBeam(cg, [footX, 0.80, footZ], [topX, 1.62, topZ], 0.165, bronzeMat, 8);
+      addCyl(cg, 0.22, 0.21, 0.14, [ca * 0.80, 1.34, sa * 0.80], goldMat, 8);
+    }
+
+    // 3) 旋削青铜鼓腹圆鼎身 + 鎏金云雷纹腰箍 + 十二枚鎏金乳钉
+    const belly = new THREE.Mesh(bellyGeo, bronzeMat);
+    belly.castShadow = true;
+    belly.receiveShadow = true;
+    cg.add(belly);
+
+    const waistRing = new THREE.Mesh(new THREE.TorusGeometry(1.19, 0.052, 6, 20), goldMat);
+    waistRing.rotation.x = Math.PI * 0.5;
+    waistRing.position.y = 2.18;
+    cg.add(waistRing);
+
+    const neckRing = new THREE.Mesh(new THREE.TorusGeometry(1.04, 0.042, 6, 20), goldMat);
+    neckRing.rotation.x = Math.PI * 0.5;
+    neckRing.position.y = 2.48;
+    cg.add(neckRing);
+
+    const rimRing = new THREE.Mesh(new THREE.TorusGeometry(1.20, 0.048, 6, 20), goldMat);
+    rimRing.rotation.x = Math.PI * 0.5;
+    rimRing.position.y = 2.71;
+    cg.add(rimRing);
+
+    for (let bi = 0; bi < 12; bi++) {
+      const ba = (bi / 12) * Math.PI * 2;
+      addCyl(cg, 0.055, 0.068, 0.06, [Math.cos(ba) * 1.22, 2.02, Math.sin(ba) * 1.22], goldMat, 6);
+    }
+
+    // 4) 两侧标志性「冲天双立耳」（镂空拱耳 + 鎏金耳冠）
+    for (const sx of [-1, 1]) {
+      const ex = sx * 1.06;
+      addCyl(cg, 0.082, 0.095, 0.48, [ex - sx * 0.22, 2.90, 0], bronzeMat, 7);
+      addCyl(cg, 0.082, 0.095, 0.48, [ex + sx * 0.22, 2.90, 0], bronzeMat, 7);
+      const earArch = new THREE.Mesh(earGeo, bronzeMat);
+      earArch.position.set(ex, 3.12, 0);
+      earArch.castShadow = true;
+      cg.add(earArch);
+      addBox(cg, [0.56, 0.09, 0.18], [ex, 2.74, 0], goldMat);
+    }
+
+    // 5) 鼎膛檀香灰床 + 隐隐红炭火芯 + 三柱直立高香
+    addCyl(cg, 0.90, 0.90, 0.08, [0, 2.49, 0], km.marbleWarm, 12);
+    addCyl(cg, 0.42, 0.56, 0.14, [0, 2.57, 0], nightLanternRed, 10);
+    for (const [ix, iz, ih] of [[-0.20, 0.04, 0.72], [0.0, -0.05, 0.84], [0.20, 0.04, 0.72]]) {
+      addCyl(cg, 0.022, 0.028, ih, [ix, 2.58 + ih * 0.5, iz], km.cypressDark, 6);
+      addCyl(cg, 0.032, 0.024, 0.07, [ix, 2.60 + ih, iz], nightLanternRed, 6);
+    }
+
+    if (colliders) {
+      const wx = x + (worldOffset ? worldOffset[0] : 0);
+      const wy = y + (worldOffset ? worldOffset[1] : 0);
+      const wz = z + (worldOffset ? worldOffset[2] : 0);
+      const hr = 1.72 * scale;
+      colliders.push({
+        type: 'box',
+        min: [wx - hr, wy - 0.1, wz - hr],
+        max: [wx + hr, wy + 3.55 * scale, wz + hr],
+      });
+    }
+    return cg;
+  };
+
   const roofBuilder = (parent, w, d, h, pos, customMats, tileMatOverride = null, ridgeMatOverride = null) => {
     const rotateRidge = w > d * 1.04;
     const parts = rotateRidge
@@ -472,5 +594,5 @@ export function createBianliangBuildPrimitives({ km, songPalaceTile, songEmerald
 
   const pineBuilder = (parent, x, y, z, scale = 1.0) => addOrganicSongTree(parent, x, y, z, scale, false, 'broadleaf');
 
-  return { addBox, addCyl, addBeam, addMountedLantern, roofBuilder, addOrganicSongTree, pineBuilder };
+  return { addBox, addCyl, addBeam, addMountedLantern, addSongBronzeCauldron, roofBuilder, addOrganicSongTree, pineBuilder };
 }

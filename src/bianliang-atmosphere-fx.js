@@ -250,7 +250,8 @@ export function createBianliangAtmosphereFX({ parent, groundAt, surfaceYAt = nul
   // =========================================================================
   const smokeSources = [
     { x: 342, y: 19.8, z: -172, kind: 'tavern', tint: 0xd6d1c6, height: 22, baseSize: 1.25, maxSize: 4.6, alpha: 0.54 }, // 樊楼后厨屋脊
-    { x: 335, y: 5.2, z: -22, kind: 'incense', tint: 0xc2d4d5, height: 15, baseSize: 0.78, maxSize: 2.9, alpha: 0.48 },  // 大宋教坊司梨园正殿铜鼎檀香青烟
+    { x: 323.8, y: 5.5, z: -22.6, kind: 'incense', tint: 0xc2d4d5, height: 15, baseSize: 0.72, maxSize: 2.7, alpha: 0.46 },  // 大宋教坊司梨园正殿西铜鼎檀香青烟
+    { x: 346.2, y: 5.5, z: -22.6, kind: 'incense', tint: 0xc2d4d5, height: 15, baseSize: 0.72, maxSize: 2.7, alpha: 0.46 },  // 大宋教坊司梨园正殿东铜鼎檀香青烟
     { x: 422, y: 16.5, z: 118, kind: 'tavern', tint: 0xd5d0c6, height: 19, baseSize: 1.15, maxSize: 4.1, alpha: 0.50 },  // 潘楼酒肆屋脊
     { x: 265, y: 5.4, z: 326, kind: 'incense', tint: 0xbdcecf, height: 18, baseSize: 0.90, maxSize: 3.4, alpha: 0.52 },  // 大相国寺殿前大铜香炉青烟
     { x: 620, y: 5.8, z: -1008, kind: 'incense', tint: 0xbdcecf, height: 17, baseSize: 0.90, maxSize: 3.3, alpha: 0.50 },// 开宝寺铁塔院香炉青烟

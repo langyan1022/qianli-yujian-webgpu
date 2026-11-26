@@ -74,7 +74,7 @@ import {
 
 export function buildBianliangPalaceAndGardens(ctx) {
   const {
-    previewMode, rng, root, staticGroup, instancedGroup, dynamicGroup, groundAt, roadCorridorGuard, colliders, buildings, groundChecks, gateControllers, archTex, km, wallKitMats, songPalaceTile, songEmeraldGlaze, songPalaceWallBrick, songPalaceWallBrickDark, songPalaceTimber, songPalaceDougong, songPalaceWallWarm, songStonePave, songRoadFlagstone, songYuDaoStone, songRainbowTimber, songStrawAwning, songBannerCyan, songBannerRed, songBannerOchre, gateDoorCrimsonMat, gateIronStrapMat, gateBronzeStudMat, peonyCrimsonMat, peonyPinkMat, peonyGoldMat, gardenLoamMat, gardenShrubMat, ironPagodaGlaze, ironPagodaTrim, ironPagodaRoof, nightLanternRed, nightLanternGold, nightWindowGlow, mats, addBox, addCyl, addBeam, addMountedLantern, roofBuilder, addOrganicSongTree, pineBuilder, majorAvenuesX, majorAvenuesZ, ditchWaterMat, ditchBedMat,
+    previewMode, rng, root, staticGroup, instancedGroup, dynamicGroup, groundAt, roadCorridorGuard, colliders, buildings, groundChecks, gateControllers, archTex, km, wallKitMats, songPalaceTile, songEmeraldGlaze, songPalaceWallBrick, songPalaceWallBrickDark, songPalaceTimber, songPalaceDougong, songPalaceWallWarm, songStonePave, songRoadFlagstone, songYuDaoStone, songRainbowTimber, songStrawAwning, songBannerCyan, songBannerRed, songBannerOchre, gateDoorCrimsonMat, gateIronStrapMat, gateBronzeStudMat, peonyCrimsonMat, peonyPinkMat, peonyGoldMat, gardenLoamMat, gardenShrubMat, ironPagodaGlaze, ironPagodaTrim, ironPagodaRoof, nightLanternRed, nightLanternGold, nightWindowGlow, mats, addBox, addCyl, addBeam, addMountedLantern, addSongBronzeCauldron, roofBuilder, addOrganicSongTree, pineBuilder, majorAvenuesX, majorAvenuesZ, ditchWaterMat, ditchBedMat,
     plaqueTextures, makePlaqueMat, buildCityGate,
   } = ctx;
   // =========================================================================
@@ -292,11 +292,11 @@ export function buildBianliangPalaceAndGardens(ctx) {
     // 避开西北部后苑瑶池 (-265..-65, -505..-432) 铺设宫城全石广场
     addBox(staticGroup, [556, 0.16, 520], [-55, gP + 0.03, -118], songStonePave, null, 7.0);
     addBox(staticGroup, [260, 0.16, 130], [92, gP + 0.03, -468], songStonePave, null, 6.0);
-    // 东西华门横街御石大道 (z = -90) + 东轴与西轴青白石御道
+    // 东西华门横街御石大道 (z = -90) + 东轴与西轴青白石御道（南北御道高于东西横街 6cm，消除路口 2cm 近共面闪烁！）
     addBox(staticGroup, [556, 0.24, 22.0], [-55, gP + 0.09, -90], songYuDaoStone, null, 5.4);
-    addBox(staticGroup, [26.0, 0.26, 236], [0, gP + 0.10, 30], songYuDaoStone, null, 5.4);
-    addBox(staticGroup, [16.0, 0.26, 146], [0, gP + 0.10, -464], songYuDaoStone, null, 5.0);
-    addBox(staticGroup, [18.0, 0.26, 540], [-150, gP + 0.10, -135], songYuDaoStone, null, 5.4);
+    addBox(staticGroup, [26.0, 0.26, 236], [0, gP + 0.14, 30], songYuDaoStone, null, 5.4);
+    addBox(staticGroup, [16.0, 0.26, 146], [0, gP + 0.14, -464], songYuDaoStone, null, 5.0);
+    addBox(staticGroup, [18.0, 0.26, 540], [-150, gP + 0.14, -135], songYuDaoStone, null, 5.4);
 
     // 宫城外朝 · 东轴（中轴大礼）：宣德门 -> 大庆门 -> 「工」字型三殿连体大庆殿 + 东西挟殿 + 六十间回廊 + 钟鼓楼！
     buildSongImperialHall({ x: 0, z: 70, width: 56, depth: 18, terraceH: 2.6, tiers: 2, wallH: 6.8, doubleEave: true });
@@ -308,8 +308,8 @@ export function buildBianliangPalaceAndGardens(ctx) {
     // ★ 大庆殿（78m×36m 九间主殿 + 东西五间挟殿 + 三层青白石须弥座护栏 + 三出陛御路 + 后柱廊通后阁！）
     buildSongImperialHall({ x: 0, z: -18, width: 78, depth: 36, terraceH: 5.8, tiers: 3, wallH: 11.2, doubleEave: true });
     for (const sx of [-1, 1]) {
-      // 东西五间挟殿（与主殿连体构成《大庆殿示意》恢弘三殿连体！）
-      buildSongImperialHall({ x: sx * 54, z: -18, width: 26, depth: 22, terraceH: 3.6, tiers: 2, wallH: 7.4, doubleEave: false });
+      // 东西五间挟殿（与主殿连体构成《大庆殿示意》恢弘三殿连体；台基略错 5cm 杜绝与主殿底阶共面 Z-fighting！）
+      buildSongImperialHall({ x: sx * 54, z: -18, width: 26, depth: 22, terraceH: 3.6, tiers: 2, wallH: 7.4, doubleEave: false, baseY: gP - 0.05 });
       // 外朝东西六十间回廊 (x = ±82, z ∈ [-56, +58])
       addBox(staticGroup, [8.6, 5.6, 114], [sx * 82, gP + 2.8, 1], songPalaceWallWarm, null, 5.0);
       addBox(staticGroup, [8.9, 1.3, 114], [sx * 82, gP + 0.65, 1], songPalaceTimber, null, 5.0);
@@ -317,8 +317,8 @@ export function buildBianliangPalaceAndGardens(ctx) {
       colliders.push({ type: 'box', min: [sx * 82 - 4.8, gP - 0.5, -57], max: [sx * 82 + 4.8, gP + 9.2, 59] });
       // 外朝钟楼/鼓楼
       buildSongBellOrDrumTower({ parent: staticGroup, x: sx * 68, z: 46, kind: sx > 0 ? 'bell' : 'drum', mats, groundAt, colliders, builders: { roof: roofBuilder } });
-      // 大庆殿前巨型青铜鼎
-      addCyl(staticGroup, 2.0, 1.6, 3.4, [sx * 24, gP + 1.7, 26], km.bronzePatina, 10);
+      // 大庆殿前正统宋制三足双耳青铜巨鼎
+      addSongBronzeCauldron(staticGroup, { x: sx * 24, y: gP + 0.11, z: 26, scale: 1.25, colliders });
     }
     // 东侧：崇文院 / 三馆秘阁 & 明堂
     buildSongImperialHall({ x: 158, z: -18, width: 52, depth: 28, terraceH: 3.4, tiers: 2, wallH: 7.6, doubleEave: true });
@@ -393,7 +393,7 @@ export function buildBianliangPalaceAndGardens(ctx) {
     addBox(fg, [w + 0.8, 0.50, d + 0.8], [0, 0.25, 0], km.marbleLight, null, 3.2);
     addBox(fg, [w, 0.54, d], [0, 0.70, 0], km.marbleWarm, null, 3.2);
     addBox(fg, [w + 0.45, 0.16, d + 0.45], [0, 1.02, 0], songYuDaoStone, null, 3.2);
-    addBox(fg, [w - 0.85, 0.26, d - 0.85], [0, 0.94, 0], gardenLoamMat);
+    addBox(fg, [w - 0.85, 0.26, d - 0.85], [0, 1.04, 0], gardenLoamMat);
     const cols = Math.max(3, Math.round(w / 2.3));
     const rows = Math.max(2, Math.round(d / 2.3));
     for (let ix = 0; ix < cols; ix++) {
@@ -450,7 +450,8 @@ export function buildBianliangPalaceAndGardens(ctx) {
     const sink = overWater ? 5.8 : 2.2;
     const pH = 1.65;
     addBox(pg, [size + 3.6, pH * 0.55 + sink, size + 3.6], [0, (pH * 0.55 - sink) * 0.5, 0], overWater ? km.ashlarDark : km.marbleLight, null, 4.0);
-    addBox(pg, [size + 1.8, pH * 0.52, size + 1.8], [0, pH * 0.52 + pH * 0.25, 0], km.marbleWarm, null, 4.0);
+    // 束腰汉白玉严止于 pH - 0.20 (1.45m)，彻底消除与顶盖青石 (1.69m) 9.5mm 近共面 Z-fighting！
+    addBox(pg, [size + 1.8, pH * 0.42, size + 1.8], [0, pH - 0.20 - pH * 0.21, 0], km.marbleWarm, null, 4.0);
     addBox(pg, [size + 2.2, 0.24, size + 2.2], [0, pH - 0.08, 0], songYuDaoStone, null, 4.0);
 
     const rHalf = size * 0.5 + 0.85;
@@ -654,7 +655,7 @@ export function buildBianliangPalaceAndGardens(ctx) {
     // 西北角「上清宝箓宫」大宋皇家第一玄门大道宫 (+190, -666，三进宏伟可步入大殿：灵官宝殿 -> 三清宝殿 -> 玉皇通明宝阁 + 东西三官/斗姆配殿！)
     {
       const dx = 190, dz = -666;
-      const dBaseY = gC + 0.55;
+      const dBaseY = gC + 0.62;
       addBox(staticGroup, [56, 1.1, 96], [dx, dBaseY - 0.52, dz], songStonePave, null, 5.0);
       addBox(staticGroup, [8.5, 0.14, 88], [dx, dBaseY + 0.08, dz], songYuDaoStone, null, 4.0);
       // 东西道宫院墙与实心防穿模碰撞
@@ -673,7 +674,8 @@ export function buildBianliangPalaceAndGardens(ctx) {
         hg.position.set(hx, dBaseY, hz);
         staticGroup.add(hg);
         const platW = width + 4.4, platD = depth + 4.4;
-        addBox(hg, [platW, terraceH + 0.6, platD], [0, terraceH * 0.5 - 0.3, 0], km.marbleLight, null, 4.0);
+        // 底层汉白玉墩顶面严止于 terraceH - 0.24，彻底消除与顶层青石共面 Z-fighting！
+        addBox(hg, [platW, terraceH + 0.36, platD], [0, terraceH * 0.5 - 0.42, 0], km.marbleLight, null, 4.0);
         addBox(hg, [platW + 0.3, 0.24, platD + 0.3], [0, terraceH - 0.12, 0], songYuDaoStone, null, 4.0);
         registerWalkablePlatform(hg, { x: 0, z: 0, width: platW, depth: platD, topY: terraceH + 0.02, baseY: 0 });
         const stairRun = Math.max(2.2, terraceH * 1.95);
@@ -782,9 +784,7 @@ export function buildBianliangPalaceAndGardens(ctx) {
         roofBuilder(staticGroup, 8.6, 20.2, 2.4, [dx + sx, dBaseY + 4.65, dz], mats, songEmeraldGlaze, songPalaceTile);
         pushLocalObbCollider(colliders, dx, dz, dBaseY, 0, 1, sx, -0.2, 0, 7.2, 7.2, 18.4);
       }
-      addCyl(staticGroup, 0.85, 0.68, 1.45, [dx, dBaseY + 0.95, -648], gateIronStrapMat, 10);
-      addCyl(staticGroup, 0.96, 0.88, 0.22, [dx, dBaseY + 1.72, -648], gateBronzeStudMat, 10);
-      pushLocalObbCollider(colliders, dx, -648, dBaseY, 0, 1, 0, 0, 0, 2.0, 2.0, 2.0);
+      addSongBronzeCauldron(staticGroup, { x: dx, y: dBaseY, z: -648, scale: 0.86, colliders });
 
       shangqingPalaceRef = {
         x: dx,

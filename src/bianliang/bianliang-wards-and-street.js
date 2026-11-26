@@ -660,11 +660,11 @@ export function buildBianliangWardsAndStreet(ctx) {
       // 商铺门前青石廊台基面
       addBox(staticGroup, [368, 0.14, 10.6], [248, csY + 0.03, csZ + side * 12.8], songStonePave, null, 5.2);
     }
-    // 中段十字水巷茶市小广场 (x=248, z=612) & 北向临河水巷石板道 (直通汴河南岸驳岸与水榭！)
-    addBox(staticGroup, [34, 0.18, 30], [248, csY + 0.05, csZ], songStonePave, null, 4.4);
+    // 中段十字水巷茶市小广场 (x=248, z=612) & 北向临河水巷石板道 (高出长街 5cm 杜绝 2cm 近共面重影！)
+    addBox(staticGroup, [34, 0.18, 30], [248, csY + 0.08, csZ], songStonePave, null, 4.4);
     addBox(staticGroup, [10.8, 0.16, 70], [248, csY + 0.04, 566], songRoadFlagstone, null, 4.4);
     // 东端戏台集市广场 (x=398, z=612)
-    addBox(staticGroup, [46, 0.18, 44], [398, csY + 0.05, csZ], songStonePave, null, 4.6);
+    addBox(staticGroup, [46, 0.18, 44], [398, csY + 0.08, csZ], songStonePave, null, 4.6);
 
     // 2) 34 栋紧排精雕宋代临街商铺、茶坊、牌坊、古戏台与临河水榭（精确外接框贴墙排布，尽显宋代坊市纵深韵律！）
     const commercialStreetBuildings = [

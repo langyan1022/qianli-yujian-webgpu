@@ -462,4 +462,96 @@ test('红线 9：全城真 3D 网格级防穿模审计（零半身陷台、零�
   const blSep = bw.resolveHeroActorCollision(-1562, blCmdY, 469.35, 0.34);
   assert.equal(blSep.hit, true, '汴梁主角贴近将领/行人时必须触发实体防穿人分离');
   assert.ok(Math.hypot(blSep.x - (-1562), blSep.z - 469.2) >= 0.60, '汴梁主角不得穿透人物躯体');
+
+  // 6) 全城零大面积共面 Z-fighting（含孔子广场、大相国寺、上清宫、十字路口！）与零城郊悬空高架路面门禁
+  const largeQuads = [];
+  bs.traverse(obj => {
+    if (!obj.isMesh || obj.isInstancedMesh || !obj.geometry) return;
+    const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+    if (!mat || (mat.transparent && (mat.opacity ?? 1) < 0.92)) return;
+    if (/terrain|water|ditch|lotus|tree|leaf/i.test(obj.name || '')) return;
+    const gPos = obj.geometry.attributes?.position;
+    if (!gPos) return;
+    const gIdx = obj.geometry.index;
+    const triN = gIdx ? Math.floor(gIdx.count / 3) : Math.floor(gPos.count / 3);
+    const vA = new THREE.Vector3(), vB = new THREE.Vector3(), vC = new THREE.Vector3();
+    const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), nrm = new THREE.Vector3();
+    const seen = new Set();
+    for (let t = 0; t < triN; t++) {
+      const i0 = gIdx ? gIdx.getX(t * 3) : t * 3;
+      const i1 = gIdx ? gIdx.getX(t * 3 + 1) : t * 3 + 1;
+      const i2 = gIdx ? gIdx.getX(t * 3 + 2) : t * 3 + 2;
+      vA.fromBufferAttribute(gPos, i0).applyMatrix4(obj.matrixWorld);
+      vB.fromBufferAttribute(gPos, i1).applyMatrix4(obj.matrixWorld);
+      vC.fromBufferAttribute(gPos, i2).applyMatrix4(obj.matrixWorld);
+      e1.subVectors(vB, vA); e2.subVectors(vC, vA); nrm.crossVectors(e1, e2);
+      const area2 = nrm.length();
+      if (area2 < 32.0) continue;
+      nrm.multiplyScalar(1 / area2);
+      const minY = Math.min(vA.y, vB.y, vC.y), maxY = Math.max(vA.y, vB.y, vC.y);
+      if (nrm.y < 0.98 || maxY - minY > 0.02 || maxY < 2.4 || maxY > 10.0) continue;
+      const minX = Math.min(vA.x, vB.x, vC.x), maxX = Math.max(vA.x, vB.x, vC.x);
+      const minZ = Math.min(vA.z, vB.z, vC.z), maxZ = Math.max(vA.z, vB.z, vC.z);
+      const key = `${minX.toFixed(1)}|${maxX.toFixed(1)}|${minZ.toFixed(1)}|${maxZ.toFixed(1)}|${maxY.toFixed(3)}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        largeQuads.push({ src: obj.name || 'm', minX, maxX, minZ, maxZ, y: maxY });
+      }
+    }
+  });
+  let coplanarViolations = 0;
+  const zfSamples = [];
+  for (let i = 0; i < largeQuads.length; i++) {
+    const a = largeQuads[i];
+    for (let j = i + 1; j < largeQuads.length; j++) {
+      const b = largeQuads[j];
+      const dy = Math.abs(a.y - b.y);
+      if (dy > 0.030) continue;
+      if (a.src === b.src && dy < 0.001) continue;
+      const ox = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
+      const oz = Math.min(a.maxZ, b.maxZ) - Math.max(a.minZ, b.minZ);
+      if (ox > 8.0 && oz > 8.0) {
+        coplanarViolations++;
+        if (zfSamples.length < 5) {
+          zfSamples.push(`ZF@(${((Math.max(a.minX, b.minX) + Math.min(a.maxX, b.maxX)) * 0.5).toFixed(0)},${((Math.max(a.minZ, b.minZ) + Math.min(a.maxZ, b.maxZ)) * 0.5).toFixed(0)})dy=${dy.toFixed(4)}(${ox.toFixed(0)}x${oz.toFixed(0)})`);
+        }
+      }
+    }
+  }
+  assert.equal(coplanarViolations, 0, `汴梁大型地坪/台基/路口严禁共面 Z-fighting (${coplanarViolations}): ${zfSamples.join('; ')}`);
+
+  // 7) 城郊官道严格贴地（杜绝西南四里桥、东郊虹桥等处出现长条悬空灰梁！）
+  let floatingRoads = 0;
+  const frSamples = [];
+  for (const r of (bw.roads || [])) {
+    if (!r.samples || r.samples.length < 2) continue;
+    for (let s = 0; s < r.samples.length - 1; s++) {
+      const p0 = r.samples[s], p1 = r.samples[s + 1];
+      for (const t of [0.15, 0.5, 0.85]) {
+        const rx = p0[0] + (p1[0] - p0[0]) * t;
+        const ry = p0[1] + (p1[1] - p0[1]) * t;
+        const rz = p0[2] + (p1[2] - p0[2]) * t;
+        const g = Math.max(bw.groundAt(rx, rz), mg(rx, rz));
+        if (g > 1.8 && ry - g > 0.45) {
+          floatingRoads++;
+          if (frSamples.length < 5) frSamples.push(`ROAD_FLOAT@(${rx.toFixed(0)},${rz.toFixed(0)}):ry=${ry.toFixed(2)}>g=${g.toFixed(2)}`);
+        }
+      }
+    }
+  }
+  assert.equal(floatingRoads, 0, `汴梁官道严禁悬空于山坡或桥畔 (${floatingRoads}): ${frSamples.join('; ')}`);
+
+  // 8) 教坊司「梨園正殿」开放敞门可步入验证（登阶无香炉堵路、殿内台面齐平可直入！）
+  const liyuanHallY = bw.surfaceYAt(335, -38.5);
+  assert.ok(liyuanHallY >= 4.90 && liyuanHallY <= 5.20, `教坊司梨园正殿内厅可步入高程异常: ${liyuanHallY.toFixed(2)}m`);
+  const doorBlocked = bw.colliders.some(c => {
+    if (c.type === 'obb' && c.center && c.half) {
+      const inX = Math.abs(335 - c.center[0]) < c.half[0] + 0.25;
+      const inZ = Math.abs(-29.0 - c.center[2]) < c.half[2] + 0.25;
+      const inY = (liyuanHallY + 1.0) >= (c.center[1] - c.half[1]) && (liyuanHallY + 1.0) <= (c.center[1] + c.half[1]);
+      return inX && inZ && inY;
+    }
+    return false;
+  });
+  assert.equal(doorBlocked, false, '教坊司梨园正殿正门(335,-29)必须保持畅通敞开，不得被实体碰撞体封死');
 });

@@ -210,8 +210,80 @@ try {
     bl.sim.state.player.yaw = 0;
     bl.sim.state.player.pitch = 0.04;
   });
-  await pBl.waitForTimeout(1600);
+  await pBl.waitForTimeout(1200);
   await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_jiaofangsi_stage.png') });
+
+  // 2h) 教坊司「梨園正殿」阶前双青铜礼鼎 + 无障碍台阶 + 敞开大门 & 步入殿内实景核验！
+  await pBl.evaluate(() => {
+    const bl = window.__bianliang;
+    const fy = bl.world.surfaceYAt(335, -16.5);
+    bl.sim.state.player.position = [335, fy, -16.5];
+    bl.sim.state.player.yaw = 0;
+    bl.sim.state.player.pitch = 0.08;
+  });
+  await pBl.waitForTimeout(900);
+  await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_jiaofangsi_hall_exterior.png') });
+
+  await pBl.evaluate(() => {
+    const bl = window.__bianliang;
+    const fy = bl.world.surfaceYAt(335, -33.5);
+    bl.sim.state.player.position = [335, fy, -33.5];
+    bl.sim.state.player.yaw = 0;
+    bl.sim.state.player.pitch = 0.04;
+  });
+  await pBl.waitForTimeout(900);
+  await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_jiaofangsi_hall_interior.png') });
+
+  // 2i) 孔子广场无闪烁青石地坪 + 正统三足双耳青铜礼鼎近景核验
+  await pBl.evaluate(() => {
+    const bl = window.__bianliang;
+    const fy = bl.world.surfaceYAt(220, 1326);
+    bl.sim.state.player.position = [220, fy, 1326];
+    bl.sim.state.player.yaw = 0;
+    bl.sim.state.player.pitch = 0.06;
+  });
+  await pBl.waitForTimeout(900);
+  await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_confucius_ground_cauldron.png') });
+
+  // 2j) 西南郊蔡河「四里桥」虹桥与山谷官道实景核验（严禁出现悬空高架灰梁！）
+  await pBl.evaluate(() => {
+    const bl = window.__bianliang;
+    bl.touring.setMode('flight', { silent: true });
+    bl.sim.state.player.position = [-820, 9.5, 2005];
+    bl.sim.state.player.yaw = 0;
+    bl.sim.state.player.pitch = -0.10;
+  });
+  await pBl.waitForTimeout(900);
+  await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_siliqiao_bridge.png') });
+
+  // 2k) 踏水凌波主角动作核验（水上前进时双足稳立莲光之上绝不迈步/奔跑！）
+  await pBl.evaluate(() => {
+    const bl = window.__bianliang;
+    bl.touring.setMode('walk', { silent: true });
+    const bz = bl.world.groundAt.bianRiverCenterZ(-220);
+    bl.sim.state.player.position = [-220, 0.25, bz];
+    bl.sim.state.player.yaw = Math.PI * 0.5;
+    bl.sim.state.player.pitch = -0.22;
+  });
+  await pBl.waitForTimeout(500);
+  await pBl.keyboard.down('KeyW');
+  await pBl.waitForTimeout(1000);
+  const waterGlideInfo = await pBl.evaluate(() => {
+    const bl = window.__bianliang;
+    const heroObj = bl.world.root.parent.getObjectByName('hero-3a-glb-holder')?.parent?.parent
+      || bl.world.root.parent.children.find(c => c.userData?.hero);
+    const h = heroObj?.userData?.hero;
+    return {
+      waterWalking: Boolean(bl.touring.isWaterWalking),
+      speed: Number((bl.sim.state.player.speed || 0).toFixed(2)),
+      walkAmp: Number((h?.walkAmp ?? 0).toFixed(3)),
+      activeClip: h?.activeClipName || null,
+    };
+  });
+  await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_water_glide_still_legs.png') });
+  await pBl.keyboard.up('KeyW');
+  check('hero.waterGlideStillLegs', waterGlideInfo.waterWalking && waterGlideInfo.walkAmp <= 0.05 && waterGlideInfo.activeClip !== 'Walk' && waterGlideInfo.activeClip !== 'Run', JSON.stringify(waterGlideInfo));
+  report.waterGlide = waterGlideInfo;
 
   // 3) 主角疾跑（Shift + W）近景双相位核验
   await pBl.evaluate(() => {
@@ -303,6 +375,22 @@ try {
   });
   await pM.waitForTimeout(900);
   await pM.screenshot({ path: path.join(OUT_DIR, 'main_daoist_abbey.png') });
+
+  // 5a-2) 青城玄真道宫中庭太极丹墀 + 三足双耳青铜丹鼎 + 道士稳落石坪（零陷足圆台/零悬空！）实景核验
+  await pM.evaluate(() => {
+    const g = window.__game;
+    const qc = g.world.mountainSanctuaries.abbeys.find(a => a.id === 'qingcheng-abbey');
+    const cz = qc.z + 6.4;
+    const fy = g.world.surfaceYAt(qc.x - 1.2, cz);
+    g.sim.state.player.position = [qc.x - 1.2, fy, cz];
+    g.sim.state.player.yaw = -0.18;
+    if (g.camera) {
+      g.camera.position.set(qc.x - 4.8, fy + 2.5, qc.z + 7.2);
+      g.camera.lookAt(qc.x + 0.5, fy + 0.9, qc.z + 2.4);
+    }
+  });
+  await pM.waitForTimeout(900);
+  await pM.screenshot({ path: path.join(OUT_DIR, 'main_daoist_abbey_courtyard.png') });
 
   // 5b) 太虚紫霞观（名山古朴三清尊神坛 `statue-sanqing-mountain.glb`）实景核验
   await pM.evaluate(() => {

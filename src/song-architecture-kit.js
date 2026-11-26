@@ -2148,9 +2148,9 @@ export function buildSongGrandTower({
     : (seed % 3 === 0 ? km.glazedCeladon : (seed % 4 === 1 ? km.amberGlazeTile : km.greyTile));
   const wallMat = style === 'jiangnan' ? km.whitePlaster : (mats?.wall ?? km.whitePlaster);
 
-  // 1) 雕石须弥束腰高台基座（深压入地 1.4m 杜绝坡面悬空）+ 四向垂带丹陛踏道（无论何种旋转朝向皆有临街正阶！）
+  // 1) 雕石须弥束腰高台基座（深压入地 1.4m 杜绝坡面悬空；底基顶面严格止于 plinthH - 0.22，杜绝与顶层汉白玉盖板共面 Z-fighting！）
   const plinthH = 1.24;
-  addBox([width + 2.0, plinthH + 1.4, depth + 2.0], [0, (plinthH - 1.4) * 0.5, 0], km.ashlarDark);
+  addBox([width + 2.0, plinthH + 1.18, depth + 2.0], [0, (plinthH - 1.62) * 0.5, 0], km.ashlarDark);
   addBox([width + 1.68, 0.36, depth + 1.68], [0, plinthH - 0.54, 0], km.marbleWarm);
   addBox([width + 2.12, 0.22, depth + 2.12], [0, plinthH - 0.11, 0], km.marbleLight);
 

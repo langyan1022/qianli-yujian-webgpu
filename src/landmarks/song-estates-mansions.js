@@ -836,9 +836,9 @@ export function buildUrbanAristocratMansion({
 
   // ==================== 【东路：私家古典山水大花园（亭·台·楼·阁·轩·榭·廊·荷池·假山齐备！） x ∈ [+8.0, +33.0]】 ====================
   const gx = 20.4;
-  // 1) 园林中央 16m × 22m 曲岸叠石翡翠荷花池 (z ∈ [-9.5, +12.5])
-  localBox(g, [15.8, 0.34, 21.8], [gx, 0.17, 1.5], lm.ashlarStone);
-  localBox(g, [14.6, 0.16, 20.6], [gx, 0.26, 1.5], lm.panPoolJade);
+  // 1) 园林中央 16m × 22m 曲岸叠石翡翠荷花池 (z ∈ [-9.5, +12.5]，池底青石严止于 0.28m，翡翠水面位于 0.40m，彻底杜绝水面与石底共面 Z-fighting！)
+  localBox(g, [15.8, 0.28, 21.8], [gx, 0.14, 1.5], lm.ashlarStone);
+  localBox(g, [14.6, 0.16, 20.6], [gx, 0.32, 1.5], lm.panPoolJade);
   // 沿池岸堆叠自然曲折太湖青石驳岸与红白锦鲤
   for (let s = 0; s < 16; s++) {
     const a = (s / 16) * TAU;

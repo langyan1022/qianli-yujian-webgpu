@@ -1403,3 +1403,128 @@ export function furnishConfucianDachengHall(parent, {
   }
   return g;
 }
+
+// ============================================================================
+// 8. 汴梁 · 大宋教坊司「宣徽梨園正殿」皇家演乐厅室内精装修
+//    单批共享 craft 材质 + 建筑库梁柱宫灯，零新增 DrawCall 合批桶！
+//    内设：朱漆御览宝座台、云霞牡丹七扇大屏风、宋制大晟编钟/青玉编磬乐架、
+//         东西四部丝竹琴案（古筝/琵琶/羯鼓/茶案）、藻井天花与暖光宫灯！
+// ============================================================================
+export function furnishJiaofangMusicHall(parent, {
+  cx = 0,
+  floorY = 2.2,
+  cz = 0,
+  width = 46.0,
+  depth = 17.6,
+  height = 6.8,
+  plaqueMat = null,
+  withPointLight = true,
+  colliders = null,
+  colliderTransform = null,
+} = {}) {
+  const im = getSongInteriorMaterials();
+  const pushCol = makeInteriorColliderHelper(colliders, colliderTransform);
+  const g = new THREE.Group();
+  g.name = 'jiaofang-music-hall-interior';
+  parent.add(g);
+  const craft = createCraftCollector(g, 'jiaofang-music-hall-craft');
+
+  // 1) 室内温润楠木地板 + 中轴绯红织金礼乐长毯 + 朱漆内柱 + 彩绘藻井天花
+  addPart(g, new THREE.BoxGeometry(width - 0.6, 0.08, depth - 0.6), im.cedar, [cx, floorY + 0.04, cz]);
+  craft.box([6.2, 0.03, depth - 2.0], [cx, floorY + 0.095, cz + 0.4], 0x8d2224);
+  craft.box([6.7, 0.024, depth - 1.8], [cx, floorY + 0.09, cz + 0.4], 0xcda042);
+
+  for (const px of [-15.5, -8.2, 8.2, 15.5]) {
+    for (const pz of [cz - 4.4, cz + 3.6]) {
+      addPart(g, new THREE.CylinderGeometry(0.30, 0.34, height - 0.14, 10), im.vermilion, [cx + px, floorY + height * 0.5, pz]);
+      addPart(g, new THREE.CylinderGeometry(0.46, 0.52, 0.28, 10), im.marble, [cx + px, floorY + 0.14, pz]);
+      pushCol(cx + px, floorY, pz, 0.86, height, 0.86);
+    }
+  }
+  addCofferedCeiling(g, cx, floorY + height - 0.18, cz, width, depth, true);
+
+  // 2) 正北「宣徽御览宝座台」+ 七扇云霞牡丹鎏金大屏风 + 宋式雕龙扶手御椅 + 殿内金匾
+  const daisZ = cz - depth * 0.28;
+  craft.box([10.4, 0.48, 4.6], [cx, floorY + 0.24, daisZ], 0x6b221a);
+  craft.box([10.8, 0.10, 5.0], [cx, floorY + 0.50, daisZ], 0xcda042);
+  craft.box([3.6, 0.24, 1.0], [cx, floorY + 0.12, daisZ + 2.7], 0x7c281e);
+  pushCol(cx, floorY, daisZ, 10.6, 1.8, 4.8);
+
+  const scrZ = daisZ - 1.55;
+  craft.box([8.4, 0.28, 0.54], [cx, floorY + 0.64, scrZ], 0x452718);
+  craft.box([8.0, 3.65, 0.18], [cx, floorY + 2.55, scrZ], 0x862222);
+  addPart(g, new THREE.BoxGeometry(8.2, 0.18, 0.24), im.gold, [cx, floorY + 4.42, scrZ]);
+  // 屏心牡丹锦绣与金云纹饰
+  for (const ox of [-2.4, 0, 2.4]) {
+    craft.sphere([0.62, 0.48, 0.08], [cx + ox, floorY + 2.75, scrZ + 0.11], ox === 0 ? 0xe6b546 : 0xd6546a, 12);
+    craft.box([1.8, 0.18, 0.06], [cx + ox, floorY + 1.45, scrZ + 0.11], 0x3b7a68);
+  }
+  for (const sx of [-4.0, 4.0]) {
+    craft.box([1.75, 3.25, 0.16], [cx + sx + (sx > 0 ? 0.65 : -0.65), floorY + 2.35, scrZ + 0.42], 0x6f1f1c, [0, sx > 0 ? -0.44 : 0.44, 0]);
+  }
+  // 雕花宝座与御前香案
+  addPart(g, new THREE.BoxGeometry(1.45, 0.72, 1.05), im.wood, [cx, floorY + 0.88, daisZ - 0.1]);
+  addPart(g, new THREE.BoxGeometry(1.45, 1.85, 0.16), im.vermilion, [cx, floorY + 1.48, daisZ - 0.56]);
+  craft.box([1.15, 0.14, 0.88], [cx, floorY + 1.28, daisZ - 0.1], 0xd9a638);
+  addPart(g, new THREE.BoxGeometry(3.4, 0.92, 0.95), im.vermilion, [cx, floorY + 0.96, daisZ + 1.25]);
+  craft.box([3.0, 0.66, 0.06], [cx, floorY + 0.95, daisZ + 1.74], 0xd9a638);
+  if (plaqueMat) {
+    addPart(g, new THREE.BoxGeometry(4.2, 0.96, 0.18), im.wood, [cx, floorY + 5.15, scrZ + 0.65], [0.14, 0, 0]);
+    addPart(g, new THREE.BoxGeometry(3.85, 0.76, 0.20), plaqueMat, [cx, floorY + 5.15, scrZ + 0.67], [0.14, 0, 0]);
+  }
+
+  // 3) 殿中左右「北宋大晟雅乐 · 青铜编钟架 & 青玉编磬架」（镂空朱漆双柱横梁木架，令上下两层十四枚青铜编钟/青玉编磬悬空历历可见！）
+  for (const side of [-1, 1]) {
+    const mx = cx + side * 6.8;
+    const mz = cz - 0.6;
+    craft.box([0.66, 0.24, 3.9], [mx, floorY + 0.14, mz], 0x3b2416); // 雕木底座
+    craft.box([0.52, 0.22, 3.9], [mx, floorY + 2.86, mz], 0xd9a63c); // 鎏金顶梁
+    craft.box([0.22, 0.16, 3.6], [mx, floorY + 1.72, mz], 0x7b281c); // 中层挂钟横木
+    for (const endZ of [-1.72, 1.72]) {
+      craft.box([0.28, 2.72, 0.26], [mx, floorY + 1.50, mz + endZ], 0x6d2218); // 两端立柱
+    }
+    for (let bi = -3; bi <= 3; bi++) {
+      const bz = mz + bi * 0.44;
+      if (side < 0) {
+        craft.cyl(0.08, 0.135, 0.46, [mx, floorY + 2.34, bz], 0x526f60, 8);
+        craft.cyl(0.10, 0.165, 0.56, [mx, floorY + 1.24, bz], 0x466153, 8);
+      } else {
+        craft.box([0.07, 0.32, 0.30], [mx, floorY + 2.34, bz], 0x7da79b, [0.35, 0, 0]);
+        craft.box([0.07, 0.38, 0.34], [mx, floorY + 1.24, bz], 0x6a9388, [0.35, 0, 0]);
+      }
+    }
+    pushCol(mx, floorY, mz, 0.95, 3.0, 4.0);
+  }
+
+  // 4) 东西翼演乐丝竹琴案（朱漆古筝长案 + 立式大建鼓 + 锦缎乐师坐席）
+  for (const side of [-1, 1]) {
+    const wx = cx + side * 12.6;
+    for (const tz of [cz - 2.6, cz + 2.2]) {
+      craft.box([1.1, 0.78, 2.6], [wx, floorY + 0.44, tz], 0x623620);
+      craft.box([0.52, 0.10, 2.0], [wx, floorY + 0.88, tz], 0xd29c46); // 古筝琴身
+      craft.cyl(0.42, 0.46, 0.16, [wx + side * 1.15, floorY + 0.12, tz], 0x9b2c2a, 12);
+      pushCol(wx, floorY, tz, 1.4, 1.1, 2.8);
+    }
+    // 翼侧朱漆立式大建鼓
+    const dz = cz - 5.6;
+    craft.box([1.4, 0.22, 1.2], [wx, floorY + 0.14, dz], 0x422616);
+    craft.cyl(0.68, 0.68, 0.92, [wx, floorY + 1.42, dz], 0xa52c24, 12, [0, 0, Math.PI * 0.5]);
+    craft.cyl(0.62, 0.62, 0.96, [wx, floorY + 1.42, dz], 0xe2d6bc, 12, [0, 0, Math.PI * 0.5]);
+    pushCol(wx, floorY, dz, 1.6, 2.2, 1.5);
+  }
+
+  // 5) 八盏暖光六角宫灯悬于殿中梁下
+  for (const lx of [-11.5, -4.2, 4.2, 11.5]) {
+    for (const lz of [cz - 3.6, cz + 3.2]) {
+      addInteriorPalaceLantern(g, craft, cx + lx, floorY + height - 0.22, lz, 1.15);
+    }
+  }
+  craft.flush();
+
+  if (withPointLight) {
+    const pt = new THREE.PointLight(0xffd286, 36.0, 44.0, 1.28);
+    pt.position.set(cx, floorY + height - 1.1, cz + 0.8);
+    g.add(pt);
+  }
+  return g;
+}

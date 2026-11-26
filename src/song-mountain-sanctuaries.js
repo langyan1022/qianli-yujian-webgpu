@@ -1216,18 +1216,56 @@ export function createSongMountainSanctuaries({
     });
   }
 
-  // 香炉袅袅青烟（升级为 WebGPU 原生 FBM 体积羽化烟缕，彻底根除硬边灰白球体！）
+  // 香炉袅袅青烟（正统宋制「三足双耳青铜宝鼎」+ WebGPU 原生 FBM 体积羽化烟缕！）
   const incenseSources = [];
+  const cauldronLathePts = [
+    new THREE.Vector2(0.0, 0.62),
+    new THREE.Vector2(0.28, 0.64),
+    new THREE.Vector2(0.48, 0.74),
+    new THREE.Vector2(0.58, 0.90),
+    new THREE.Vector2(0.60, 1.04),
+    new THREE.Vector2(0.52, 1.22),
+    new THREE.Vector2(0.62, 1.32),
+    new THREE.Vector2(0.58, 1.36),
+    new THREE.Vector2(0.46, 1.34),
+    new THREE.Vector2(0.44, 1.18),
+    new THREE.Vector2(0.0, 1.16),
+  ];
+  const sharedSanctuaryCauldronGeo = new THREE.LatheGeometry(cauldronLathePts, 16);
+  sharedSanctuaryCauldronGeo.computeVertexNormals();
+  const sharedSanctuaryEarGeo = new THREE.TorusGeometry(0.13, 0.042, 6, 12, Math.PI);
+  const sharedSanctuaryRingGeo = new THREE.TorusGeometry(0.58, 0.028, 6, 18);
   function addIncenseBurner(grp, worldMatrixHelper, lx, ly, lz, phase = 0) {
-    box(grp, [1.55, 0.24, 1.55], [lx, ly + 0.12, lz], sanctuaryMats.stoneLight);
-    addMesh(grp, new THREE.CylinderGeometry(0.56, 0.44, 0.72, 10), sanctuaryMats.bronze, [lx, ly + 0.68, lz]);
-    for (const a of [0, TAU / 3, (TAU * 2) / 3]) {
-      beam(grp, [lx + Math.cos(a) * 0.34, ly + 0.20, lz + Math.sin(a) * 0.34], [lx + Math.cos(a) * 0.28, ly + 0.52, lz + Math.sin(a) * 0.28], 0.06, sanctuaryMats.bronze, 6);
+    // 两层汉白玉莲花基座
+    box(grp, [1.58, 0.16, 1.58], [lx, ly + 0.08, lz], sanctuaryMats.stoneLight);
+    box(grp, [1.32, 0.14, 1.32], [lx, ly + 0.23, lz], sanctuaryMats.marbleWarm);
+    // 三根外撇高挑青铜鼎足（鼎底镂空透光）
+    for (let k = 0; k < 3; k++) {
+      const a = Math.PI * 0.5 + (k * TAU) / 3;
+      const fx = lx + Math.cos(a) * 0.46, fz = lz + Math.sin(a) * 0.46;
+      const tx = lx + Math.cos(a) * 0.34, tz = lz + Math.sin(a) * 0.34;
+      addMesh(grp, new THREE.CylinderGeometry(0.095, 0.12, 0.08, 8), sanctuaryMats.bronze, [fx, ly + 0.34, fz]);
+      beam(grp, [fx, ly + 0.36, fz], [tx, ly + 0.78, tz], 0.075, sanctuaryMats.bronze, 7);
+      addMesh(grp, new THREE.CylinderGeometry(0.10, 0.095, 0.07, 8), sanctuaryMats.goldPlaque, [lx + Math.cos(a) * 0.39, ly + 0.62, lz + Math.sin(a) * 0.39]);
+    }
+    // 旋削青铜鼓腹鼎身 + 鎏金腰带 + 冲天双立耳 + 香灰三柱高香
+    addMesh(grp, sharedSanctuaryCauldronGeo, sanctuaryMats.bronze, [lx, ly, lz]);
+    addMesh(grp, sharedSanctuaryRingGeo, sanctuaryMats.goldPlaque, [lx, ly + 1.06, lz], [Math.PI * 0.5, 0, 0]);
+    for (const sx of [-1, 1]) {
+      const ex = lx + sx * 0.54;
+      beam(grp, [ex - sx * 0.11, ly + 1.30, lz], [ex - sx * 0.11, ly + 1.56, lz], 0.042, sanctuaryMats.bronze, 6);
+      beam(grp, [ex + sx * 0.11, ly + 1.30, lz], [ex + sx * 0.11, ly + 1.56, lz], 0.042, sanctuaryMats.bronze, 6);
+      addMesh(grp, sharedSanctuaryEarGeo, sanctuaryMats.bronze, [ex, ly + 1.55, lz]);
+      box(grp, [0.28, 0.05, 0.10], [ex, ly + 1.34, lz], sanctuaryMats.goldPlaque);
+    }
+    addMesh(grp, new THREE.CylinderGeometry(0.42, 0.42, 0.05, 10), sanctuaryMats.marbleWarm, [lx, ly + 1.22, lz]);
+    for (const ox of [-0.09, 0, 0.09]) {
+      beam(grp, [lx + ox, ly + 1.24, lz], [lx + ox, ly + 1.62, lz], 0.012, sanctuaryMats.cypressDark, 5);
     }
     const [ix, iz] = worldMatrixHelper(lx, lz);
     incenseSources.push({
       x: ix,
-      y: grp.position.y + ly + 1.08,
+      y: grp.position.y + ly + 1.66,
       z: iz,
       phase,
     });
@@ -1547,10 +1585,10 @@ export function createSongMountainSanctuaries({
         scale: 1.02,
         seed: 720 + tIdx * 13 + m,
       });
-      const lx = m === 0 ? -1.4 : (m === 1 ? 1.5 : 0.2);
-      const lz = m === 0 ? 1.4 : (m === 1 ? 4.2 : 5.8);
+      const lx = m === 0 ? -2.6 : (m === 1 ? 2.6 : 1.5);
+      const lz = m === 0 ? 1.8 : (m === 1 ? 3.8 : 5.8);
       const [mwx, mwz] = toWorld(lx, lz);
-      monk.position.set(mwx, baseY + yMid + 0.04, mwz);
+      monk.position.set(mwx, baseY + yMid + 0.12, mwz);
       monk.rotation.y = yaw + (m === 2 ? 0 : Math.PI) + (m - 1) * 0.25;
       root.add(monk);
     }
@@ -1647,12 +1685,14 @@ export function createSongMountainSanctuaries({
     grp.add(gateDrums);
     addSongDrumStonePair(gateDrums, gateZ + 0.65, 1.85, 0.86);
 
-    // (B) 中庭汉白玉八角太极丹墀 + 三足青铜丹鼎 + 左右青绿琉璃「钟楼 & 鼓楼」
-    addMesh(grp, new THREE.CylinderGeometry(3.35, 3.58, 0.26, 8), sanctuaryMats.stoneLight, [0, yMid + 0.13, 2.6], [0, Math.PI / 8, 0]);
-    addMesh(grp, new THREE.CylinderGeometry(2.42, 2.42, 0.30, 24), sanctuaryMats.celadonTile, [0, yMid + 0.15, 2.6]);
-    addMesh(grp, new THREE.CylinderGeometry(1.22, 1.22, 0.32, 20), sanctuaryMats.stoneLight, [0, yMid + 0.16, 2.6]);
-    addIncenseBurner(grp, toWorld, 0, yMid + 0.28, 2.6, aIdx * 1.7 + 0.5);
-    pushCol(0, yMid - 0.1, 2.6, 1.75, 1.65, 1.75);
+    // (B) 中庭汉白玉八角太极丹墀 + 三足双耳青铜丹鼎 + 左右青绿琉璃「钟楼 & 鼓楼」
+    //     同步注册太极丹墀为可步入平台（主角踏上绝不陷足），并令铜鼎稳落台顶！
+    addMesh(grp, new THREE.CylinderGeometry(3.35, 3.58, 0.22, 8), sanctuaryMats.stoneLight, [0, yMid + 0.12 + 0.11, 2.6], [0, Math.PI / 8, 0]);
+    addMesh(grp, new THREE.CylinderGeometry(2.42, 2.42, 0.28, 24), sanctuaryMats.celadonTile, [0, yMid + 0.12 + 0.14, 2.6]);
+    addMesh(grp, new THREE.CylinderGeometry(1.26, 1.26, 0.34, 20), sanctuaryMats.stoneLight, [0, yMid + 0.12 + 0.17, 2.6]);
+    registerWalkablePlatform(grp, { x: 0, z: 2.6, width: 6.4, depth: 6.4, topY: yMid + 0.42, baseY: yMid + 0.12 });
+    addIncenseBurner(grp, toWorld, 0, yMid + 0.46, 2.6, aIdx * 1.7 + 0.5);
+    pushCol(0, yMid - 0.1, 2.6, 1.85, 2.05, 1.85);
 
     for (const side of [-1, 1]) {
       const bx = side * 9.0, bz = 3.2;
@@ -1865,10 +1905,11 @@ export function createSongMountainSanctuaries({
         scale: 1.02,
         seed: 810 + aIdx * 13 + t,
       });
-      const lx = t === 0 ? -1.8 : (t === 1 ? 1.8 : 0);
-      const lz = t === 0 ? 1.8 : (t === 1 ? 3.4 : 5.6);
+      // 严避中央 r=3.58 太极八卦丹墀 (0, 2.6) 且精确对齐中庭青石台面 yMid + 0.12（彻底根除陷足圆台与偏浮！）
+      const lx = t === 0 ? -4.4 : (t === 1 ? 4.4 : 1.8);
+      const lz = t === 0 ? 2.2 : (t === 1 ? 3.2 : 5.8);
       const [twx, twz] = toWorld(lx, lz);
-      taoist.position.set(twx, baseY + yMid + 0.04, twz);
+      taoist.position.set(twx, baseY + yMid + 0.12, twz);
       taoist.rotation.y = yaw + (t === 2 ? 0 : Math.PI) + (t - 1) * 0.3;
       root.add(taoist);
     }

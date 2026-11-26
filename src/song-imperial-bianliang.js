@@ -194,21 +194,21 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     roughness: 0.85,
     map: archTex.ashlarMap,
     bumpMap: archTex.ashlarBump,
-    bumpScale: 0.024,
+    bumpScale: 0.010,
   });
   const songRoadFlagstone = new THREE.MeshStandardMaterial({
     color: 0xb7b0a0,
     roughness: 0.85,
     map: realTex.flagstoneMap,
     bumpMap: realTex.flagstoneBump,
-    bumpScale: 0.045,
+    bumpScale: 0.018,
   });
   const songYuDaoStone = new THREE.MeshStandardMaterial({
     color: 0xded8c8,
     roughness: 0.74,
     map: archTex.ashlarMap,
     bumpMap: archTex.ashlarBump,
-    bumpScale: 0.018,
+    bumpScale: 0.008,
   });
   // ④ 《清明上河图》特色材质：编木拱虹桥朱赭大木 + 铺面竹席茅草遮阳凉棚 + 城门朱漆鎏金门钉巨扉
   const songRainbowTimber = new THREE.MeshStandardMaterial({
@@ -324,6 +324,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     addCyl,
     addBeam,
     addMountedLantern,
+    addSongBronzeCauldron,
     roofBuilder,
     addOrganicSongTree,
     pineBuilder,
@@ -456,10 +457,50 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     const len = Math.hypot(dx, dz);
     if (len < 1) return;
     const yaw = Math.atan2(dx, dz);
-    const mx = (p0[0] + p1[0]) * 0.5, mz = (p0[1] + p1[1]) * 0.5;
-    const gy = Math.max(BIANLIANG_SPEC.cityGroundY, groundAt(mx, mz)) + yOff;
-    addBox(staticGroup, [width, 0.16, len + 0.8], [mx, gy - 0.06, mz], mat, [0, yaw, 0], 6.4);
-    roads.push({ samples: [[p0[0], gy, p0[1]], [p1[0], gy, p1[1]]], width });
+    // 南北干道恒高于东西干道 0.05m，彻底消除十字路口 2mm~10mm 近共面 Z-fighting 闪烁！
+    const alongNS = Math.abs(dz) >= Math.abs(dx);
+    const dirYOff = yOff + (alongNS ? 0.050 : 0.0);
+    const sampleRoadGround = (x, z) => {
+      const g = groundAt.meshGroundAt ? Math.max(groundAt(x, z), groundAt.meshGroundAt(x, z)) : groundAt(x, z);
+      return Math.max(2.15, g);
+    };
+    const checkCount = Math.max(2, Math.ceil(len / 12));
+    let minG = Infinity, maxG = -Infinity;
+    for (let i = 0; i <= checkCount; i++) {
+      const t = i / checkCount;
+      const g = sampleRoadGround(p0[0] + dx * t, p0[1] + dz * t);
+      if (g < minG) minG = g;
+      if (g > maxG) maxG = g;
+    }
+    if (maxG - minG <= 0.08) {
+      const mx = (p0[0] + p1[0]) * 0.5, mz = (p0[1] + p1[1]) * 0.5;
+      const gy = (minG + maxG) * 0.5 + dirYOff;
+      addBox(staticGroup, [width, 0.16, len + 0.8], [mx, gy - 0.06, mz], mat, [0, yaw, 0], 6.4);
+      roads.push({ samples: [[p0[0], gy, p0[1]], [p1[0], gy, p1[1]]], width });
+      return;
+    }
+    // 城郊起伏丘陵/护城河引坡道路：按 <= 12m 分段贴合地形坡面（附 0.56m 实心路基深压入土），彻底杜绝长条悬空「高架灰梁」穿桥穿山！
+    const segs = Math.max(2, Math.ceil(len / 12));
+    const roadSamples = [];
+    for (let i = 0; i < segs; i++) {
+      const t0 = i / segs, t1 = (i + 1) / segs;
+      const x0 = p0[0] + dx * t0, z0 = p0[1] + dz * t0;
+      const x1 = p0[0] + dx * t1, z1 = p0[1] + dz * t1;
+      const y0 = sampleRoadGround(x0, z0) + dirYOff;
+      const y1 = sampleRoadGround(x1, z1) + dirYOff;
+      if (i === 0) roadSamples.push([x0, y0, z0]);
+      roadSamples.push([x1, y1, z1]);
+      const segHoriz = Math.hypot(x1 - x0, z1 - z0);
+      const dy = y1 - y0;
+      const segLen = Math.hypot(segHoriz, dy);
+      const pitch = -Math.atan2(dy, segHoriz);
+      const segGrp = new THREE.Group();
+      segGrp.position.set((x0 + x1) * 0.5, (y0 + y1) * 0.5 + 0.10, (z0 + z1) * 0.5);
+      segGrp.rotation.y = yaw;
+      staticGroup.add(segGrp);
+      addBox(segGrp, [width, 0.62, segLen + 0.55], [0, -0.28, 0], mat, [pitch, 0, 0], 6.4);
+    }
+    roads.push({ samples: roadSamples, width });
   };
 
   const addDryRoadRibbon = (p0, p1, width, mat = songRoadFlagstone, yOff = 0.07, { avoidDitches = false } = {}) => {
@@ -640,8 +681,8 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
   addDryRoadRibbon([760, 720], [760, 1700], 18.0, songRoadFlagstone, 0.068);
   addDryRoadRibbon([-1100, 1488], [-1100, -1488], 18.0, songRoadFlagstone, 0.070);
   addDryRoadRibbon([1100, 1488], [1100, -1488], 18.0, songRoadFlagstone, 0.070);
-  addDryRoadRibbon([1660, 880], [1660, 1240], 18.0, songRoadFlagstone, 0.064); // 东郊大虹桥南北官道
-  addDryRoadRibbon([-960, 1940], [-680, 1940], 14.0, songRoadFlagstone, 0.062); // 西南郊蔡河四里桥官道
+  addDryRoadRibbon([1660, 880], [1660, 1210], 18.0, songRoadFlagstone, 0.064); // 东郊大虹桥南北官道
+  addDryRoadRibbon([-866, 1940], [-718, 1940], 14.0, songRoadFlagstone, 0.062); // 西南郊蔡河四里桥官道（贴合河谷坡势，绝不悬空穿山！）
   for (const ngx of [-980, -180, 1060]) {
     addDryRoadRibbon([ngx, -1700], [ngx, -1140], 16.0, songRoadFlagstone, 0.064);
   }
@@ -668,12 +709,12 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
         const yaw = alongX ? -Math.atan2(vB - vA, step) : (Math.PI * 0.5 + Math.atan2(vB - vA, step));
         addBox(staticGroup, [segLen + 0.8, 4.6, 3.2], [wx, 0.55, wz], km.ashlarDark, [0, yaw, 0], 4.0);
         addBox(staticGroup, [segLen + 0.85, 0.34, 3.5], [wx, 2.82, wz], km.marbleWarm, [0, yaw, 0], 4.0);
-        // 紧贴驳岸内侧铺设 12.6m 宽宋式青石纤道堤路（顶面 y=2.66 与城内平地顺滑齐平），无缝覆盖退挖河槽，彻底消除斜河灰三角土坡穿模！
+        // 紧贴驳岸内侧铺设 12.6m 宽宋式青石纤道堤路（顶面 y=2.615 顺平覆土且稳低于横穿官道 >=5.5cm，零路口闪烁！）
         const apA = cA + side * (hwA + 7.8), apB = cB + side * (hwB + 7.8);
         const apm = (apA + apB) * 0.5;
         const apX = alongX ? m : apm, apZ = alongX ? apm : m;
         if (!groundAt.isWater(apX, apZ, 0.4) && !groundAt.isInUrbanCreek(apX, apZ, 0.4)) {
-          addBox(staticGroup, [segLen + 1.8, 0.36, 12.6], [apX, 2.48, apZ], songStonePave, [0, yaw, 0], 6.0);
+          addBox(staticGroup, [segLen + 1.8, 0.36, 12.6], [apX, 2.435, apZ], songStonePave, [0, yaw, 0], 6.0);
         }
       }
     }
@@ -749,7 +790,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
       const capMat = isMarble ? songYuDaoStone : km.marbleWarm;
       const segs = Math.max(4, Math.ceil(len / 24));
       if (alongZ) {
-        addBox(staticGroup, [width + 0.2, 0.14, len], [mx, baseY - 0.04, mz], ditchBedMat);
+        addBox(staticGroup, [width + 0.2, 0.14, len], [mx, baseY - 0.11, mz], ditchBedMat);
         const wGeo = new THREE.PlaneGeometry(width, len, 1, segs);
         wGeo.rotateX(-Math.PI / 2);
         const wMesh = new THREE.Mesh(wGeo, ditchWaterMat);
@@ -763,7 +804,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
         if (capStart) addCanalCulvertCap(mx, z0, width, baseY, true, z1 >= z0 ? -1 : 1, bankMat, capMat);
         if (capEnd) addCanalCulvertCap(mx, z1, width, baseY, true, z1 >= z0 ? 1 : -1, bankMat, capMat);
       } else {
-        addBox(staticGroup, [len, 0.14, width + 0.2], [mx, baseY - 0.04, mz], ditchBedMat);
+        addBox(staticGroup, [len, 0.14, width + 0.2], [mx, baseY - 0.11, mz], ditchBedMat);
         const wGeo = new THREE.PlaneGeometry(len, width, segs, 1);
         wGeo.rotateX(-Math.PI / 2);
         const wMesh = new THREE.Mesh(wGeo, ditchWaterMat);
@@ -871,6 +912,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     addCyl,
     addBeam,
     addMountedLantern,
+    addSongBronzeCauldron,
     roofBuilder,
     addOrganicSongTree,
     pineBuilder,
