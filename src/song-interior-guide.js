@@ -419,6 +419,36 @@ export function computeYamenEnterableEntry({ id, name, shortName, region, desc, 
 }
 
 /**
+ * 依据 buildSongConfucianTemple 返回的实际落位参数，精准计算北宋文庙「大成宝殿」的可步入导引坐标。
+ */
+export function computeConfucianTempleEnterableEntry({ id, name, shortName, region, desc, wenmiao }) {
+  if (!wenmiao) return null;
+  const s = wenmiao.scale ?? 1;
+  const yaw = wenmiao.yaw ?? 0;
+  const cY = Math.cos(yaw), sY = Math.sin(yaw);
+  const toW = (lx, lz) => [wenmiao.x + (lx * cY + lz * sY) * s, wenmiao.z + (-lx * sY + lz * cY) * s];
+  const baseG = wenmiao.y ?? 2.6;
+  const [doorX, doorZ] = toW(0, -2.25);
+  const [labelX, labelZ] = toW(0, -6.8);
+  // 精准落位于丹墀月台前坪 (local z = -1.65)，抬头直望敞开「大成宝殿」内至圣先师孔子与颜曾思孟四配圣像！
+  const [arrX, arrZ] = toW(0, -1.65);
+  return {
+    id,
+    name,
+    shortName: shortName || name,
+    seal: '文庙圣殿',
+    sealShort: '大成殿',
+    region,
+    desc,
+    doorPos: [doorX, baseG + 1.15 * s, doorZ],
+    labelPos: [labelX, baseG + 10.6 * s, labelZ],
+    arrivalPos: [arrX, baseG + 1.15 * s + 0.14, arrZ],
+    arrivalYaw: yaw,
+    haloRadius: Math.max(1.75, Math.min(2.85, 1.75 * s)),
+  };
+}
+
+/**
  * 依据 createSongMountainSanctuaries 返回的实际落位参数，精准计算深山古刹「大雄宝殿」的可步入导引坐标。
  */
 export function computeTempleEnterableEntry({ id, name, shortName, region, desc, temple }) {

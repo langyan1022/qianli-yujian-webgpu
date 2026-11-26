@@ -16,7 +16,7 @@ import { getSongCityWallMaterials, addBatteredBrickBlock, buildSongWallParapets 
 import { createOctagonalCurvedRoofGeometry } from '../song-pagoda.js';
 import { populateOrganicLotusDrifts } from '../waterfront-kit.js';
 import { addSongBambooClump } from '../plains-and-basins.js';
-import { addOpenCarvedDoors, furnishYamenCourtroom } from '../song-interiors.js';
+import { addOpenCarvedDoors, furnishYamenCourtroom, furnishConfucianDachengHall } from '../song-interiors.js';
 import { SONG_METRICS, createSongArchPrimitiveBuilder } from '../song-metrics.js';
 import {
   TAU,
@@ -641,9 +641,9 @@ export function buildSongConfucianTemple({
     roof(g, 5.4, 17.0, 1.22, [sx, 3.82, -2.5], mats, lm.greyTileRoof);
   }
 
-  // 4) 汉白玉丹墀月台 + 青铜三足大鼎炉 + 重檐歇山顶「大成宝殿」(z = -6.8)
+  // 4) 汉白玉丹墀月台 + 青铜三足大鼎炉 + 可步入精装重檐歇山顶「大成宝殿」(z = -6.8，内供 3D PBR 孔子与颜曾思孟四配！)
   localBox(g, [16.8, 1.15, 11.4], [0, 0.58, -6.8], lm.whiteMarble);
-  registerWalkablePlatform(g, { x: 0, z: -6.8, width: 16.8, depth: 11.4, topY: 1.15 });
+  registerWalkablePlatform(g, { x: 0, z: -6.8, width: 16.8, depth: 11.4, topY: 1.15, baseY: 0.0 });
   buildSongSteppedApproach(g, { x: 0, zStart: -1.1, yStart: 1.15, zEnd: 1.5, yEnd: 0.08, width: 4.4, withSpiritWay: true });
   // 庭心青铜三足鼎香炉
   localBox(g, [1.35, 0.24, 1.35], [0, 0.12, 1.95], lm.whiteMarble);
@@ -651,16 +651,38 @@ export function buildSongConfucianTemple({
   for (const lx of [-0.28, 0.28]) localCyl(g, 0.06, 0.05, 0.38, [lx, 0.36, 1.95], lm.bronzeBell, 6);
 
   const hallY = 1.15;
-  localBox(g, [14.2, 4.85, 8.8], [0, hallY + 2.425, -6.8], lm.palaceRedWall);
-  for (const mx of [-2.6, 0, 2.6]) {
-    addMullionedWindowOrDoor(g, { width: 2.05, height: 3.35, pos: [mx, hallY + 1.72, -2.38], isDoor: true, bays: 4 });
+  const hallH = 4.85;
+  const wallThick = 0.42;
+  const wenmiaoPrim = createSongArchPrimitiveBuilder({ parent: g, colliders, ox: x, oz: z, baseY: baseG, yaw, scale });
+  // 中空大成殿四壁通过「建模即碰撞」原语同步生成 Mesh 与 OBB 碰撞体（南前墙中辟 4.4m 宽阔敞门洞，自由步入瞻仰至圣先师与四配！）
+  wenmiaoPrim.addSolidWall(14.2, hallH, wallThick, [0, hallY + hallH * 0.5, -10.99], lm.palaceRedWall, { colliderPad: 0.10, colliderHeight: hallH + 0.3 });
+  wenmiaoPrim.addSolidBox([wallThick, hallH, 8.8], [-6.89, hallY + hallH * 0.5, -6.8], lm.palaceRedWall, { colliderPad: 0.10, colliderHeight: hallH + 0.3, tag: 'wenmiao-hall-wall' });
+  wenmiaoPrim.addSolidBox([wallThick, hallH, 8.8], [6.89, hallY + hallH * 0.5, -6.8], lm.palaceRedWall, { colliderPad: 0.10, colliderHeight: hallH + 0.3, tag: 'wenmiao-hall-wall' });
+  for (const side of [-1, 1]) {
+    wenmiaoPrim.addSolidWall(4.9, hallH, wallThick, [side * 4.65, hallY + hallH * 0.5, -2.61], lm.palaceRedWall, { colliderPad: 0.10, colliderHeight: hallH + 0.3 });
   }
+  localBox(g, [4.4, 1.25, wallThick], [0, hallY + hallH - 0.625, -2.61], lm.vermilionTimber); // 敞门额枋过梁
+  addOpenCarvedDoors(g, { cx: 0, floorY: hallY, doorZ: -2.61, openWidth: 4.2, doorHeight: 3.55, inwardSign: -1 });
+  furnishConfucianDachengHall(g, {
+    cx: 0,
+    floorY: hallY,
+    cz: -6.8,
+    width: 13.8,
+    depth: 8.4,
+    height: hallH,
+    plaqueMat: lm.plaqueDachengDian,
+    withPointLight: scale >= 1.2,
+    colliders,
+    colliderTransform: { ox: x, oz: z, baseY: baseG, yaw, scale },
+  });
   for (const wx of [-5.2, 5.2]) {
     addMullionedWindowOrDoor(g, { width: 1.75, height: 1.95, pos: [wx, hallY + 2.42, -2.38], isDoor: false, bays: 4 });
   }
+  for (const px of [-6.8, -4.08, -2.35, 2.35, 4.08, 6.8]) {
+    localCyl(g, 0.16, 0.18, hallH, [px, hallY + hallH * 0.5, -2.32], lm.vermilionTimber, 10);
+  }
   for (let px = -6.8; px <= 6.8; px += 2.72) {
-    localCyl(g, 0.16, 0.18, 4.85, [px, hallY + 2.425, -2.32], lm.vermilionTimber, 10);
-    localCyl(g, 0.16, 0.18, 4.85, [px, hallY + 2.425, -11.28], lm.vermilionTimber, 10);
+    localCyl(g, 0.16, 0.18, hallH, [px, hallY + hallH * 0.5, -11.28], lm.vermilionTimber, 10);
   }
   addDougongBracketRow(g, { span: 13.6, x: 0, y: hallY + 3.82, z: -2.32, rotY: 0, count: 9, scale: 0.88, mat: lm.vermilionTimber });
   localBox(g, [3.45, 0.76, 0.16], [0, hallY + 4.42, -2.18], lm.cedarTimber);
@@ -707,13 +729,14 @@ export function buildSongConfucianTemple({
     kind: 'confucian-temple',
     ref: g,
   });
-  // 仅对大成殿、尊经阁与东西两庑实墙设碰撞体，开放棂星门、泮池庭院与丹墀踏道自由步入！
-  pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, 0, hallY - 0.1, -6.8, 14.2, 7.8, 8.8);
+  // 开放棂星门、泮池庭院、丹墀踏道与可步入「大成宝殿」自由瞻仰；四壁与室内供案乐架已由 wenmiaoPrim / furnishConfucianDachengHall 自动注册 OBB！
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 0, -0.35, -6.8, 16.4, hallY + 0.18, 11.0);          // 丹墀台基石墩
+  pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 0, hallY + hallH - 0.15, -6.8, 14.8, 3.6, 9.4);    // 大成殿屋顶防飞穿
   pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, 0, -0.2, -17.2, 12.4, 8.2, 5.6);
   pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, -12.6, -0.2, -2.5, 4.4, 5.0, 15.8);
   pushLocalBoxCollider(colliders, x, z, baseG + 0.08, yaw, scale, 12.6, -0.2, -2.5, 4.4, 5.0, 15.8);
 
-  return { group: g, x, z, kind: 'confucian-temple' };
+  return { group: g, x, y: baseG, z, yaw, scale, kind: 'confucian-temple' };
 }
 
 // ============================================================================

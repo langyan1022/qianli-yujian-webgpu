@@ -64,6 +64,7 @@ import {
 } from '../bianliang-realism-kit.js';
 import { getGlobalWindState } from '../wind-field.js';
 import { SONG_BUILDING_BY_ID, createSongBuildingInstancer } from '../song-building-assets.js';
+import { mountSongSculptedStatue } from '../song-statue-assets.js';
 import {
   createSeededRng,
   consolidateGroupByMaterial,
@@ -662,11 +663,11 @@ export function buildBianliangLandmarks(ctx) {
     buildSongCaiLouHuanMen(-335, 558, { yaw: Math.PI, scale: 1.05 });
     addCourtesanWaterfrontDecor(-335, 595, Math.PI);
 
-    // ④ 三大瓦肆勾栏（桑家瓦子 +595,+295 / 中瓦子 -595,+635 / 南城大瓦肆 +295,+1270）！
+    // ④ 三大瓦肆勾栏（桑家瓦子 +595,+295 / 中瓦子 -595,+635 / 南城大瓦肆 -315,+1270，让位东侧 99m 孔子圣像礼乐广场！）
     for (const [wx, wz, sc, seed] of [
       [595, 295, 1.76, 801],
       [-595, 635, 1.66, 809],
-      [295, 1270, 1.68, 829],
+      [-315, 1270, 1.68, 829],
     ]) {
       reserveBox(wx, wz, 38, 36);
       buildSongWasheTheater({ parent: staticGroup, figureParent: dynamicGroup, x: wx, z: wz, yaw: 0, scale: sc, mats, groundAt, colliders, seed });
@@ -768,10 +769,128 @@ export function buildBianliangLandmarks(ctx) {
     }
   }
 
-  // ★ (6) 太学 / 国子监文庙 — 历史真址在「龙津桥南、御街之东」at (+220, +1045)（避开南城花柳小河 z=985！）
+  // ★ (6) 太学 / 国子监文庙 — 历史真址在「龙津桥南、御街之东」at (+220, +1055)（避开南城花柳小河 z=985！）
+  //       大成宝殿可步入供奉 3D PBR「至圣先师孔子 + 颜曾思孟四配」；
+  //       正南跨街 (220, 1300) 筑 164m×226m「万世师表礼乐大广场」，九重须弥汉白玉圣坛上巍然耸立「99 米至圣先师孔子圣像」！
+  let taixueWenmiaoRef = null;
+  let confuciusPlazaRef = null;
   {
     reserveBox(220, 1055, 48, 52);
-    buildSongConfucianTemple({ parent: staticGroup, x: 220, z: 1055, yaw: 0, scale: 1.80, mats, groundAt, colliders, builders: { roof: roofBuilder, pine: pineBuilder } });
+    taixueWenmiaoRef = buildSongConfucianTemple({ parent: staticGroup, x: 220, z: 1055, yaw: 0, scale: 1.80, mats, groundAt, colliders, builders: { roof: roofBuilder, pine: pineBuilder } });
+
+    const px = 220, pz = 1300, py = BIANLIANG_SPEC.cityGroundY;
+    const statueZ = 1262;
+    reserveBox(px, pz, 92, 126);
+
+    // 1) 164m × 226m 宏阔礼乐青石广场台基（深扎防悬空 + 全幅注册可行走平台 + 四向大踏跺）
+    const plazaY = py + 0.45;
+    addBox(staticGroup, [166, 2.6, 228], [px, py - 0.85, pz], km.ashlarDark, null, 6.0);
+    addBox(staticGroup, [164, 0.24, 226], [px, plazaY - 0.12, pz], songStonePave, null, 8.0);
+    registerWalkablePlatform(staticGroup, { x: px, z: pz, width: 164, depth: 226, topY: plazaY, baseY: py });
+    // 中轴汉白玉神道御路 + 前庭礼乐同心石雕圆坛 (z = 1358)
+    addBox(staticGroup, [22.0, 0.06, 218.0], [px, plazaY + 0.03, pz], km.marbleLight, null, 4.0);
+    addCyl(staticGroup, 24.0, 24.5, 0.08, [px, plazaY + 0.04, 1358], km.marbleWarm, 32);
+    addCyl(staticGroup, 18.2, 18.2, 0.10, [px, plazaY + 0.05, 1358], songStonePave, 32);
+    addCyl(staticGroup, 12.0, 12.0, 0.12, [px, plazaY + 0.06, 1358], km.marbleLight, 28);
+    // 广场四周汉白玉望柱栏板（东西南北四向留 28m~38m 宏阔敞口迎宾！）
+    const railH = 1.08;
+    for (const side of [-1, 1]) {
+      // 南/北缘分左右两段
+      for (const ez of [pz - 112.2, pz + 112.2]) {
+        addBox(staticGroup, [62.0, railH, 0.55], [px + side * 50.5, plazaY + railH * 0.5, ez], km.marbleLight);
+      }
+      // 东/西缘分南北两段
+      for (const ex of [px - 81.2, px + 81.2]) {
+        addBox(staticGroup, [0.55, railH, 92.0], [ex, plazaY + railH * 0.5, pz + side * 66.0], km.marbleLight);
+      }
+    }
+
+    // 2) 南大门四柱三间冲天汉白玉大牌坊「萬世師表」(z = 1408，居中留 11m 宽阔御道，仰望 99 米圣像极佳画框！)
+    const archZ = 1408;
+    const pWanShiShiBiao = makePlaqueMat(createSongPlaqueTexture({ bgRgb: [108, 22, 18], borderRgb: [246, 206, 94], glyphs: ['萬', '世', '師', '表'] }));
+    for (const [ax, ah] of [[-12.6, 11.4], [-5.8, 14.2], [5.8, 14.2], [12.6, 11.4]]) {
+      addBox(staticGroup, [1.85, 1.35, 2.2], [px + ax, plazaY + 0.675, archZ], km.ashlarDark);
+      addCyl(staticGroup, 0.52, 0.60, ah, [px + ax, plazaY + ah * 0.5, archZ], km.marbleLight, 12);
+      addCyl(staticGroup, 0.68, 0.56, 0.92, [px + ax, plazaY + ah + 0.45, archZ], km.goldTrim, 10);
+      colliders.push({ type: 'box', min: [px + ax - 1.1, plazaY, archZ - 1.2], max: [px + ax + 1.1, plazaY + ah, archZ + 1.2] });
+    }
+    addBox(staticGroup, [26.8, 0.72, 0.76], [px, plazaY + 9.2, archZ], songPalaceTimber);
+    addBox(staticGroup, [12.8, 0.78, 0.82], [px, plazaY + 11.9, archZ], songPalaceTimber);
+    addBox(staticGroup, [6.4, 1.55, 0.34], [px, plazaY + 10.55, archZ + 0.32], pWanShiShiBiao);
+    addBox(staticGroup, [6.4, 1.55, 0.34], [px, plazaY + 10.55, archZ - 0.32], pWanShiShiBiao);
+    roofBuilder(staticGroup, 14.8, 4.6, 2.35, [px, plazaY + 12.65, archZ], mats, songEmeraldGlaze, km.goldTrim);
+    for (const sx of [-9.2, 9.2]) {
+      roofBuilder(staticGroup, 8.6, 3.8, 1.75, [px + sx, plazaY + 9.85, archZ], mats, songEmeraldGlaze, km.goldTrim);
+    }
+
+    // 3) 三层九重须弥汉白玉圣坛 (centered at (220, 1262)，总高 5.5m，四向可步登石阶直达圣像足下！)
+    const t1Top = plazaY + 2.0;
+    const t2Top = t1Top + 1.8;
+    const altarTopY = t2Top + 1.7;
+    addBox(staticGroup, [60.0, 2.0, 62.0], [px, plazaY + 1.0, statueZ], km.marbleWarm, null, 5.0);
+    addBox(staticGroup, [50.0, 1.8, 52.0], [px, t1Top + 0.9, statueZ], km.marbleLight, null, 5.0);
+    addBox(staticGroup, [42.0, 1.7, 44.0], [px, t2Top + 0.85, statueZ], km.marbleWarm, null, 4.0);
+    registerWalkablePlatform(staticGroup, { x: px, z: statueZ, width: 60.0, depth: 62.0, topY: t1Top, baseY: plazaY });
+    registerWalkablePlatform(staticGroup, { x: px, z: statueZ, width: 50.0, depth: 52.0, topY: t2Top, baseY: t1Top });
+    registerWalkablePlatform(staticGroup, { x: px, z: statueZ, width: 42.0, depth: 44.0, topY: altarTopY, baseY: t2Top });
+    // 南向三叠丹陛礼乐大石阶（宽 16m，内置蟠龙云纹御路丹陛，拾阶而上直抵 99 米圣像台座！）
+    buildSongSteppedApproach(staticGroup, { x: px, zStart: statueZ + 31.0, yStart: t1Top, zEnd: statueZ + 38.5, yEnd: plazaY, width: 16.0, withSpiritWay: true });
+    buildSongSteppedApproach(staticGroup, { x: px, zStart: statueZ + 26.0, yStart: t2Top, zEnd: statueZ + 31.0, yEnd: t1Top, width: 13.0, withSpiritWay: true });
+    buildSongSteppedApproach(staticGroup, { x: px, zStart: statueZ + 22.0, yStart: altarTopY, zEnd: statueZ + 26.0, yEnd: t2Top, width: 11.0, withSpiritWay: true });
+    // 圣坛南前庭青铜礼乐巨鼎 (z = 1312)
+    addBox(staticGroup, [5.6, 0.85, 5.6], [px, plazaY + 0.425, 1312], km.marbleLight);
+    addCyl(staticGroup, 2.05, 1.65, 2.85, [px, plazaY + 2.35, 1312], km.ashlarDark, 14);
+    addCyl(staticGroup, 2.25, 2.25, 0.28, [px, plazaY + 3.85, 1312], km.goldTrim, 14);
+    colliders.push({ type: 'box', min: [px - 3.0, plazaY, 1309.0], max: [px + 3.0, plazaY + 4.4, 1315.0] });
+
+    // 4) 巍峨「99 米至圣先师 · 孔子行教巨型圣像」（坐北朝南面迎正午金阳，与东北开宝铁塔共筑北宋东京南北双天际线奇观！）
+    mountSongSculptedStatue(staticGroup, {
+      key: 'confucius',
+      pos: [px, altarTopY - 0.05, statueZ],
+      rotY: 0,
+      targetHeight: 99.0,
+      castShadow: false,
+      frustumCulled: true,
+    });
+    // 圣像核心防穿模碰撞体（底座至冠顶）
+    colliders.push({ type: 'box', min: [px - 17.5, altarTopY - 0.2, statueZ - 19.5], max: [px + 17.5, altarTopY + 99.5, statueZ + 19.5] });
+    groundChecks.push({ name: 'bianliang-confucius-plaza-99m', x: px, z: statueZ, baseY: py - 2.15 });
+
+    // 5) 东西礼乐华表灯柱、四隅御碑亭与千年杏坛古银杏林
+    for (const side of [-1, 1]) {
+      for (const lz of [1325, 1352, 1379, 1400]) {
+        const hx = px + side * 32.0;
+        addBox(staticGroup, [2.2, 1.1, 2.2], [hx, plazaY + 0.55, lz], km.marbleLight);
+        addCyl(staticGroup, 0.36, 0.44, 11.2, [hx, plazaY + 6.7, lz], km.marbleWarm, 10);
+        addBox(staticGroup, [2.4, 0.28, 0.34], [hx, plazaY + 11.2, lz], km.marbleLight);
+        addCyl(staticGroup, 0.52, 0.46, 0.95, [hx, plazaY + 12.6, lz], nightLanternGold, 8);
+      }
+      for (const pzPav of [1222, 1368]) {
+        const vx = px + side * 58.0;
+        addBox(staticGroup, [9.2, 0.95, 9.2], [vx, plazaY + 0.475, pzPav], km.marbleLight);
+        for (const ox of [-3.4, 3.4]) for (const oz of [-3.4, 3.4]) {
+          addCyl(staticGroup, 0.26, 0.30, 6.2, [vx + ox, plazaY + 4.05, pzPav + oz], songPalaceTimber, 8);
+        }
+        addBox(staticGroup, [1.8, 3.6, 0.48], [vx, plazaY + 2.75, pzPav], km.marbleWarm);
+        roofBuilder(staticGroup, 11.4, 11.4, 2.8, [vx, plazaY + 7.25, pzPav], mats, songEmeraldGlaze, km.goldTrim);
+        colliders.push({ type: 'box', min: [vx - 4.6, plazaY, pzPav - 4.6], max: [vx + 4.6, plazaY + 10.2, pzPav + 4.6] });
+      }
+      for (let gi = 0; gi < 5; gi++) {
+        buildAncientGnarledGinkgo(staticGroup, px + side * 68.0, plazaY + 0.05, 1205 + gi * 46, 2.25, 131 + gi * 11 + (side > 0 ? 5 : 0));
+      }
+    }
+
+    confuciusPlazaRef = {
+      x: px,
+      z: statueZ,
+      plazaY,
+      altarTopY,
+      statueHeight: 99.0,
+      doorPos: [px, plazaY, 1372],
+      labelPos: [px, altarTopY + 105.0, statueZ],
+      arrivalPos: [px, plazaY + 0.14, 1388],
+      arrivalYaw: 0,
+    };
   }
 
   // ★ (7) 开宝寺「天下第一塔」十三层褐紫铁色琉璃铁塔 — 历史真址在「东北外城、五丈河畔马行街东」at (+620, -1040)！
@@ -1112,5 +1231,7 @@ export function buildBianliangLandmarks(ctx) {
     jiaofangMusicians,
     kaifengYamenRef,
     daXiangguoRef,
+    taixueWenmiaoRef,
+    confuciusPlazaRef,
   };
 }

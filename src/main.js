@@ -35,6 +35,7 @@ import {createXianxiaTouringController} from './xianxia-touring-modes.js';
 import {
   createSongInteriorGuide,
   computeYamenEnterableEntry,
+  computeConfucianTempleEnterableEntry,
   computeTempleEnterableEntry,
   computeAbbeyEnterableEntry,
 } from './song-interior-guide.js';
@@ -1132,6 +1133,30 @@ const mainEnterableHalls = [
     region: '北疆云朔山城 · 上城西翼',
     desc: '边关雄城三进州署正堂，殿门洞开，堂内陈设公案仪仗、虎头牌与暖纱宫灯。',
     yamen: world.northernFrontier?.yamen,
+  }),
+  computeConfucianTempleEnterableEntry({
+    id: 'main-qingxi-wenmiao',
+    name: '清溪县学文庙 · 大成宝殿',
+    shortName: '清溪文庙大成殿',
+    region: '清溪县城 · 东南文昌坊',
+    desc: '北宋县学正统文庙大成殿，步入敞开朱门即见至圣先师孔子与颜子、曾子、子思、孟子四配圣像及编钟编磬。',
+    wenmiao: world.countyTown?.landmarks?.confucianTemple,
+  }),
+  computeConfucianTempleEnterableEntry({
+    id: 'main-jinxi-wenmiao',
+    name: '锦溪府学文庙 · 大成宝殿',
+    shortName: '锦溪府学大成殿',
+    region: '江南锦溪水城 · 文昌坊',
+    desc: '江南府学重檐大成宝殿，殿内正中供奉至圣先师孔子，东西配享复圣颜子、宗圣曾子、述圣子思、亚圣孟子。',
+    wenmiao: world.waterCity?.landmarks?.confucianTemple,
+  }),
+  computeConfucianTempleEnterableEntry({
+    id: 'main-yunshuo-wenmiao',
+    name: '云朔州学文庙 · 大成宝殿',
+    shortName: '云朔州学大成殿',
+    region: '北疆云朔山城 · 上城东翼',
+    desc: '边关州学礼制文庙大成殿，大敞殿门迎客瞻仰孔子与颜曾思孟四配圣像及大晟雅乐。',
+    wenmiao: world.northernFrontier?.confucianTemple,
   }),
 ].filter(Boolean);
 

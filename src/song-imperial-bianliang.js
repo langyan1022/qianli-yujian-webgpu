@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { addOpenCarvedDoors, furnishFanlouWineHall } from './song-interiors.js';
-import { computeYamenEnterableEntry } from './song-interior-guide.js';
+import { computeYamenEnterableEntry, computeConfucianTempleEnterableEntry } from './song-interior-guide.js';
 import {
   getSongArchTextures,
   getSongArchKitMaterials,
@@ -1048,6 +1048,8 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     jiaofangMusicians,
     kaifengYamenRef,
     daXiangguoRef,
+    taixueWenmiaoRef,
+    confuciusPlazaRef,
   } = buildBianliangLandmarks(blCtx);
   Object.assign(blCtx, { reservedLandmarks, reserveBox, buildSongCaiLouHuanMen });
 
@@ -2920,6 +2922,28 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
       arrivalYaw: 0,
       haloRadius: 2.65,
     } : null,
+    confuciusPlazaRef ? {
+      id: 'bianliang-confucius-plaza',
+      name: '汴梁太学 · 九十九米孔子圣像礼乐广场',
+      shortName: '孔子圣像广场',
+      seal: '万世师表',
+      sealShort: '99米圣像',
+      region: '龙津桥南 · 太学礼乐大广场',
+      desc: '北宋东京南城宏阔礼乐广场！九重须弥汉白玉圣坛上巍然耸立 99 米至圣先师孔子行教巨像，前设「萬世師表」冲天石牌坊、青铜礼鼎与华表银杏林。',
+      doorPos: confuciusPlazaRef.doorPos,
+      labelPos: confuciusPlazaRef.labelPos,
+      arrivalPos: confuciusPlazaRef.arrivalPos,
+      arrivalYaw: 0,
+      haloRadius: 3.4,
+    } : null,
+    computeConfucianTempleEnterableEntry({
+      id: 'bianliang-taixue-dacheng',
+      name: '汴梁太学 · 国子监大成宝殿',
+      shortName: '太学大成殿',
+      region: '龙津桥南 · 御街东太学',
+      desc: '北宋最高学府国子监文庙重檐大成宝殿，步入敞门可瞻仰至圣先师孔子与复圣颜子、宗圣曾子、述圣子思、亚圣孟子四配圣像及大晟雅乐编钟编磬。',
+      wenmiao: taixueWenmiaoRef,
+    }),
     {
       id: 'bianliang-fanlou-hall',
       name: '樊楼 · 正殿大堂',
@@ -2977,6 +3001,8 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     roadCorridorGuard,
     songBuildingInstancer,
     enterableHalls,
+    taixueWenmiao: taixueWenmiaoRef,
+    confuciusPlaza: confuciusPlazaRef,
     returnPortal: portalPos,
     syncAtmosphere,
     setWaterMirrorWarmupDefer,

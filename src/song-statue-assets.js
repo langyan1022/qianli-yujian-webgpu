@@ -37,10 +37,42 @@ export const SONG_STATUE_MANIFEST = Object.freeze({
     url: './assets/statues/statue-shakyamuni-solo.glb?v=1',
     label: '释迦牟尼佛',
   }),
+  confucius: Object.freeze({
+    url: './assets/statues/statue-confucius.glb?v=1',
+    label: '至圣先师孔子',
+  }),
+  yanzi: Object.freeze({
+    url: './assets/statues/statue-yanzi.glb?v=1',
+    label: '复圣颜子',
+  }),
+  zengzi: Object.freeze({
+    url: './assets/statues/statue-zengzi.glb?v=1',
+    label: '宗圣曾子',
+  }),
+  zisi: Object.freeze({
+    url: './assets/statues/statue-zisi.glb?v=1',
+    label: '述圣子思',
+  }),
+  mengzi: Object.freeze({
+    url: './assets/statues/statue-mengzi.glb?v=1',
+    label: '亚圣孟子',
+  }),
 });
 
 const statueCache = new Map();
 const mountStats = { requested: 0, mounted: 0, failed: 0, byKey: {}, lastError: null };
+let statueLoadChain = Promise.resolve();
+
+function yieldNextFrame() {
+  if (typeof window === 'undefined') return Promise.resolve();
+  return new Promise(resolve => {
+    if (typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => resolve());
+    } else {
+      setTimeout(resolve, 16);
+    }
+  });
+}
 
 export function getMountedStatueStats() {
   return {
@@ -62,7 +94,7 @@ function upgradeStatueMaterial(srcMat) {
   }
   if (srcMat.map) {
     srcMat.map.colorSpace = THREE.SRGBColorSpace;
-    srcMat.map.anisotropy = 8;
+    srcMat.map.anisotropy = 4;
     srcMat.map.needsUpdate = true;
   }
   const hasRough = Boolean(srcMat.roughnessMap);
@@ -93,79 +125,86 @@ export function loadSongStatueAsset(key) {
   if (!spec) return Promise.resolve(null);
   if (statueCache.has(key)) return statueCache.get(key);
 
-  const p = new Promise(resolve => {
-    const loader = createSongGLTFLoader();
-    loader.load(
-      spec.url,
-      async gltf => {
-        try {
-          const root = gltf.scene || gltf.scenes?.[0];
-          if (!root) {
-            mountStats.lastError = `empty-gltf:${key}`;
+  // 逐帧串行队列：避免 10 尊高精 Draco+WebP PBR 雕像在首帧同时争抢主线程与 WebGPU 上传/编译队列！
+  const p = statueLoadChain.then(async () => {
+    await yieldNextFrame();
+    return new Promise(resolve => {
+      const loader = createSongGLTFLoader();
+      loader.load(
+        spec.url,
+        async gltf => {
+          try {
+            const root = gltf.scene || gltf.scenes?.[0];
+            if (!root) {
+              mountStats.lastError = `empty-gltf:${key}`;
+              resolve(null);
+              return;
+            }
+            root.updateMatrixWorld(true);
+            const box = new THREE.Box3().setFromObject(root);
+            const size = new THREE.Vector3();
+            const center = new THREE.Vector3();
+            box.getSize(size);
+            box.getCenter(center);
+
+            const invH = size.y > 1e-4 ? (1.0 / size.y) : 1.0;
+            let meshCount = 0;
+            root.traverse(obj => {
+              if (!obj.isMesh || !obj.geometry) return;
+              if (!obj.geometry.attributes.normal) obj.geometry.computeVertexNormals();
+              obj.material = Array.isArray(obj.material)
+                ? obj.material.map(upgradeStatueMaterial)
+                : upgradeStatueMaterial(obj.material);
+              obj.castShadow = false;
+              obj.receiveShadow = true;
+              obj.userData.noConsolidate = true;
+              meshCount++;
+            });
+
+            if (!meshCount) {
+              mountStats.lastError = `no-mesh:${key}`;
+              resolve(null);
+              return;
+            }
+
+            const template = new THREE.Group();
+            template.name = `statue-template-${key}`;
+            root.scale.multiplyScalar(invH);
+            root.position.set(
+              -center.x * invH,
+              -box.min.y * invH,
+              -center.z * invH,
+            );
+            root.updateMatrix();
+            template.add(root);
+
+            await yieldNextFrame();
+            await precompileObjectAsync(template);
+            await yieldNextFrame();
+            resolve({
+              key,
+              template,
+              dims: {
+                x: size.x * invH,
+                y: 1.0,
+                z: size.z * invH,
+              },
+            });
+          } catch (err) {
+            mountStats.lastError = `parse:${key}:${err?.message || err}`;
             resolve(null);
-            return;
           }
-          root.updateMatrixWorld(true);
-          const box = new THREE.Box3().setFromObject(root);
-          const size = new THREE.Vector3();
-          const center = new THREE.Vector3();
-          box.getSize(size);
-          box.getCenter(center);
-
-          const invH = size.y > 1e-4 ? (1.0 / size.y) : 1.0;
-          let meshCount = 0;
-          root.traverse(obj => {
-            if (!obj.isMesh || !obj.geometry) return;
-            if (!obj.geometry.attributes.normal) obj.geometry.computeVertexNormals();
-            obj.material = Array.isArray(obj.material)
-              ? obj.material.map(upgradeStatueMaterial)
-              : upgradeStatueMaterial(obj.material);
-            obj.castShadow = false;
-            obj.receiveShadow = true;
-            obj.userData.noConsolidate = true;
-            meshCount++;
-          });
-
-          if (!meshCount) {
-            mountStats.lastError = `no-mesh:${key}`;
-            resolve(null);
-            return;
-          }
-
-          const template = new THREE.Group();
-          template.name = `statue-template-${key}`;
-          root.scale.multiplyScalar(invH);
-          root.position.set(
-            -center.x * invH,
-            -box.min.y * invH,
-            -center.z * invH,
-          );
-          root.updateMatrix();
-          template.add(root);
-
-          await precompileObjectAsync(template);
-          resolve({
-            key,
-            template,
-            dims: {
-              x: size.x * invH,
-              y: 1.0,
-              z: size.z * invH,
-            },
-          });
-        } catch (err) {
-          mountStats.lastError = `parse:${key}:${err?.message || err}`;
+        },
+        undefined,
+        err => {
+          mountStats.lastError = `load:${key}:${err?.message || err}`;
           resolve(null);
-        }
-      },
-      undefined,
-      err => {
-        mountStats.lastError = `load:${key}:${err?.message || err}`;
-        resolve(null);
-      },
-    );
+        },
+      );
+    });
   });
 
+  statueLoadChain = p.catch(() => {});
   statueCache.set(key, p);
   return p;
 }
@@ -185,6 +224,8 @@ export function mountSongSculptedStatue(parent, {
   maxWidth = null,
   maxDepth = null,
   fallbackGroup = null,
+  castShadow = false,
+  frustumCulled = true,
 } = {}) {
   if (typeof window === 'undefined' || !SONG_STATUE_MANIFEST[key]) return null;
   mountStats.requested++;
@@ -221,6 +262,13 @@ export function mountSongSculptedStatue(parent, {
     }
     const inst = asset.template.clone(true);
     inst.scale.setScalar(sc);
+    if (castShadow || !frustumCulled) {
+      inst.traverse(o => {
+        if (!o.isMesh) return;
+        if (castShadow) o.castShadow = true;
+        if (!frustumCulled) o.frustumCulled = false;
+      });
+    }
     inst.updateMatrix();
     socket.add(inst);
     // 兼容外层静态合批后的 freezeStaticSubtree：强制自顶向下结算 socket 与 inst 世界矩阵！

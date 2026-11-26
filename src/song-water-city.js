@@ -1507,8 +1507,8 @@ export function createSongWaterCity({
   });
   if (prefecturalYamen) totalBuildings += 8;
 
-  // 东南文昌坊「锦溪府学文庙」（严格坐北朝南 yaw=0！三开间洞开棂星门楼、礼门义路、万仞宫墙南广场、半月泮池状元桥、重檐大成殿与尊经阁！）
-  if (buildSongConfucianTemple({
+  // 东南文昌坊「锦溪府学文庙」（严格坐北朝南 yaw=0！三开间洞开棂星门楼、礼门义路、万仞宫墙南广场、半月泮池状元桥、可步入大成殿与尊经阁！）
+  const jinxiWenmiao = buildSongConfucianTemple({
     parent: staticGroup,
     x: 4482.0,
     z: 1099.2,
@@ -1521,7 +1521,8 @@ export function createSongWaterCity({
       roof,
       pine: (_grp, wx, wy, wz, sc, m) => pine?.(cityRoot, wx, wy, wz, sc, m, branches),
     },
-  })) totalBuildings += 4;
+  });
+  if (jinxiWenmiao) totalBuildings += 4;
 
   // 江南粉墙黛瓦五岳朝天「封火马头墙」装饰山墙助手
   function addJiangnanMatouGable(x, y, z, yaw, depth = 5.2) {
@@ -2703,6 +2704,7 @@ export function createSongWaterCity({
     movingBoatCount: canalTraffic.length,
     landmarks: {
       innerLake: { center: innerLakeCenter, island: [4250.0, 1106.0], southIsland: [4322.0, 1164.0] },
+      confucianTemple: jinxiWenmiao,
       pleasurePavilion: jinxiPleasurePavilion,
       washeTheater: jinxiWasheTheater,
       gentryManors: jinxiGentryManors,

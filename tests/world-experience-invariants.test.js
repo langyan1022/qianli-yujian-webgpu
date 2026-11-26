@@ -284,13 +284,18 @@ test('红线 7：主角 GLB 资产具备标准人形骨架与 Idle/Walk/Run/Jump
   }
 });
 
-test('红线 8：五尊佛道 3D PBR 神像（真武大帝、皇家/名山三清、释迦牟尼一佛二弟子与单尊）合规压缩且完整挂载', () => {
+test('红线 8：十尊佛道儒 3D PBR 圣像（佛道五尊 + 文庙孔子及颜曾思孟四配）合规压缩，且汴梁太学广场实装 99 米孔子圣像', () => {
   const statueFiles = [
     'statue-zhenwu.glb',
     'statue-sanqing-imperial.glb',
     'statue-sanqing-mountain.glb',
     'statue-shakyamuni-triad.glb',
     'statue-shakyamuni-solo.glb',
+    'statue-confucius.glb',
+    'statue-yanzi.glb',
+    'statue-zengzi.glb',
+    'statue-zisi.glb',
+    'statue-mengzi.glb',
   ];
   for (const fname of statueFiles) {
     const fp = path.resolve(process.cwd(), 'public', 'assets', 'statues', fname);
@@ -304,4 +309,9 @@ test('红线 8：五尊佛道 3D PBR 神像（真武大帝、皇家/名山三清
     assert.ok((doc.meshes || []).length >= 1, `${fname} 必须包含网格`);
     assert.ok((doc.images || []).length >= 2, `${fname} 必须包含完整 PBR 贴图`);
   }
+  const { blWorld: bw } = ensureBianliang();
+  assert.ok(bw.confuciusPlaza && bw.confuciusPlaza.statueHeight === 99, '汴梁太学礼乐广场必须配置 99 米至圣先师孔子圣像');
+  const hallIds = new Set((bw.enterableHalls || []).map(h => h.id));
+  assert.ok(hallIds.has('bianliang-confucius-plaza'), '汴梁入殿导览须包含 99 米孔子圣像广场');
+  assert.ok(hallIds.has('bianliang-taixue-dacheng'), '汴梁入殿导览须包含太学大成宝殿');
 });

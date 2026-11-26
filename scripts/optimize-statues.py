@@ -65,9 +65,56 @@ STATUE_JOBS = [
     },
     {
         "key": "shakyamuni-solo",
+        "group": "temple",
         "src": r"d:\Downloads\1e222c29742544de672174d423d3f803.glb",
         "out": os.path.join(OUT_DIR, "statue-shakyamuni-solo.glb"),
         "target_tris": 54000,
+        "tex_size": 1536,
+        "fix_sanqing_stump": False,
+    },
+    # 文庙「至圣先师孔子 + 四配（颜子/曾子/子思/孟子）」五尊写实 3D 雕像
+    {
+        "key": "confucius",
+        "group": "wenmiao",
+        "src": r"d:\Downloads\f82b6fc05e5f4a7bb815ca85cddebf8c.glb",
+        "out": os.path.join(OUT_DIR, "statue-confucius.glb"),
+        "target_tris": 68000,
+        "tex_size": 2048,
+        "fix_sanqing_stump": False,
+    },
+    {
+        "key": "yanzi",
+        "group": "wenmiao",
+        "src": r"d:\Downloads\bd43ba1149d40d76ce8233bc1cf6dc39.glb",
+        "out": os.path.join(OUT_DIR, "statue-yanzi.glb"),
+        "target_tris": 48000,
+        "tex_size": 1536,
+        "fix_sanqing_stump": False,
+    },
+    {
+        "key": "zengzi",
+        "group": "wenmiao",
+        "src": r"d:\Downloads\7a08abf18df5c2e39f6129254f6d5bfa.glb",
+        "out": os.path.join(OUT_DIR, "statue-zengzi.glb"),
+        "target_tris": 48000,
+        "tex_size": 1536,
+        "fix_sanqing_stump": False,
+    },
+    {
+        "key": "zisi",
+        "group": "wenmiao",
+        "src": r"d:\Downloads\43c8a86b3e75aacdee1148dea9b07804.glb",
+        "out": os.path.join(OUT_DIR, "statue-zisi.glb"),
+        "target_tris": 48000,
+        "tex_size": 1536,
+        "fix_sanqing_stump": False,
+    },
+    {
+        "key": "mengzi",
+        "group": "wenmiao",
+        "src": r"d:\Downloads\bd63b30b66ba58c82dad0568e72c5b5b.glb",
+        "out": os.path.join(OUT_DIR, "statue-mengzi.glb"),
+        "target_tris": 48000,
         "tex_size": 1536,
         "fix_sanqing_stump": False,
     },
@@ -278,8 +325,16 @@ def optimize_one(job):
 
 
 def main():
+    argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
+    only_group = None
+    if "--group" in argv:
+        idx = argv.index("--group")
+        if idx + 1 < len(argv):
+            only_group = argv[idx + 1]
     results = []
     for job in STATUE_JOBS:
+        if only_group and job.get("group", "temple") != only_group:
+            continue
         results.append(optimize_one(job))
     print("@@JSON@@" + json.dumps({"ok": True, "statues": results}, indent=2))
 

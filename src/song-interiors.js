@@ -1212,3 +1212,194 @@ export function furnishRearSanctumHall(parent, {
   }
   return g;
 }
+
+// ============================================================================
+// 7. 北宋州县/太学文庙「大成宝殿」博物馆级礼乐精装修（正中至圣先师孔子 + 东配颜子/子思 + 西配曾子/孟子 + 祭孔大礼案 + 雅乐编钟编磬！）
+// ============================================================================
+export function furnishConfucianDachengHall(parent, {
+  cx = 0,
+  floorY = 1.15,
+  cz = -6.8,
+  width = 13.8,
+  depth = 8.4,
+  height = 4.85,
+  plaqueMat = null,
+  withPointLight = true,
+  colliders = null,
+  colliderTransform = null,
+} = {}) {
+  const im = getSongInteriorMaterials();
+  const pushCol = makeInteriorColliderHelper(colliders, colliderTransform);
+  const g = new THREE.Group();
+  g.name = 'confucian-dacheng-hall-interior';
+  parent.add(g);
+  const craft = createCraftCollector(g, 'confucian-dacheng-craft');
+
+  // 1) 青石宝砖殿地 + 礼乐绛红织金长毯 + 彩绘井口藻井天花 + 四角内金柱
+  addPart(g, new THREE.BoxGeometry(width - 0.3, 0.06, depth - 0.3), im.bluestone, [cx, floorY + 0.02, cz]);
+  const carpetW = Math.min(3.8, Math.max(2.6, width * 0.22));
+  craft.box([carpetW, 0.03, depth - 1.2], [cx, floorY + 0.055, cz + 0.45], 0x86231c);
+  craft.box([carpetW + 0.24, 0.025, depth - 1.0], [cx, floorY + 0.05, cz + 0.45], 0xd6a63e);
+  addCofferedCeiling(g, cx, floorY + height - 0.16, cz, width, depth, true);
+
+  // 2) 北壁汉白玉礼坛须弥长台（承载正中「至圣先师孔子」+ 东配「复圣颜子/述圣子思」+ 西配「宗圣曾子/亚圣孟子」！）
+  const sageZ = cz - depth * 0.28;
+  const daisW = Math.min(width - 1.1, 12.6);
+  const daisD = Math.min(depth * 0.32, 2.55);
+  const daisH = 0.36;
+  addPart(g, new THREE.BoxGeometry(daisW, daisH, daisD), im.marble, [cx, floorY + daisH * 0.5, sageZ]);
+  craft.box([daisW - 0.24, 0.10, daisD + 0.08], [cx, floorY + daisH - 0.05, sageZ], 0xcfa03e); // 鎏金压边
+  // 中央至圣高台（比四配略高 0.16m，突显至圣先师尊位）
+  addPart(g, new THREE.BoxGeometry(2.35, 0.16, daisD * 0.92), im.marble, [cx, floorY + daisH + 0.08, sageZ]);
+  pushCol(cx, floorY, sageZ, daisW + 0.2, 3.8, daisD + 0.2);
+
+  // 程序化占位五圣（仅作 Node 单测与 200ms 资产下载期回退，3D PBR 神像挂载后即自动卸载！）
+  const sageFallback = new THREE.Group();
+  sageFallback.name = 'confucian-five-sages-procedural-fallback';
+  g.add(sageFallback);
+  const fbCraft = createCraftCollector(sageFallback, 'confucian-five-sages-fallback-craft');
+  const innerX = Math.min(width * 0.195, 2.70);
+  const outerX = Math.min(width * 0.365, 5.05);
+  for (const [sx, scH, robeHex] of [
+    [0, 2.8, 0xd8d2c4],
+    [innerX, 2.1, 0x7c746a],
+    [-innerX, 2.1, 0x3b3834],
+    [outerX, 2.0, 0xd4cfc2],
+    [-outerX, 2.0, 0xb8a890],
+  ]) {
+    fbCraft.cyl(0.32, 0.44, scH * 0.65, [cx + sx, floorY + daisH + scH * 0.34, sageZ], robeHex, 10);
+    fbCraft.sphere([0.20, 0.22, 0.20], [cx + sx, floorY + daisH + scH * 0.78, sageZ], 0xe6d4be, 10);
+  }
+  fbCraft.flush();
+
+  // 浏览器端挂载五尊博物馆级 3D PBR 文庙圣像（严格遵循北宋「正中孔子、东配颜子子思、西配曾子孟子」正统礼制！）
+  const confuciusH = Math.min(height - 0.52, 3.55);
+  mountSongSculptedStatue(g, {
+    key: 'confucius',
+    pos: [cx, floorY + daisH + 0.16, sageZ + 0.05],
+    rotY: 0,
+    targetHeight: confuciusH,
+    maxWidth: innerX * 1.15,
+    maxDepth: daisD * 0.92,
+    fallbackGroup: sageFallback,
+  });
+  const sideSageH = Math.min(height - 1.35, 2.32);
+  const sideMaxW = Math.min(innerX * 0.80, (outerX - innerX) * 0.86);
+  const sideMaxD = daisD * 0.92;
+  // 东配（+X，孔子左首）：内位复圣颜子、外位述圣子思
+  mountSongSculptedStatue(g, {
+    key: 'yanzi',
+    pos: [cx + innerX, floorY + daisH, sageZ + 0.06],
+    rotY: -0.14,
+    targetHeight: sideSageH,
+    maxWidth: sideMaxW,
+    maxDepth: sideMaxD,
+  });
+  mountSongSculptedStatue(g, {
+    key: 'zisi',
+    pos: [cx + outerX, floorY + daisH, sageZ + 0.14],
+    rotY: -0.24,
+    targetHeight: sideSageH,
+    maxWidth: sideMaxW,
+    maxDepth: sideMaxD,
+  });
+  // 西配（-X，孔子右首）：内位宗圣曾子、外位亚圣孟子
+  mountSongSculptedStatue(g, {
+    key: 'zengzi',
+    pos: [cx - innerX, floorY + daisH, sageZ + 0.06],
+    rotY: 0.14,
+    targetHeight: sideSageH,
+    maxWidth: sideMaxW,
+    maxDepth: sideMaxD,
+  });
+  mountSongSculptedStatue(g, {
+    key: 'mengzi',
+    pos: [cx - outerX, floorY + daisH, sageZ + 0.14],
+    rotY: 0.24,
+    targetHeight: sideSageH,
+    maxWidth: sideMaxW,
+    maxDepth: sideMaxD,
+  });
+
+  // 殿内正中横匾（高悬至圣先师上方）
+  if (plaqueMat) {
+    const pqY = floorY + Math.min(height - 0.56, 4.18);
+    addPart(g, new THREE.BoxGeometry(3.0, 0.68, 0.14), im.wood, [cx, pqY, sageZ + 1.15], [0.16, 0, 0]);
+    addPart(g, new THREE.BoxGeometry(2.76, 0.52, 0.16), plaqueMat, [cx, pqY, sageZ + 1.17], [0.16, 0, 0]);
+  }
+
+  // 3) 祭孔朱漆鎏金长供案（青铜三足大礼鼎 + 双红烛 + 青铜礼爵 + 竹简经典 + 拜垫！）
+  const altarZ = cz + depth * 0.09;
+  const altarW = Math.min(6.4, Math.max(4.4, width * 0.42));
+  addPart(g, new THREE.BoxGeometry(altarW, 0.92, 0.94), im.vermilion, [cx, floorY + 0.46, altarZ]);
+  craft.box([altarW - 0.42, 0.66, 0.06], [cx, floorY + 0.47, altarZ + 0.49], 0xcfa03e); // 杏黄织金桌围
+  craft.box([altarW - 0.92, 0.44, 0.07], [cx, floorY + 0.49, altarZ + 0.51], 0x8a241c); // 礼乐云雷绣心
+  pushCol(cx, floorY, altarZ, altarW + 0.2, 1.45, 1.12);
+  // 中央青铜方鼎香炉与清香
+  craft.box([0.48, 0.36, 0.38], [cx, floorY + 1.12, altarZ], 0x4b6358);
+  addPart(g, new THREE.BoxGeometry(0.54, 0.05, 0.44), im.gold, [cx, floorY + 1.32, altarZ]);
+  for (const ix of [-0.06, 0, 0.06]) {
+    craft.cyl(0.008, 0.008, 0.32, [cx + ix, floorY + 1.48, altarZ], 0x7c5a32, 5);
+    addPart(g, new THREE.SphereGeometry(0.018, 6, 6), im.warmGlow, [cx + ix, floorY + 1.65, altarZ]);
+  }
+  const candleOff = Math.min(2.15, altarW * 0.34);
+  for (const sx of [-candleOff, candleOff]) {
+    addPart(g, new THREE.CylinderGeometry(0.06, 0.13, 0.34, 10), im.gold, [cx + sx, floorY + 1.09, altarZ]);
+    craft.cyl(0.05, 0.05, 0.38, [cx + sx, floorY + 1.43, altarZ], 0xc8241e, 8);
+    addPart(g, new THREE.SphereGeometry(0.048, 8, 8), im.warmGlow, [cx + sx, floorY + 1.66, altarZ]);
+    // 青铜礼爵酒樽与经匣
+    craft.cyl(0.08, 0.055, 0.22, [cx + sx * 0.52, floorY + 1.04, altarZ + 0.08], 0x526b60, 8);
+  }
+  // 祭拜蒲团
+  const cushionZ = altarZ + 1.38;
+  for (const px of [-1.25, 0, 1.25]) {
+    craft.cyl(0.40, 0.44, 0.12, [cx + px, floorY + 0.10, cushionZ], 0xc49c54, 14);
+    craft.cyl(0.32, 0.32, 0.04, [cx + px, floorY + 0.17, cushionZ], 0x8e241c, 14);
+  }
+
+  // 4) 宋代大晟雅乐：西设青铜「编钟架」、东设青玉「编磬架」（正统祭孔礼乐标志陈设！）+ 4 盏暖光宫灯
+  const musicX = Math.min(width * 0.41, 5.45);
+  const musicZ = cz + depth * 0.12;
+  for (const side of [-1, 1]) {
+    const mx = cx + side * musicX;
+    craft.box([0.24, 2.05, 1.75], [mx, floorY + 1.025, musicZ], 0x5d231a); // 朱漆雕木乐架
+    craft.box([0.36, 0.18, 1.95], [mx, floorY + 2.06, musicZ], 0xd4a43e); // 鎏金架顶
+    craft.box([0.48, 0.16, 1.98], [mx, floorY + 0.08, musicZ], 0x3b2416); // 架座
+    for (let bi = -2; bi <= 2; bi++) {
+      const bz = musicZ + bi * 0.30;
+      if (side < 0) {
+        // 西侧青铜编钟（上下两层）
+        craft.cyl(0.06, 0.095, 0.32, [mx, floorY + 1.56, bz], 0x546e60, 8);
+        craft.cyl(0.075, 0.115, 0.38, [mx, floorY + 0.92, bz], 0x4b6456, 8);
+      } else {
+        // 东侧青玉编磬
+        craft.box([0.04, 0.22, 0.22], [mx, floorY + 1.54, bz], 0x7da49a, [0.35, 0, 0]);
+        craft.box([0.04, 0.26, 0.24], [mx, floorY + 0.94, bz], 0x6c948a, [0.35, 0, 0]);
+      }
+    }
+    pushCol(mx, floorY, musicZ, 0.65, 2.2, 2.05);
+  }
+
+  for (const lx of [-width * 0.24, width * 0.24]) {
+    for (const lz of [cz - depth * 0.12, cz + depth * 0.20]) {
+      addInteriorPalaceLantern(g, craft, cx + lx, floorY + height - 0.18, lz, 0.95);
+    }
+  }
+  craft.flush();
+
+  // 殿侧肃立侍礼儒生
+  mountInteriorFigure(
+    g,
+    [cx - Math.min(3.35, width * 0.24), floorY + 0.05, cz + depth * 0.16],
+    0.65,
+    { role: 'scholar', height: 1.74, face: { preset: 'scholar_young' }, seed: 781 },
+    { archetype: 'song-scholar', role: 'scholar', robeColor: 0x3c5f68, tintStrength: 0.85, height: 1.74, pose: 'idle', seed: 781, dnaOverrides: { beardStyle: 0, propType: 'none' } },
+  );
+
+  if (withPointLight) {
+    const pt = new THREE.PointLight(0xffd68c, 26.0, 32.0, 1.35);
+    pt.position.set(cx, floorY + height - 0.92, cz + 0.35);
+    g.add(pt);
+  }
+  return g;
+}

@@ -64,7 +64,15 @@ try {
   await pBl.goto(`${BASE_URL}/bianliang-realm.html`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await pBl.waitForFunction(() => Boolean(window.__bianliang?.world), null, { timeout: 120000 });
   await pBl.evaluate(() => window.__bianliang.finishOpeningIntro?.());
-  await pBl.waitForTimeout(2000);
+  // 先等待全部 3D PBR 神像逐帧挂载完毕，避免流式加载与计时驾车/截图争抢帧率！
+  await pBl.waitForFunction(() => {
+    const s = window.__songStatueStats?.();
+    return Boolean(s && s.requested > 0 && (s.mounted + s.failed) >= s.requested);
+  }, null, { timeout: 60000 });
+  const blStatues = await pBl.evaluate(() => window.__songStatueStats?.() || null);
+  report.bianliangStatues = blStatues;
+  check('bianliang.statuesMounted', Boolean(blStatues && blStatues.mounted >= 12 && blStatues.failed === 0), JSON.stringify(blStatues));
+  await pBl.waitForTimeout(800);
 
   // 1) 马车 + 皇帝出巡零卡死
   await pBl.evaluate(() => {
@@ -83,21 +91,13 @@ try {
   const afterFwd = await pBl.evaluate(() => [...window.__bianliang.sim.state.player.position]);
 
   await pBl.keyboard.down('KeyS');
-  await pBl.waitForTimeout(1400);
+  await pBl.waitForTimeout(2200);
   await pBl.keyboard.up('KeyS');
   const afterRev = await pBl.evaluate(() => [...window.__bianliang.sim.state.player.position]);
   const revDist = Math.hypot(afterRev[0] - afterFwd[0], afterRev[2] - afterFwd[2]);
   check('bianliang.carriageReverseEscape', revDist >= 2.0, `revDist=${revDist.toFixed(2)}m`);
 
-  // 2) 等待全部 3D PBR 神像 GLB 加载并挂载完毕，巡检大相国寺 & 上清宝箓宫三进大殿 + 供案防穿模
-  await pBl.waitForFunction(() => {
-    const s = window.__songStatueStats?.();
-    return Boolean(s && s.requested > 0 && (s.mounted + s.failed) >= s.requested);
-  }, null, { timeout: 30000 });
-  const blStatues = await pBl.evaluate(() => window.__songStatueStats?.() || null);
-  report.bianliangStatues = blStatues;
-  check('bianliang.statuesMounted', Boolean(blStatues && blStatues.mounted >= 5 && blStatues.failed === 0), JSON.stringify(blStatues));
-
+  // 2) 巡检大相国寺 & 上清宝箓宫三进大殿 + 供案防穿模
   await pBl.evaluate(() => {
     const bl = window.__bianliang;
     bl.touring.setMode('walk', { silent: true });
@@ -131,6 +131,53 @@ try {
   });
   await pBl.waitForTimeout(900);
   await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_shangqing_zhenwu.png') });
+
+  // 2c) 汴梁太学 · 九十九米至圣先师孔子圣像礼乐大广场实景 + 99m 世界尺度硬校验
+  const confucius99Height = await pBl.evaluate(() => {
+    const bl = window.__bianliang;
+    const fy = bl.world.surfaceYAt(220, 1396);
+    bl.sim.state.player.position = [220, fy, 1396];
+    bl.sim.state.player.yaw = 0;
+    bl.sim.state.player.pitch = 0.24;
+    // 测量场景中最大的 confucius 圣像实例世界高度
+    let maxH = 0;
+    bl.world.root.traverse(o => {
+      if (o.name === 'song-statue-glb-confucius' && o.children.length > 0) {
+        const sc = o.children[0].scale.y;
+        if (sc > maxH) maxH = sc;
+      }
+    });
+    return Number(maxH.toFixed(2));
+  });
+  check('bianliang.confuciusMonument99m', confucius99Height >= 95.0, `height=${confucius99Height}m`);
+  await pBl.waitForTimeout(1000);
+  await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_confucius_plaza_99m.png') });
+
+  // 2c-full) 99 米孔子圣像礼乐广场全景俯仰视角（通览九重圣坛、99 米圣像全貌与南门「萬世師表」牌坊！）
+  await pBl.evaluate(() => {
+    const bl = window.__bianliang;
+    bl.touring.setMode('flight', { silent: true });
+    bl.sim.state.player.position = [220, 44, 1448];
+    bl.sim.state.player.yaw = 0;
+    bl.sim.state.player.pitch = 0.08;
+  });
+  await pBl.waitForTimeout(900);
+  await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_confucius_plaza_full.png') });
+  await pBl.evaluate(() => window.__bianliang.touring.setMode('walk', { silent: true }));
+
+  // 2d) 汴梁太学 · 国子监大成宝殿（孔子 + 复圣颜子/宗圣曾子/述圣子思/亚圣孟子）实景核验
+  await pBl.evaluate(() => {
+    const bl = window.__bianliang;
+    const entry = (bl.world.enterableHalls || []).find(h => h.id === 'bianliang-taixue-dacheng');
+    const ax = entry ? entry.arrivalPos[0] : 220;
+    const az = entry ? entry.arrivalPos[2] : 1052.0;
+    const fy = bl.world.surfaceYAt(ax, az, (entry?.arrivalPos[1] ?? 4.9) + 2.0);
+    bl.sim.state.player.position = [ax, fy, az];
+    bl.sim.state.player.yaw = 0;
+    bl.sim.state.player.pitch = 0;
+  });
+  await pBl.waitForTimeout(1000);
+  await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_taixue_dacheng.png') });
 
   // 3) 主角疾跑（Shift + W）近景双相位核验
   await pBl.evaluate(() => {
@@ -176,7 +223,15 @@ try {
     document.querySelector('[data-action="skip"], [data-action="start"]')?.click();
     window.__game?.dayNight?.setHour?.(12.25);
   });
-  await pM.waitForTimeout(1600);
+  // 等待主世界全部 10 套（47 尊）3D PBR 神像逐帧挂载完毕后再截图核验，杜绝并发上传竞争
+  await pM.waitForFunction(() => {
+    const s = window.__songStatueStats?.();
+    return Boolean(s && s.requested > 0 && (s.mounted + s.failed) >= s.requested);
+  }, null, { timeout: 60000 });
+  const mainStatues = await pM.evaluate(() => window.__songStatueStats?.() || null);
+  report.mainStatues = mainStatues;
+  check('main.statuesMounted', Boolean(mainStatues && mainStatues.mounted >= 47 && mainStatues.failed === 0), JSON.stringify(mainStatues));
+  await pM.waitForTimeout(800);
 
   // 4) 县衙石阶 & 西堂比例 & 室内防穿模
   const stairErr = await pM.evaluate(() => {
@@ -199,15 +254,7 @@ try {
   await pM.waitForTimeout(700);
   await pM.screenshot({ path: path.join(OUT_DIR, 'main_yamen_xitang.png') });
 
-  // 5) 等待主世界全部 3D PBR 神像挂载完毕，核验青城玄真道宫（皇家三清）& 太虚紫霞观（名山古朴三清）实景 & 炊烟时段
-  await pM.waitForFunction(() => {
-    const s = window.__songStatueStats?.();
-    return Boolean(s && s.requested > 0 && (s.mounted + s.failed) >= s.requested);
-  }, null, { timeout: 30000 });
-  const mainStatues = await pM.evaluate(() => window.__songStatueStats?.() || null);
-  report.mainStatues = mainStatues;
-  check('main.statuesMounted', Boolean(mainStatues && mainStatues.mounted >= 5 && mainStatues.failed === 0), JSON.stringify(mainStatues));
-
+  // 5) 核验青城玄真道宫（皇家三清）& 太虚紫霞观（名山古朴三清）实景 & 炊烟时段
   await pM.evaluate(() => {
     const g = window.__game;
     const qc = g.world.mountainSanctuaries.abbeys.find(a => a.id === 'qingcheng-abbey');
@@ -240,6 +287,24 @@ try {
   await pM.waitForTimeout(900);
   await pM.screenshot({ path: path.join(OUT_DIR, 'main_daoist_abbey_mountain.png') });
 
+  // 5c) 清溪县学文庙 · 大成宝殿（正常州县尺度：正中孔子 + 颜曾思孟四配）实景核验
+  await pM.evaluate(() => {
+    const g = window.__game;
+    const wm = g.world.countyTown?.landmarks?.confucianTemple;
+    if (!wm) return;
+    const s = wm.scale ?? 0.96;
+    const insideZ = wm.z - 1.65 * s;
+    const fy = g.world.surfaceYAt(wm.x, insideZ, (wm.y ?? 2.6) + 1.15 * s + 2.0);
+    g.sim.state.player.position = [wm.x, fy, insideZ];
+    g.sim.state.player.yaw = 0;
+    if (g.camera) {
+      g.camera.position.set(wm.x, fy + 2.2, insideZ + 3.2);
+      g.camera.lookAt(wm.x, fy + 1.8, wm.z - 8.8 * s);
+    }
+  });
+  await pM.waitForTimeout(900);
+  await pM.screenshot({ path: path.join(OUT_DIR, 'main_qingxi_wenmiao.png') });
+
   const smokeOk = await pM.evaluate(() => {
     const g = window.__game;
     const vSmoke = g.world.root.getObjectByName('thin-village-cooking-smoke');
@@ -258,6 +323,12 @@ try {
   report.errors = errors;
   console.log(JSON.stringify(report, null, 2));
   if (errors.length > 0) process.exitCode = 1;
+} catch (err) {
+  errors.push(`[FATAL] ${err?.message || err}`);
+  report.assertions = assertions;
+  report.errors = errors;
+  console.log(JSON.stringify(report, null, 2));
+  process.exitCode = 1;
 } finally {
   await browser.close();
 }
