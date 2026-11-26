@@ -428,7 +428,8 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
       type: 'heightfield',
       min: [-2800, -14, -2800],
       max: [2800, 260, 2800],
-      heightAt: (x, z) => groundAt(x, z),
+      // 同步实际渲染的 10m 三角地形网格 meshGroundAt 与解析高程，彻底杜绝低空御剑钻入河岸/湖岸绿坡与繁台！
+      heightAt: (x, z) => (groundAt.meshGroundAt ? Math.max(groundAt.meshGroundAt(x, z), groundAt(x, z)) : groundAt(x, z)),
     });
 
     const waterGeo = new THREE.PlaneGeometry(5640, 5640, 1, 1);
@@ -1515,7 +1516,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     solidGrounder,
   });
   // 全城动态烟火氛围：1,400+ 水岸芦苇菖蒲 + 260 盏东京夜市河灯 + 180 缕随风炊烟古刹青烟 + 汴河纤夫拉纤队！
-  const atmosphereFX = createBianliangAtmosphereFX({ parent: dynamicGroup, groundAt, previewMode });
+  const atmosphereFX = createBianliangAtmosphereFX({ parent: dynamicGroup, groundAt, surfaceYAt: livingCrowd.surfaceYAt, previewMode });
 
   // 大宋教坊司中庭汉白玉荷花池水域判定（排除中央八角霓裳露台与南北玉桥）
   const isInJiaofangLotusPool = (x, z) => {
@@ -1525,31 +1526,38 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     return true;
   };
 
-  // 汴梁全域统一表面/水深单一真源（isWalkWaterAt / walkWaterYAt / surfaceYAt 共享同一份判定口径，根除水沟/桥头口径分叉！）
+  // 汴梁全域统一表面/水深单一真源（与实际渲染 10m 三角地形 meshGroundAt + 实心石驳岸/桥面 100% 同步，根除河边/湖边主角钻地与浮空！）
   const sampleSurfaceProfile = (x, z) => {
     const inPalaceCanal = Boolean(groundAt.isInPalaceCanal?.(x, z, -0.25));
     const inYujieDitch = Boolean(livingCrowd.waterGuard?.isInYujieDitch?.(x, z, -0.36));
     const inUrbanCreek = Boolean(groundAt.isInUrbanCreek?.(x, z, -0.35));
     const inLotusPool = isInJiaofangLotusPool(x, z);
-    const inMainWater = Boolean(groundAt.isWater(x, z, 0));
-
-    const isWalkWater = inMainWater || inYujieDitch || inPalaceCanal || inUrbanCreek || inLotusPool;
-    const waterY = inPalaceCanal
-      ? 3.68
-      : ((inYujieDitch || inLotusPool) ? 2.96 : (inUrbanCreek ? 2.94 : 0.0));
+    const meshY = groundAt.meshGroundAt ? groundAt.meshGroundAt(x, z) : groundAt(x, z);
 
     const archY = sampleWalkableArchitectureY(x, z);
     const canalBridgeY = sampleCanalFootbridgeY(x, z);
+    const onRaisedWater = inYujieDitch || inPalaceCanal || inUrbanCreek || inLotusPool;
+
+    // 1) 抬升景观水域（内金水河 3.68m / 双御沟 2.96m / 城内小河 2.94m / 教坊司荷花池 2.96m）及桥梁/露台优先判定
     let surfaceY;
+    let isWalkWater = false;
+    let waterY = 0.0;
+
     if (canalBridgeY > -100) {
       surfaceY = Math.max(archY, canalBridgeY);
+      if (onRaisedWater) {
+        isWalkWater = true;
+        waterY = inPalaceCanal ? 3.68 : ((inYujieDitch || inLotusPool) ? 2.96 : 2.94);
+      }
     } else if (x >= -1676 && x <= -1526 && Math.abs(z - 385) <= 4.0) {
       // 金明池东岸「骆驼虹仙桥」
       const t = (x - (-1676)) / 150;
       surfaceY = Math.max(archY, 2.72 + Math.sin(t * Math.PI) * 5.2 + 0.08);
+      isWalkWater = meshY < 0.08;
     } else if (x >= -1664 && x <= -1524 && Math.abs(z - 700) <= 3.6) {
       // 琼林苑东岸平拱石桥
       surfaceY = Math.max(archY, 2.90);
+      isWalkWater = meshY < 0.08;
     } else if (Math.hypot(x - 335, z - (-4)) <= 8.8) {
       // 大宋教坊司「霓裳露臺」八角大戏台
       surfaceY = Math.max(archY, BIANLIANG_SPEC.cityGroundY + 1.34);
@@ -1557,21 +1565,43 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
       const t = 1 - (Math.abs(z - (-4)) - 8.2) / 5.8;
       surfaceY = Math.max(archY, BIANLIANG_SPEC.cityGroundY + 0.18 + t * 1.16);
     } else if (inLotusPool) {
+      isWalkWater = true;
+      waterY = 2.96;
       surfaceY = Math.max(archY, BIANLIANG_SPEC.cityGroundY - 0.08);
     } else if (inYujieDitch) {
+      isWalkWater = true;
+      waterY = 2.96;
       surfaceY = Math.max(archY, 2.54);
     } else if (inPalaceCanal && livingCrowd.waterGuard?.isOnForbiddenWater(x, z, 0)) {
+      isWalkWater = true;
+      waterY = 3.68;
       surfaceY = Math.max(archY, 3.22);
     } else if (inUrbanCreek && livingCrowd.waterGuard?.isOnForbiddenWater(x, z, 0)) {
+      isWalkWater = true;
+      waterY = 2.94;
       surfaceY = Math.max(archY, 2.48);
     } else if (archY > 0.5) {
       const baseSurf = livingCrowd.surfaceYAt(x, z);
       surfaceY = archY > baseSurf ? archY : baseSurf;
-    } else if (inMainWater && livingCrowd.waterGuard?.isOnForbiddenWater(x, z, 0)) {
-      surfaceY = groundAt(x, z);
     } else {
+      // 2) 四大干河/护城河/大小湖泊与自然岸坡：以实景渲染地形 meshY + 实心桥面/驳岸为唯一真源！
+      //    - 若上方有实心桥梁或石驳岸/纤道承托（baseSurf >= 0.45 且显著高于水面/斜坡）：稳立干岸或桥面；
+      //    - 否则只要可见绿坡 meshY >= 0.08：稳立可见地形斜坡 (meshY + 0.02)，绝不钻入绿坡之下！
+      //    - 仅当可见地形真正沉于 y=0 水面之下 (meshY < 0.08) 且无桥/石驳岸承托时，无缝切入踏水凌波！
+      const onBridge = Boolean(livingCrowd.waterGuard?.isOnMainBridge?.(x, z, 0.1) || livingCrowd.waterGuard?.isOnGardenBridge?.(x, z));
       const baseSurf = livingCrowd.surfaceYAt(x, z);
-      surfaceY = archY > baseSurf ? archY : baseSurf;
+      const hasSolidBank = baseSurf > meshY + 0.25 && baseSurf >= 0.45;
+      if (onBridge || hasSolidBank) {
+        surfaceY = Math.max(archY, baseSurf);
+        isWalkWater = meshY < 0.08;
+      } else if (meshY >= 0.08) {
+        surfaceY = Math.max(archY, baseSurf, meshY + 0.02);
+        isWalkWater = false;
+      } else {
+        isWalkWater = true;
+        waterY = 0.0;
+        surfaceY = Math.min(meshY, -0.20);
+      }
     }
     return { surfaceY, isWalkWater, waterY, onDryBridgeOrArch: isWalkWater && surfaceY > waterY + 0.18 };
   };
@@ -2501,8 +2531,53 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     }
   };
 
+  // 实时主角与全城人物/舞姬/乐师/纤夫/马车碰撞分离（彻底消除主角穿人！）
+  const _actorWorldTmp = new THREE.Vector3();
+  const resolveHeroActorCollision = (x, y, z, heroRadius = 0.34) => {
+    const res = livingCrowd.resolveHeroActorCollision
+      ? livingCrowd.resolveHeroActorCollision(x, y, z, heroRadius)
+      : { hit: false, x, z };
+    let cx = res.x, cz = res.z, hit = res.hit;
+    const pushCircle = (ox, oy, oz, otherR) => {
+      if (Math.abs(oy - y) > 1.55) return;
+      const minD = heroRadius + otherR;
+      const dx = cx - ox, dz = cz - oz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= minD * minD) return;
+      hit = true;
+      if (d2 > 1e-6) {
+        const d = Math.sqrt(d2);
+        const push = (minD - d) + 0.008;
+        cx += (dx / d) * push;
+        cz += (dz / d) * push;
+      } else {
+        cx += minD;
+      }
+    };
+    // 1) 教坊司霓裳露臺四舞姬与四部乐工
+    if (Math.abs(cx - 335) < 16 && Math.abs(cz + 10) < 20) {
+      for (let i = 0; i < jiaofangDancers.length; i++) {
+        jiaofangDancers[i].group.getWorldPosition(_actorWorldTmp);
+        pushCircle(_actorWorldTmp.x, _actorWorldTmp.y, _actorWorldTmp.z, 0.34);
+      }
+      for (let i = 0; i < jiaofangMusicians.length; i++) {
+        jiaofangMusicians[i].group.getWorldPosition(_actorWorldTmp);
+        pushCircle(_actorWorldTmp.x, _actorWorldTmp.y, _actorWorldTmp.z, 0.38);
+      }
+    }
+    // 2) 汴河东郊 16 名纤夫
+    const pullers = atmosphereFX?.pullerSpecs;
+    if (pullers && cx > 1150) {
+      for (let i = 0; i < pullers.length; i++) {
+        const ps = pullers[i];
+        pushCircle(ps.x, ps.y, ps.z, 0.36);
+      }
+    }
+    return { hit, x: cx, z: cz };
+  };
+
   let lastLanternNf = -1;
-  const update = (dt, time, nightFactor = 0, camPos = null, timeState = null) => {
+  const update = (dt, time, nightFactor = 0, camPos = null, timeState = null, heroPos = null) => {
     const nf = THREE.MathUtils.clamp(nightFactor, 0, 1);
     waterMat.uniforms.uTime.value = time;
     waterMat.uniforms.uNightFactor.value = nf;
@@ -2867,7 +2942,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
         if (wc.mesh.boundingSphere) wc.mesh.boundingSphere.copy(wc.origSphere);
       }
     }
-    livingCrowd.update(dt, time, nf, gateControllers, camPos, timeState, imperialProcession.state);
+    livingCrowd.update(dt, time, nf, gateControllers, camPos, timeState, imperialProcession.state, heroPos);
     songBuildingInstancer.update(camPos, {
       isStreetLevel: hasCam ? (camPos.y ?? 20) < 24 : false,
       isFastFlight: false,
@@ -3015,6 +3090,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     isWalkWaterAt,
     walkWaterYAt,
     isBlockedDynamic,
+    resolveHeroActorCollision,
     colliders,
     buildings,
     groundChecks,

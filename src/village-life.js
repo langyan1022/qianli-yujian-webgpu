@@ -165,8 +165,13 @@ function windMaterial(){
   return createVillagePlantWindTSLMaterial();
 }
 
-export function createVillageLife(parent,{groundAt,buildings,roads,surfaces,colliders}){
+export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roads,surfaces,colliders}){
   const root=new THREE.Group();root.name='living-villages-and-meadows';parent.add(root);
+  const sampleSurface=(x,z)=>{
+    const base=surfaceYAt?surfaceYAt(x,z):groundAt(x,z);
+    const arch=sampleWalkableArchitectureY(x,z);
+    return Math.max(base,arch??-16);
+  };
   const windTime={value:0};let elapsed=0,seed=414971;
   const random=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
   const GRID=32,cellKey=(cx,cz)=>cx*65536+cz;
@@ -356,8 +361,7 @@ export function createVillageLife(parent,{groundAt,buildings,roads,surfaces,coll
   const workers=[];
   for(const building of buildings.filter((_,index)=>index%3===0)){
     const angle=building.group.rotation.y,front=building.group.scale.x*2.1+1.75,x=building.group.position.x+Math.sin(angle)*front,z=building.group.position.z+Math.cos(angle)*front;
-    const archY=sampleWalkableArchitectureY(x,z);
-    const ground=Math.max(groundAt(x,z),archY??-16);
+    const ground=sampleSurface(x,z);
     if(ground<.5||buildingAt(x,z,.75)||onRoad(x,z))continue;
     const actor=new THREE.Group();actor.name='courtyard-basket-worker';actor.position.set(x,ground,z);actor.userData={working:true,carrying:false,phase:random(),heading:Math.PI*.5};root.add(actor);villagers.push(actor);workers.push(actor);
   }
@@ -516,9 +520,8 @@ export function createVillageLife(parent,{groundAt,buildings,roads,surfaces,coll
             const a=data.path.points[segment-1],b=data.path.points[segment],span=data.path.distances[segment]-data.path.distances[segment-1],mix=span>0?(distance-data.path.distances[segment-1])/span:0;
             const x=THREE.MathUtils.lerp(a[0],b[0],mix),z=THREE.MathUtils.lerp(a[2],b[2],mix),direction=forward?1:-1,target=Math.atan2((b[0]-a[0])*direction,(b[2]-a[2])*direction);
             const roadHeight=data.path.heightAt?data.path.heightAt(x,z):-16;
-            const archY=sampleWalkableArchitectureY(x,z);
             const lerpY=data.path.heightAt?THREE.MathUtils.lerp(a[1],b[1],mix):-16;
-            actor.position.set(x,Math.max(groundAt(x,z),roadHeight,archY??-16,lerpY)+.015,z);
+            actor.position.set(x,Math.max(sampleSurface(x,z),roadHeight,lerpY)+.015,z);
             data.heading+=Math.atan2(Math.sin(target-data.heading),Math.cos(target-data.heading))*(dt>0?1-Math.exp(-dt*4):1);
           }
           actor.rotation.y=data.heading;
@@ -608,9 +611,8 @@ export function createVillageLife(parent,{groundAt,buildings,roads,surfaces,coll
         const a=data.path.points[segment-1],b=data.path.points[segment],span=data.path.distances[segment]-data.path.distances[segment-1],mix=span>0?(distance-data.path.distances[segment-1])/span:0;
         const x=THREE.MathUtils.lerp(a[0],b[0],mix),z=THREE.MathUtils.lerp(a[2],b[2],mix),direction=forward?1:-1,target=Math.atan2((b[0]-a[0])*direction,(b[2]-a[2])*direction);
         const roadHeight=data.path.heightAt?data.path.heightAt(x,z):-16;
-        const archY=sampleWalkableArchitectureY(x,z);
         const lerpY=data.path.heightAt?THREE.MathUtils.lerp(a[1],b[1],mix):-16;
-        actor.position.set(x,Math.max(groundAt(x,z),roadHeight,archY??-16,lerpY)+.025,z);data.heading+=Math.atan2(Math.sin(target-data.heading),Math.cos(target-data.heading))*(dt>0?1-Math.exp(-dt*4):1);
+        actor.position.set(x,Math.max(sampleSurface(x,z),roadHeight,lerpY)+.025,z);data.heading+=Math.atan2(Math.sin(target-data.heading),Math.cos(target-data.heading))*(dt>0?1-Math.exp(-dt*4):1);
       }
       actor.rotation.y=data.heading;actor.updateMatrix();
       const gait=Math.sin(elapsed*2.45+index)*walking,bob=Math.abs(gait)*.018,w=data.working?(.24+.14*Math.sin(elapsed*1.1+data.phase*TAU)):0;
@@ -674,7 +676,21 @@ export function createVillageLife(parent,{groundAt,buildings,roads,surfaces,coll
     if(dt===0&&!smokeChanged)return;
     elapsed+=dt;windTime.value=elapsed;render(dt,viewerPos);
   }
+  const resolveActorCollision=(x,y,z,heroRadius=0.34)=>{
+    let cx=x,cz=z,hit=false;
+    const minD=heroRadius+0.32,minD2=minD*minD;
+    for(let i=0;i<villagers.length;i++){
+      const p=villagers[i].position;
+      if(Math.abs(p.y-y)>1.55)continue;
+      const dx=cx-p.x,dz=cz-p.z,d2=dx*dx+dz*dz;
+      if(d2>=minD2)continue;
+      hit=true;
+      if(d2>1e-6){const d=Math.sqrt(d2),push=(minD-d)+0.008;cx+=(dx/d)*push;cz+=(dz/d)*push;}
+      else cx+=minD;
+    }
+    return {hit,x:cx,z:cz};
+  };
   render(0,null);
-  return {root,update,villagers,workers,paths,grass,reeds,flowers,forest,bamboo,vegetation,smoke,smokeSources,windTime,actorMeshes};
+  return {root,update,resolveActorCollision,villagers,workers,paths,grass,reeds,flowers,forest,bamboo,vegetation,smoke,smokeSources,windTime,actorMeshes};
 }
 

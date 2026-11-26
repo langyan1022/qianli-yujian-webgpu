@@ -77,7 +77,7 @@ function buildTowPullerGeometry() {
   return merged;
 }
 
-export function createBianliangAtmosphereFX({ parent, groundAt, previewMode = false }) {
+export function createBianliangAtmosphereFX({ parent, groundAt, surfaceYAt = null, previewMode = false }) {
   const rng = createRng(9601127);
   const fxRoot = new THREE.Group();
   fxRoot.name = 'bianliang-atmosphere-fx';
@@ -321,11 +321,11 @@ export function createBianliangAtmosphereFX({ parent, groundAt, previewMode = fa
       const cz = groundAt.bianRiverCenterZ(px);
       const hw = groundAt.bianRiverHalfWAt ? groundAt.bianRiverHalfWAt(px) : 24;
       const pz = cz + tg.side * (hw + 4.4);
-      const py = Math.max(2.6, groundAt(px, pz));
+      const py = surfaceYAt ? surfaceYAt(px, pz) : Math.max(2.6, groundAt(px, pz));
       const slope = (groundAt.bianRiverCenterZ(px + 2) - cz) * 0.5;
       const yaw = (tg.dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5) - Math.atan(slope);
       pullerSpecs.push({ x: px, y: py, z: pz, yaw, phase: k * 0.65 });
-      pts.push(new THREE.Vector3(px, py + 1.15, pz));
+      pts.push(new THREE.Vector3(px, py + 1.02, pz));
     }
     // 将队尾纤绳斜牵至河道内漕船桅杆方向
     const tailX = tg.startX + tg.count * 4.2 + 12;
@@ -352,7 +352,7 @@ export function createBianliangAtmosphereFX({ parent, groundAt, previewMode = fa
     const ps = pullerSpecs[i];
     dummy.position.set(ps.x, ps.y, ps.z);
     dummy.rotation.set(0, ps.yaw, 0);
-    dummy.scale.setScalar(1.36);
+    dummy.scale.setScalar(1.06);
     dummy.updateMatrix();
     pullerInst.setMatrixAt(i, dummy.matrix);
     tmpColor.setHex(i % 2 === 0 ? 0x9b8668 : 0x6f7e86);
@@ -471,7 +471,7 @@ export function createBianliangAtmosphereFX({ parent, groundAt, previewMode = fa
       const heave = Math.sin(time * 2.8 + ps.phase) * 0.07;
       dummy.position.set(ps.x, ps.y + Math.abs(heave) * 0.3, ps.z);
       dummy.rotation.set(heave, ps.yaw, 0);
-      dummy.scale.setScalar(1.36);
+      dummy.scale.setScalar(1.06);
       dummy.updateMatrix();
       pullerInst.setMatrixAt(i, dummy.matrix);
     }
@@ -483,6 +483,7 @@ export function createBianliangAtmosphereFX({ parent, groundAt, previewMode = fa
   return {
     root: fxRoot,
     update,
+    pullerSpecs,
     stats: {
       reeds: reedCount,
       riverLanterns: lanternCount,

@@ -2084,7 +2084,30 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     }
   }
 
-  const villageLife = createVillageLife(root, { groundAt, buildings, roads, surfaces, colliders });
+  // 统一主世界单一真相可行走表面高程查询（涵括：地形、主虹桥、三大城池 60+ 拱桥/石阶/驳岸、武侠奇观及全部建筑踏道/月台！）
+  // 提前在创建 villageLife 之前声明，确保锦溪水城/云朔山城/清溪县城全部乡村行人 100% 稳立石街台面零陷地！
+  const surfaceYAt = (x, z, refY = Infinity) => {
+    const gy = groundAt(x, z);
+    const onMainBridge = x >= -367 && x <= -255 && Math.abs(z - bz) <= 2.35;
+    const brY = onMainBridge ? heightAt(x) : -Infinity;
+    let cityY = -Infinity;
+    if (x >= 20 && x <= 340 && z >= 750 && z <= 1040 && countyTown?.walkSurfaceYAt) {
+      cityY = Math.max(cityY, countyTown.walkSurfaceYAt(x, z, { allowWater: true }));
+    }
+    if (x >= 4080 && x <= 4640 && z >= 770 && z <= 1250 && waterCity?.walkSurfaceYAt) {
+      cityY = Math.max(cityY, waterCity.walkSurfaceYAt(x, z, { allowWater: true }));
+    }
+    if (northernFrontier?.walkSurfaceYAt && ((x >= -2820 && x <= -2380 && z >= -1840 && z <= -1380) || x <= -8400 || x >= 7900)) {
+      cityY = Math.max(cityY, northernFrontier.walkSurfaceYAt(x, z, { allowWater: true }));
+    }
+    if (wuxiaWonders?.walkSurfaceYAt) {
+      cityY = Math.max(cityY, wuxiaWonders.walkSurfaceYAt(x, z));
+    }
+    const archY = sampleWalkableArchitectureY(x, z, refY);
+    return Math.max(gy, brY, cityY, archY);
+  };
+
+  const villageLife = createVillageLife(root, { groundAt, surfaceYAt, buildings, roads, surfaces, colliders });
   const livingWorld = createSongLivingWorld({
     root,
     groundAt,
@@ -3398,33 +3421,49 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   // 汇总主世界全部官道与城街路权走廊供 CI 与动态校验共享！
   roadCorridorGuard.ingestWorldRoads(roads, 1.0);
 
-  // 统一主世界单一真相可行走表面高程查询（涵括：地形、主虹桥、三大城池 60+ 拱桥/石阶/驳岸、武侠奇观及全部建筑踏道/月台！）
-  const surfaceYAt = (x, z, refY = Infinity) => {
-    const gy = groundAt(x, z);
-    const onMainBridge = x >= -367 && x <= -255 && Math.abs(z - bz) <= 2.35;
-    const brY = onMainBridge ? heightAt(x) : -Infinity;
-    let cityY = -Infinity;
-    if (x >= 20 && x <= 340 && z >= 750 && z <= 1040 && countyTown?.walkSurfaceYAt) {
-      cityY = Math.max(cityY, countyTown.walkSurfaceYAt(x, z, { allowWater: true }));
+  // 主角与主世界全量村民、三大城池市井人潮、车马及沿江洲渚行人实时碰撞分离（根除主角穿人！）
+  const resolveHeroActorCollision = (x, y, z, heroRadius = 0.34) => {
+    let cx = x, cz = z, hit = false;
+    const pushCircle = (ox, oy, oz, otherR) => {
+      if (Math.abs(oy - y) > 1.55) return;
+      const minD = heroRadius + otherR;
+      const dx = cx - ox, dz = cz - oz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= minD * minD) return;
+      hit = true;
+      if (d2 > 1e-6) {
+        const d = Math.sqrt(d2);
+        const push = (minD - d) + 0.008;
+        cx += (dx / d) * push;
+        cz += (dz / d) * push;
+      } else {
+        cx += minD;
+      }
+    };
+    if (villageLife?.resolveActorCollision) {
+      const r1 = villageLife.resolveActorCollision(cx, y, cz, heroRadius);
+      if (r1.hit) { hit = true; cx = r1.x; cz = r1.z; }
     }
-    if (x >= 4080 && x <= 4640 && z >= 770 && z <= 1250 && waterCity?.walkSurfaceYAt) {
-      cityY = Math.max(cityY, waterCity.walkSurfaceYAt(x, z, { allowWater: true }));
+    if (livingWorld?.resolveActorCollision) {
+      const r2 = livingWorld.resolveActorCollision(cx, y, cz, heroRadius);
+      if (r2.hit) { hit = true; cx = r2.x; cz = r2.z; }
     }
-    if (northernFrontier?.walkSurfaceYAt && ((x >= -2820 && x <= -2380 && z >= -1840 && z <= -1380) || x <= -8400 || x >= 7900)) {
-      cityY = Math.max(cityY, northernFrontier.walkSurfaceYAt(x, z, { allowWater: true }));
+    for (let i = 0; i < riverWalkers.length; i++) {
+      const gp = riverWalkers[i].group?.position;
+      if (gp) pushCircle(gp.x, gp.y, gp.z, riverWalkers[i].isQuadruped ? 0.65 : 0.34);
     }
-    if (wuxiaWonders?.walkSurfaceYAt) {
-      cityY = Math.max(cityY, wuxiaWonders.walkSurfaceYAt(x, z));
+    for (let i = 0; i < southWalkers.length; i++) {
+      const gp = southWalkers[i].group?.position;
+      if (gp) pushCircle(gp.x, gp.y, gp.z, 0.34);
     }
-    const archY = sampleWalkableArchitectureY(x, z, refY);
-    return Math.max(gy, brY, cityY, archY);
+    return { hit, x: cx, z: cz };
   };
 
   update(0, 0, {});
   return {
     root, player, heroFill, colliders, waterMeshes, mats, update, setGrowth, boats,
     birds: ambient.birds, ambient, villageLife, livingWorld, collisionGuard, roadCorridorGuard,
-    surfaceYAt, bridge, landscape,
+    surfaceYAt, resolveHeroActorCollision, bridge, landscape,
     riverWalkers, riverRafts, riverLandmarkSites, sanitizedVertices,
     southShuttles, southWalkers, southBuoys, southVillageCenters,
     songVignettes, countyTown, marketTowns, pagodas, mountainSanctuaries, treasureShips, northernFrontier,

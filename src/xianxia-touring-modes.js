@@ -1053,6 +1053,7 @@ export function createXianxiaTouringController({
   isWaterAt,
   isWalkWaterAt = null,
   extraObstacleAt = null,
+  resolveActorCollision = null,
   maxBounds = [-2720, 2720, -2720, 2720],
   onToast = () => {},
   onModeChange = () => {},
@@ -1931,24 +1932,54 @@ export function createXianxiaTouringController({
         return !hitsSolidWall(tx, tz, wallCheckY, inAirForStep ? 0.42 : 0.46);
       };
 
-      // 多步细分防穿模滑移（杜绝疾步或帧波动时穿透薄院墙、桥栏、摊铺与闭合城门！）
+      // 多步细分防穿模滑移（杜绝疾步或帧波动时穿透薄院墙、桥栏、摊铺、闭合城门以及实景 NPC/车马！）
       let movedX = 0, movedZ = 0;
       const totalStep = Math.hypot(dx, dz);
       const subSteps = Math.max(1, Math.min(6, Math.ceil(totalStep / 0.28)));
       const subDx = dx / subSteps, subDz = dz / subSteps;
       for (let s = 0; s < subSteps; s++) {
-        let stepped = false;
+        let stepMovedX = 0, stepMovedZ = 0;
         if (Math.abs(subDx) > 1e-6 && canStepTo(p.position[0] + subDx, p.position[2])) {
           p.position[0] += subDx;
-          movedX += subDx;
-          stepped = true;
+          stepMovedX = subDx;
         }
         if (Math.abs(subDz) > 1e-6 && canStepTo(p.position[0], p.position[2] + subDz)) {
           p.position[2] += subDz;
-          movedZ += subDz;
-          stepped = true;
+          stepMovedZ = subDz;
         }
-        if (!stepped) break;
+        // 实时人物/车马实体碰撞分离：面向行人/甲士/舞姬/马车自然绕肩滑行，严禁主角穿人！
+        if (typeof resolveActorCollision === 'function') {
+          const sep = resolveActorCollision(p.position[0], stepFootY, p.position[2], 0.34);
+          if (sep && sep.hit) {
+            const sepSafe = !hitsSolidWall(sep.x, sep.z, stepFootY, 0.36)
+              && !hitsWalkablePlinthWall(sep.x, sep.z, stepFootY + (inAirForStep ? 0.18 : 0), 0.36);
+            if (sepSafe) {
+              stepMovedX += sep.x - p.position[0];
+              stepMovedZ += sep.z - p.position[2];
+              p.position[0] = sep.x;
+              p.position[2] = sep.z;
+            } else if (Math.abs(stepMovedX) > 1e-6 || Math.abs(stepMovedZ) > 1e-6) {
+              p.position[0] -= stepMovedX;
+              p.position[2] -= stepMovedZ;
+              stepMovedX = 0;
+              stepMovedZ = 0;
+            }
+          }
+        }
+        movedX += stepMovedX;
+        movedZ += stepMovedZ;
+        if (Math.abs(stepMovedX) < 1e-6 && Math.abs(stepMovedZ) < 1e-6 && totalStep > 1e-6) break;
+      }
+      // 静止站立时若遇过路行人/马车贴身逼近，亦按净空软推避让防穿身
+      if (totalStep <= 1e-6 && typeof resolveActorCollision === 'function') {
+        const sep = resolveActorCollision(p.position[0], stepFootY, p.position[2], 0.34);
+        if (sep && sep.hit) {
+          const sepOnWater = !curOnWaterRaw && isOnWaterSurface(sep.x, sep.z, stepFootY, maxStepUp);
+          if (!sepOnWater && !hitsSolidWall(sep.x, sep.z, stepFootY, 0.38)) {
+            p.position[0] = sep.x;
+            p.position[2] = sep.z;
+          }
+        }
       }
       // 若不慎身处障碍体边缘（例如圣驾仪仗临近或刚闭城门），自动沿最近空地轻柔推离防卡模
       if (hitsSolidWall(p.position[0], p.position[2], stepFootY, 0.36)) {

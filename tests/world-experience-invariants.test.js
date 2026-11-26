@@ -13,6 +13,7 @@ import {
   createSongArchPrimitiveBuilder,
   validateBuildingMetrics,
 } from '../src/song-metrics.js';
+import { sampleWalkableArchitectureY } from '../src/walkable-surfaces.js';
 
 // ============================================================================
 // 玩家体验级「世界不变量红线门禁」(World Experience Invariants Gate)
@@ -119,6 +120,20 @@ test('红线 2：主世界全卷建筑人机尺度合规、台阶零陷脚与可
   assert.equal(hitsAny(mainCols, [qc.x, qcFloor + 0.9, qc.z - 5.0], 0.38), false, '青城道宫三清宝殿门口必须畅通');
   assert.equal(hitsAny(mainCols, [qc.x, qcFloor + 0.9, qc.z - 8.9], 0.42), true, '青城道宫三清供案必须实心阻挡');
   assert.ok(Number.isFinite(qc.backHallFloorY) && qc.backHallFloorY > 0, '名山道宫必须具备后进玉皇宝阁台基');
+
+  // (d) 主世界主角防穿人 + 锦溪水城/云朔山城/村落行人零陷地审计（在汴梁构建重置全局可站立注册表之前独立校验！）
+  assert.equal(typeof mainWorld.resolveHeroActorCollision, 'function', '主世界必须暴露 resolveHeroActorCollision 主角防穿人接口');
+  const firstVil = mainWorld.villageLife.villagers[0];
+  assert.ok(firstVil, '主世界应存在活跃村民');
+  const mwSep = mainWorld.resolveHeroActorCollision(firstVil.position.x + 0.1, firstVil.position.y, firstVil.position.z + 0.1, 0.34);
+  assert.equal(mwSep.hit, true, '主世界主角贴近村民时必须触发实体防穿人分离');
+  assert.ok(Math.hypot(mwSep.x - firstVil.position.x, mwSep.z - firstVil.position.z) >= 0.60, '主世界主角不得穿透村民躯体');
+  let mwSunkVillagers = 0;
+  for (const v of mainWorld.villageLife.villagers) {
+    const sy = mainWorld.surfaceYAt(v.position.x, v.position.z, v.position.y + 1.5);
+    if (v.position.y < sy - 0.30) mwSunkVillagers++;
+  }
+  assert.equal(mwSunkVillagers, 0, `主世界锦溪/云朔/村落行人严禁陷地，发现 ${mwSunkVillagers} 名`);
 });
 
 test('红线 3：主世界乡村与市镇炊烟统一受做饭时段与降雨总线驱动', () => {
@@ -388,4 +403,63 @@ test('红线 9：全城真 3D 网格级防穿模审计（零半身陷台、零�
   });
   assert.equal(oversized, 0, `教坊司舞台人物不得超标巨人化，发现 ${oversized} 处`);
   assert.equal(floatingPlanks, 0, `教坊司舞台不得残留浮空穿胸方条水袖，发现 ${floatingPlanks} 处`);
+
+  // 4) 全城河边/湖边/繁台山丘主角防钻地与防浮空门禁 + 零落水/零钻坡行人门禁
+  const mg = bw.groundAt.meshGroundAt;
+  let heroBurrow = 0, heroFloat = 0, actBurrow = 0, actInVisWater = 0;
+  const bhSamples = [];
+  for (let x = -2000; x <= 2000; x += 24) {
+    for (let z = -1900; z <= 1900; z += 24) {
+      const prof = bw.sampleSurfaceProfile(x, z);
+      const meshY = mg(x, z);
+      const archY = sampleWalkableArchitectureY(x, z) ?? -99;
+      const heroY = (prof.isWalkWater && prof.surfaceY < prof.waterY + 0.16) ? prof.waterY + 0.14 : prof.surfaceY;
+      const solidAtBank = grounder.sampleSolidFloorY(x, z, Math.max(meshY, heroY), { maxClimbUp: 3.4, maxDropDown: 3.5 });
+      const solidBelow = grounder.findHighestSolidBelow(x, heroY, z);
+      const visBurrowFloor = Math.max(meshY, (solidAtBank !== null && solidAtBank < 3.48) ? solidAtBank : -99);
+      const visSupportFloor = Math.max(meshY, archY, solidBelow, 0);
+      if (heroY < visBurrowFloor - 0.35 && visBurrowFloor < 20) {
+        heroBurrow++;
+        if (bhSamples.length < 5) bhSamples.push(`BURROW@(${x},${z}):hero=${heroY.toFixed(2)}<vis=${visBurrowFloor.toFixed(2)}`);
+      }
+      if (!prof.isWalkWater && heroY > visSupportFloor + 0.55) {
+        heroFloat++;
+        if (bhSamples.length < 5) bhSamples.push(`FLOAT@(${x},${z}):hero=${heroY.toFixed(2)}>sup=${visSupportFloor.toFixed(2)}`);
+      }
+    }
+  }
+  assert.equal(heroBurrow, 0, `汴梁河岸/湖岸/繁台主角严禁钻地 (${heroBurrow}): ${bhSamples.join('; ')}`);
+  assert.equal(heroFloat, 0, `汴梁河岸/湖岸主角严禁悬空 (${heroFloat}): ${bhSamples.join('; ')}`);
+
+  bs.traverse(obj => {
+    if (!obj.visible || !obj.isInstancedMesh) return;
+    const nm = obj.name || '';
+    if (!/crowd|soldier|guard|citizen|scholar|merchant|lady|porter|hawker|child|official|attendant|fauna-/i.test(nm)) return;
+    if (/bird|crane|egret|mallard|koi|turtle|fish|gull|pigeon/i.test(nm)) return;
+    for (let i = 0; i < (obj.count ?? 0); i++) {
+      obj.getMatrixAt(i, m4);
+      m4.premultiply(obj.matrixWorld);
+      m4.decompose(pos, quat, scl);
+      if (scl.lengthSq() < 0.01 || pos.y < -500) continue;
+      const meshY = mg(pos.x, pos.z);
+      const solidY = grounder.sampleSolidFloorY(pos.x, pos.z, pos.y, { maxClimbUp: 2.0, maxDropDown: 2.0 });
+      if (pos.y < meshY - 0.25) {
+        actBurrow++;
+        if (bhSamples.length < 5) bhSamples.push(`ACT_BURROW:${nm}@(${pos.x.toFixed(1)},${pos.y.toFixed(2)},${pos.z.toFixed(1)})<mesh=${meshY.toFixed(2)}`);
+      }
+      if (meshY < 0.05 && (solidY === null || solidY < 0.2) && pos.y < 3.5) {
+        actInVisWater++;
+        if (bhSamples.length < 5) bhSamples.push(`ACT_WATER:${nm}@(${pos.x.toFixed(1)},${pos.y.toFixed(2)},${pos.z.toFixed(1)})`);
+      }
+    }
+  });
+  assert.equal(actBurrow, 0, `汴梁全城行人严禁钻地 (${actBurrow}): ${bhSamples.join('; ')}`);
+  assert.equal(actInVisWater, 0, `汴梁全城行人严禁落水/陷河床 (${actInVisWater}): ${bhSamples.join('; ')}`);
+
+  // 5) 汴梁主角防穿人实测（贴近点将台主将/街市行人必触发实体分离，严禁穿身！）
+  assert.equal(typeof bw.resolveHeroActorCollision, 'function', '汴梁世界必须暴露 resolveHeroActorCollision 主角防穿人接口');
+  const blCmdY = bw.surfaceYAt(-1562, 469.2);
+  const blSep = bw.resolveHeroActorCollision(-1562, blCmdY, 469.35, 0.34);
+  assert.equal(blSep.hit, true, '汴梁主角贴近将领/行人时必须触发实体防穿人分离');
+  assert.ok(Math.hypot(blSep.x - (-1562), blSep.z - 469.2) >= 0.60, '汴梁主角不得穿透人物躯体');
 });

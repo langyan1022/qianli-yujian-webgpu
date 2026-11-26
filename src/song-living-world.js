@@ -2910,9 +2910,71 @@ export function createSongLivingWorld({
     applyTransforms(elapsed, viewerPos, dt);
   }
 
+  // 主角与主世界市井人群、马车、骑士实时实体圆碰撞分离（包围圆早退 O(1)，彻底根除主角穿人穿车！）
+  const resolveActorCollision = (x, y, z, heroRadius = 0.34) => {
+    let cx = x, cz = z, hit = false;
+    const pushFromCircle = (ox, oy, oz, otherR) => {
+      if (Math.abs(oy - y) > 1.55) return;
+      const minD = heroRadius + otherR;
+      const dx = cx - ox, dz = cz - oz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= minD * minD) return;
+      hit = true;
+      if (d2 > 1e-6) {
+        const d = Math.sqrt(d2);
+        const push = (minD - d) + 0.008;
+        cx += (dx / d) * push;
+        cz += (dz / d) * push;
+      } else {
+        cx += minD;
+      }
+    };
+    for (let iter = 0; iter < 2; iter++) {
+      const prevHit = hit;
+      hit = false;
+      for (let ki = 0; ki < crowdKeys.length; ki++) {
+        const entry = crowdMeshes[crowdKeys[ki]];
+        if (!entry) continue;
+        const list = entry.list;
+        for (let i = 0; i < list.length; i++) {
+          const item = list[i];
+          if (item.moving) {
+            const dx0 = item._cx - cx, dz0 = item._cz - cz;
+            const lim = (item._r || 0) + 2.5;
+            if (dx0 * dx0 + dz0 * dz0 > lim * lim) continue;
+            const pose = sampleRoutePose(item, elapsed);
+            pushFromCircle(pose.wx, pose.wy, pose.wz, 0.32);
+          } else {
+            if (Math.abs(item.x - cx) > 2.0 || Math.abs(item.z - cz) > 2.0) continue;
+            pushFromCircle(item.x, item.y, item.z, 0.32);
+          }
+        }
+      }
+      for (let i = 0; i < carriageList.length; i++) {
+        const item = carriageList[i];
+        const dx0 = item._cx - cx, dz0 = item._cz - cz;
+        const lim = (item._r || 0) + 3.5;
+        if (dx0 * dx0 + dz0 * dz0 > lim * lim) continue;
+        const pose = sampleRoutePose(item, elapsed);
+        pushFromCircle(pose.wx, pose.wy, pose.wz, 1.15);
+      }
+      for (let i = 0; i < riderList.length; i++) {
+        const item = riderList[i];
+        const dx0 = item._cx - cx, dz0 = item._cz - cz;
+        const lim = (item._r || 0) + 2.8;
+        if (dx0 * dx0 + dz0 * dz0 > lim * lim) continue;
+        const pose = sampleRoutePose(item, elapsed);
+        pushFromCircle(pose.wx, pose.wy, pose.wz, 0.62);
+      }
+      if (!hit) { hit = prevHit; break; }
+    }
+    return { hit, x: cx, z: cz };
+  };
+
   return {
     root,
     update,
+    resolveActorCollision,
     animalBuckets,
     isInsideUrbanCityZone,
     stats: {

@@ -631,6 +631,7 @@ async function initBianliangRealm() {
     isWaterAt: (x, z) => Boolean(world.groundAt.isWater(x, z, 0)),
     isWalkWaterAt: (x, z) => Boolean(typeof world.isWalkWaterAt === 'function' ? world.isWalkWaterAt(x, z) : world.groundAt.isWater(x, z, 0)),
     extraObstacleAt: world.isBlockedDynamic,
+    resolveActorCollision: world.resolveHeroActorCollision,
     maxBounds: [-2720, 2720, -2720, 2720],
     onToast: (msg, sec) => showToast(msg, sec),
     onModeChange: info => {
@@ -1317,7 +1318,13 @@ async function initBianliangRealm() {
       }
       syncClockHud(timeSnap);
       updateGlobalWind(dt, { targetStrength: wpNow.wind, rainIntensity: wpNow.rain });
-      world.update(dt, elapsed, timeSnap.nightFactor, camera.position, timeSnap);
+      const heroPosNow = {
+        x: sim.state.player.position[0],
+        y: sim.state.player.position[1],
+        z: sim.state.player.position[2],
+        active: touring.mode === 'walk',
+      };
+      world.update(dt, elapsed, timeSnap.nightFactor, camera.position, timeSnap, heroPosNow);
 
       if (introActive) {
         introElapsed += dt;

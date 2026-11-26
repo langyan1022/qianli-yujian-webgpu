@@ -1046,7 +1046,8 @@ const touring=createXianxiaTouringController({
     return Math.max(worldY,boxY);
   },
   waterYAt:(x,z)=>sampleRiverSurfaceY(x,z,time),
-  isWaterAt:(x,z)=>world.landscape.groundAt(x,z)<0.05,
+  isWaterAt:(x,z)=>world.landscape.groundAt(x,z)<sampleRiverSurfaceY(x,z,time)+0.04,
+  resolveActorCollision:(x,y,z,r)=>world.resolveHeroActorCollision?.(x,y,z,r),
   maxBounds:[WORLD_BOUNDS.min[0]+20,WORLD_BOUNDS.max[0]-20,WORLD_BOUNDS.min[2]+20,WORLD_BOUNDS.max[2]-20],
   onToast:(msg,sec)=>ui?.toast(msg,sec),
   onModeChange:info=>ui?.setTouringMode?.(info),

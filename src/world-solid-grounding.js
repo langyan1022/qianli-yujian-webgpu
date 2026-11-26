@@ -146,7 +146,7 @@ export function createSolidArchitectureGrounder(roots, {
         area: area2 * 0.5,
         src: srcName,
       };
-      if (nrm.y > 0.78 && (maxYTri - minY) < 0.48) {
+      if (nrm.y > 0.62 && (maxYTri - minY) < 1.45) {
         insertTri(flatGrid, tri);
         flatCount++;
         if (nrm.y > 0.96 && tri.area >= 12.0 && maxYTri >= 3.1 && maxYTri <= 9.0) {
@@ -306,8 +306,9 @@ export function createSolidArchitectureGrounder(roots, {
   };
 
   // 自动将演员脚底贴合到实景水平面（既消沉陷也消城头悬空）
-  const snapActorY = (x, z, approxY, { maxClimbUp = 2.2, maxDropDown = 1.6, snapDownIfFloating = false } = {}) => {
-    const baseY = baseSurfaceYAt ? baseSurfaceYAt(x, z) : approxY;
+  const snapActorY = (x, z, approxY, { maxClimbUp = 2.2, maxDropDown = 1.6, snapDownIfFloating = false, baseYAt = null } = {}) => {
+    const baseFn = baseYAt || baseSurfaceYAt;
+    const baseY = baseFn ? baseFn(x, z) : approxY;
     const refY = Math.max(approxY, approxY < 8 ? baseY : approxY);
     const slab = sampleSolidFloorY(x, z, refY, { maxClimbUp, maxDropDown });
     if (slab !== null) {
@@ -326,18 +327,20 @@ export function createSolidArchitectureGrounder(roots, {
     radius = 0.32,
     waterGuard = null,
     roadGuard = null,
+    baseYAt = null,
     checkColliders = false,
     maxClimbUp = 2.2,
     allowHighWall = false,
     snapDownIfFloating = true,
     maxSearchR = 3.8,
   } = {}) => {
+    const baseFn = baseYAt || baseSurfaceYAt;
     const origOffRoad = Boolean(roadGuard && !allowHighWall && !roadGuard.isBlocked(x, z, 0.4));
     const isSpotClean = (cx, cz, refY, isNudged = false) => {
       if (!allowHighWall && waterGuard?.isOnForbiddenWater?.(cx, cz, 0.45)) return null;
       // 严禁把原本在路肩/城门侧的岗哨或百姓挪进车马主车道引发堵车！
       if (isNudged && origOffRoad && roadGuard.isBlocked(cx, cz, 1.0, { ignoreWater: true })) return null;
-      let cy = snapActorY(cx, cz, refY, { maxClimbUp, maxDropDown: allowHighWall ? 6.0 : 1.6, snapDownIfFloating });
+      let cy = snapActorY(cx, cz, refY, { maxClimbUp, maxDropDown: allowHighWall ? 6.0 : 1.6, snapDownIfFloating, baseYAt: baseFn });
       // 二次确认脚底之上不再被更高一级台面吞没（例如双阶台基）
       const swallow = findSlabSwallowingFeet(cx, cy, cz);
       if (swallow) {
@@ -349,8 +352,8 @@ export function createSolidArchitectureGrounder(roots, {
       const below = findHighestSolidBelow(cx, cy, cz);
       if (allowHighWall) {
         if (below < 5.0 || cy - below > 0.35) return null;
-      } else {
-        const baseSupport = Math.max(baseSurfaceYAt ? baseSurfaceYAt(cx, cz) : -Infinity, below);
+      } else if (snapDownIfFloating) {
+        const baseSupport = Math.max(baseFn ? baseFn(cx, cz) : -Infinity, below);
         if (cy > baseSupport + 0.42) cy = baseSupport + 0.015;
       }
       if (hitsSolidWall(cx, cy, cz, radius)) return null;
@@ -415,4 +418,133 @@ export function createSolidArchitectureGrounder(roots, {
     resolveSafeActorSpot,
     sanitizeSegmentLane,
   };
+}
+
+// ============================================================================
+// 通用实时人物/车马实体碰撞分离引擎（供汴梁与主世界共用，根除主角穿人 & 行人互穿！）
+// ============================================================================
+export function createStaticPersonGrid(crowdGroups, cellSize = 3.0) {
+  const grid = new Map();
+  for (let gi = 0; gi < crowdGroups.length; gi++) {
+    const lst = crowdGroups[gi].list;
+    for (let li = 0; li < lst.length; li++) {
+      const p = lst[li];
+      if (p.mode === 'walk') continue;
+      const key = ((Math.floor(p.x / cellSize) + 2048) << 12) | (Math.floor(p.z / cellSize) + 2048);
+      let bucket = grid.get(key);
+      if (!bucket) { bucket = []; grid.set(key, bucket); }
+      bucket.push(p);
+    }
+  }
+  return { grid, cellSize };
+}
+
+export function resolveBianliangCrowdHeroCollision({
+  x, y, z, heroRadius = 0.34,
+  staticPersonIndex, pedGrid, pedCell, vehGrid, vehCell, surfaceYAt,
+}) {
+  let cx = x, cz = z, hit = false;
+  const pushFromCircle = (ox, oy, oz, otherR) => {
+    if (Math.abs(oy - y) > 1.55) return;
+    const minD = heroRadius + otherR;
+    const dx = cx - ox, dz = cz - oz;
+    const d2 = dx * dx + dz * dz;
+    if (d2 >= minD * minD) return;
+    hit = true;
+    if (d2 > 1e-6) {
+      const d = Math.sqrt(d2);
+      const push = (minD - d) + 0.008;
+      cx += (dx / d) * push;
+      cz += (dz / d) * push;
+    } else {
+      cx += minD;
+    }
+  };
+  const sGrid = staticPersonIndex.grid, sCell = staticPersonIndex.cellSize;
+  for (let iter = 0; iter < 3; iter++) {
+    const prevHit = hit;
+    hit = false;
+    const sgx = Math.floor(cx / sCell), sgz = Math.floor(cz / sCell);
+    for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
+      const cell = sGrid.get(((sgx + ox + 2048) << 12) | (sgz + oz + 2048));
+      if (!cell) continue;
+      for (let k = 0; k < cell.length; k++) pushFromCircle(cell[k].x, cell[k].y, cell[k].z, 0.32);
+    }
+    const pgx = Math.floor(cx / pedCell), pgz = Math.floor(cz / pedCell);
+    for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
+      const cell = pedGrid.get(((pgx + ox + 2048) << 12) | (pgz + oz + 2048));
+      if (!cell) continue;
+      for (let k = 0; k < cell.length; k++) {
+        const q = cell[k];
+        pushFromCircle(q.curX + (q._wOffX || 0) + (q._cOffX || 0), q.curY, q.curZ + (q._wOffZ || 0) + (q._cOffZ || 0), 0.32);
+      }
+    }
+    const vgx = Math.floor(cx / vehCell), vgz = Math.floor(cz / vehCell);
+    for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
+      const cell = vehGrid.get(((vgx + ox + 512) << 10) | (vgz + oz + 512));
+      if (!cell) continue;
+      for (let k = 0; k < cell.length; k++) {
+        const vc = cell[k];
+        pushFromCircle(vc.curX, surfaceYAt(vc.curX, vc.curZ), vc.curZ, vc.kind === 'carriage' ? 1.18 : 0.62);
+      }
+    }
+    if (!hit) { hit = prevHit; break; }
+  }
+  return { hit, x: cx, z: cz };
+}
+
+export function computePedestrianYieldTarget({
+  p, x, y, z, yaw, heroPos, pedGrid, pedCell, grpDt, waterGuard, surfaceYAt, solidGrounder,
+}) {
+  let ctX = 0, ctZ = 0;
+  if (heroPos && heroPos.active && Math.abs(y - heroPos.y) < 1.5) {
+    const dxH = x - heroPos.x, dzH = z - heroPos.z;
+    const d2H = dxH * dxH + dzH * dzH;
+    const minH = 0.82;
+    if (d2H < minH * minH) {
+      if (d2H > 1e-4) {
+        const dH = Math.sqrt(d2H);
+        const push = minH - dH;
+        ctX += (dxH / dH) * push;
+        ctZ += (dzH / dH) * push;
+      } else {
+        ctX += Math.cos(yaw) * 0.65;
+        ctZ -= Math.sin(yaw) * 0.65;
+      }
+    }
+  }
+  const pgx = Math.floor(x / pedCell), pgz = Math.floor(z / pedCell);
+  for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
+    const cell = pedGrid.get(((pgx + ox + 2048) << 12) | (pgz + oz + 2048));
+    if (!cell) continue;
+    for (let k = 0; k < cell.length; k++) {
+      const q = cell[k];
+      if (q === p || Math.abs(q.curY - y) > 1.2) continue;
+      const ddx = x - q.curX, ddz = z - q.curZ;
+      const d2q = ddx * ddx + ddz * ddz;
+      if (d2q < 0.36 && d2q > 1e-5) {
+        const dq = Math.sqrt(d2q);
+        const sep = (0.60 - dq) * 0.55;
+        ctX += (ddx / dq) * sep;
+        ctZ += (ddz / dq) * sep;
+      }
+    }
+  }
+  const ctLen = Math.hypot(ctX, ctZ);
+  if (ctLen > 0.72) { ctX *= 0.72 / ctLen; ctZ *= 0.72 / ctLen; }
+  const pcX = p._cOffX || 0, pcZ = p._cOffZ || 0;
+  if (ctX === 0 && ctZ === 0 && pcX === 0 && pcZ === 0) return null;
+  const dcx = ctX - pcX, dcz = ctZ - pcZ;
+  const dcLen = Math.hypot(dcx, dcz);
+  const frac = dcLen > 0.52 ? (0.52 / dcLen) : (ctX === 0 && ctZ === 0 ? Math.min(1, grpDt * 3.5) : 1.0);
+  p._cOffX = pcX + dcx * frac;
+  p._cOffZ = pcZ + dcz * frac;
+  if (Math.abs(p._cOffX) < 0.015 && Math.abs(p._cOffZ) < 0.015 && ctX === 0 && ctZ === 0) {
+    p._cOffX = 0; p._cOffZ = 0;
+  }
+  const nx = x + p._cOffX, nz = z + p._cOffZ;
+  if (waterGuard.isOnForbiddenWater(nx, nz, 0.35)) return null;
+  const ny = surfaceYAt(nx, nz);
+  if (solidGrounder && (solidGrounder.hitsSolidWall(nx, ny, nz, 0.24) || solidGrounder.findSlabSwallowingFeet(nx, ny, nz))) return null;
+  return { x: nx, y: ny, z: nz };
 }

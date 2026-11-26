@@ -33,6 +33,11 @@ import {
 } from './instanced-morph-pipeline.js';
 import { computeCitizenParametricDNA } from './song-character-parametric.js';
 import { precompileObjectAsync } from './tsl/webgpu-core.js';
+import {
+  createStaticPersonGrid,
+  resolveBianliangCrowdHeroCollision,
+  computePedestrianYieldTarget,
+} from './world-solid-grounding.js';
 
 // ============================================================================
 // 《东京梦华录》×《清明上河图》×《瑞鹤图》北宋开封府活态众生与重兵城防系统 (Native WebGPU TSL)
@@ -72,7 +77,7 @@ function createUrbanCrowdMaterial(timeUniform) {
 }
 
 // 全城水系、莲荷双御沟、内金水河、三条小河流、54 座名桥与宫苑桥精确门禁校验器
-export function createBianliangWaterGuard(groundAt) {
+export function createBianliangWaterGuard(groundAt, solidGrounder = null) {
   const bridges = createBianliangBridgeSpecs(groundAt).map(b => ({
     bx: b.bx,
     bz: b.bz,
@@ -163,9 +168,18 @@ export function createBianliangWaterGuard(groundAt) {
       if (isOnGardenBridge(x, z)) return false;
       return true;
     }
-    // 兼顾西郊金明池/琼林苑自然曲岸浅滩水际（x < -1440 且实际地形低于水面波峰 0.48m 且无桥承托时禁入，根除湖岸涉水站人！）
-    if (x < -1440 && groundAt.meshGroundAt && !isOnMainBridge(x, z, 0.3) && !isOnGardenBridge(x, z)) {
-      if (groundAt.meshGroundAt(x, z) < 0.48) return true;
+    // 全域河岸/湖岸浅滩水际门禁：凡非桥面且实际渲染地形低于 0.48m（水际浅滩与河床斜坡），除非上方有实心石驳岸/石纤道承托，
+    // 否则严禁行人/陆生动物进入，彻底根除河边、湖边涉水站人与斜坡穿模！
+    if (groundAt.meshGroundAt && !isOnMainBridge(x, z, 0.3) && !isOnGardenBridge(x, z)) {
+      const meshY = groundAt.meshGroundAt(x, z);
+      if (meshY < 0.48) {
+        if (solidGrounder) {
+          const quayY = solidGrounder.sampleSolidFloorY(x, z, 2.74, { maxClimbUp: 0.85, maxDropDown: 1.25 });
+          if (quayY === null || quayY < 1.65) return true;
+        } else if (x < -1440) {
+          return true;
+        }
+      }
     }
     return false;
   };
@@ -208,8 +222,15 @@ function createSurfaceYResolver(groundAt, waterGuard, sampleWalkableArchitecture
       const base = Math.max(y, canalY, archY ?? -Infinity);
       // 若已落入显式注册的建筑台基/大殿可步入地面，则直接采信精准建筑地坪，绝不误攀殿内公案/香案桌面！
       if ((archY !== null && archY > 0.5) || !solidGrounder) return base;
-      const solidY = solidGrounder.sampleSolidFloorY(x, z, base, { maxClimbUp: 1.65, maxDropDown: 0.35 });
-      return (solidY !== null && solidY > base + 0.05) ? (solidY + 0.015) : base;
+      // 当脚下为河岸斜坡/退挖河床/湖底 (base < 2.55) 时，允许探测 3.68m 以内的实心青石驳岸、石纤道与宫苑曲桥顶面，杜绝钻进驳岸或曲桥下方；
+      // 平坦街面仍严守 maxClimbUp=1.65m，绝不误攀高屋檐！
+      const climbUp = base < 2.55 ? Math.max(1.65, 3.68 - base) : 1.65;
+      const solidY = solidGrounder.sampleSolidFloorY(x, z, base, { maxClimbUp: climbUp, maxDropDown: 0.35 });
+      if (solidY !== null && solidY > base + 0.05) {
+        if (base < 2.55 && solidY > 3.72) return base;
+        return solidY + 0.015;
+      }
+      return base;
     };
     const nearBridges = bridgeGrid.get(((Math.floor(x / BR_CELL) + 256) << 10) | (Math.floor(z / BR_CELL) + 256));
     if (nearBridges) {
@@ -217,7 +238,7 @@ function createSurfaceYResolver(groundAt, waterGuard, sampleWalkableArchitecture
         const b = nearBridges[i];
         const along = b.alongZ ? (z - b.bz) : (x - b.bx);
         const across = b.alongZ ? Math.abs(x - b.bx) : Math.abs(z - b.bz);
-        if (across <= b.halfW + 0.8 && Math.abs(along) <= b.halfSpan) {
+        if (across <= b.halfW - 0.05 && Math.abs(along) <= b.halfSpan) {
           const t = (along + b.halfSpan) / b.span;
           const deckY = baseCityY + Math.sin(t * Math.PI) * b.rise + 0.035;
           // 州桥/龙津桥等御街主桥与 2.885m 御石路面平顺接轨，彻底消除桥脚 2.885 -> 2.775m 洼陷！
@@ -241,16 +262,15 @@ function createSurfaceYResolver(groundAt, waterGuard, sampleWalkableArchitecture
     if (Math.abs(x) <= 8.85 && ((z >= 151.5 && z <= 430.5) || (z >= 489.5 && z <= 836.5) || (z >= 883.5 && z <= 1516.5))) {
       return lift(2.885);
     }
+    const meshY = meshSampler(x, z);
     const inPalace = x >= BIANLIANG_SPEC.palaceMinX && x <= BIANLIANG_SPEC.palaceMaxX && z >= BIANLIANG_SPEC.palaceMinZ && z <= BIANLIANG_SPEC.palaceMaxZ;
-    if (inPalace) return lift(basePalaceY);
-    // 平坦城内街区快速直出（豁免东北艮岳万岁山与延福宫北山，确保山地人物与主角精准贴合山体高程！）
-    const inGenyueHill = x > 215 && x < 475 && z > -760 && z < -415;
-    const inYanfuHill = x > -125 && x < 65 && z > -725 && z < -600;
-    if (x > -1385 && x < 1385 && z > -1505 && z < 1505 && !inGenyueHill && !inYanfuHill) {
+    if (inPalace && meshY >= BIANLIANG_SPEC.palaceGroundY - 0.12) return lift(basePalaceY);
+    // 城内平坦街区仅在实景地形确为平地 (2.52m~2.72m) 时直出 2.74m；
+    // 凡艮岳、延福宫北山、东南繁台与全部河边/湖边斜坡，一律 100% 精准贴合实际渲染的 3D 地形网格 meshY + 0.02（零钻地、零浮空、零 0.5m 跳变！）
+    if (x > -1385 && x < 1385 && z > -1505 && z < 1505 && meshY >= 2.52 && meshY <= 2.72) {
       return lift(baseCityY);
     }
-    const meshY = meshSampler(x, z);
-    return lift(meshY > 0.5 ? meshY + 0.10 : baseCityY);
+    return lift(meshY + 0.02);
   };
 }
 
@@ -269,11 +289,11 @@ export function createBianliangLivingCrowd({
   parent.add(crowdRoot);
 
   const timeUniform = uniform(0);
-  const waterGuard = createBianliangWaterGuard(groundAt);
+  const waterGuard = createBianliangWaterGuard(groundAt, solidGrounder);
   const surfaceYAt = createSurfaceYResolver(groundAt, waterGuard, sampleWalkableArchitectureY, sampleCanalFootbridgeY, solidGrounder);
   const resolveSolidSpot = (x, z, approxY, opts = {}) => {
     if (!solidGrounder) return { ok: true, x, y: approxY, z };
-    return solidGrounder.resolveSafeActorSpot(x, z, approxY, { waterGuard, roadGuard: roadCorridorGuard, ...opts });
+    return solidGrounder.resolveSafeActorSpot(x, z, approxY, { waterGuard, roadGuard: roadCorridorGuard, baseYAt: surfaceYAt, ...opts });
   };
   const trafficGraph = createBianliangTrafficGraph(waterGuard);
   const sampleScratch = { x: 0, z: 0, ux: 0, uz: 1, yaw: 0, segIdx: 0 };
@@ -491,8 +511,9 @@ export function createBianliangLivingCrowd({
   addPedLane(42, 835, 420, 835, 8, { speed: 1.40, socialClass: 'porter' });
   addPedLane(-410, 885, -42, 885, 8, { speed: 1.40, socialClass: 'porter' });
   addPedLane(42, 885, 420, 885, 8, { speed: 1.40, socialClass: 'porter' });
-  addPedLane(-1518, 505, -1518, 265, 9, { speed: 1.42 });
-  addPedLane(-1522, 265, -1522, 505, 9, { speed: 1.42 });
+  // 金明池东岸观赛步道（严守西护龙河外岸与金明池东岸之间的干爽绿坪，彻底避开 z=300..332 引水渠与浅水斜岸！）
+  addPedLane(-1526, 438, -1526, 358, 7, { speed: 1.42 });
+  addPedLane(-1530, 358, -1530, 438, 7, { speed: 1.42 });
 
   // 汴河南北曲岸石堤亲水漫步道（与 hw + 7.6 岸堤烟柳保持 > 2.2m 净空，行人零擦树干！）
   for (const [qx0, qx1] of [[-756, -582], [-538, -474], [-406, -44], [44, 424], [554, 756]]) {
@@ -565,6 +586,10 @@ export function createBianliangLivingCrowd({
       if (Math.abs(sx) < 58 && sz >= 145) return;
       if (Math.abs(sx - 460) < 24 || Math.abs(sx + 440) < 24 || Math.abs(Math.abs(sx) - 1100) < 24) return;
       if (Math.abs(sz - 185) < 24 || Math.abs(sz - 412) < 24 || Math.abs(sz - 520) < 24 || Math.abs(sz - 1140) < 24 || Math.abs(sz + 1140) < 24 || Math.abs(sz + 90) < 24) return;
+      if (solidGrounder) {
+        const sy = surfaceYAt(sx, sz);
+        if (solidGrounder.hitsSolidWall(sx, sy, sz, 1.35) || solidGrounder.hitsColliderAtChest(sx, sy, sz, 1.15)) return;
+      }
     }
     alleySegments.push({ x0, z0, x1, z1, len });
   };
@@ -699,7 +724,7 @@ export function createBianliangLivingCrowd({
       const bz = rbz + si * 5.2;
       for (const side of [-1, 1]) {
         const bx = 1660 + side * 8.1;
-        const safe = resolveSolidSpot(bx, bz, surfaceYAt(bx, bz), { radius: 0.32, maxSearchR: 2.2 });
+        const safe = resolveSolidSpot(bx, bz, surfaceYAt(bx, bz), { radius: 0.32, maxSearchR: 2.2, snapDownIfFloating: false });
         if (!safe.ok) continue;
         const role = si % 2 === 0 ? 'merchant' : civilianRoles[Math.abs(si * 3 + (side > 0 ? 1 : 0)) % civilianRoles.length];
         roleBuckets[role].push({
@@ -2506,6 +2531,11 @@ export function createBianliangLivingCrowd({
   let pedPoolUsed = 0;
   const PED_CELL = 2.4;
 
+  const staticPersonIndex = createStaticPersonGrid(crowdGroups, 3.0);
+  const resolveHeroActorCollision = (x, y, z, heroRadius = 0.34) => resolveBianliangCrowdHeroCollision({
+    x, y, z, heroRadius, staticPersonIndex, pedGrid, pedCell: PED_CELL, vehGrid, vehCell: VEH_CELL, surfaceYAt,
+  });
+
   const vehGrid = new Map();
   const vehCellPool = [];
   let vehPoolUsed = 0;
@@ -2898,7 +2928,7 @@ export function createBianliangLivingCrowd({
     return true;
   };
 
-  const update = (dt, time, nightFactor = 0, gateControllers = null, camPos = null, timeStateArg = null, imperialCordon = null) => {
+  const update = (dt, time, nightFactor = 0, gateControllers = null, camPos = null, timeStateArg = null, imperialCordon = null, heroPos = null) => {
     const safeDt = Math.min(Math.max(dt, 0), 0.12);
     updateFrameTick++;
     timeUniform.value = time;
@@ -3391,6 +3421,7 @@ export function createBianliangLivingCrowd({
               [1.35, 0], [-1.35, 0], [0, 1.35], [0, -1.35],
               [1.10, 1.10], [-1.10, -1.10], [1.10, -1.10], [-1.10, 1.10],
               [1.80, 0], [-1.80, 0], [0, 1.80], [0, -1.80],
+              [2.45, 0], [-2.45, 0], [0, 2.45], [0, -2.45],
             ];
             for (let oi = 0; oi < offsets.length; oi++) {
               const [sOff, fOff] = offsets[oi];
@@ -3420,11 +3451,32 @@ export function createBianliangLivingCrowd({
             }
             const nx = x + p._wOffX, nz = z + p._wOffZ;
             if (!waterGuard.isOnForbiddenWater(nx, nz, 0.35)) {
-              x = nx; z = nz; y = surfaceYAt(x, z);
-              const swN = solidGrounder.findSlabSwallowingFeet(x, y, z);
-              if (swN) y = swN.slabY + 0.015;
+              let ny = surfaceYAt(nx, nz);
+              const swN = solidGrounder.findSlabSwallowingFeet(nx, ny, nz);
+              if (swN) ny = swN.slabY + 0.015;
+              if (!solidGrounder.hitsSolidWall(nx, ny, nz, 0.24)) {
+                x = nx; z = nz; y = ny;
+              } else if (tx !== 0 || tz !== 0) {
+                const fx2 = x + tx, fz2 = z + tz;
+                let fy2 = surfaceYAt(fx2, fz2);
+                const swF = solidGrounder.findSlabSwallowingFeet(fx2, fy2, fz2);
+                if (swF) fy2 = swF.slabY + 0.015;
+                if (!waterGuard.isOnForbiddenWater(fx2, fz2, 0.35) && !solidGrounder.hitsSolidWall(fx2, fy2, fz2, 0.24)) {
+                  p._wOffX = tx; p._wOffZ = tz;
+                  x = fx2; z = fz2; y = fy2;
+                }
+              } else {
+                p._wOffX = 0; p._wOffZ = 0;
+              }
             }
           }
+        }
+        // 近景行人主动礼让主角与对向错肩避让（消除行人与主角及行人之间穿身！）
+        if (p.mode === 'walk' && p.fixedY == null && (!hasCam || ((x - camX) * (x - camX) + (z - camZ) * (z - camZ)) <= 1850)) {
+          const yielded = computePedestrianYieldTarget({
+            p, x, y, z, yaw, heroPos, pedGrid, pedCell: PED_CELL, grpDt, waterGuard, surfaceYAt, solidGrounder,
+          });
+          if (yielded) { x = yielded.x; y = yielded.y; z = yielded.z; }
         }
         let d2 = Infinity;
         const baseSc = p.scale * scMul;
@@ -4114,6 +4166,7 @@ export function createBianliangLivingCrowd({
     root: crowdRoot,
     update,
     clearRoyalWayBand,
+    resolveHeroActorCollision,
     waterGuard,
     surfaceYAt,
     trafficGraph,
