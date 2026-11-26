@@ -190,6 +190,29 @@ try {
   await pBl.waitForTimeout(900);
   await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_arch_street_closeup.png') });
 
+  // 2f) 金明池水军演武练兵校场与点将台实景核验（校验双层可步入台基、登台踏道、架鼓与零陷台/零嵌墙甲士！）
+  await pBl.evaluate(() => {
+    const bl = window.__bianliang;
+    bl.touring.setMode('flight', { silent: true });
+    bl.sim.state.player.position = [-1550, 11.5, 486];
+    bl.sim.state.player.yaw = 0.58;
+    bl.sim.state.player.pitch = -0.32;
+  });
+  await pBl.waitForTimeout(900);
+  await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_jinmingchi_drill_ground.png') });
+
+  // 2g) 大宋教坊司「霓裳露臺」实景核验（校验 1:1 真实人物身高、零穿胸浮空方条、古筝鼓架稳落台面！）
+  await pBl.evaluate(() => {
+    const bl = window.__bianliang;
+    bl.touring.setMode('walk', { silent: true });
+    const fy = bl.world.surfaceYAt(335, 1.5);
+    bl.sim.state.player.position = [335, fy, 1.5];
+    bl.sim.state.player.yaw = 0;
+    bl.sim.state.player.pitch = 0.04;
+  });
+  await pBl.waitForTimeout(1600);
+  await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_jiaofangsi_stage.png') });
+
   // 3) 主角疾跑（Shift + W）近景双相位核验
   await pBl.evaluate(() => {
     const bl = window.__bianliang;

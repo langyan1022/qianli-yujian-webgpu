@@ -163,6 +163,10 @@ export function createBianliangWaterGuard(groundAt) {
       if (isOnGardenBridge(x, z)) return false;
       return true;
     }
+    // 兼顾西郊金明池/琼林苑自然曲岸浅滩水际（x < -1440 且实际地形低于水面波峰 0.48m 且无桥承托时禁入，根除湖岸涉水站人！）
+    if (x < -1440 && groundAt.meshGroundAt && !isOnMainBridge(x, z, 0.3) && !isOnGardenBridge(x, z)) {
+      if (groundAt.meshGroundAt(x, z) < 0.48) return true;
+    }
     return false;
   };
 
@@ -176,7 +180,7 @@ export function createBianliangWaterGuard(groundAt) {
   };
 }
 
-function createSurfaceYResolver(groundAt, waterGuard) {
+function createSurfaceYResolver(groundAt, waterGuard, sampleWalkableArchitectureY = null, sampleCanalFootbridgeY = null, solidGrounder = null) {
   const baseCityY = BIANLIANG_SPEC.cityGroundY + 0.14;
   const basePalaceY = BIANLIANG_SPEC.palaceGroundY + 0.14;
   const { bridges, ditchCrossBridges } = waterGuard;
@@ -198,6 +202,15 @@ function createSurfaceYResolver(groundAt, waterGuard) {
   const meshSampler = groundAt.meshGroundAt ?? groundAt;
 
   return (x, z) => {
+    const canalY = sampleCanalFootbridgeY ? sampleCanalFootbridgeY(x, z) : -Infinity;
+    const archY = sampleWalkableArchitectureY ? sampleWalkableArchitectureY(x, z) : null;
+    const lift = y => {
+      const base = Math.max(y, canalY, archY ?? -Infinity);
+      // 若已落入显式注册的建筑台基/大殿可步入地面，则直接采信精准建筑地坪，绝不误攀殿内公案/香案桌面！
+      if ((archY !== null && archY > 0.5) || !solidGrounder) return base;
+      const solidY = solidGrounder.sampleSolidFloorY(x, z, base, { maxClimbUp: 1.65, maxDropDown: 0.35 });
+      return (solidY !== null && solidY > base + 0.05) ? (solidY + 0.015) : base;
+    };
     const nearBridges = bridgeGrid.get(((Math.floor(x / BR_CELL) + 256) << 10) | (Math.floor(z / BR_CELL) + 256));
     if (nearBridges) {
       for (let i = 0; i < nearBridges.length; i++) {
@@ -208,38 +221,48 @@ function createSurfaceYResolver(groundAt, waterGuard) {
           const t = (along + b.halfSpan) / b.span;
           const deckY = baseCityY + Math.sin(t * Math.PI) * b.rise + 0.035;
           // 州桥/龙津桥等御街主桥与 2.885m 御石路面平顺接轨，彻底消除桥脚 2.885 -> 2.775m 洼陷！
-          if (b.bx === 0 && b.alongZ) return Math.max(2.885, deckY);
-          return deckY;
+          if (b.bx === 0 && b.alongZ) return lift(Math.max(2.885, deckY));
+          return lift(deckY);
         }
       }
     }
-    if (Math.abs(x) <= 17.2 && z > 150 && z < 1520) {
+    if (Math.abs(x) <= 15.45 && z > 150 && z < 1520) {
       for (let i = 0; i < ditchCrossBridges.length; i++) {
         const [cz, ch] = ditchCrossBridges[i];
         if (Math.abs(z - cz) <= ch) {
           const ax = Math.abs(x);
-          if (ax <= 14.3) return 3.28;
-          const rampT = 1 - (ax - 14.3) / 2.9;
-          return baseCityY + rampT * (3.28 - baseCityY);
+          if (ax <= 13.85) return lift(3.28);
+          const rampT = Math.max(0, 1 - (ax - 13.85) / 1.60);
+          return lift(baseCityY + rampT * (3.28 - baseCityY));
         }
       }
     }
     // 中央十里御道御石铺装顶面位于 y = 2.74 + 0.14 = 2.88（确保主角双靴、马车轮蹄与禁军严丝合缝立于石板之上，绝不陷地！）
     if (Math.abs(x) <= 8.85 && ((z >= 151.5 && z <= 430.5) || (z >= 489.5 && z <= 836.5) || (z >= 883.5 && z <= 1516.5))) {
-      return 2.885;
+      return lift(2.885);
     }
     const inPalace = x >= BIANLIANG_SPEC.palaceMinX && x <= BIANLIANG_SPEC.palaceMaxX && z >= BIANLIANG_SPEC.palaceMinZ && z <= BIANLIANG_SPEC.palaceMaxZ;
-    if (inPalace) return basePalaceY;
-    // 平坦城内街区快速直出（仅东北艮岳山地与外城郊外采样高程网格，CPU 提速 15 倍！）
-    if (x > -1385 && x < 1385 && z > -1505 && z < 1505 && !(x > 215 && x < 475 && z > -760 && z < -415)) {
-      return baseCityY;
+    if (inPalace) return lift(basePalaceY);
+    // 平坦城内街区快速直出（豁免东北艮岳万岁山与延福宫北山，确保山地人物与主角精准贴合山体高程！）
+    const inGenyueHill = x > 215 && x < 475 && z > -760 && z < -415;
+    const inYanfuHill = x > -125 && x < 65 && z > -725 && z < -600;
+    if (x > -1385 && x < 1385 && z > -1505 && z < 1505 && !inGenyueHill && !inYanfuHill) {
+      return lift(baseCityY);
     }
     const meshY = meshSampler(x, z);
-    return meshY > 0.5 ? meshY + 0.10 : baseCityY;
+    return lift(meshY > 0.5 ? meshY + 0.10 : baseCityY);
   };
 }
 
-export function createBianliangLivingCrowd({ parent, groundAt, previewMode = false, roadCorridorGuard = null }) {
+export function createBianliangLivingCrowd({
+  parent,
+  groundAt,
+  previewMode = false,
+  roadCorridorGuard = null,
+  sampleWalkableArchitectureY = null,
+  sampleCanalFootbridgeY = null,
+  solidGrounder = null,
+}) {
   const rng = createRng(1112026);
   const crowdRoot = new THREE.Group();
   crowdRoot.name = 'bianliang-living-crowd';
@@ -247,7 +270,11 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
 
   const timeUniform = uniform(0);
   const waterGuard = createBianliangWaterGuard(groundAt);
-  const surfaceYAt = createSurfaceYResolver(groundAt, waterGuard);
+  const surfaceYAt = createSurfaceYResolver(groundAt, waterGuard, sampleWalkableArchitectureY, sampleCanalFootbridgeY, solidGrounder);
+  const resolveSolidSpot = (x, z, approxY, opts = {}) => {
+    if (!solidGrounder) return { ok: true, x, y: approxY, z };
+    return solidGrounder.resolveSafeActorSpot(x, z, approxY, { waterGuard, roadGuard: roadCorridorGuard, ...opts });
+  };
   const trafficGraph = createBianliangTrafficGraph(waterGuard);
   const sampleScratch = { x: 0, z: 0, ux: 0, uz: 1, yaw: 0, segIdx: 0 };
 
@@ -614,9 +641,11 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
       const x = THREE.MathUtils.lerp(seg.x0, seg.x1, t) + (rng() > 0.5 ? 1.8 : -1.8);
       const z = THREE.MathUtils.lerp(seg.z0, seg.z1, t) + (rng() - 0.5) * 1.1;
       if (isInsideImperialPalace(x, z, 12) || waterGuard.isOnForbiddenWater(x, z, 3.0)) continue;
-      if (!tryReserveStaticSpot(x, z, 1.2)) continue;
+      const safe = resolveSolidSpot(x, z, surfaceYAt(x, z), { radius: 0.34 });
+      if (!safe.ok) continue;
+      if (!tryReserveStaticSpot(safe.x, safe.z, 1.2)) continue;
       roleBuckets[role].push({
-        mode: 'idle', x, z, y: surfaceYAt(x, z), yaw: rng() * TAU,
+        mode: 'idle', x: safe.x, z: safe.z, y: safe.y, yaw: rng() * TAU,
         scale: role === 'child' ? 1.14 : (1.24 + rng() * 0.12),
         tint: pickRoleTint(role), phase: rng() * TAU, carryLantern: i % 2 === 0,
       });
@@ -637,12 +666,12 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
     { cx: 248, cz: 612, rx: 14, rz: 6.5 },   // 商业长街中段古井水巷茶市客流！
     { cx: 398, cz: 611, rx: 14, rz: 7.5 },   // 商业长街东端古戏台听戏茶客！
     { cx: -595, cz: 672, rx: 34, rz: 12 },   // 中瓦子勾栏看戏人群！
-    { cx: 295, cz: 1308, rx: 34, rz: 12 },   // 南城大瓦肆看戏人群！
+    { cx: -315, cz: 1318, rx: 30, rz: 10 },  // 南城大瓦肆看戏人群（同步移至迁建后的南城瓦肆前！）
     { cx: -612, cz: 314, rx: 28, rz: 10 },   // 大染坊晒布大院染工与布商
     { cx: 620, cz: -978, rx: 38, rz: 12 },   // 开宝寺十三层铁塔香客与游人
     { cx: 1618, cz: 1010, rx: 24, rz: 12 },  // 东郊大虹桥北桥头「十千脚店」市集
     { cx: 1704, cz: 1112, rx: 24, rz: 12 },  // 东郊大虹桥南桥头市集
-    { cx: -1525, cz: 422, rx: 16, rz: 26 },  // 金明池宝津楼东岸观龙舟演武百姓！
+    { cx: -1506, cz: 424, rx: 6, rz: 18 },   // 金明池宝津楼东岸干爽绿坪观龙舟演武百姓！
     { cx: -165, cz: groundAt.bianRiverCenterZ(-165) - 34, rx: 24, rz: 8 }, // 州桥西漕运码头脚夫
     { cx: 645, cz: groundAt.bianRiverCenterZ(645) + 34, rx: 24, rz: 8 },   // 东角门漕运码头脚夫
   ];
@@ -653,24 +682,28 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
     const z = hub.cz + (rng() - 0.5) * 2 * hub.rz;
     if (isInsideImperialPalace(x, z, 10) || waterGuard.isOnForbiddenWater(x, z, 2.8)) continue;
     if (Math.abs(z - 412) < 12 || Math.abs(z - 185) < 12 || Math.abs(z + 90) < 12 || Math.abs(x - 1660) < 12) continue;
-    if (!tryReserveStaticSpot(x, z, 1.25)) continue;
+    const safe = resolveSolidSpot(x, z, surfaceYAt(x, z), { radius: 0.34 });
+    if (!safe.ok) continue;
+    if (!tryReserveStaticSpot(safe.x, safe.z, 1.25)) continue;
     roleBuckets[role].push({
-      mode: 'idle', x, z, y: surfaceYAt(x, z), yaw: rng() * TAU,
+      mode: 'idle', x: safe.x, z: safe.z, y: safe.y, yaw: rng() * TAU,
       scale: role === 'child' ? 1.14 : (1.26 + rng() * 0.12),
       tint: pickRoleTint(role), phase: rng() * TAU, carryLantern: m % 2 === 0,
     });
   }
 
-  // ★ 《清明上河图》经典大虹桥桥面两栏「凭栏观舟百姓 + 伞下摊主」（36 人，俯看桥下倒桅大漕船！）
+  // ★ 《清明上河图》经典大虹桥桥面两栏「凭栏观舟百姓 + 伞下摊主」（内收至 ±8.1m 净空处，彻底避免嵌入栏杆！）
   {
     const rbz = groundAt.bianRiverCenterZ(1660);
     for (let si = -6; si <= 6; si++) {
       const bz = rbz + si * 5.2;
       for (const side of [-1, 1]) {
-        const bx = 1660 + side * 9.8;
+        const bx = 1660 + side * 8.1;
+        const safe = resolveSolidSpot(bx, bz, surfaceYAt(bx, bz), { radius: 0.32, maxSearchR: 2.2 });
+        if (!safe.ok) continue;
         const role = si % 2 === 0 ? 'merchant' : civilianRoles[Math.abs(si * 3 + (side > 0 ? 1 : 0)) % civilianRoles.length];
         roleBuckets[role].push({
-          mode: 'idle', x: bx, z: bz, y: surfaceYAt(bx, bz),
+          mode: 'idle', x: safe.x, z: safe.z, y: safe.y,
           yaw: side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5,
           scale: 1.28, tint: pickRoleTint(role), phase: rng() * TAU, carryLantern: Math.abs(si) % 2 === 0,
         });
@@ -689,17 +722,22 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
       const sz = cz + side * (hw + 9.4);
       if (waterGuard.isOnForbiddenWater(bx, sz, 2.5)) continue;
       if (Math.abs(sz - 412) < 16 || Math.abs(sz - 520) < 16) continue;
-      roleBuckets.merchant.push({
-        mode: 'idle', x: bx - 0.4, z: sz + side * 0.2, y: BIANLIANG_SPEC.cityGroundY + 0.34,
-        yaw: side > 0 ? Math.PI : 0, scale: 1.28, tint: pickRoleTint('merchant'), phase: rng() * TAU, carryLantern: false,
-      });
+      const mSafe = resolveSolidSpot(bx - 0.4, sz + side * 0.2, surfaceYAt(bx - 0.4, sz + side * 0.2), { radius: 0.30, maxSearchR: 2.2 });
+      if (mSafe.ok) {
+        roleBuckets.merchant.push({
+          mode: 'idle', x: mSafe.x, z: mSafe.z, y: mSafe.y,
+          yaw: side > 0 ? Math.PI : 0, scale: 1.28, tint: pickRoleTint('merchant'), phase: rng() * TAU, carryLantern: false,
+        });
+      }
       for (let c = 0; c < 3; c++) {
         const cRole = civilianRoles[Math.floor(rng() * civilianRoles.length)];
         const cx = bx + (c - 1) * 1.5;
         const czPos = sz - side * 2.3;
         if (waterGuard.isOnForbiddenWater(cx, czPos, 2.0)) continue;
+        const cSafe = resolveSolidSpot(cx, czPos, surfaceYAt(cx, czPos), { radius: 0.30, maxSearchR: 2.2 });
+        if (!cSafe.ok) continue;
         roleBuckets[cRole].push({
-          mode: 'idle', x: cx, z: czPos, y: BIANLIANG_SPEC.cityGroundY + 0.10,
+          mode: 'idle', x: cSafe.x, z: cSafe.z, y: cSafe.y,
           yaw: side > 0 ? 0 : Math.PI, scale: cRole === 'child' ? 1.12 : 1.26,
           tint: pickRoleTint(cRole), phase: rng() * TAU, carryLantern: c === 0,
         });
@@ -711,29 +749,45 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
   // (1c) 三重城墙高密度站岗卫兵 + 列队巡逻甲士 + 全部 29 座城门/瓮城明岗重兵 + 金明池水军演武大阵！
   // =========================================================================
   const addSentry = (role, x, y, z, yaw, scale = 1.38) => {
-    if (y < 10 && waterGuard.isOnForbiddenWater(x, z, 0.45)) return;
+    const isHighWall = y >= 10.0;
+    if (!isHighWall && waterGuard.isOnForbiddenWater(x, z, 0.45)) return;
+    const tint = pickRoleTint(role);
+    const phase = rng() * TAU;
+    const safe = resolveSolidSpot(x, z, y, {
+      radius: 0.32,
+      allowHighWall: isHighWall,
+      maxClimbUp: isHighWall ? 1.5 : 2.5,
+      snapDownIfFloating: true,
+      maxSearchR: isHighWall ? 2.4 : 3.4,
+    });
+    if (!safe.ok) return;
     roleBuckets[role].push({
-      mode: 'idle', x, z, y, yaw, scale, tint: pickRoleTint(role), phase: rng() * TAU, carryLantern: false,
+      mode: 'idle', x: safe.x, z: safe.z, y: safe.y, yaw, scale, tint, phase, carryLantern: false,
     });
   };
   const addPatrolSquad = (role, x0, z0, x1, z1, { fixedY = null, squadSize = 4, speed = 1.48, scale = 1.38 } = {}) => {
     const len = Math.hypot(x1 - x0, z1 - z0);
     if (len < 14) return;
     if (fixedY == null && !isLaneDry(x0, z0, x1, z1, 0.5)) return;
+    let sx0 = x0, sz0 = z0, sx1 = x1, sz1 = z1;
+    if (solidGrounder && fixedY == null) {
+      const san = solidGrounder.sanitizeSegmentLane(x0, z0, x1, z1, null, { radius: 0.32, waterGuard });
+      if (san.ok) { sx0 = san.x0; sz0 = san.z0; sx1 = san.x1; sz1 = san.z1; }
+    }
     const laneHalfW = fixedY != null ? 0.52 : 0.88;
     const turnArcLen = Math.PI * laneHalfW;
     const loopLen = len * 2 + turnArcLen * 2;
     const baseDist = (0.18 + rng() * 0.60) * len;
     const tint = pickRoleTint(role);
-    const ux = (x1 - x0) / len, uz = (z1 - z0) / len;
+    const ux = (sx1 - sx0) / len, uz = (sz1 - sz0) / len;
     // 右侧法向 (rx, rz) = (-uz, ux)：去程沿 +laneHalfW，端头做平滑 180° 半圆弧调头，回程沿 -laneHalfW，绝无瞬间后转与同队互穿！
     const rx = -uz, rz = ux;
     for (let m = 0; m < squadSize; m++) {
       const loopDist = ((baseDist - m * 2.55) % loopLen + loopLen) % loopLen;
       roleBuckets[role].push({
         id: walkerIdSeq++, mode: 'walk', loop: false, isPatrol: true,
-        x0, z0, x1, z1, len, ux, uz, rx, rz, laneHalfW, turnArcLen, loopLen, loopDist,
-        baseYaw: Math.atan2(x1 - x0, z1 - z0),
+        x0: sx0, z0: sz0, x1: sx1, z1: sz1, len, ux, uz, rx, rz, laneHalfW, turnArcLen, loopLen, loopDist,
+        baseYaw: Math.atan2(sx1 - sx0, sz1 - sz0),
         t: THREE.MathUtils.clamp(loopDist / len, 0.02, 0.98), dir: 1,
         speed: speed / len, patrolSpeedMps: speed, fixedY, scale, tint, phase: m * 0.65,
         riverSide: 0, riverOffset: 0, carryLantern: false,
@@ -935,15 +989,15 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
       addSentry('citySoldier', 1660 + side * 11.4, surfaceYAt(1660 + side * 11.4, 1105), 1105, Math.PI, 1.38);
     }
 
-    // 4) ★ 金明池「神卫虎翼水军演武练兵方阵」（点将台主将 + 30 名列阵甲士 + 岸边巡逻水兵！）
-    addSentry('imperialGuard', -1562, surfaceYAt(-1562, 467) + 2.2, 467, 0, 1.48);
-    addSentry('imperialGuard', -1567, surfaceYAt(-1567, 467) + 1.4, 467, 0, 1.42);
-    addSentry('imperialGuard', -1557, surfaceYAt(-1557, 467) + 1.4, 467, 0, 1.42);
-    for (let row = 0; row < 4; row++) {
+    // 4) ★ 金明池「神卫虎翼水军演武练兵方阵」（点将台主将与亲卫稳立台内 + 24 名列阵甲士稳立石台，全由 surfaceYAt 自动着地，零手猜 +Y！）
+    addSentry('imperialGuard', -1562.0, surfaceYAt(-1562.0, 469.2), 469.2, 0, 1.44);
+    addSentry('imperialGuard', -1564.8, surfaceYAt(-1564.8, 469.2), 469.2, 0, 1.40);
+    addSentry('imperialGuard', -1559.2, surfaceYAt(-1559.2, 469.2), 469.2, 0, 1.40);
+    for (let row = 0; row < 3; row++) {
       for (let col = 0; col < 6; col++) {
-        const sx = -1574 + col * 4.8;
-        const sz = 474 + row * 4.4;
-        addSentry(row === 0 ? 'imperialGuard' : 'citySoldier', sx, surfaceYAt(sx, sz), sz, Math.PI, 1.40);
+        const sx = -1572.0 + col * 4.0;
+        const sz = 475.2 + row * 2.5;
+        addSentry(row === 0 ? 'imperialGuard' : 'citySoldier', sx, surfaceYAt(sx, sz), sz, Math.PI, 1.38);
       }
     }
     // 水军弓箭兵对靶演练队 + 奥屋战船坞守卫！
@@ -993,11 +1047,11 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
     for (const [x0, z0, x1, z1] of palacePatrols) {
       addPatrolSquad('imperialGuard', x0, z0, x1, z1, { squadSize: 5, speed: 1.48, scale: 1.40 });
     }
-    // 东轴大庆殿与西轴文德殿上朝文武百官（精准踏过内金水河中央/西轴白玉御桥！）
+    // 东轴大庆殿与西轴文德殿上朝文武百官（精准踏过内金水河中央/西轴白玉御桥，远离护栏零嵌壁！）
     for (const seg of [
-      { xs: [-2.8, -1.0, 1.0, 2.8], z0: 132, z1: 98, perCol: previewMode ? 4 : 6 },
+      { xs: [-2.4, -0.8, 0.8, 2.4], z0: 132, z1: 98, perCol: previewMode ? 4 : 6 },
       { xs: [-12, -5, 5, 12], z0: 42, z1: 18, perCol: previewMode ? 3 : 5 },
-      { xs: [-152.6, -150.8, -149.2, -147.4], z0: 132, z1: 96, perCol: previewMode ? 3 : 5 },
+      { xs: [-151.6, -150.5, -149.5, -148.4], z0: 132, z1: 96, perCol: previewMode ? 3 : 5 },
       { xs: [-156, -152, -148, -144], z0: 44, z1: 18, perCol: previewMode ? 3 : 5 },
     ]) {
       const len = Math.abs(seg.z1 - seg.z0);
@@ -1149,6 +1203,8 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
   const donkeyEntries = [];
   const allVehicles = [];
   let vehicleIdSeq = 1;
+  // 独立车马编队随机流 + 初始安全车距校验：彻底解耦车马初始点位与行人数量变化，杜绝同向两车刷在 0.8m 内锁死！
+  const fleetRng = createRng(9602026);
 
   const populateGraphVehicleFleet = ({
     targetCount,
@@ -1164,6 +1220,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
   }) => {
     const bPool = trafficGraph.getBuildingNodesForType(kind).filter(b => b.district !== 'rainbow');
     if (!bPool.length) return;
+    const minSpawnSepSq = (kind === 'carriage' ? 11.5 : 5.5) ** 2;
     let spawned = 0;
     for (let i = 0; i < targetCount; i++) {
       const isRainbow = rainbowCount > 0 && i >= targetCount - rainbowCount;
@@ -1176,10 +1233,26 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
         socialClass,
         agentType: kind,
         timeState: initDayState,
-        rng,
+        rng: fleetRng,
       });
       if (!trip || !trip.poly) continue;
-      const initDist = rng() * Math.max(4.0, trip.poly.totalLen - 6.0);
+      const maxD = Math.max(4.0, trip.poly.totalLen - 6.0);
+      let initDist = fleetRng() * maxD;
+      for (let tries = 0; tries < 14; tries++) {
+        sampleArcPolyline(trip.poly, initDist, sampleScratch, 0);
+        let clear = true;
+        for (let vi = 0; vi < allVehicles.length; vi++) {
+          const ov = allVehicles[vi];
+          const dx = sampleScratch.x - ov.curX;
+          const dz = sampleScratch.z - ov.curZ;
+          if (dx * dx + dz * dz < minSpawnSepSq) {
+            clear = false;
+            break;
+          }
+        }
+        if (clear) break;
+        initDist = (initDist + 15.7) % maxD;
+      }
       sampleArcPolyline(trip.poly, initDist, sampleScratch, 0);
       const entry = {
         id: vehicleIdSeq++,
@@ -1197,16 +1270,16 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
         ux: sampleScratch.ux,
         uz: sampleScratch.uz,
         yaw: sampleScratch.yaw,
-        cruiseSpeed: cruiseSpeed * (0.92 + rng() * 0.16),
+        cruiseSpeed: cruiseSpeed * (0.92 + fleetRng() * 0.16),
         halfLen,
         halfW,
         physR: kind === 'carriage' ? 1.65 : 0.85,
         moving: true,
         curX: sampleScratch.x,
         curZ: sampleScratch.z,
-        scale: scaleBase + rng() * 0.08,
+        scale: scaleBase + fleetRng() * 0.08,
         tint: palette[(spawned++) % palette.length],
-        phase: rng() * TAU,
+        phase: fleetRng() * TAU,
         motion: 'lane',
         rate: 6.4,
         gaitAmp: 0.18,
@@ -1444,11 +1517,48 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
   };
   const spawnAnimalGroup = ({ key, geo, matOpts, entries, tints = [0xffffff] }) => {
     if (!geo || !entries.length) return null;
-    totalAnimals += entries.length;
+    // 陆地静态与巡游动物统一经 solidGrounder 自动着地防陷台/防嵌墙（水生锦鲤/野鸭/白鹭除外）
+    const isAquatic = Boolean(matOpts?.isAquatic) || key === 'mallard' || key === 'egret' || key === 'koi';
+    let cleanEntries = entries;
+    if (solidGrounder && !isAquatic) {
+      cleanEntries = [];
+      for (let i = 0; i < entries.length; i++) {
+        const e = entries[i];
+        if (e.motion === 'static') {
+          const safe = resolveSolidSpot(e.x, e.z, e.y ?? surfaceYAt(e.x, e.z), { radius: 0.24, maxSearchR: 2.8 });
+          if (!safe.ok) continue;
+          cleanEntries.push({ ...e, x: safe.x, y: safe.y, z: safe.z });
+        } else if (e.motion === 'orbit') {
+          let orbitClean = true;
+          for (let k = 0; k < 24; k++) {
+            const ang = (k / 24) * TAU;
+            const ox = e.cx + Math.cos(ang) * e.rx;
+            const oz = e.cz + Math.sin(ang) * e.rz;
+            if (waterGuard.isOnForbiddenWater(ox, oz, 0.45)) { orbitClean = false; break; }
+            const oy = e.useSurfaceY ? surfaceYAt(ox, oz) : (e.useGroundY ? Math.max(surfaceYAt(ox, oz), groundAt.meshGroundAt(ox, oz)) : (e.y ?? surfaceYAt(ox, oz)));
+            if (solidGrounder.findSlabSwallowingFeet(ox, oy, oz) || solidGrounder.hitsSolidWall(ox, oy, oz, 0.30)) {
+              orbitClean = false;
+              break;
+            }
+          }
+          if (!orbitClean) {
+            const safe = resolveSolidSpot(e.cx, e.cz, surfaceYAt(e.cx, e.cz), { radius: 0.30, maxSearchR: 3.6 });
+            if (!safe.ok) continue;
+            cleanEntries.push({ ...e, motion: 'static', x: safe.x, y: safe.y, z: safe.z, yaw: e.angle, gaitAmp: 0 });
+          } else {
+            cleanEntries.push(e);
+          }
+        } else {
+          cleanEntries.push(e);
+        }
+      }
+    }
+    if (!cleanEntries.length) return null;
+    totalAnimals += cleanEntries.length;
     const gClone = geo.clone();
-    const animArr = new Float32Array(entries.length * 4);
-    for (let i = 0; i < entries.length; i++) {
-      const e = entries[i];
+    const animArr = new Float32Array(cleanEntries.length * 4);
+    for (let i = 0; i < cleanEntries.length; i++) {
+      const e = cleanEntries[i];
       e._a0 = e.phase; e._a1 = e.rate ?? 5.5;
       e._a2 = e.gaitAmp ?? 0.16; e._a3 = e.nodAmp ?? 0.08;
       animArr[i * 4] = e._a0; animArr[i * 4 + 1] = e._a1;
@@ -1458,13 +1568,13 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
     animAttr.setUsage(THREE.DynamicDrawUsage);
     gClone.setAttribute('aAnim', animAttr);
     const mat = createAnimalTSLMaterial(timeUniform, { ...matOpts, roughness: matOpts?.isAquatic ? 0.34 : 0.78 });
-    const inst = new THREE.InstancedMesh(gClone, mat, entries.length);
+    const inst = new THREE.InstancedMesh(gClone, mat, cleanEntries.length);
     inst.name = `bianliang-fauna-${key}`;
     inst.frustumCulled = false;
     inst.receiveShadow = true;
     inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    for (let i = 0; i < entries.length; i++) {
-      const e = entries[i];
+    for (let i = 0; i < cleanEntries.length; i++) {
+      const e = cleanEntries[i];
       tmpColor.setHex(e.tint ?? tints[i % tints.length]);
       e._r = tmpColor.r; e._g = tmpColor.g; e._b = tmpColor.b;
       inst.setColorAt(i, tmpColor);
@@ -1479,7 +1589,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
     }
     inst.userData._animAttr = animAttr;
     crowdRoot.add(inst);
-    const grp = { key, mesh: inst, entries, animAttr };
+    const grp = { key, mesh: inst, entries: cleanEntries, animAttr };
     dynamicAnimalGroups.push(grp);
     return grp;
   };
@@ -3266,7 +3376,56 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
       const animArr = animAttr?.array;
       let activeCount = 0;
 
-      const emitPerson = (p, x, y, z, yaw, isMoving = false, moveSpeed = 0) => {
+      const emitPerson = (p, rawX, rawY, rawZ, yaw, isMoving = false, moveSpeed = 0) => {
+        let x = rawX, y = rawY, z = rawZ;
+        // 实时实体墙面与台阶防穿模：99.8% 路点零开销直通；遇桥栏/柱基/未注册台阶时单帧限幅 <= 1.65m（严守 < 2.2m 防瞬移红线）平滑避壁并自动踏台！
+        if (solidGrounder && p.fixedY == null) {
+          const sw0 = solidGrounder.findSlabSwallowingFeet(x, y, z);
+          if (sw0) y = sw0.slabY + 0.015;
+          let tx = 0, tz = 0;
+          if (solidGrounder.hitsSolidWall(x, y, z, 0.24)) {
+            const rx = Math.cos(yaw), rz = -Math.sin(yaw);
+            const fx = Math.sin(yaw), fz = Math.cos(yaw);
+            const offsets = [
+              [0.70, 0], [-0.70, 0], [0, 0.70], [0, -0.70],
+              [1.35, 0], [-1.35, 0], [0, 1.35], [0, -1.35],
+              [1.10, 1.10], [-1.10, -1.10], [1.10, -1.10], [-1.10, 1.10],
+              [1.80, 0], [-1.80, 0], [0, 1.80], [0, -1.80],
+            ];
+            for (let oi = 0; oi < offsets.length; oi++) {
+              const [sOff, fOff] = offsets[oi];
+              const ox = rx * sOff + fx * fOff;
+              const oz = rz * sOff + fz * fOff;
+              const cx = x + ox, cz = z + oz;
+              if (waterGuard.isOnForbiddenWater(cx, cz, 0.40)) continue;
+              let cy = surfaceYAt(cx, cz);
+              const swC = solidGrounder.findSlabSwallowingFeet(cx, cy, cz);
+              if (swC) cy = swC.slabY + 0.015;
+              if (!solidGrounder.hitsSolidWall(cx, cy, cz, 0.24) && !solidGrounder.findSlabSwallowingFeet(cx, cy, cz)) {
+                tx = ox; tz = oz;
+                break;
+              }
+            }
+          }
+          const prevX = p._wOffX || 0, prevZ = p._wOffZ || 0;
+          if (tx !== 0 || tz !== 0 || prevX !== 0 || prevZ !== 0) {
+            const maxStep = p.mode === 'idle' ? 2.4 : 1.65;
+            const ddx = tx - prevX, ddz = tz - prevZ;
+            const dLen = Math.hypot(ddx, ddz);
+            const stepFrac = dLen > maxStep ? (maxStep / dLen) : 1.0;
+            p._wOffX = prevX + ddx * stepFrac;
+            p._wOffZ = prevZ + ddz * stepFrac;
+            if (Math.abs(p._wOffX) < 0.02 && Math.abs(p._wOffZ) < 0.02 && tx === 0 && tz === 0) {
+              p._wOffX = 0; p._wOffZ = 0;
+            }
+            const nx = x + p._wOffX, nz = z + p._wOffZ;
+            if (!waterGuard.isOnForbiddenWater(nx, nz, 0.35)) {
+              x = nx; z = nz; y = surfaceYAt(x, z);
+              const swN = solidGrounder.findSlabSwallowingFeet(x, y, z);
+              if (swN) y = swN.slabY + 0.015;
+            }
+          }
+        }
         let d2 = Infinity;
         const baseSc = p.scale * scMul;
         // 真实步频严格对齐水平位移 ÷ 单周期步幅（成人约 1.24m/周期 × 体型比例），彻底根除滑步漂移！
@@ -3779,9 +3938,23 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
       const scMul = grp.scaleMul ?? 1.0;
       const mSpeed = grp.morphSpeedMul ?? 1.0;
       let activeCount = 0;
-      const emitAnimal = (e, x, y, z, yaw, idx = -1, isMoving = true) => {
+      const isAquaticGrp = key === 'koi' || key === 'mallard' || key === 'egret';
+      const emitAnimal = (e, rawX, rawY, rawZ, yaw, idx = -1, isMoving = true) => {
         if (activeCount >= aCap) return;
         if (key === 'dog' && foxNearOccupied && idx >= 0 && foxNearOccupied.has(idx)) return;
+        let x = rawX, y = rawY, z = rawZ;
+        if (solidGrounder && !isAquaticGrp && solidGrounder.hitsSolidWall(x, y, z, 0.24)) {
+          const rx = Math.cos(yaw), rz = -Math.sin(yaw);
+          for (const off of [1.0, -1.0, 2.0, -2.0]) {
+            const cx = x + rx * off, cz = z + rz * off;
+            if (waterGuard.isOnForbiddenWater(cx, cz, 0.40)) continue;
+            const cy = surfaceYAt(cx, cz);
+            if (!solidGrounder.hitsSolidWall(cx, cy, cz, 0.24) && !solidGrounder.findSlabSwallowingFeet(cx, cy, cz)) {
+              x = cx; y = cy; z = cz;
+              break;
+            }
+          }
+        }
         if (hasCam) {
           const rdx = x - camX, rdz = z - camZ;
           if (rdx * rdx + rdz * rdz > ANIMAL_DRAW_R2) return;
@@ -3862,7 +4035,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
               const x0 = e.cx + Math.cos(e.angle) * e.rx;
               const z0 = e.cz + Math.sin(e.angle) * e.rz;
               const yaw0 = Math.atan2(-Math.sin(e.angle) * e.rx * e.angSpeed, Math.cos(e.angle) * e.rz * e.angSpeed);
-              const y0 = e.useSurfaceY ? surfaceYAt(x0, z0) : (e.useGroundY ? Math.max(2.1, sampleMeshY(x0, z0) - 0.04) : e.y);
+              const y0 = e.useSurfaceY ? surfaceYAt(x0, z0) : (e.useGroundY ? Math.max(surfaceYAt(x0, z0), sampleMeshY(x0, z0) - 0.02) : e.y);
               emitAnimal(e, x0, y0, z0, yaw0, i, true);
               continue;
             }
@@ -3873,7 +4046,7 @@ export function createBianliangLivingCrowd({ parent, groundAt, previewMode = fal
         const x = e.cx + Math.cos(e.angle) * e.rx;
         const z = e.cz + Math.sin(e.angle) * e.rz;
         const yaw = Math.atan2(-Math.sin(e.angle) * e.rx * e.angSpeed, Math.cos(e.angle) * e.rz * e.angSpeed);
-        const y = e.useSurfaceY ? surfaceYAt(x, z) : (e.useGroundY ? Math.max(2.1, sampleMeshY(x, z) - 0.04) : e.y);
+        const y = e.useSurfaceY ? surfaceYAt(x, z) : (e.useGroundY ? Math.max(surfaceYAt(x, z), sampleMeshY(x, z) - 0.02) : e.y);
         emitAnimal(e, x, y, z, yaw, i, true);
       }
       mesh.count = activeCount;

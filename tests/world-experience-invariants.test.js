@@ -315,3 +315,77 @@ test('红线 8：十尊佛道儒 3D PBR 圣像（佛道五尊 + 文庙孔子及�
   assert.ok(hallIds.has('bianliang-confucius-plaza'), '汴梁入殿导览须包含 99 米孔子圣像广场');
   assert.ok(hallIds.has('bianliang-taixue-dacheng'), '汴梁入殿导览须包含太学大成宝殿');
 });
+
+test('红线 9：全城真 3D 网格级防穿模审计（零半身陷台、零半身嵌墙、零悬空哨兵、零教坊司穿胸方条与超标巨人）', () => {
+  const { blScene: bs, blWorld: bw } = ensureBianliang();
+  const grounder = bw.solidGrounder;
+  assert.ok(grounder, '汴梁世界必须挂载 solidGrounder 真 3D 实体着地索引');
+
+  // 1) 校验金明池演武练兵校场双层台基已正确注册可步入高度（点将台 ~5.50m，校场石台 ~3.80m）
+  const yardY = bw.surfaceYAt(-1562, 476);
+  const stageY = bw.surfaceYAt(-1562, 468);
+  assert.ok(yardY >= 3.75 && yardY <= 3.90, `金明池校场下层石台高度异常: ${yardY.toFixed(2)}m`);
+  assert.ok(stageY >= 5.45 && stageY <= 5.60, `金明池点将台高度异常: ${stageY.toFixed(2)}m`);
+
+  // 2) 全量扫描 7,600+ 汴梁人物、甲士、动物与车马的真实 3D 网格穿透
+  const m4 = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scl = new THREE.Vector3();
+  bs.updateMatrixWorld(true);
+  let checked = 0;
+  let sunkCount = 0;
+  let wallCount = 0;
+  let floatCount = 0;
+  const badSamples = [];
+
+  bs.traverse(obj => {
+    if (!obj.visible || !obj.isInstancedMesh) return;
+    const nm = obj.name || '';
+    if (/ward-inst|song-building|sculpted-building|bridge|house|shop|hall|gate|wall|lantern|banner|bird|crane|smoke|pack|egret|mallard|koi|turtle|fish|gull|pigeon|cattail|reed|lotus/i.test(nm)) return;
+    const isActor = /crowd|soldier|guard|citizen|scholar|merchant|lady|porter|hawker|child|official|attendant|fauna-|carriage/i.test(nm);
+    if (!isActor) return;
+    const isVehicle = /carriage/i.test(nm);
+    for (let i = 0; i < (obj.count ?? 0); i++) {
+      obj.getMatrixAt(i, m4);
+      m4.premultiply(obj.matrixWorld);
+      m4.decompose(pos, quat, scl);
+      if (scl.lengthSq() < 0.01 || pos.y < -500) continue;
+      checked++;
+      const sw = grounder.findSlabSwallowingFeet(pos.x, pos.y, pos.z);
+      if (sw) {
+        sunkCount++;
+        if (badSamples.length < 5) badSamples.push(`SUNK:${nm}@(${pos.x.toFixed(1)},${pos.y.toFixed(2)},${pos.z.toFixed(1)})<${sw.slabY.toFixed(2)}`);
+      }
+      if (grounder.hitsSolidWall(pos.x, pos.y, pos.z, isVehicle ? 0.25 : 0.22)) {
+        wallCount++;
+        if (badSamples.length < 5) badSamples.push(`WALL:${nm}@(${pos.x.toFixed(1)},${pos.y.toFixed(2)},${pos.z.toFixed(1)})`);
+      }
+      const supportY = Math.max(bw.surfaceYAt(pos.x, pos.z), grounder.findHighestSolidBelow(pos.x, pos.y, pos.z));
+      if (pos.y > supportY + 0.55) {
+        floatCount++;
+        if (badSamples.length < 5) badSamples.push(`FLOAT:${nm}@(${pos.x.toFixed(1)},${pos.y.toFixed(2)},${pos.z.toFixed(1)})>${supportY.toFixed(2)}`);
+      }
+    }
+  });
+
+  assert.ok(checked >= 5000, `应扫描至少 5000 名汴梁角色/动物，实际仅扫描 ${checked}`);
+  assert.equal(sunkCount, 0, `汴梁全城零陷台红线失败 (${sunkCount}): ${badSamples.join('; ')}`);
+  assert.equal(wallCount, 0, `汴梁全城零嵌墙红线失败 (${wallCount}): ${badSamples.join('; ')}`);
+  assert.ok(floatCount <= 2, `汴梁全城悬空红线超标 (${floatCount}): ${badSamples.join('; ')}`);
+
+  // 3) 教坊司演艺舞台人物缩放合规且严禁浮空穿胸矩形板件
+  const jfStage = bs.getObjectByName('jiaofangsi-stage-performance');
+  assert.ok(jfStage, '教坊司霓裳露臺演艺组必须存在');
+  let oversized = 0;
+  let floatingPlanks = 0;
+  jfStage.traverse(sub => {
+    if (sub.userData?.role && sub.scale && sub.scale.y > 1.25) oversized++;
+    if (sub.isMesh && sub.geometry?.type === 'BoxGeometry') {
+      const p = sub.geometry.parameters;
+      if (p && Math.max(p.width, p.depth) >= 1.5 && p.height <= 0.08 && sub.position.y >= 1.2) floatingPlanks++;
+    }
+  });
+  assert.equal(oversized, 0, `教坊司舞台人物不得超标巨人化，发现 ${oversized} 处`);
+  assert.equal(floatingPlanks, 0, `教坊司舞台不得残留浮空穿胸方条水袖，发现 ${floatingPlanks} 处`);
+});

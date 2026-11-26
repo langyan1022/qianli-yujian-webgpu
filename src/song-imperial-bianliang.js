@@ -43,6 +43,7 @@ import { createBoatSailTSLMaterial } from './tsl/terrain-foliage-node.js';
 import { createBianliangLivingCrowd } from './bianliang-living-crowd.js';
 import { createBianliangTrafficGraph } from './bianliang-traffic-graph.js';
 import { createRoadCorridorGuard } from './road-corridor-guard.js';
+import { createSolidArchitectureGrounder } from './world-solid-grounding.js';
 import { createBianliangAtmosphereFX } from './bianliang-atmosphere-fx.js';
 import {
   BIANLIANG_SPEC,
@@ -576,9 +577,11 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
       }
     }
     for (const [cz, cw] of crossBridgeSpecs) {
-      addBox(staticGroup, [28.4, 0.22, cw], [0, 3.16, cz], songYuDaoStone, null, 4.4);
+      addBox(staticGroup, [27.8, 0.22, cw], [0, 3.16, cz], songYuDaoStone, null, 4.4);
       for (const sx of [-1, 1]) {
-        addBox(staticGroup, [3.2, 0.20, cw], [sx * 15.6, 2.98, cz], songYuDaoStone, [0, 0, -sx * 0.11], 4.0);
+        // 引桥坡道自御沟外帮 (|x|=13.65, y=3.27) 平顺落至御街地面 (|x|=15.40, y=2.74)，
+        // 严密让出 x=±15.8 南北向车马主干道，彻底杜绝直行马车撞坡阶穿模！
+        addBox(staticGroup, [1.80, 0.16, cw], [sx * 14.52, 2.925, cz], songYuDaoStone, [0, 0, -sx * 0.29], 3.2);
         for (const sz of [-1, 1]) {
           addBox(staticGroup, [5.4, 0.56, 0.36], [sx * 11.2, 3.50, cz + sz * (cw * 0.5 - 0.18)], km.marbleLight);
         }
@@ -1437,12 +1440,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     boats.push({ group: sg, kind: 'mooredCreek', x: cx, y: 2.98, z: cz, phase: cz * 0.1 });
   }
 
-  // 全城活态众生 + 全部城门重兵站岗巡逻 + 零穿模/零涉水/入夜闭门停步礼让！
-  const livingCrowd = createBianliangLivingCrowd({ parent: dynamicGroup, groundAt, previewMode, roadCorridorGuard });
-  // 全城动态烟火氛围：1,400+ 水岸芦苇菖蒲 + 260 盏东京夜市河灯 + 180 缕随风炊烟古刹青烟 + 汴河纤夫拉纤队！
-  const atmosphereFX = createBianliangAtmosphereFX({ parent: dynamicGroup, groundAt, previewMode });
-
-  // 城内小河与内金水河人行石拱桥精确桥面采样（供漫步/跳跃顺坡过桥而不平穿桥腹！）
+  // 城内小河与内金水河人行石拱桥精确桥面采样（供漫步、百官、游人与跳跃顺坡过桥，绝不平穿桥腹！）
   const sampleCanalFootbridgeY = (x, z) => {
     const baseCity = BIANLIANG_SPEC.cityGroundY + 0.2;
     const basePal = BIANLIANG_SPEC.palaceGroundY + 0.2;
@@ -1492,6 +1490,32 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     }
     return -Infinity;
   };
+
+  // 先锁定所有建筑台基与踏道世界坐标，并直接基于实景 staticGroup 构建真 3D 实体着地与防穿墙索引！
+  finalizeWalkableArchitectureSurfaces();
+  const solidGrounder = createSolidArchitectureGrounder(staticGroup, {
+    colliders,
+    baseSurfaceYAt: (x, z) => {
+      const canalY = sampleCanalFootbridgeY(x, z);
+      const archY = sampleWalkableArchitectureY(x, z);
+      const gY = groundAt.meshGroundAt ? groundAt.meshGroundAt(x, z) : groundAt(x, z);
+      return Math.max(canalY, archY ?? -Infinity, gY);
+    },
+    maxY: 28.0,
+  });
+
+  // 全城活态众生 + 全部城门重兵站岗巡逻 + 真 3D 实景着地与零穿墙/零沉陷/零悬空纠偏！
+  const livingCrowd = createBianliangLivingCrowd({
+    parent: dynamicGroup,
+    groundAt,
+    previewMode,
+    roadCorridorGuard,
+    sampleWalkableArchitectureY,
+    sampleCanalFootbridgeY,
+    solidGrounder,
+  });
+  // 全城动态烟火氛围：1,400+ 水岸芦苇菖蒲 + 260 盏东京夜市河灯 + 180 缕随风炊烟古刹青烟 + 汴河纤夫拉纤队！
+  const atmosphereFX = createBianliangAtmosphereFX({ parent: dynamicGroup, groundAt, previewMode });
 
   // 大宋教坊司中庭汉白玉荷花池水域判定（排除中央八角霓裳露台与南北玉桥）
   const isInJiaofangLotusPool = (x, z) => {
@@ -2856,7 +2880,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
       fxDtAccum = 0;
     }
 
-    // 大宋教坊司「霓裳露臺」四舞姬旋舞飘带 + 四部乐工抚琴击鼓律动（仅 220m 近距更新矩阵！）
+    // 大宋教坊司「霓裳露臺」四舞姬舒袖旋舞 + 四部乐工轻俯律动（仅驱动人物本身，不掀翻古筝案与鼓架！）
     const nearJiaofang = !hasCam || ((camX - 335) * (camX - 335) + (camZ + 10) * (camZ + 10) <= 220 * 220);
     if (nearJiaofang) {
       for (let i = 0; i < jiaofangDancers.length; i++) {
@@ -2864,19 +2888,19 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
         const ang = d.angle + time * d.speed;
         d.group.position.set(
           Math.cos(ang) * d.radius,
-          Math.abs(Math.sin(time * 2.8 + d.phase)) * 0.14,
+          0.02 + Math.abs(Math.sin(time * 2.2 + d.phase)) * 0.04,
           Math.sin(ang) * d.radius,
         );
-        d.group.rotation.y = -ang + Math.sin(time * 1.6 + d.phase) * 0.45;
-        d.leftRib.rotation.x = Math.sin(time * 3.8 + d.phase) * 0.55;
-        d.leftRib.rotation.y = Math.cos(time * 2.6 + d.phase) * 0.42;
-        d.rightRib.rotation.x = -Math.sin(time * 3.8 + d.phase + 0.7) * 0.55;
-        d.rightRib.rotation.y = -Math.cos(time * 2.6 + d.phase + 0.7) * 0.42;
+        d.group.rotation.y = -ang + Math.sin(time * 1.4 + d.phase) * 0.35;
+        if (d.fig) {
+          d.fig.rotation.z = Math.sin(time * 2.2 + d.phase) * 0.06;
+        }
       }
       for (let i = 0; i < jiaofangMusicians.length; i++) {
         const m = jiaofangMusicians[i];
-        m.group.rotation.z = Math.sin(time * 2.4 + m.phase) * 0.055;
-        m.group.rotation.x = Math.sin(time * 3.6 + m.phase) * 0.04;
+        const target = m.fig || m.group;
+        target.rotation.z = Math.sin(time * 2.4 + m.phase) * 0.045;
+        target.rotation.x = Math.sin(time * 3.6 + m.phase) * 0.035;
       }
     }
 
@@ -2987,6 +3011,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     groundAt,
     sampleSurfaceProfile,
     surfaceYAt,
+    solidGrounder,
     isWalkWaterAt,
     walkWaterYAt,
     isBlockedDynamic,

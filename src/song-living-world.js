@@ -29,6 +29,7 @@ import {
 } from './instanced-morph-pipeline.js';
 import { computeCitizenParametricDNA } from './song-character-parametric.js';
 import { precompileObjectAsync } from './tsl/webgpu-core.js';
+import { sampleWalkableArchitectureY } from './walkable-surfaces.js';
 
 const TAU = Math.PI * 2;
 
@@ -216,25 +217,27 @@ export function createSongLivingWorld({
   };
   const crowdKeys = Object.keys(crowdBuckets);
 
+  const archYAt = (px, pz) => sampleWalkableArchitectureY(px, pz) ?? -Infinity;
   const qingxiHeightAt = countyTown?.walkSurfaceYAt
-    ? (px, pz) => Math.max(groundAt(px, pz) + 0.055, countyTown.walkSurfaceYAt(px, pz))
+    ? (px, pz) => Math.max(groundAt(px, pz) + 0.055, countyTown.walkSurfaceYAt(px, pz), archYAt(px, pz))
     : (countyTown?.bridgeDeckYAt
-      ? (px, pz) => Math.max(groundAt(px, pz) + 0.055, countyTown.bridgeDeckYAt(px, pz))
-      : (px, pz) => groundAt(px, pz) + 0.055);
+      ? (px, pz) => Math.max(groundAt(px, pz) + 0.055, countyTown.bridgeDeckYAt(px, pz), archYAt(px, pz))
+      : (px, pz) => Math.max(groundAt(px, pz) + 0.055, archYAt(px, pz)));
   const jinxiHeightAt = waterCity?.cityWalkHeightAt
-    ? (px, pz) => Math.max(groundAt(px, pz), waterCity.cityWalkHeightAt(px, pz))
+    ? (px, pz) => Math.max(groundAt(px, pz), waterCity.cityWalkHeightAt(px, pz), archYAt(px, pz))
     : (waterCity?.bridgeDeckYAt
-      ? (px, pz) => Math.max(groundAt(px, pz), waterCity.bridgeDeckYAt(px, pz))
-      : groundAt);
+      ? (px, pz) => Math.max(groundAt(px, pz), waterCity.bridgeDeckYAt(px, pz), archYAt(px, pz))
+      : (px, pz) => Math.max(groundAt(px, pz), archYAt(px, pz)));
   const yunshuoHeightAt = northernFrontier?.walkSurfaceYAt
-    ? (px, pz) => Math.max(groundAt(px, pz) + 0.08, northernFrontier.walkSurfaceYAt(px, pz))
-    : (px, pz) => groundAt(px, pz) + 0.08;
-  const townStreetHeightAt = (px, pz) => groundAt(px, pz) + 0.062;
+    ? (px, pz) => Math.max(groundAt(px, pz) + 0.08, northernFrontier.walkSurfaceYAt(px, pz), archYAt(px, pz))
+    : (px, pz) => Math.max(groundAt(px, pz) + 0.08, archYAt(px, pz));
+  const townStreetHeightAt = (px, pz) => Math.max(groundAt(px, pz) + 0.062, archYAt(px, pz));
   const walkHeightAt = (px, pz) => {
     if (px >= 36 && px <= 322 && pz >= 728 && pz <= 1036) return qingxiHeightAt(px, pz);
     if (px >= 4110 && px <= 4610 && pz >= 750 && pz <= 1220) return jinxiHeightAt(px, pz);
     if (px >= -2780 && px <= -2480 && pz >= -1820 && pz <= -1360) return yunshuoHeightAt(px, pz);
-    return groundAt.isInPavedZone?.(px, pz, 0.35) ? groundAt(px, pz) + 0.062 : groundAt(px, pz);
+    const base = groundAt.isInPavedZone?.(px, pz, 0.35) ? groundAt(px, pz) + 0.062 : groundAt(px, pz);
+    return Math.max(base, archYAt(px, pz));
   };
 
   const pickRoleTint = role => (

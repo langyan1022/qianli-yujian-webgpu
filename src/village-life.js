@@ -12,6 +12,7 @@ import {
 } from './instanced-morph-pipeline.js';
 import { computeCitizenParametricDNA } from './song-character-parametric.js';
 import { precompileObjectAsync } from './tsl/webgpu-core.js';
+import { sampleWalkableArchitectureY } from './walkable-surfaces.js';
 
 const TAU=Math.PI*2;
 const tint=(geometry,color)=>{
@@ -333,7 +334,8 @@ export function createVillageLife(parent,{groundAt,buildings,roads,surfaces,coll
             const sub=Math.ceil(segD/3.0);
             for(let s=1;s<sub;s++){
               const t=s/sub,mx=THREE.MathUtils.lerp(prev[0],point[0],t),mz=THREE.MathUtils.lerp(prev[2],point[2],t);
-              chain.push([mx,Math.max(sampleH(mx,mz)+.04,THREE.MathUtils.lerp(prev[1],point[1],t)),mz]);
+              const my=road.heightAt?Math.max(sampleH(mx,mz)+.04,THREE.MathUtils.lerp(prev[1],point[1],t)):sampleH(mx,mz)+.03;
+              chain.push([mx,my,mz]);
             }
           }
         }
@@ -353,7 +355,9 @@ export function createVillageLife(parent,{groundAt,buildings,roads,surfaces,coll
   }
   const workers=[];
   for(const building of buildings.filter((_,index)=>index%3===0)){
-    const angle=building.group.rotation.y,front=building.group.scale.x*2.1+1.75,x=building.group.position.x+Math.sin(angle)*front,z=building.group.position.z+Math.cos(angle)*front,ground=groundAt(x,z);
+    const angle=building.group.rotation.y,front=building.group.scale.x*2.1+1.75,x=building.group.position.x+Math.sin(angle)*front,z=building.group.position.z+Math.cos(angle)*front;
+    const archY=sampleWalkableArchitectureY(x,z);
+    const ground=Math.max(groundAt(x,z),archY??-16);
     if(ground<.5||buildingAt(x,z,.75)||onRoad(x,z))continue;
     const actor=new THREE.Group();actor.name='courtyard-basket-worker';actor.position.set(x,ground,z);actor.userData={working:true,carrying:false,phase:random(),heading:Math.PI*.5};root.add(actor);villagers.push(actor);workers.push(actor);
   }
@@ -512,7 +516,9 @@ export function createVillageLife(parent,{groundAt,buildings,roads,surfaces,coll
             const a=data.path.points[segment-1],b=data.path.points[segment],span=data.path.distances[segment]-data.path.distances[segment-1],mix=span>0?(distance-data.path.distances[segment-1])/span:0;
             const x=THREE.MathUtils.lerp(a[0],b[0],mix),z=THREE.MathUtils.lerp(a[2],b[2],mix),direction=forward?1:-1,target=Math.atan2((b[0]-a[0])*direction,(b[2]-a[2])*direction);
             const roadHeight=data.path.heightAt?data.path.heightAt(x,z):-16;
-            actor.position.set(x,Math.max(groundAt(x,z),roadHeight,THREE.MathUtils.lerp(a[1],b[1],mix))+.015,z);
+            const archY=sampleWalkableArchitectureY(x,z);
+            const lerpY=data.path.heightAt?THREE.MathUtils.lerp(a[1],b[1],mix):-16;
+            actor.position.set(x,Math.max(groundAt(x,z),roadHeight,archY??-16,lerpY)+.015,z);
             data.heading+=Math.atan2(Math.sin(target-data.heading),Math.cos(target-data.heading))*(dt>0?1-Math.exp(-dt*4):1);
           }
           actor.rotation.y=data.heading;
@@ -602,7 +608,9 @@ export function createVillageLife(parent,{groundAt,buildings,roads,surfaces,coll
         const a=data.path.points[segment-1],b=data.path.points[segment],span=data.path.distances[segment]-data.path.distances[segment-1],mix=span>0?(distance-data.path.distances[segment-1])/span:0;
         const x=THREE.MathUtils.lerp(a[0],b[0],mix),z=THREE.MathUtils.lerp(a[2],b[2],mix),direction=forward?1:-1,target=Math.atan2((b[0]-a[0])*direction,(b[2]-a[2])*direction);
         const roadHeight=data.path.heightAt?data.path.heightAt(x,z):-16;
-        actor.position.set(x,Math.max(groundAt(x,z),roadHeight,THREE.MathUtils.lerp(a[1],b[1],mix))+.025,z);data.heading+=Math.atan2(Math.sin(target-data.heading),Math.cos(target-data.heading))*(dt>0?1-Math.exp(-dt*4):1);
+        const archY=sampleWalkableArchitectureY(x,z);
+        const lerpY=data.path.heightAt?THREE.MathUtils.lerp(a[1],b[1],mix):-16;
+        actor.position.set(x,Math.max(groundAt(x,z),roadHeight,archY??-16,lerpY)+.025,z);data.heading+=Math.atan2(Math.sin(target-data.heading),Math.cos(target-data.heading))*(dt>0?1-Math.exp(-dt*4):1);
       }
       actor.rotation.y=data.heading;actor.updateMatrix();
       const gait=Math.sin(elapsed*2.45+index)*walking,bob=Math.abs(gait)*.018,w=data.working?(.24+.14*Math.sin(elapsed*1.1+data.phase*TAU)):0;
