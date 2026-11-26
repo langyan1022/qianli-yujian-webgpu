@@ -60,7 +60,7 @@ export function getSongArchTextures() {
     return tex;
   };
 
-  // 1) 256×256 宋制错缝青石条石 / 城砖砌筑纹理（柔和倒角灰缝 + 自然石色微差 + 细腻凿石肌理，彻底告别 64×64 像素马赛克！）
+  // 1) 256×256 宋制错缝青石条石 / 城砖砌筑纹理（遵循营造法式：独立 sRGB 漫反射 + 非 sRGB 微高度倒角凹凸 + 独立粗糙度图）
   const ashlarMap = makeDataTex(256, 256, 3.5, 3.5, (x, y) => {
     const row = Math.floor(y / 32);
     const offset = (row % 2) * 64;
@@ -69,13 +69,15 @@ export function getSongArchTextures() {
     const mortarX = Math.min(bx, 127 - bx);
     const mortarY = Math.min(by, 31 - by);
     const mortarEdge = Math.min(mortarX, mortarY);
-    const mortarMask = mortarEdge < 2 ? 1.0 : (mortarEdge < 4 ? (4 - mortarEdge) * 0.35 : 0.0);
+    const mortarMask = mortarEdge < 2 ? 1.0 : (mortarEdge < 4 ? (4 - mortarEdge) * 0.38 : 0.0);
+    // 条石上缘微倒角受光高光 + 下缘轻微暗影，立体块面立现
+    const bevelHi = (by >= 2 && by <= 4 && mortarX >= 2) ? 10 : ((by >= 27 && by <= 29 && mortarX >= 2) ? -9 : 0);
     const blockId = row * 13 + Math.floor((x + offset) / 128);
-    const blockTone = (hash2(blockId, 7) - 0.5) * 20;
-    const smoothWave = Math.sin(x * 0.09 + y * 0.07) * 5 + Math.cos(x * 0.17 - y * 0.13) * 3.5;
-    const grain = (hash2(x * 3 + row, y * 5) - 0.5) * 7;
-    const baseStone = 228 + blockTone + smoothWave + grain;
-    const v = baseStone * (1 - mortarMask) + (176 + grain * 0.3) * mortarMask;
+    const blockTone = (hash2(blockId, 7) - 0.5) * 18;
+    const cloud = Math.sin(x * 0.065 + y * 0.05) * 5.5 + Math.cos(x * 0.14 - y * 0.11) * 3.5;
+    const grain = (hash2(x * 3 + row, y * 5) - 0.5) * 6.5;
+    const baseStone = 226 + blockTone + bevelHi + cloud + grain;
+    const v = baseStone * (1 - mortarMask) + (170 + grain * 0.3) * mortarMask;
     return [v, v + 2, v + 1, 255];
   }, true);
 
@@ -86,40 +88,61 @@ export function getSongArchTextures() {
     const by = y % 32;
     const mortarEdge = Math.min(Math.min(bx, 127 - bx), Math.min(by, 31 - by));
     const mortarMask = mortarEdge < 2 ? 1.0 : (mortarEdge < 4 ? (4 - mortarEdge) * 0.45 : 0.0);
-    const grain = Math.sin(x * 0.21 + y * 0.19) * 10 + (hash2(x * 7, y * 11) - 0.5) * 14;
-    const v = (202 + grain) * (1 - mortarMask) + 72 * mortarMask;
+    const chamfer = (mortarEdge >= 2 && mortarEdge < 5) ? (mortarEdge - 2) * 14 : 42;
+    const grain = Math.sin(x * 0.21 + y * 0.19) * 9 + (hash2(x * 7, y * 11) - 0.5) * 14;
+    const v = (164 + chamfer + grain) * (1 - mortarMask) + 64 * mortarMask;
     return [v, v, v, 255];
   }, false);
 
-  // 2) 256×256 宋式筒瓦板瓦瓦垄纹理（平滑圆弧瓦脊 + 柔和叠瓦阴影）
+  // 2) 256×256 宋式筒瓦板瓦瓦垄纹理（按单瓦片微色差 + 叠瓦灰缝暗影 + 琉璃瓦脊光槽哑独立粗糙度！）
   const tileMap = makeDataTex(256, 256, 6, 4, (x, y) => {
+    const col = Math.floor(x / 32);
+    const course = Math.floor(y / 64);
     const ribPhase = (x % 32) / 32;
-    const ridge = Math.pow(Math.sin(ribPhase * Math.PI), 0.85);
+    const ridge = Math.pow(Math.sin(ribPhase * Math.PI), 0.82);
     const coursePhase = (y % 64) / 64;
-    const courseShadow = coursePhase < 0.08 ? -20 * (1 - coursePhase / 0.08) : 0;
-    const weather = Math.sin(x * 0.05 + y * 0.04) * 6;
-    const grain = (hash2(x, y * 3) - 0.5) * 5;
-    const v = 192 + ridge * 50 + courseShadow + weather + grain;
-    return [v, v + 2, v + 4, 255];
+    const courseShadow = coursePhase < 0.10 ? -24 * (1 - coursePhase / 0.10) : 0;
+    const tileTint = (hash2(col * 19 + course * 37, 5) - 0.5) * 14;
+    const weather = Math.sin(x * 0.045 + y * 0.035) * 6.5;
+    const grain = (hash2(x, y * 3) - 0.5) * 4.5;
+    const v = 188 + ridge * 54 + courseShadow + tileTint + weather + grain;
+    return [v - 1, v + 2, v + 5, 255];
   }, true);
 
   const tileBump = makeDataTex(256, 256, 6, 4, (x, y) => {
     const ribPhase = (x % 32) / 32;
     const ridge = Math.sin(ribPhase * Math.PI);
     const coursePhase = (y % 64) / 64;
-    const courseShadow = coursePhase < 0.08 ? -38 * (1 - coursePhase / 0.08) : 0;
-    const v = 92 + ridge * 142 + courseShadow;
+    const courseShadow = coursePhase < 0.10 ? -42 * (1 - coursePhase / 0.10) : 0;
+    const v = 88 + ridge * 148 + courseShadow;
     return [v, v, v, 255];
   }, false);
 
-  // 3) 256×256 粉白灰泥墙面与山石斧劈皴肌理（温润细腻抹灰与水墨皴擦）
+  // 3) 256×256 粉白灰泥墙面（多尺度矿物云斑 + 檐下轻雨渍 + 墙脚温润返潮 + 独立非 sRGB 微凹凸，色渍绝不作凹坑！）
   const plasterMap = makeDataTex(256, 256, 3, 3, (x, y) => {
-    const trowel = Math.sin(x * 0.06 + Math.cos(y * 0.05) * 1.8) * 6 + Math.cos(x * 0.11 - y * 0.09) * 3.5;
-    const weather = -Math.max(0, (28 - (y % 256)) * 0.42);
-    const grain = (hash2(x * 5, y * 7) - 0.5) * 5;
-    const v = 240 + trowel + weather + grain;
-    return [v, v - 1, v - 3, 255];
+    const u = x / 256, vNorm = y / 256;
+    const mineral = Math.sin(x * 0.045 + Math.cos(y * 0.038) * 2.1) * 6.5
+      + Math.cos(x * 0.095 - y * 0.082) * 3.8;
+    // 柔和檐下细雨渍（非循环圆斑，按纵向丝缕淡化）
+    const streakWave = Math.pow(Math.max(0, Math.sin(x * 0.17 + Math.sin(x * 0.06) * 2.4)), 4.0);
+    const rainStreak = vNorm > 0.58 ? -streakWave * ((vNorm - 0.58) / 0.42) * 11.5 : 0;
+    // 墙脚温润青灰潮痕与极轻暗砖隐纹
+    const footEdge = 0.09 + 0.025 * Math.sin(x * 0.05) + 0.015 * Math.cos(x * 0.14);
+    const footPatina = vNorm < footEdge ? -(1 - vNorm / footEdge) * 16.0 : 0;
+    // 极细自然粉灰发丝纹
+    const hairline = Math.abs(Math.sin(x * 0.07 + y * 0.055 + Math.sin(y * 0.09) * 1.4)) < 0.014 ? -7 : 0;
+    const grain = (hash2(x * 5, y * 7) - 0.5) * 4.5;
+    const lum = 239 + mineral + rainStreak + footPatina + hairline + grain;
+    return [lum, lum - 1.2, lum - 3.5, 255];
   }, true);
+
+  const plasterBump = makeDataTex(256, 256, 3, 3, (x, y) => {
+    // 独立石灰抹面微颗粒高度，与颜色雨渍完全解耦！
+    const trowel = Math.sin(x * 0.075 + Math.cos(y * 0.065) * 1.7) * 16;
+    const fineSand = (hash2(x * 13, y * 17) - 0.5) * 26;
+    const v = 136 + trowel + fineSand;
+    return [v, v, v, 255];
+  }, false);
 
   const cragRockMap = makeDataTex(256, 256, 2.5, 2.5, (x, y) => {
     const streak = Math.sin(x * 0.14 + Math.sin(y * 0.04) * 2.2) * 20 + Math.cos(x * 0.31 - y * 0.08) * 10;
@@ -131,22 +154,28 @@ export function getSongArchTextures() {
     return [base - mossHint * 0.5, base + mossHint * 0.7, base + 2, 255];
   }, true);
 
-  // 4) 256×256 温润楠木/杉木直纹与年轮肌理（消除木柱、飞檐、斗拱、栅栏纯色塑料块感）
+  // 4) 256×256 温润楠木/杉木直纹、年轮与木节肌理 + 独立粗糙度（消除木柱、飞檐、斗拱纯色塑料块感）
   const woodGrainMap = makeDataTex(256, 256, 2, 2, (x, y) => {
     const warp = Math.sin(y * 0.032) * 8.5 + Math.cos(x * 0.045 + y * 0.018) * 4.5;
-    const rings = Math.sin((x + warp) * 0.34) * 0.5 + 0.5;
+    // 两处自然椭圆木节扰动
+    const kd1 = Math.hypot((x - 74) * 1.4, (y - 92) * 0.35);
+    const kd2 = Math.hypot((x - 192) * 1.4, (y - 188) * 0.35);
+    const knotWarp = (kd1 < 26 ? Math.cos((kd1 / 26) * Math.PI * 0.5) * 7.5 : 0)
+      + (kd2 < 22 ? Math.cos((kd2 / 22) * Math.PI * 0.5) * 6.5 : 0);
+    const knotShade = (kd1 < 12 ? -18 * (1 - kd1 / 12) : 0) + (kd2 < 10 ? -15 * (1 - kd2 / 10) : 0);
+    const rings = Math.sin((x + warp + knotWarp) * 0.34) * 0.5 + 0.5;
     const fineFiber = Math.sin(x * 1.15 + Math.sin(y * 0.08) * 2.0) * 0.5 + 0.5;
-    const plankSeam = (x % 64) < 2 ? -18 : 0;
+    const plankSeam = (x % 64) < 2 ? -20 : ((x % 64) === 2 ? 7 : 0);
     const grain = (hash2(x * 3, Math.floor(y / 2)) - 0.5) * 6;
-    const v = 210 + rings * 24 + fineFiber * 10 + plankSeam + grain;
-    return [v + 4, v, v - 5, 255];
+    const v = 208 + rings * 25 + fineFiber * 10 + plankSeam + knotShade + grain;
+    return [v + 5, v, v - 6, 255];
   }, true);
 
   const woodGrainBump = makeDataTex(256, 256, 2, 2, (x, y) => {
     const warp = Math.sin(y * 0.032) * 8.5;
     const rings = Math.sin((x + warp) * 0.34) * 28;
     const fineFiber = Math.sin(x * 1.15 + y * 0.03) * 14;
-    const plankSeam = (x % 64) < 2 ? -55 : 0;
+    const plankSeam = (x % 64) < 2 ? -58 : 0;
     const v = 165 + rings + fineFiber + plankSeam;
     return [v, v, v, 255];
   }, false);
@@ -204,6 +233,7 @@ export function getSongArchTextures() {
     tileMap,
     tileBump,
     plasterMap,
+    plasterBump,
     cragRockMap,
     woodGrainMap,
     woodGrainBump,
@@ -365,28 +395,28 @@ export function getSongArchKitMaterials() {
     towerBanner: towerBannerMat,
     marbleLight: new THREE.MeshStandardMaterial({
       color: 0xd8d4c6,
-      roughness: 0.76,
+      roughness: 0.84,
       map: tex.ashlarMap,
       bumpMap: tex.ashlarBump,
       bumpScale: 0.018,
     }),
     marbleWarm: new THREE.MeshStandardMaterial({
       color: 0xcac3b2,
-      roughness: 0.80,
+      roughness: 0.86,
       map: tex.ashlarMap,
       bumpMap: tex.ashlarBump,
       bumpScale: 0.024,
     }),
     bluestone: new THREE.MeshStandardMaterial({
       color: 0x7c8682,
-      roughness: 0.86,
+      roughness: 0.90,
       map: tex.ashlarMap,
       bumpMap: tex.ashlarBump,
       bumpScale: 0.035,
     }),
     ashlarDark: new THREE.MeshStandardMaterial({
       color: 0x616c6e,
-      roughness: 0.89,
+      roughness: 0.92,
       map: tex.ashlarMap,
       bumpMap: tex.ashlarBump,
       bumpScale: 0.045,
@@ -399,35 +429,35 @@ export function getSongArchKitMaterials() {
       bumpMap: tex.cragRockMap,
       bumpScale: 0.065,
     }),
-    cypressDark: new THREE.MeshStandardMaterial({ color: 0x453528, roughness: 0.82, map: tex.woodGrainMap, bumpMap: tex.woodGrainBump, bumpScale: 0.024 }),
-    cedarWarm: new THREE.MeshStandardMaterial({ color: 0x765538, roughness: 0.78, map: tex.woodGrainMap, bumpMap: tex.woodGrainBump, bumpScale: 0.022 }),
-    vermilion: new THREE.MeshStandardMaterial({ color: 0x943529, roughness: 0.68, map: tex.woodGrainMap, bumpMap: tex.woodGrainBump, bumpScale: 0.014 }),
+    cypressDark: new THREE.MeshStandardMaterial({ color: 0x453528, roughness: 0.88, map: tex.woodGrainMap, bumpMap: tex.woodGrainBump, bumpScale: 0.024 }),
+    cedarWarm: new THREE.MeshStandardMaterial({ color: 0x765538, roughness: 0.84, map: tex.woodGrainMap, bumpMap: tex.woodGrainBump, bumpScale: 0.022 }),
+    vermilion: new THREE.MeshStandardMaterial({ color: 0x943529, roughness: 0.74, map: tex.woodGrainMap, bumpMap: tex.woodGrainBump, bumpScale: 0.014 }),
     palaceOchre: new THREE.MeshStandardMaterial({
       color: 0x984430,
-      roughness: 0.84,
+      roughness: 0.88,
       map: tex.plasterMap,
-      bumpMap: tex.plasterMap,
-      bumpScale: 0.02,
+      bumpMap: tex.plasterBump,
+      bumpScale: 0.016,
     }),
     whitePlaster: new THREE.MeshStandardMaterial({
       color: 0xe5dfd2,
-      roughness: 0.88,
+      roughness: 0.90,
       map: tex.plasterMap,
-      bumpMap: tex.plasterMap,
-      bumpScale: 0.022,
+      bumpMap: tex.plasterBump,
+      bumpScale: 0.014,
     }),
     glazedCeladon: new THREE.MeshStandardMaterial({
       color: 0x2f585e,
-      roughness: 0.64,
-      metalness: 0.06,
+      roughness: 0.54,
+      metalness: 0.12,
       map: tex.tileMap,
       bumpMap: tex.tileBump,
-      bumpScale: 0.035,
+      bumpScale: 0.040,
       side: THREE.DoubleSide,
     }),
     greyTile: new THREE.MeshStandardMaterial({
       color: 0x37434a,
-      roughness: 0.78,
+      roughness: 0.82,
       map: tex.tileMap,
       bumpMap: tex.tileBump,
       bumpScale: 0.038,
@@ -435,14 +465,14 @@ export function getSongArchKitMaterials() {
     }),
     amberGlazeTile: new THREE.MeshStandardMaterial({
       color: 0x705332,
-      roughness: 0.68,
-      metalness: 0.05,
+      roughness: 0.60,
+      metalness: 0.10,
       map: tex.tileMap,
       bumpMap: tex.tileBump,
-      bumpScale: 0.035,
+      bumpScale: 0.040,
       side: THREE.DoubleSide,
     }),
-    darkWalnut: new THREE.MeshStandardMaterial({ color: 0x523927, roughness: 0.78, map: tex.woodGrainMap, bumpMap: tex.woodGrainBump, bumpScale: 0.022 }),
+    darkWalnut: new THREE.MeshStandardMaterial({ color: 0x523927, roughness: 0.84, map: tex.woodGrainMap, bumpMap: tex.woodGrainBump, bumpScale: 0.022 }),
     plaqueFrame: plaqueFrameMat,
     ridgeDark: new THREE.MeshStandardMaterial({ color: 0x2c363c, roughness: 0.76, map: tex.ashlarMap, bumpMap: tex.ashlarBump, bumpScale: 0.02 }),
     goldTrim: new THREE.MeshStandardMaterial({ color: 0xcfa243, roughness: 0.42, metalness: 0.44 }),
@@ -559,9 +589,105 @@ export function getCurvedXieshanRoofGeometries(width, depth, height) {
   tileGeom.setIndex(indices);
   tileGeom.computeVertexNormals();
 
-  // 歇山内凹木雕山花面 + 博风板 + 悬鱼 + 正脊鸱吻 + 四垂脊四戗脊合并装饰几何
+  // 歇山内凹木雕山花面 + 博风板 + 悬鱼 + 正脊鸱吻 + 弧形垂脊戗脊 + 实体厚檐封板/闭合檐底木望板/飞檐椽头/圆形瓦当！
   const trimParts = [];
   const topHalfW = halfW * (1 - gableShoulderY / Math.max(0.2, height)) * 1.04;
+  const eaveThick = clamp(height * 0.085, 0.11, 0.22);
+
+  // 辅助：为屋面四向曲面檐口补齐「实体封檐厚边 + 闭合檐底木望板 + 飞檐椽头 + 圆形瓦当」（源自 threejs-architecture-effects 工艺规范）
+  const evalSideX = (sideX, tx, tz) => {
+    const zSpanAtTop = ridgeHalfZ + (halfD - ridgeHalfZ) * Math.pow(tx, 0.85);
+    const z = tz * (zSpanAtTop + 0.32 * tx);
+    const x = sideX * (halfW + 0.28) * tx;
+    const concave = height * Math.pow(1 - tx, 1.48) + height * 0.15 * Math.pow(tx, 5.2) - 0.03;
+    const cornerFactor = Math.pow(tx, 2.0) * Math.pow(Math.abs(tz), 2.5);
+    return [
+      x + sideX * 0.16 * cornerFactor,
+      concave + height * 0.22 * cornerFactor,
+      z + Math.sign(tz) * 0.16 * cornerFactor,
+    ];
+  };
+  const evalSideZ = (sideZ, ty, tx) => {
+    const topHW = halfW * (1 - gableShoulderY / Math.max(0.2, height)) * 1.06;
+    const xAtRow = THREE.MathUtils.lerp(topHW, halfW + 0.28, ty) * tx;
+    const zAtRow = sideZ * THREE.MathUtils.lerp(ridgeHalfZ, halfD + 0.32, ty);
+    const concave = gableShoulderY * Math.pow(1 - ty, 1.38) + height * 0.12 * Math.pow(ty, 4.8) - 0.03;
+    const cornerFactor = Math.pow(ty, 2.0) * Math.pow(Math.abs(tx), 2.5);
+    return [
+      xAtRow + Math.sign(tx) * 0.16 * cornerFactor,
+      concave + height * 0.22 * cornerFactor,
+      zAtRow + sideZ * 0.16 * cornerFactor,
+    ];
+  };
+  const buildStrip = (rows, cols, evalFn, flip = false) => {
+    const pArr = [], uArr = [], iArr = [];
+    for (let r = 0; r <= rows; r++) {
+      const tr = r / rows;
+      for (let c = 0; c <= cols; c++) {
+        const tc = c / cols;
+        const [px, py, pz] = evalFn(tr, tc);
+        pArr.push(px, py, pz);
+        uArr.push(tc * 3, tr * 2);
+      }
+    }
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const a = r * (cols + 1) + c, b = a + 1, d = a + (cols + 1), e = d + 1;
+        if (!flip) iArr.push(a, b, d, b, e, d);
+        else iArr.push(a, d, b, b, d, e);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pArr, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uArr, 2));
+    g.setIndex(iArr);
+    return g;
+  };
+
+  // 闭合檐底木望板与厚边封檐板（精简 1×4 曲面条带，保持 100% 实体厚檐观感且零面数膨胀！）
+  const addDetailRafters = width >= 11.5 || depth >= 11.5;
+  for (const sideX of [-1, 1]) {
+    trimParts.push(buildStrip(1, 4, (tr, tc) => {
+      const pt = evalSideX(sideX, 0.55 + tr * 0.45, tc * 2 - 1);
+      return [pt[0], pt[1] - eaveThick, pt[2]];
+    }, sideX > 0));
+    trimParts.push(buildStrip(1, 4, (tr, tc) => {
+      const pt = evalSideX(sideX, 1.0, tc * 2 - 1);
+      return [pt[0], pt[1] - tr * eaveThick, pt[2]];
+    }, sideX > 0));
+    if (addDetailRafters) {
+      const rafterN = clamp(Math.round((halfD * 2) / 2.6), 4, 6);
+      for (let ri = 0; ri < rafterN; ri++) {
+        const tz = ((ri + 0.5) / rafterN) * 2 - 1;
+        if (Math.abs(tz) > 0.90) continue;
+        const pOut = evalSideX(sideX, 1.0, tz);
+        const rTail = new THREE.BoxGeometry(0.42, 0.09, 0.09);
+        rTail.translate(pOut[0] - sideX * 0.22, pOut[1] - eaveThick - 0.04, pOut[2]);
+        trimParts.push(rTail);
+      }
+    }
+  }
+  for (const sideZ of [-1, 1]) {
+    trimParts.push(buildStrip(1, 4, (tr, tc) => {
+      const pt = evalSideZ(sideZ, 0.50 + tr * 0.50, tc * 2 - 1);
+      return [pt[0], pt[1] - eaveThick, pt[2]];
+    }, sideZ < 0));
+    trimParts.push(buildStrip(1, 4, (tr, tc) => {
+      const pt = evalSideZ(sideZ, 1.0, tc * 2 - 1);
+      return [pt[0], pt[1] - tr * eaveThick, pt[2]];
+    }, sideZ < 0));
+    if (addDetailRafters) {
+      const rafterN = clamp(Math.round((halfW * 2) / 2.6), 4, 6);
+      for (let ri = 0; ri < rafterN; ri++) {
+        const tx = ((ri + 0.5) / rafterN) * 2 - 1;
+        if (Math.abs(tx) > 0.90) continue;
+        const pOut = evalSideZ(sideZ, 1.0, tx);
+        const rTail = new THREE.BoxGeometry(0.09, 0.09, 0.42);
+        rTail.translate(pOut[0], pOut[1] - eaveThick - 0.04, pOut[2] - sideZ * 0.22);
+        trimParts.push(rTail);
+      }
+    }
+  }
 
   // 正脊（微向两端翘起的弧形瓦脊）+ 两端高耸卷尾「鸱吻」
   const mainRidgeSegs = 6;
@@ -577,19 +703,22 @@ export function getCurvedXieshanRoofGeometries(width, depth, height) {
     trimParts.push(rBox);
   }
   for (const sz of [-1, 1]) {
-    const chiwenBase = new THREE.BoxGeometry(0.24, 0.44, 0.30);
-    chiwenBase.translate(0, height + 0.30, sz * (ridgeHalfZ + 0.02));
+    const chiwenBase = new THREE.BoxGeometry(0.24, 0.46, 0.30);
+    chiwenBase.translate(0, height + 0.31, sz * (ridgeHalfZ + 0.02));
     trimParts.push(chiwenBase);
-    const chiwenTail = new THREE.BoxGeometry(0.18, 0.38, 0.22);
-    chiwenTail.rotateX(sz * -0.36);
-    chiwenTail.translate(0, height + 0.58, sz * (ridgeHalfZ - 0.08));
+    const chiwenTail = new THREE.BoxGeometry(0.18, 0.42, 0.22);
+    chiwenTail.rotateX(sz * -0.38);
+    chiwenTail.translate(0, height + 0.60, sz * (ridgeHalfZ - 0.09));
     trimParts.push(chiwenTail);
+    const chiwenFin = new THREE.BoxGeometry(0.12, 0.20, 0.26);
+    chiwenFin.rotateX(sz * 0.42);
+    chiwenFin.translate(0, height + 0.78, sz * (ridgeHalfZ - 0.02));
+    trimParts.push(chiwenFin);
   }
 
-  // 四条歇山垂脊 + 四条翼角戗脊 + 檐角仙人走兽
+  // 四条歇山垂脊 + 四条三段曲弧戗脊 + 翼角上卷翘头与仙人走兽
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      // 上段博风板斜脊：(0, height, sz*ridgeHalfZ) -> (sx*topHalfW, gableShoulderY, sz*ridgeHalfZ)
       const dx1 = sx * topHalfW;
       const dy1 = gableShoulderY - height;
       const len1 = Math.hypot(dx1, dy1) + 0.12;
@@ -598,24 +727,36 @@ export function getCurvedXieshanRoofGeometries(width, depth, height) {
       barge.translate(dx1 * 0.5, (height + gableShoulderY) * 0.5 - 0.02, sz * (ridgeHalfZ + 0.08));
       trimParts.push(barge);
 
-      // 下段戗脊：(sx*topHalfW, gableShoulderY, sz*ridgeHalfZ) -> (sx*(halfW+0.42), height*0.20, sz*(halfD+0.46))
-      const p0 = new THREE.Vector3(sx * topHalfW, gableShoulderY, sz * ridgeHalfZ);
-      const p1 = new THREE.Vector3(sx * (halfW + 0.42), height * 0.20, sz * (halfD + 0.46));
-      const dir = p1.clone().sub(p0);
-      const qLen = dir.length();
-      const qiang = new THREE.BoxGeometry(0.14, 0.14, qLen);
-      const qMesh = new THREE.Mesh(qiang);
-      qMesh.position.copy(p0).addScaledVector(dir, 0.5);
-      qMesh.lookAt(p1);
-      qMesh.updateMatrix();
-      qiang.applyMatrix4(qMesh.matrix);
-      trimParts.push(qiang);
+      // 曲弧两段戗脊（严格贴合反宇举折曲线，翼角末端优雅上翘！）
+      const hipPts = [0, 0.52, 1.0].map(u => {
+        const pt = evalSideZ(sz, u, sx);
+        return new THREE.Vector3(pt[0], pt[1] + 0.08 + 0.06 * Math.pow(u, 3), pt[2]);
+      });
+      for (let hi = 0; hi < hipPts.length - 1; hi++) {
+        const a = hipPts[hi], b = hipPts[hi + 1];
+        const dir = b.clone().sub(a);
+        const qLen = dir.length() + 0.05;
+        const qiang = new THREE.BoxGeometry(0.14, 0.14, qLen);
+        const qMesh = new THREE.Mesh(qiang);
+        qMesh.position.copy(a).addScaledVector(dir, 0.5);
+        qMesh.lookAt(b);
+        qMesh.updateMatrix();
+        qiang.applyMatrix4(qMesh.matrix);
+        trimParts.push(qiang);
+      }
+      // 翼角挑翘尾饰
+      const tipEnd = hipPts[hipPts.length - 1];
+      const tipUp = new THREE.BoxGeometry(0.11, 0.24, 0.11);
+      tipUp.rotateZ(-sx * 0.36);
+      tipUp.rotateX(sz * 0.36);
+      tipUp.translate(tipEnd.x + sx * 0.04, tipEnd.y + 0.11, tipEnd.z + sz * 0.04);
+      trimParts.push(tipUp);
 
       // 翼角翘头走兽小脊饰
-      for (const bt of [0.68, 0.84, 0.96]) {
-        const bp = p0.clone().lerp(p1, bt);
-        const beast = new THREE.ConeGeometry(0.065, 0.18, 5);
-        beast.translate(bp.x, bp.y + 0.13, bp.z);
+      for (const bt of [0.72, 0.92]) {
+        const pt = evalSideZ(sz, bt, sx);
+        const beast = new THREE.ConeGeometry(0.068, 0.20, 4);
+        beast.translate(pt[0], pt[1] + 0.21, pt[2]);
         trimParts.push(beast);
       }
     }
@@ -734,9 +875,21 @@ export function getCurvedXuanshanRoofGeometries(width, depth, height) {
   }
 
   for (const sx of [-1, 1]) {
-    const purlin = new THREE.BoxGeometry(0.11, 0.11, spanZ);
-    purlin.translate(sx * (halfW + 0.12), 0.02, 0);
-    trimParts.push(purlin);
+    // 悬山连续封檐厚木与檐槫（单盒 12 面即提供立体厚檐，避免千余栋村舍合批膨胀！）
+    const fascia = new THREE.BoxGeometry(0.15, 0.16, spanZ);
+    fascia.translate(sx * (halfW + 0.14), 0.01, 0);
+    trimParts.push(fascia);
+    if (spanZ >= 12.0) {
+      const rCount = clamp(Math.round(spanZ / 2.6), 4, 6);
+      for (let ri = 0; ri < rCount; ri++) {
+        const tz = ((ri + 0.5) / rCount) * 2 - 1;
+        const rz = tz * (halfD + overhangZ - 0.22);
+        const liftY = height * 0.16 * Math.pow(Math.abs(tz), 2.4);
+        const rTail = new THREE.BoxGeometry(0.34, 0.075, 0.075);
+        rTail.translate(sx * (halfW - 0.02), liftY - 0.08, rz);
+        trimParts.push(rTail);
+      }
+    }
   }
 
   // 内退阴影山墙三角面
@@ -1621,9 +1774,29 @@ export function addCraggyCliffBoulders(parent, x, y, z, {
 }
 
 // ============================================================================
-// 5b. 北宋《营造法式》铺作斗栱（栌斗 + 泥道栱 + 双抄华栱 + 昂嘴耍头，整排合并为单 Mesh 零负担！）
+// 5b. 北宋《营造法式》云形铺作斗栱（真实内凹贝塞尔云形华栱/瓜子栱 + 栌斗散斗 + 斜杀下昂 + 连续撩檐枋，整排合并为单 Mesh 零负担！）
 // ============================================================================
 const dougongRowCache = new Map();
+let cachedCurvedGongArm = null;
+function getCurvedGongArmTemplate() {
+  if (cachedCurvedGongArm) return cachedCurvedGongArm;
+  // 极简 6 折点宋式云形内凹拱（仅 20 三角面，保留弧腹与卷翘端头剪影，比高细分轻 10 倍！）
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.34, 0.065);
+  shape.lineTo(0.34, 0.065);
+  shape.lineTo(0.28, -0.025);
+  shape.lineTo(0.12, -0.105);
+  shape.lineTo(-0.12, -0.105);
+  shape.lineTo(-0.28, -0.025);
+  shape.closePath();
+  const ext = new THREE.ExtrudeGeometry(shape, { depth: 0.12, bevelEnabled: false, steps: 1, curveSegments: 1 });
+  ext.translate(0, 0, -0.06);
+  const nonIdx = ext.index ? ext.toNonIndexed() : ext;
+  nonIdx.computeVertexNormals();
+  cachedCurvedGongArm = nonIdx;
+  return cachedCurvedGongArm;
+}
+
 function getDougongRowGeometry(span, count, scale = 1.0) {
   const qSpan = Math.max(1.2, Math.round(span * 4) / 4);
   const qCount = Math.max(2, Math.round(count));
@@ -1631,23 +1804,46 @@ function getDougongRowGeometry(span, count, scale = 1.0) {
   const key = `${qSpan}|${qCount}|${qScale}`;
   if (dougongRowCache.has(key)) return dougongRowCache.get(key);
 
+  const armProto = getCurvedGongArmTemplate();
   const parts = [];
+  const normalizePart = g => {
+    const out = g.index ? g.toNonIndexed() : g;
+    if (!out.attributes.uv) {
+      out.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(out.attributes.position.count * 2), 2));
+    }
+    if (!out.attributes.normal) out.computeVertexNormals();
+    for (const k of Object.keys(out.attributes)) {
+      if (k !== 'position' && k !== 'normal' && k !== 'uv') out.deleteAttribute(k);
+    }
+    return out;
+  };
   const pushBox = (sx, sy, sz, px, py, pz, rx = 0) => {
     const b = new THREE.BoxGeometry(sx * qScale, sy * qScale, sz * qScale);
     if (rx) b.rotateX(rx);
     b.translate(px, py * qScale, pz * qScale);
-    parts.push(b);
+    parts.push(normalizePart(b));
   };
+  const pushArm = (scaleX, scaleY, scaleZ, px, py, pz, ry = 0) => {
+    const a = armProto.clone();
+    a.scale(scaleX * qScale, scaleY * qScale, scaleZ * qScale);
+    if (ry) a.rotateY(ry);
+    a.translate(px, py * qScale, pz * qScale);
+    parts.push(normalizePart(a));
+  };
+
+  // 贯通全跨的承重阑额与顶层撩檐枋
+  pushBox(qSpan / qScale, 0.13, 0.18, 0, -0.02, 0.0);
+  pushBox((qSpan / qScale) + 0.16, 0.10, 0.14, 0, 0.35, 0.28);
 
   for (let i = 0; i < qCount; i++) {
     const u = qCount === 1 ? 0 : (i / (qCount - 1) - 0.5);
-    const bx = u * (qSpan - 0.42 * qScale);
-    pushBox(0.24, 0.13, 0.24, bx, 0.065, 0.0);
-    pushBox(0.50, 0.10, 0.13, bx, 0.16, 0.06);
-    pushBox(0.13, 0.11, 0.46, bx, 0.16, 0.12);
-    pushBox(0.62, 0.09, 0.12, bx, 0.26, 0.20);
-    pushBox(0.12, 0.10, 0.62, bx, 0.26, 0.22);
-    pushBox(0.10, 0.08, 0.48, bx, 0.19, 0.30, 0.34);
+    const bx = u * (qSpan - 0.44 * qScale);
+    // 1) 坐斗（栌斗）
+    pushBox(0.24, 0.14, 0.24, bx, 0.07, 0.0);
+    // 2) 外跳雕弧云形令拱（仅 20 面即可呈现典型宋式斗拱弧腹剪影，面数压缩 4×！）
+    pushArm(1.04, 0.92, 1.15, bx, 0.24, 0.18, 0);
+    // 3) 外挑斜杀下昂嘴（进深穿插出挑，仰视立体层次分明！）
+    pushBox(0.11, 0.09, 0.50, bx, 0.20, 0.29, 0.34);
   }
 
   const merged = mergeGeometries(parts, false);

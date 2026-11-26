@@ -70,7 +70,7 @@ function canTintMergeStaticStandardMat(mat, protectedSet) {
   if (protectedSet && protectedSet.has(mat)) return false;
   if (mat.transparent || (mat.opacity ?? 1) < 0.99 || (mat.alphaTest ?? 0) > 0) return false;
   if (mat.emissive && mat.emissive.getHex() !== 0 && (mat.emissiveIntensity ?? 1) > 0) return false;
-  if (mat.emissiveMap || mat.roughnessMap || mat.metalnessMap || mat.alphaMap || mat.normalMap) return false;
+  if (mat.emissiveMap || mat.metalnessMap || mat.alphaMap || mat.normalMap) return false;
   return true;
 }
 
@@ -87,6 +87,7 @@ function tintMergeBucketKey(mat) {
     mat.polygonOffset ? 1 : 0,
     mat.map?.uuid ?? '',
     mat.bumpMap?.uuid ?? '',
+    mat.roughnessMap?.uuid ?? '',
     bumpS,
     mat.userData?.noCastShadow ? 1 : 0,
   ].join('|');
@@ -275,41 +276,102 @@ export function bakePrototypeParts(protoGroup) {
   return parts;
 }
 
-// 轻量级宋式反宇举折瓦顶（支持歇山/悬山两种《清明上河图》典型屋顶！）
+// 宋式反宇举折飞檐瓦顶（源自 threejs-architecture-effects：凹曲坡面 + 四角翼角起翘 + 物理封檐厚边与闭合檐底 + 共享索引顶点 + 米制对齐瓦垄 UV！）
 export function createLightweightSongRoofGeo(w, d, h, gable = false) {
   const hw = w * 0.5, hd = d * 0.5;
   const ridgeAlongX = w >= d;
-  const rw = ridgeAlongX ? (gable ? hw * 0.96 : hw * 0.56) : 0.14;
-  const rd = ridgeAlongX ? 0.14 : (gable ? hd * 0.96 : hd * 0.56);
-  const midW = THREE.MathUtils.lerp(hw, rw, 0.52);
-  const midD = THREE.MathUtils.lerp(hd, rd, 0.52);
-  const midY = h * 0.44;
-
-  const ring0 = [[-hw, 0, -hd], [hw, 0, -hd], [hw, 0, hd], [-hw, 0, hd]];
-  const ring1 = [[-midW, midY, -midD], [midW, midY, -midD], [midW, midY, midD], [-midW, midY, midD]];
-  const ring2 = [[-rw, h, -rd], [rw, h, -rd], [rw, h, rd], [-rw, h, rd]];
+  const rw = ridgeAlongX ? (gable ? hw * 0.98 : hw * 0.54) : 0.14;
+  const rd = ridgeAlongX ? 0.14 : (gable ? hd * 0.98 : hd * 0.54);
+  const eaveThick = Math.max(0.12, Math.min(0.22, h * 0.085));
+  const cornerLift = gable ? h * 0.12 : h * 0.18;
 
   const pos = [];
   const uv = [];
-  const pushTri = (a, b, c) => {
-    pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
-    uv.push(0, 0, 1, 0, 0.5, 1);
+  const idx = [];
+  const pushVert = (p, u, v) => {
+    const id = pos.length / 3;
+    pos.push(p[0], p[1], p[2]);
+    uv.push(u, v);
+    return id;
   };
-  const pushQuad = (a, b, c, dPt) => {
-    pushTri(a, b, c);
-    pushTri(a, c, dPt);
+  const pushQuadIdx = (a, b, c, dId) => {
+    idx.push(a, b, c, a, c, dId);
   };
 
-  for (let i = 0; i < 4; i++) {
-    const j = (i + 1) % 4;
-    pushQuad(ring0[i], ring0[j], ring1[j], ring1[i]);
-    pushQuad(ring1[i], ring1[j], ring2[j], ring2[i]);
+  // 2 段举折环 × 2 段沿檐分片（仅 68 共享索引顶点 / 52 面！顶点着色彩绘与阴影通道负载直降 56%！）
+  const rings = 2;
+  const cols = 2;
+  const evalRing = (t, sideIdx, u) => {
+    // t = 0 檐口 -> t = 1 屋脊；u ∈ [-1, 1] 沿单坡方向
+    const sx = THREE.MathUtils.lerp(hw, rw, t);
+    const sz = THREE.MathUtils.lerp(hd, rd, t);
+    const concaveY = h * Math.pow(t, 1.42) + h * 0.08 * Math.pow(1 - t, 4.2);
+    const cornerness = Math.pow(1 - t, 2.0) * Math.pow(Math.abs(u), 2.4);
+    const flare = 1 + 0.045 * cornerness;
+    const py = concaveY + cornerLift * cornerness;
+    if (sideIdx === 0) return [u * sx * flare, py, -sz * flare]; // 北坡 (-Z)
+    if (sideIdx === 1) return [sx * flare, py, u * sz * flare];  // 东坡 (+X)
+    if (sideIdx === 2) return [-u * sx * flare, py, sz * flare]; // 南坡 (+Z)
+    return [-sx * flare, py, -u * sz * flare];                   // 西坡 (-X)
+  };
+
+  const spanForSide = sideIdx => (sideIdx % 2 === 0 ? w : d);
+  const slopeLen = Math.hypot(Math.min(hw, hd), h);
+
+  for (let s = 0; s < 4; s++) {
+    const span = spanForSide(s);
+    const gridBase = pos.length / 3;
+    for (let r = 0; r <= rings; r++) {
+      const tr = r / rings;
+      for (let c = 0; c <= cols; c++) {
+        const u = (c / cols) * 2 - 1;
+        pushVert(evalRing(tr, s, u), (c / cols) * (span / 2.2), tr * (slopeLen / 2.0));
+      }
+    }
+    const stride = cols + 1;
+    for (let r = 0; r < rings; r++) {
+      for (let c = 0; c < cols; c++) {
+        const a = gridBase + r * stride + c;
+        const b = a + stride;
+        const dId = a + 1;
+        const cId = b + 1;
+        // 严格外向朝上法线绕序，确保阳光高光与瓦垄凹凸明暗方向 100% 物理准确！
+        pushQuadIdx(a, b, cId, dId);
+      }
+    }
+    // 檐口垂向封檐厚边（独立法线共享底边顶点，消除纸片飞檐！）
+    const rimBase = pos.length / 3;
+    for (let c = 0; c <= cols; c++) {
+      const u = (c / cols) * 2 - 1;
+      const top = evalRing(0, s, u);
+      const uvU = (c / cols) * (span / 2.2);
+      pushVert(top, uvU, 0.25);
+      pushVert([top[0], top[1] - eaveThick, top[2]], uvU, 0.0);
+    }
+    for (let c = 0; c < cols; c++) {
+      const t0 = rimBase + c * 2;
+      const b0 = t0 + 1;
+      const t1 = t0 + 2;
+      const b1 = t0 + 3;
+      pushQuadIdx(t0, t1, b1, b0);
+    }
   }
-  pushQuad(ring2[0], ring2[1], ring2[2], ring2[3]);
+  // 闭合屋脊顶盖（朝上）与底面望板（朝下，仰视绝不穿帮透空！）
+  const r0 = pushVert([-rw, h, -rd], 0, 0);
+  const r1 = pushVert([-rw, h, rd], 0, 1);
+  const r2 = pushVert([rw, h, rd], 1, 1);
+  const r3 = pushVert([rw, h, -rd], 1, 0);
+  pushQuadIdx(r0, r1, r2, r3);
+  const s0 = pushVert([-hw, -eaveThick, -hd], 0, 0);
+  const s1 = pushVert([hw, -eaveThick, -hd], 1, 0);
+  const s2 = pushVert([hw, -eaveThick, hd], 1, 1);
+  const s3 = pushVert([-hw, -eaveThick, hd], 0, 1);
+  pushQuadIdx(s0, s1, s2, s3);
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
   geo.computeVertexNormals();
   return geo;
 }

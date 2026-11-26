@@ -73,6 +73,35 @@ export function createOctagonalCurvedRoofGeometry(innerROrOpts, outerRArg, riseH
     }
   }
 
+  // 补齐八角反宇飞檐「实体封檐厚边 + 闭合檐底望板」（源自 threejs-architecture-effects：仰视厚重不透空！）
+  const eaveThick = Math.max(0.09, Math.min(0.22, riseH * 0.11));
+  const rimBase = positions.length / 3;
+  const outerRowStart = ringSegs * stride;
+  const innerSoffitStart = Math.max(0, ringSegs - 2) * stride;
+  for (let ia = 0; ia <= totalAngleSteps; ia++) {
+    const oi = (outerRowStart + ia) * 3;
+    const ox = positions[oi], oy = positions[oi + 1], oz = positions[oi + 2];
+    const ii = (innerSoffitStart + ia) * 3;
+    const ix = positions[ii], iy = positions[ii + 1], iz = positions[ii + 2];
+    // 顶点序列：[外檐上沿, 外檐下沿, 内檐底望板]
+    positions.push(
+      ox, oy, oz,
+      ox, oy - eaveThick, oz,
+      ix, iy - eaveThick, iz,
+    );
+    normals.push(0, 0, 0, 0, -1, 0, 0, -1, 0);
+    const u = ia / radialSegs;
+    uvs.push(u, 0, u, 0.25, u, 1.0);
+  }
+  for (let ia = 0; ia < totalAngleSteps; ia++) {
+    const a0 = rimBase + ia * 3;
+    const b0 = rimBase + (ia + 1) * 3;
+    // 外檐垂直封边（外向法线）
+    indices.push(a0, b0, a0 + 1, b0, b0 + 1, a0 + 1);
+    // 闭合檐底望板（下向法线）
+    indices.push(a0 + 1, b0 + 1, a0 + 2, b0 + 1, b0 + 2, a0 + 2);
+  }
+
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));

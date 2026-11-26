@@ -76,7 +76,7 @@ export function buildBianliangWardsAndStreet(ctx) {
   //    【官宦宅第区 / 富人园林豪宅区 / 繁华商业街市 / 平民四合院与手工作坊 / 穷人贫民茅舍棚户区】
   //    绝非清一色灰瓦盒！带开放院落（水井/晾衣架/染坊晒布/菜畦/草垛/茶棚/彩旗/高大庭院古树）！
   // =========================================================================
-  const mudWallMat = new THREE.MeshStandardMaterial({ color: 0xb59c76, roughness: 0.94, map: archTex.plasterMap, bumpMap: archTex.plasterMap, bumpScale: 0.036 });
+  const mudWallMat = new THREE.MeshStandardMaterial({ color: 0xb59c76, roughness: 0.90, map: archTex.plasterMap, bumpMap: archTex.plasterBump, bumpScale: 0.024 });
   const earthYardMat = new THREE.MeshStandardMaterial({ color: 0x9b8662, roughness: 0.96 });
   const vegBedMat = new THREE.MeshStandardMaterial({ color: 0x3b6e3c, roughness: 0.88 });
   const clothBlueMat = new THREE.MeshStandardMaterial({ color: 0x3a6484, roughness: 0.80, side: THREE.DoubleSide });
@@ -92,17 +92,20 @@ export function buildBianliangWardsAndStreet(ctx) {
     hg.rotation.y = rotY;
     parent.add(hg);
     const h = stories === 3 ? 9.4 : (stories === 2 ? 6.2 : (thatch ? 2.75 : 3.4));
+    const baseOff = thatch ? 0.18 : 0.36;
     const useRoofMat = thatch ? songStrawAwning : tileMat;
-    if (!thatch) addBox(hg, [w + 0.42, 0.46, d + 0.42], [0, 0.23, 0], km.ashlarDark);
-    else addBox(hg, [w + 0.30, 0.24, d + 0.30], [0, 0.12, 0], earthYardMat);
-    addBox(hg, [w, h, d], [0, (thatch ? 0.18 : 0.36) + h * 0.5, 0], wallMat);
+    addBox(hg, [w + 0.44, thatch ? 0.24 : 0.40, d + 0.44], [0, thatch ? 0.12 : 0.20, 0], thatch ? earthYardMat : km.ashlarDark);
+    addBox(hg, [w, h, d], [0, baseOff + h * 0.5, 0], wallMat);
+    // 露明木构框架：四角立柱 + 檐下阑额普柏枋
     for (const sx of [-w * 0.49, w * 0.49]) for (const sz of [-d * 0.49, d * 0.49]) {
-      addBox(hg, [0.24, h, 0.24], [sx, (thatch ? 0.18 : 0.36) + h * 0.5, sz], km.cypressDark);
+      addBox(hg, [0.24, h, 0.24], [sx, baseOff + h * 0.5, sz], km.cypressDark);
     }
-    addBox(hg, [w + 0.26, 0.22, d + 0.26], [0, (thatch ? 0.18 : 0.36) + h - 0.12, 0], km.cypressDark);
-    addBox(hg, [w * 0.40, Math.min(2.05, h * 0.72), d + 0.14], [0, Math.min(1.38, h * 0.46), 0], km.darkWalnut);
+    addBox(hg, [w + 0.30, 0.24, d + 0.30], [0, baseOff + h - 0.12, 0], km.cypressDark);
+    // 实木大门与雕花暖光窗棂
+    const doorH = Math.min(2.12, h * 0.72);
+    addBox(hg, [w * 0.36, doorH, d + 0.14], [0, baseOff + doorH * 0.5, 0], km.darkWalnut);
     if (!thatch) {
-      addBox(hg, [w - 1.1, Math.min(1.62, h * 0.42), d + 0.11], [0, 2.15, 0], nightWindowGlow, null, [2.4, 1.7]);
+      addBox(hg, [w - 1.2, Math.min(1.52, h * 0.40), d + 0.11], [0, baseOff + 1.88, 0], nightWindowGlow, null, [2.4, 1.6]);
     }
     if (withAwning) {
       addBox(hg, [w * 0.88, 0.09, 2.3], [0, 2.75, d * 0.5 + 1.05], awningMat ?? songStrawAwning, [0.32, 0, 0]);
@@ -115,20 +118,34 @@ export function buildBianliangWardsAndStreet(ctx) {
       addBox(hg, [0.05, 1.65, 0.78], [w * 0.46, 4.9, d * 0.5 + 1.05], shopFlagMat);
     }
     if (stories >= 2) {
-      addBox(hg, [w - 1.2, 1.42, d + 0.11], [0, 0.36 + h - 1.52, 0], nightWindowGlow, null, [2.4, 1.5]);
-      addBox(hg, [w + 0.22, 0.38, d + 0.22], [0, 3.80, 0], km.cedarWarm);
-      const midRoof = new THREE.Mesh(createLightweightSongRoofGeo(w + 1.5, d + 1.5, 1.12, gable), useRoofMat);
-      midRoof.position.y = 3.48;
+      addBox(hg, [w - 1.2, 1.42, d + 0.11], [0, baseOff + h - 1.48, 0], nightWindowGlow, null, [2.4, 1.5]);
+      // 二层出挑平座木腰梁 + 精炼宋式美人靠木勾栏（仅 2 条贯通围栏，超轻面数！）
+      const balcY = 3.88;
+      addBox(hg, [w + 0.48, 0.34, d + 0.48], [0, balcY, 0], km.cedarWarm);
+      for (const sz of [-1, 1]) {
+        addBox(hg, [w + 0.44, 0.44, 0.09], [0, balcY + 0.38, sz * (d * 0.5 + 0.20)], km.cypressDark);
+      }
+      const midRoof = new THREE.Mesh(createLightweightSongRoofGeo(w + 1.65, d + 1.65, 1.15, gable), useRoofMat);
+      midRoof.position.y = 3.44;
       hg.add(midRoof);
     }
-    const roofBaseY = (thatch ? 0.18 : 0.36) + h - 0.1;
-    const roofH = stories >= 3 ? 2.65 : (thatch ? 1.85 : 2.10);
-    const topRoof = new THREE.Mesh(createLightweightSongRoofGeo(w + 1.75, d + 1.75, roofH, gable || thatch), useRoofMat);
+    const roofBaseY = baseOff + h - 0.06;
+    const roofH = stories >= 3 ? 2.72 : (thatch ? 1.85 : 2.18);
+    const topRoof = new THREE.Mesh(createLightweightSongRoofGeo(w + 1.95, d + 1.95, roofH, gable || thatch), useRoofMat);
     topRoof.position.y = roofBaseY;
     hg.add(topRoof);
     if (!thatch) {
       const ridgeAlongX = w >= d;
-      addBox(hg, [ridgeAlongX ? w * (gable ? 0.96 : 0.62) : 0.30, 0.28, ridgeAlongX ? 0.30 : d * (gable ? 0.96 : 0.62)], [0, roofBaseY + roofH + 0.07, 0], km.ridgeDark);
+      const rLen = ridgeAlongX ? w * (gable ? 0.98 : 0.60) : d * (gable ? 0.98 : 0.60);
+      addBox(hg, [ridgeAlongX ? rLen : 0.30, 0.28, ridgeAlongX ? 0.30 : rLen], [0, roofBaseY + roofH + 0.08, 0], km.ridgeDark);
+      if (stories >= 2) {
+        // 临街重檐高楼正脊两端卷尾鸱吻
+        for (const sgn of [-1, 1]) {
+          const cx = ridgeAlongX ? sgn * (rLen * 0.48) : 0;
+          const cz = ridgeAlongX ? 0 : sgn * (rLen * 0.48);
+          addBox(hg, [0.24, 0.52, 0.24], [cx, roofBaseY + roofH + 0.32, cz], km.ridgeDark);
+        }
+      }
     }
     if (withLantern) {
       for (const [lxOff, lMat] of [[-w * 0.28, nightLanternRed], [w * 0.28, nightLanternGold]]) {

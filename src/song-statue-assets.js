@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { createSongGLTFLoader } from './gltf-loader-factory.js';
 import { SongStandardNodeMaterial } from './tsl/material-base.js';
 import { precompileObjectAsync } from './tsl/webgpu-core.js';
+import { waitForAsyncBootGate } from './instanced-morph-pipeline.js';
 
 // ============================================================================
 // 北宋佛道名刹「博物馆级 3D PBR 精雕神像资产管线」 (src/song-statue-assets.js)
@@ -125,8 +126,9 @@ export function loadSongStatueAsset(key) {
   if (!spec) return Promise.resolve(null);
   if (statueCache.has(key)) return statueCache.get(key);
 
-  // 逐帧串行队列：避免 10 尊高精 Draco+WebP PBR 雕像在首帧同时争抢主线程与 WebGPU 上传/编译队列！
+  // 逐帧串行队列 + 遵循主世界启动闸门：避免 10 尊高精 Draco+WebP PBR 雕像在开屏期抢占 createWorld 与 WebGPU precompile 队列！
   const p = statueLoadChain.then(async () => {
+    await waitForAsyncBootGate();
     await yieldNextFrame();
     return new Promise(resolve => {
       const loader = createSongGLTFLoader();

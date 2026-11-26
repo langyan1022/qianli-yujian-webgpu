@@ -3000,12 +3000,12 @@ export function createSongNorthernFrontier({
       box(pav, [11.8, 0.26, 9.4], [0, 1.38, 0], northMats.slatePave);
       buildSongSteppedApproach(pav, {
         width: 3.6,
-        zStart: -6.4,
-        yStart: 0.02,
-        zEnd: -4.5,
-        yEnd: 1.45,
+        zStart: -4.70,
+        yStart: 1.45,
+        zEnd: -7.60,
+        yEnd: 0.02,
         stepMat: northMats.slatePave,
-        cheekMat: northMats.cliffAshlar,
+        railMat: northMats.cliffAshlar,
       });
       box(pav, [8.8, 3.35, 6.6], [0, 1.45 + 1.68, 0], mats.wall);
       for (const px of [-4.2, -1.5, 1.5, 4.2]) {

@@ -179,6 +179,17 @@ try {
   await pBl.waitForTimeout(1000);
   await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_taixue_dacheng.png') });
 
+  // 2e) 汴梁程序化里坊街巷 + 重檐飞檐斗拱/木构栏杆/独立 PBR 贴图近景核验
+  await pBl.evaluate(() => {
+    const bl = window.__bianliang;
+    const fy = bl.world.surfaceYAt(210, 585);
+    bl.sim.state.player.position = [210, fy, 585];
+    bl.sim.state.player.yaw = -Math.PI * 0.45;
+    bl.sim.state.player.pitch = 0.08;
+  });
+  await pBl.waitForTimeout(900);
+  await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_arch_street_closeup.png') });
+
   // 3) 主角疾跑（Shift + W）近景双相位核验
   await pBl.evaluate(() => {
     const bl = window.__bianliang;
