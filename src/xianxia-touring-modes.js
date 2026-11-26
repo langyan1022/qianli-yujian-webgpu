@@ -2305,11 +2305,12 @@ export function createXianxiaTouringController({
         targetSpeed = (boost ? 16.5 : 10.5) * THREE.MathUtils.clamp(speedScale, 0.6, 1.4);
       } else if (forward < -0.05) {
         carriageAutoCruise = false;
-        targetSpeed = -4.2;
+        targetSpeed = -4.8;
       } else if (carriageAutoCruise) {
         targetSpeed = 6.8 * THREE.MathUtils.clamp(speedScale, 0.6, 1.4);
       }
-      carriageSpeed += (targetSpeed - carriageSpeed) * (1 - Math.exp(-3.8 * dt));
+      const speedResp = (forward < -0.05 && carriageSpeed > 0.2) ? 8.8 : 4.2;
+      carriageSpeed += (targetSpeed - carriageSpeed) * (1 - Math.exp(-speedResp * dt));
 
       const fx = Math.sin(p.yaw), fz = -Math.cos(p.yaw);
       const stepX = fx * carriageSpeed * dt;

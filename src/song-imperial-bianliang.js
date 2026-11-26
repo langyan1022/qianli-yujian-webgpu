@@ -1238,7 +1238,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
       g.add(sailRig);
     }
 
-    // 实时活动宋代船夫（竹篙撑船 / 船尾摇橹划水 + 破水涟漪环，零 GC 零分配！）
+    // 实时活动宋代船夫（全面升级为 Blender 5.2 3A 精雕船工 + 实时竹篙撑船/船尾摇橹划水与破水涟漪，彻底告别圆柱球头木偶船夫！）
     const crewRoot = new THREE.Group();
     crewRoot.name = `boat-live-crew-${action}`;
     const isPole = action === 'pole';
@@ -1247,40 +1247,17 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
     crewRoot.position.set(baseX, 0.18, baseZ);
     crewRoot.rotation.y = isPole ? Math.PI : 0;
 
-    const legsMesh = new THREE.Mesh(boatSharedGeos.legs, boatTunicMat);
-    legsMesh.position.set(0, 0.36, 0);
-    crewRoot.add(legsMesh);
+    const boatmanSeed = 2300 + Math.round(Math.abs(baseZ * 37) + (canopy ? 11 : 3) + (sail ? 53 : 0));
+    const boatmanFig = buildSongFigure({ role: 'boatman', scale: 0.96, seed: boatmanSeed });
+    crewRoot.add(boatmanFig);
 
     const torsoPivot = new THREE.Group();
     torsoPivot.position.set(0, 0.70, 0);
     crewRoot.add(torsoPivot);
 
-    const torsoMesh = new THREE.Mesh(boatSharedGeos.torso, boatTunicMat);
-    torsoMesh.position.set(0, 0.34, 0);
-    torsoMesh.castShadow = true;
-    torsoPivot.add(torsoMesh);
-
-    const cloakMesh = new THREE.Mesh(boatSharedGeos.cloak, boatStrawMat);
-    cloakMesh.position.set(0, 0.44, 0);
-    torsoPivot.add(cloakMesh);
-
-    const headMesh = new THREE.Mesh(boatSharedGeos.head, boatSkinMat);
-    headMesh.position.set(0, 0.78, 0);
-    torsoPivot.add(headMesh);
-
-    const hatMesh = new THREE.Mesh(boatSharedGeos.hat, boatStrawMat);
-    hatMesh.position.set(0, 0.91, 0);
-    torsoPivot.add(hatMesh);
-
     const armsPivot = new THREE.Group();
     armsPivot.position.set(0, 0.56, 0.08);
     torsoPivot.add(armsPivot);
-    for (const sx of [-0.18, 0.18]) {
-      const am = new THREE.Mesh(boatSharedGeos.arm, boatTunicMat);
-      am.position.set(sx, -0.14, 0.20);
-      am.rotation.x = -1.15;
-      armsPivot.add(am);
-    }
 
     let polePivot = null;
     let oarPivot = null;
@@ -1758,9 +1735,9 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
       for (const sx of [-1.18, 1.18]) for (const sz of [-1.28, 1.28]) {
         addMountedLantern(empLitter, { x: sx * 1.12, topY: 3.92, z: sz * 1.06, mat: nightLanternGold, radius: 0.18, height: 0.36, cordLen: 0.16 });
       }
-      // 端坐御辇的大宋官家（参数化 3A 写实头面 + 赭黄龙袍 + 玉带 + 北宋展脚金冠！）
-      const emperor = buildSongFigure({ role: 'emperor', seated: true, scale: 1.12, seed: 1001 });
-      emperor.position.set(0, 1.46, -0.14);
+      // 端坐御辇的大宋官家（升级接入 Blender 5.2 3A 精雕人物 + 赭黄龙袍染色，杜绝旧木偶人！）
+      const emperor = buildSongFigure({ role: 'emperor', robeColor: 0xd49a2a, scale: 1.04, seed: 1001 });
+      emperor.position.set(0, 1.56, -0.14);
       empLitter.add(emperor);
       addUnit(empLitter, 0, 3.8, { isPalanquin: true, bobAmp: 0.045 });
 
@@ -1816,9 +1793,9 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
       for (const sx of [-1.06, 1.06]) for (const sz of [-1.14, 1.14]) {
         addMountedLantern(qnLitter, { x: sx * 1.12, topY: 3.78, z: sz * 1.06, mat: nightLanternRed, radius: 0.17, height: 0.34, cordLen: 0.15 });
       }
-      // 端坐凤辇的大宋皇后（参数化 3A 写实仕女头面 + 青翠翟衣 + 宋制九龙花钗凤冠！）
-      const empress = buildSongFigure({ role: 'empress', seated: true, scale: 1.06, seed: 1002 });
-      empress.position.set(0, 1.44, -0.10);
+      // 端坐凤辇的大宋皇后（升级接入 Blender 5.2 3A 精雕仕女 + 青翠翟衣染色，杜绝旧木偶人！）
+      const empress = buildSongFigure({ role: 'empress', robeColor: 0x2f8a74, scale: 1.00, seed: 1002 });
+      empress.position.set(0, 1.54, -0.10);
       qnLitter.add(empress);
       addUnit(qnLitter, 0, -6.4, { isPalanquin: true, bobAmp: 0.042 });
 
@@ -3108,13 +3085,27 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
       yamen: kaifengYamenRef,
     }),
     {
+      id: 'bianliang-jiaofangsi-liyuan-hall',
+      name: '大宋教坊司 · 宣徽梨園正殿',
+      shortName: '梨園正殿',
+      seal: '皇家乐府',
+      sealShort: '可步入',
+      region: '东华门外 · 教坊司北轴',
+      desc: '北宋宣徽院教坊司皇家演乐正堂，拾阶跨入七米大敞朱漆雕花大门，内设绢本《霓裳牡丹瑞鹤》七扇大屏风、大晟编钟编磬、御览宝座、赏乐茶阁与教坊使领舞乐伎。',
+      doorPos: [335, BIANLIANG_SPEC.cityGroundY + 2.40, -29.0],
+      labelPos: [335, BIANLIANG_SPEC.cityGroundY + 18.8, -38.5],
+      arrivalPos: [335, BIANLIANG_SPEC.cityGroundY + 0.34, -17.0],
+      arrivalYaw: 0,
+      haloRadius: 2.85,
+    },
+    {
       id: 'bianliang-jiaofangsi-court',
       name: '大宋教坊司 · 梨园霓裳露台',
       shortName: '大宋教坊司',
       seal: '入苑赏舞',
       sealShort: '入苑赏舞',
       region: '东华门外 · 樊楼之南',
-      desc: '宣徽院教坊司开放乐舞大院，步入彩门牌楼即可近赏莲池水榭八角霓裳露台上的水袖舞姬与琵琶古筝四部乐工。',
+      desc: '宣徽院教坊司开放乐舞大院，步入彩门牌楼即可近赏莲池水榭八角霓裳露台上的舞姬与四部乐工、东西双层敞轩听曲重廊及北轴可步入梨园正殿。',
       doorPos: [335, BIANLIANG_SPEC.cityGroundY + 0.20, 34.5],
       labelPos: [335, BIANLIANG_SPEC.cityGroundY + 16.2, 34.5],
       arrivalPos: [335, BIANLIANG_SPEC.cityGroundY + 0.22, 42.2],

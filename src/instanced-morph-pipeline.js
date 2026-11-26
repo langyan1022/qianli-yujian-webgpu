@@ -1839,6 +1839,12 @@ function pickPooledHumanArchetype(role = 'villager', seed = 1, carrying = false)
   } else if (r === 'bailiff' || r === 'official' || r === 'magistrate' || r === 'minister') {
     pool = r === 'bailiff' ? ['song-patrol', 'song-official'] : ['song-official'];
     dnaRole = r === 'bailiff' && s % 2 === 0 ? 'citySoldier' : 'courtOfficial';
+  } else if (r === 'emperor') {
+    pool = ['song-official'];
+    dnaRole = 'courtOfficial';
+  } else if (r === 'empress') {
+    pool = ['song-lady-cloak'];
+    dnaRole = 'lady';
   } else if (r === 'monk' || r === 'abbot' || r === 'daoist' || r === 'priest') {
     pool = ['song-monk'];
     dnaRole = 'scholar';
@@ -1989,6 +1995,8 @@ export function registerPooledWorldHuman(placeholderGroup, {
   const { archId, dnaRole } = pickPooledHumanArchetype(role, seed, carrying);
   const dna = computeCitizenParametricDNA(Math.abs(Math.floor(seed * 31 + 17)), dnaRole, archId);
   if (robeColor != null) dna.primaryTint = robeColor;
+  else if (String(role).toLowerCase() === 'emperor') dna.primaryTint = 0xd49a2a;
+  else if (String(role).toLowerCase() === 'empress') dna.primaryTint = 0x2f8a74;
   const rec = {
     placeholder: placeholderGroup,
     archId,
@@ -2105,10 +2113,10 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
 
   // 先将新登记的占位人物归入轻量级按原型分组表，并立即隐藏其旧程序化占位网格（杜绝远处 125 万面旧占位人常驻渲染！）
   const detectMovingAncestor = (obj, roleStr) => {
-    if (/^(rafter|boatman|sailor|fisherman|passenger|rower|helmsman|ferryman|crew)$/i.test(roleStr || '')) return true;
+    if (/^(rafter|boatman|sailor|fisherman|passenger|rower|helmsman|ferryman|crew|emperor|empress|dancer|musician)$/i.test(roleStr || '')) return true;
     let p = obj;
     while (p) {
-      if (typeof p.name === 'string' && /raft|boat|ship|louchuan|skiff|ferry|carriage|walker|patrol|vessel|crew|fisher/i.test(p.name)) {
+      if (typeof p.name === 'string' && /raft|boat|ship|louchuan|skiff|ferry|carriage|walker|patrol|vessel|crew|fisher|stage|dancer|musician|performance|procession|palanquin|litter|tow/i.test(p.name)) {
         return true;
       }
       p = p.parent;
@@ -2324,7 +2332,7 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
           srcMaterial: bk.hEntry.srcMaterial,
           walkClip: bk.hEntry.walkClip,
           idleClip: bk.hEntry.idleClip,
-          maxSlots: 2,
+          maxSlots: 4,
           baseScale: 1.0,
           yOffset: bk.hEntry.yOffset ?? 0,
           rotY: 0,
@@ -2343,12 +2351,52 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
   }
 }
 
+const showcaseActorsRootByScene = new WeakMap();
+const _scWorldMat = new THREE.Matrix4();
+const _scPos = new THREE.Vector3();
+const _scQuat = new THREE.Quaternion();
+const _scScale = new THREE.Vector3();
+
+function getShowcaseActorsRoot(sceneRoot) {
+  if (!sceneRoot) return null;
+  let grp = showcaseActorsRootByScene.get(sceneRoot);
+  if (grp && grp.parent === sceneRoot) return grp;
+  grp = new THREE.Group();
+  grp.name = 'song-skinned-showcase-actors-root';
+  grp.userData.noConsolidate = true;
+  grp.userData.keepEmpty = true;
+  sceneRoot.add(grp);
+  showcaseActorsRootByScene.set(sceneRoot, grp);
+  return grp;
+}
+
+function computeReliableWorldMatrix(obj, outMat) {
+  const chain = [];
+  let cur = obj;
+  while (cur) {
+    chain.push(cur);
+    if (cur.isScene) break;
+    cur = cur.parent;
+  }
+  outMat.identity();
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const n = chain[i];
+    if (n.matrixAutoUpdate) n.updateMatrix();
+    outMat.multiply(n.matrix);
+  }
+  return outMat;
+}
+
 function mountShowcaseActor(rec, pack) {
   if (rec.mounted || !pack) return;
   const entry = pack[rec.archetype];
   if (!entry?.sourceScene) return;
   const host = rec.placeholder;
   if (!host) return;
+  const sceneRoot = findSceneRoot(host);
+  if (!sceneRoot) return;
+  const actorsRoot = getShowcaseActorsRoot(sceneRoot);
+  if (!actorsRoot) return;
 
   // Remove any procedural placeholder meshes completely so staticGroup culling never flips them back visible!
   while (host.children.length > 0) {
@@ -2387,7 +2435,19 @@ function mountShowcaseActor(rec, pack) {
   clone.scale.setScalar(scaleFactor);
   clone.position.y = (entry.yOffset || 0) * scaleFactor + (rec.yNudge || 0);
   clone.userData.noConsolidate = true;
-  host.add(clone);
+
+  // Mount onto an unfrozen scene-level anchor matching host's exact world transform so frozen staticGroup
+  // ancestors (updateMatrixWorld = noop) NEVER freeze SkinnedMesh bone matrices at world origin!
+  computeReliableWorldMatrix(host, _scWorldMat);
+  _scWorldMat.decompose(_scPos, _scQuat, _scScale);
+  const anchor = new THREE.Group();
+  anchor.name = `showcase-actor-${rec.archetype}`;
+  anchor.position.copy(_scPos);
+  anchor.quaternion.copy(_scQuat);
+  anchor.scale.copy(_scScale);
+  anchor.add(clone);
+  actorsRoot.add(anchor);
+  anchor.updateMatrixWorld(true);
 
   const mixer = new THREE.AnimationMixer(clone);
   const clip = rec.pose === 'walk' ? (entry.walkClip || entry.idleClip) : (entry.idleClip || entry.walkClip);
@@ -2399,6 +2459,8 @@ function mountShowcaseActor(rec, pack) {
   }
   mixer.update(0.016);
   applyParametricDNAFrame(paramKit, dna, true);
+  anchor.updateMatrixWorld(true);
+  rec.anchor = anchor;
   rec.mixer = mixer;
   rec.clone = clone;
   rec.paramKit = paramKit;
@@ -2435,6 +2497,7 @@ export function registerSkinnedShowcaseActor(placeholderGroup, {
     seed,
     dnaOverrides,
     mounted: false,
+    anchor: null,
     mixer: null,
     clone: null,
     paramKit: null,
@@ -2467,28 +2530,38 @@ export function updateSkinnedShowcaseActors(dt, camPos = null, maxDist = 48) {
   let mountedThisFrame = 0;
   for (let i = 0; i < showcaseActorRegistry.length; i++) {
     const rec = showcaseActorRegistry[i];
-    if (!rec.placeholder?.parent) continue;
+    if (!rec.placeholder?.parent) {
+      if (rec.anchor?.parent) rec.anchor.parent.remove(rec.anchor);
+      continue;
+    }
     let d2 = 0;
     if (camPos) {
-      rec.placeholder.getWorldPosition(rec.worldPos);
+      if (rec.anchor) {
+        rec.worldPos.copy(rec.anchor.position);
+      } else {
+        computeReliableWorldMatrix(rec.placeholder, _scWorldMat);
+        rec.worldPos.setFromMatrixPosition(_scWorldMat);
+      }
       const dx = rec.worldPos.x - camPos.x;
       const dz = rec.worldPos.z - camPos.z;
       d2 = dx * dx + dz * dz;
     }
     if (!rec.mounted) {
       rec.placeholder.visible = !camPos || d2 <= visR2;
-      // 仅在玩家低速/漫步且靠近 <=72m 时才按需懒挂精雕室内骨骼人物（每 0.30s 最多 1 位），绝不在 96m/s 高速御剑途中共振触发 13 套骨骼同步编译！
-      if (showcaseHumanPack && !isFastFlight && mountedThisFrame < 1 && pooledElapsed >= showcaseNextMountTime && (!camPos || d2 <= mountR2)) {
+      // 仅在玩家低速/漫步且靠近 <=72m 时才按需懒挂精雕室内骨骼人物（单次最多 2 位 / 0.08s 间隔），入殿半秒内自然齐聚且零卡顿！
+      if (showcaseHumanPack && !isFastFlight && mountedThisFrame < 2 && pooledElapsed >= showcaseNextMountTime && (!camPos || d2 <= mountR2)) {
         mountShowcaseActor(rec, showcaseHumanPack);
-        mountedThisFrame++;
-        showcaseNextMountTime = pooledElapsed + 0.30;
+        if (rec.mounted) {
+          mountedThisFrame++;
+          if (mountedThisFrame >= 2) showcaseNextMountTime = pooledElapsed + 0.08;
+        }
       }
       continue;
     }
-    if (rec.clone) {
-      rec.clone.visible = !camPos || d2 <= visR2;
-    }
-    if (!rec.mixer || (camPos && d2 > maxR2)) continue;
+    const vis = !camPos || d2 <= visR2;
+    if (rec.anchor) rec.anchor.visible = vis;
+    else if (rec.clone) rec.clone.visible = vis;
+    if (!rec.mixer || !vis || (camPos && d2 > maxR2)) continue;
     rec.mixer.update(safeDt);
     if (rec.paramKit && rec.dna) {
       applyParametricDNAFrame(rec.paramKit, rec.dna, false);

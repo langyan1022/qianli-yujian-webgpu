@@ -201,7 +201,7 @@ try {
   await pBl.waitForTimeout(900);
   await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_jinmingchi_drill_ground.png') });
 
-  // 2g) 大宋教坊司「霓裳露臺」实景核验（校验 1:1 真实人物身高、零穿胸浮空方条、古筝鼓架稳落台面！）
+  // 2g) 大宋教坊司「霓裳露臺」实景核验（校验 1:1 真实 3A GLB 舞姬与四部乐工、零木偶人、织金圆毯与双层敞轩重廊！）
   await pBl.evaluate(() => {
     const bl = window.__bianliang;
     bl.touring.setMode('walk', { silent: true });
@@ -210,28 +210,40 @@ try {
     bl.sim.state.player.yaw = 0;
     bl.sim.state.player.pitch = 0.04;
   });
-  await pBl.waitForTimeout(1200);
+  await pBl.waitForTimeout(1600);
   await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_jiaofangsi_stage.png') });
+
+  // 2g-2) 大宋教坊司大院全景（中轴纵览南彩门 + 莲池八角霓裳露臺 + 东西双层敞轩四部重廊 + 牡丹太湖石花坛 + 北轴梨園正殿！）
+  await pBl.evaluate(() => {
+    const bl = window.__bianliang;
+    bl.touring.setMode('flight', { silent: true });
+    bl.sim.state.player.position = [335, 19.5, 44.0];
+    bl.sim.state.player.yaw = 0;
+    bl.sim.state.player.pitch = -0.26;
+  });
+  await pBl.waitForTimeout(1100);
+  await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_jiaofangsi_courtyard_wide.png') });
 
   // 2h) 教坊司「梨園正殿」阶前双青铜礼鼎 + 无障碍台阶 + 敞开大门 & 步入殿内实景核验！
   await pBl.evaluate(() => {
     const bl = window.__bianliang;
+    bl.touring.setMode('walk', { silent: true });
     const fy = bl.world.surfaceYAt(335, -16.5);
     bl.sim.state.player.position = [335, fy, -16.5];
     bl.sim.state.player.yaw = 0;
     bl.sim.state.player.pitch = 0.08;
   });
-  await pBl.waitForTimeout(900);
+  await pBl.waitForTimeout(1200);
   await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_jiaofangsi_hall_exterior.png') });
 
   await pBl.evaluate(() => {
     const bl = window.__bianliang;
-    const fy = bl.world.surfaceYAt(335, -33.5);
-    bl.sim.state.player.position = [335, fy, -33.5];
+    const fy = bl.world.surfaceYAt(335, -31.2);
+    bl.sim.state.player.position = [335, fy, -31.2];
     bl.sim.state.player.yaw = 0;
     bl.sim.state.player.pitch = 0.04;
   });
-  await pBl.waitForTimeout(900);
+  await pBl.waitForTimeout(2400);
   await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_jiaofangsi_hall_interior.png') });
 
   // 2i) 孔子广场无闪烁青石地坪 + 正统三足双耳青铜礼鼎近景核验

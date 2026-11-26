@@ -1328,7 +1328,7 @@ export function buildSongWasheTheater({
     [2.6, 3.25, Math.PI, 'villager', 21],
     [0.2, 5.45, Math.PI + 0.1, 'scholar', 29],
   ]) {
-    const aud = buildSongFigure({ role, seated: true, scale: 0.98, seed: seed + sd });
+    const aud = buildSongFigure({ role, scale: 0.98, seed: seed + sd });
     aud.position.set(ax, 0.08, az);
     aud.rotation.y = ayaw;
     g.add(aud);

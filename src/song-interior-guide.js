@@ -773,14 +773,24 @@ export function createSongInteriorGuide({
       b.veilMat.opacity = 0.34 * vis * pulse;
     }
 
-    // 2) 更新建筑上方中近距宋风名签（12m~290m 柔和淡入淡出）
+    // 2) 更新建筑上方中近距宋风名签（12m~290m 柔和淡入淡出；当主角已步入或紧临某座殿门 <20m 时自动隐去更远殿宇，并防远景名签与近景殿宇在屏幕重叠抢镜！）
+    let minDoorDist = Infinity;
+    for (let i = 0; i < tagNodes.length; i++) {
+      const e = tagNodes[i].entry;
+      const d = Math.hypot(e.doorPos[0] - px, e.doorPos[1] - py, e.doorPos[2] - pz);
+      if (d < minDoorDist) minDoorDist = d;
+    }
+    const bgSuppress = smoothstep(16, 24, minDoorDist);
+    const farOverlapSuppress = smoothstep(26, 40, minDoorDist);
     for (let i = 0; i < tagNodes.length; i++) {
       const node = tagNodes[i];
       const e = node.entry;
       const dist = Math.hypot(e.doorPos[0] - px, e.doorPos[1] - py, e.doorPos[2] - pz);
       const fadeIn = smoothstep(11, 22, dist);
       const fadeOut = 1.0 - smoothstep(210, 295, dist);
-      const alpha = fadeIn * fadeOut;
+      let nearPriorityMul = dist > minDoorDist + 14 ? bgSuppress : 1.0;
+      if (dist > 95 && minDoorDist < 40) nearPriorityMul *= farOverlapSuppress;
+      const alpha = fadeIn * fadeOut * nearPriorityMul;
       if (alpha < 0.02) {
         if (node.el.style.visibility !== 'hidden') {
           node.el.style.visibility = 'hidden';

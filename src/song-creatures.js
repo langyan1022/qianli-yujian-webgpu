@@ -1117,23 +1117,19 @@ const SONG_BUFFALO_GEO_CACHE = new Map();
 const SONG_DONKEY_GEO_CACHE = new Map();
 const SONG_CORMORANT_GEO_CACHE = new Map();
 
-// 精雕宋画点景人物构建器（统一接入参数化 3A 写实宋代人体与服饰系统，支持 height/build/face/outfit/armorStyle/headgear！）
+// 精雕宋画点景人物构建器（统一接入参数化 3A 写实宋代人体与服饰系统，浏览器端 100% 自动升级为 Blender 5.2 精雕 GLB 真骨骼/形态人物，杜绝任何木偶人回退！）
 export function buildSongFigure(arg1 = {}, arg2 = null) {
   const opts = (arg2 && typeof arg2 === 'object') ? arg2 : (arg1 || {});
   const group = buildParametricSongFigure(opts);
   const roleStr = String(opts.role || group?.userData?.role || 'villager').toLowerCase();
   if (typeof window !== 'undefined') {
-    if (!opts.seated && !opts.riding && roleStr !== 'emperor' && roleStr !== 'empress') {
-      registerPooledWorldHuman(group, {
-        role: roleStr,
-        seed: opts.seed ?? 1,
-        carrying: Boolean(opts.carrying),
-        isWalker: false,
-        robeColor: opts.robeColor ?? null,
-      });
-    } else {
-      registerDistanceCulledFigure(group, (roleStr === 'emperor' || roleStr === 'empress') ? 220 : 155);
-    }
+    registerPooledWorldHuman(group, {
+      role: roleStr,
+      seed: opts.seed ?? 1,
+      carrying: Boolean(opts.carrying),
+      isWalker: false,
+      robeColor: opts.robeColor ?? null,
+    });
   }
   return group;
 }

@@ -554,4 +554,10 @@ test('红线 9：全城真 3D 网格级防穿模审计（零半身陷台、零�
     return false;
   });
   assert.equal(doorBlocked, false, '教坊司梨园正殿正门(335,-29)必须保持畅通敞开，不得被实体碰撞体封死');
+
+  // 9) 零木偶人回退红线：buildSongFigure 必须 100% 路由至 3A GLB 真骨骼/形态人物池（不得对 seated / emperor / empress 绕开降级！）
+  const creaturesSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'song-creatures.js'), 'utf8');
+  assert.doesNotMatch(creaturesSrc, /!opts\.seated\s*&&\s*!opts\.riding/, 'buildSongFigure 严禁对 seated/riding 人物绕开 registerPooledWorldHuman 回退木偶人');
+  const atmSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'bianliang-atmosphere-fx.js'), 'utf8');
+  assert.doesNotMatch(atmSrc, /function buildTowPullerGeometry/, '汴河纤夫严禁使用圆柱球头木偶几何，须接入 3A 精雕人物');
 });

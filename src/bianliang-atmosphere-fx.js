@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { getGlobalWindState, computeCookingSmokeFactor } from './wind-field.js';
 import { createVolumetricSmokePlumeSprite } from './tsl/vfx-world-node.js';
+import { buildSongFigure } from './song-creatures.js';
 
 // ============================================================================
 // 《东京梦华录》×《清明上河图》汴梁活态氛围与水岸肌理组件
@@ -46,32 +47,6 @@ function buildCattailHeadGeometry() {
     g.translate(Math.cos(ang) * 0.24, 1.48 + (i % 2) * 0.18, Math.sin(ang) * 0.24);
     parts.push(g);
   }
-  const merged = mergeGeometries(parts, false);
-  for (const p of parts) p.dispose();
-  return merged;
-}
-
-function buildTowPullerGeometry() {
-  const parts = [];
-  // 躬身前倾纤夫（头戴斗笠、双腿前后弓步、肩披麻布纤绳）
-  const torso = new THREE.CylinderGeometry(0.16, 0.19, 0.72, 6);
-  torso.rotateX(0.46);
-  torso.translate(0, 1.04, 0.18);
-  parts.push(torso);
-  const head = new THREE.SphereGeometry(0.14, 6, 5);
-  head.translate(0, 1.44, 0.38);
-  parts.push(head);
-  const hat = new THREE.ConeGeometry(0.32, 0.15, 7);
-  hat.translate(0, 1.56, 0.38);
-  parts.push(hat);
-  const legF = new THREE.CylinderGeometry(0.075, 0.065, 0.74, 5);
-  legF.rotateX(-0.32);
-  legF.translate(0.10, 0.36, 0.20);
-  parts.push(legF);
-  const legB = new THREE.CylinderGeometry(0.075, 0.065, 0.78, 5);
-  legB.rotateX(0.38);
-  legB.translate(-0.10, 0.36, -0.18);
-  parts.push(legB);
   const merged = mergeGeometries(parts, false);
   for (const p of parts) p.dispose();
   return merged;
@@ -344,25 +319,23 @@ export function createBianliangAtmosphereFX({ parent, groundAt, surfaceYAt = nul
       ropeGroup.add(rMesh);
     }
   }
-  const pullerGeo = buildTowPullerGeometry();
-  const pullerMat = new THREE.MeshStandardMaterial({ color: 0x7b6954, roughness: 0.88 });
-  const pullerInst = new THREE.InstancedMesh(pullerGeo, pullerMat, Math.max(1, pullerSpecs.length));
-  pullerInst.name = 'bianliang-bian-river-tow-pullers';
-  pullerInst.castShadow = false;
+  // 全部 16 名汴河东郊纤夫升级为 Blender 5.2 3A 精雕劳工/纤夫人物（彻底告别旧版圆柱球头木偶人！）
+  const pullerGroup = new THREE.Group();
+  pullerGroup.name = 'bianliang-bian-river-tow-pullers';
   for (let i = 0; i < pullerSpecs.length; i++) {
     const ps = pullerSpecs[i];
-    dummy.position.set(ps.x, ps.y, ps.z);
-    dummy.rotation.set(0, ps.yaw, 0);
-    dummy.scale.setScalar(1.06);
-    dummy.updateMatrix();
-    pullerInst.setMatrixAt(i, dummy.matrix);
-    tmpColor.setHex(i % 2 === 0 ? 0x9b8668 : 0x6f7e86);
-    pullerInst.setColorAt(i, tmpColor);
+    const fig = buildSongFigure({
+      role: 'porter',
+      carrying: false,
+      scale: 1.00,
+      robeColor: i % 2 === 0 ? 0x8b7556 : 0x5c6e78,
+      seed: 4100 + i * 7,
+    });
+    fig.position.set(ps.x, ps.y, ps.z);
+    fig.rotation.y = ps.yaw;
+    pullerGroup.add(fig);
   }
-  pullerInst.instanceMatrix.needsUpdate = true;
-  if (pullerInst.instanceColor) pullerInst.instanceColor.needsUpdate = true;
-  pullerInst.computeBoundingSphere();
-  fxRoot.add(pullerInst);
+  fxRoot.add(pullerGroup);
 
   const update = (dt, time, nightFactor = 0, hour = null, rain = null) => {
     const nf = THREE.MathUtils.clamp(nightFactor, 0, 1);
@@ -466,17 +439,15 @@ export function createBianliangAtmosphereFX({ parent, groundAt, surfaceYAt = nul
     }
     smokeSprite.userData.activeByKind = activeByKind;
 
-    // 3) 纤夫微节奏发力摇摆（极低开销，仅 16 实例！）
+    // 3) 纤夫微节奏发力摇摆（驱动 16 名 3A 精雕纤夫节点）
     for (let i = 0; i < pullerSpecs.length; i++) {
+      const fig = pullerGroup.children[i];
+      if (!fig) continue;
       const ps = pullerSpecs[i];
-      const heave = Math.sin(time * 2.8 + ps.phase) * 0.07;
-      dummy.position.set(ps.x, ps.y + Math.abs(heave) * 0.3, ps.z);
-      dummy.rotation.set(heave, ps.yaw, 0);
-      dummy.scale.setScalar(1.06);
-      dummy.updateMatrix();
-      pullerInst.setMatrixAt(i, dummy.matrix);
+      const heave = Math.sin(time * 2.8 + ps.phase) * 0.06;
+      fig.position.set(ps.x, ps.y + Math.abs(heave) * 0.18, ps.z);
+      fig.rotation.set(heave, ps.yaw, 0);
     }
-    pullerInst.instanceMatrix.needsUpdate = true;
   };
 
   update(0.016, 0, 0);
