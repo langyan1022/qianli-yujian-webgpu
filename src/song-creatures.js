@@ -1122,12 +1122,12 @@ export function buildSongFigure(arg1 = {}, arg2 = null) {
   const opts = (arg2 && typeof arg2 === 'object') ? arg2 : (arg1 || {});
   const group = buildParametricSongFigure(opts);
   const roleStr = String(opts.role || group?.userData?.role || 'villager').toLowerCase();
-  if (typeof window !== 'undefined') {
+  if (typeof window !== 'undefined' && !opts.skipPooled) {
     registerPooledWorldHuman(group, {
       role: roleStr,
       seed: opts.seed ?? 1,
       carrying: Boolean(opts.carrying),
-      isWalker: false,
+      isWalker: Boolean(opts.isWalker),
       robeColor: opts.robeColor ?? null,
     });
   }

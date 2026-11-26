@@ -781,7 +781,7 @@ export function createSongInteriorGuide({
       if (d < minDoorDist) minDoorDist = d;
     }
     const bgSuppress = smoothstep(16, 24, minDoorDist);
-    const farOverlapSuppress = smoothstep(26, 40, minDoorDist);
+    const farOverlapSuppress = smoothstep(34, 48, minDoorDist);
     for (let i = 0; i < tagNodes.length; i++) {
       const node = tagNodes[i];
       const e = node.entry;

@@ -29,7 +29,6 @@ import {
   loadRealCreatureAssetPack,
   loadRealSongHumanPack,
   loadRealSongCarriagePack,
-  updateSkinnedShowcaseActors,
 } from './instanced-morph-pipeline.js';
 import { computeCitizenParametricDNA } from './song-character-parametric.js';
 import { precompileObjectAsync } from './tsl/webgpu-core.js';
@@ -3849,9 +3848,6 @@ export function createBianliangLivingCrowd({
           for (const ref of occ) humanNearOccupied.add(ref);
         }
       }
-    }
-    if (useBrowserMorph) {
-      updateSkinnedShowcaseActors(safeDt, camPos, 32);
     }
 
     // 白昼/黄昏（nf < 0.52）彻底隐藏所有手提灯笼，仅在深宵夜色（nf >= 0.52）于 240m 内为少量空手夜行百姓展现宋式竹柄小宫灯！

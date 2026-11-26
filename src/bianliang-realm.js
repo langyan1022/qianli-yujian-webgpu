@@ -1588,7 +1588,7 @@ async function initBianliangRealm() {
       nearWater: touring.isBoating || touring.isWaterWalking || world.groundAt.isWater(sim.state.player.position[0], sim.state.player.position[2], 32) || world.groundAt.isInUrbanCreek(sim.state.player.position[0], sim.state.player.position[2], 14),
     });
 
-    updateSkinnedShowcaseActors(dt, camera.position, 38);
+    updateSkinnedShowcaseActors(dt, camera.position, 54);
     if (renderer.info?.reset) renderer.info.reset();
     pipeline.render();
   }

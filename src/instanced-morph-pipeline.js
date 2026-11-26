@@ -32,6 +32,7 @@ import {
   computeCitizenParametricDNA,
   attachParametricRigKit,
   applyParametricDNAFrame,
+  applyPerformanceChoreography,
 } from './song-character-parametric.js';
 
 // ============================================================================
@@ -2168,11 +2169,10 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
   const NEAR_R2 = NEAR_R * NEAR_R;
   const FAR_R2 = 140 * 140;
 
-  // 高速御剑 (>15m/s) 时严禁中途懒建新 GPU 桶与真骨骼池（避免飞行途中 1024px 纹理上传 + 骨骼克隆触发 100~350ms 掉帧！）；
-  // 缓飞/漫步时温和错峰懒建（每 0.35s 最多 1 组 Morph 桶、每 0.50s 最多 1 组近景骨骼池）！
+  // 近景真骨骼池适度扩充：令街肆/教坊廊客近景 10 人同屏保持真骨骼生动呼吸与招手（绝无半身呆立塑像感！）
   let lazyCreatedThisFrame = 0;
   let lazyNearPoolsThisFrame = 0;
-  let pooledSkinnedBudgetLeft = isFastFlight ? 0 : 6;
+  let pooledSkinnedBudgetLeft = isFastFlight ? 0 : 10;
   let bIdx = 0;
   for (const [archId, recs] of pooledRecordsByArch.entries()) {
     bIdx++;
@@ -2332,11 +2332,11 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
           srcMaterial: bk.hEntry.srcMaterial,
           walkClip: bk.hEntry.walkClip,
           idleClip: bk.hEntry.idleClip,
-          maxSlots: 4,
+          maxSlots: 5,
           baseScale: 1.0,
           yOffset: bk.hEntry.yOffset ?? 0,
           rotY: 0,
-          maxDist: 22,
+          maxDist: 26,
           tintStrength: bk.tintStrength,
           name: `pooled-world-human-skinned-${archId}`,
         });
@@ -2406,8 +2406,21 @@ function mountShowcaseActor(rec, pack) {
   }
 
   const clone = SkeletonUtils.clone(entry.sourceScene);
+  const DEFAULT_PROP_BY_PERF_MODE = {
+    dance: 'water_sleeves',
+    pipa: 'pipa',
+    flute: 'flute',
+    drum: 'drumsticks',
+    chime: 'mallet',
+    guzheng: 'none',
+    toast: 'winecup',
+    fan: 'folding_fan',
+  };
   const dna = {
     ...computeCitizenParametricDNA(rec.seed || 1, rec.role || 'townsfolk', rec.archetype),
+    ...(rec.perfMode && DEFAULT_PROP_BY_PERF_MODE[rec.perfMode]
+      ? { propType: DEFAULT_PROP_BY_PERF_MODE[rec.perfMode] }
+      : null),
     ...(rec.dnaOverrides || {}),
   };
   const mat = createSongHumanPBRMaterial(entry.srcMaterial, {
@@ -2450,15 +2463,24 @@ function mountShowcaseActor(rec, pack) {
   anchor.updateMatrixWorld(true);
 
   const mixer = new THREE.AnimationMixer(clone);
-  const clip = rec.pose === 'walk' ? (entry.walkClip || entry.idleClip) : (entry.idleClip || entry.walkClip);
-  const act = clip ? mixer.clipAction(clip) : null;
-  if (act) {
-    act.play();
-    act.time = ((rec.seed || 0) * 0.37) % Math.max(0.1, clip.duration || 2.0);
-    act.timeScale = (rec.animSpeed ?? 0.82) * dna.strideSpeedMul;
+  const walkAct = entry.walkClip ? mixer.clipAction(entry.walkClip) : null;
+  const idleAct = entry.idleClip ? mixer.clipAction(entry.idleClip) : null;
+  const wBlend = rec.walkWeight > 0 ? THREE.MathUtils.clamp(rec.walkWeight, 0, 1) : (rec.pose === 'walk' ? 1 : 0);
+  if (walkAct) {
+    walkAct.play();
+    walkAct.setEffectiveWeight(wBlend);
+    walkAct.time = ((rec.seed || 0) * 0.37) % Math.max(0.1, entry.walkClip.duration || 1.5);
+    walkAct.timeScale = (rec.animSpeed ?? 0.88) * dna.strideSpeedMul;
+  }
+  if (idleAct) {
+    idleAct.play();
+    idleAct.setEffectiveWeight(1 - wBlend);
+    idleAct.time = ((rec.seed || 0) * 0.43) % Math.max(0.1, entry.idleClip.duration || 2.0);
+    idleAct.timeScale = 0.85 * dna.strideSpeedMul;
   }
   mixer.update(0.016);
   applyParametricDNAFrame(paramKit, dna, true);
+  if (rec.perfMode) applyPerformanceChoreography(clone, paramKit, rec.perfMode, pooledElapsed, rec.seed);
   anchor.updateMatrixWorld(true);
   rec.anchor = anchor;
   rec.mixer = mixer;
@@ -2475,6 +2497,12 @@ export function registerSkinnedShowcaseActor(placeholderGroup, {
   tintStrength = 0.78,
   height = null,
   pose = 'idle',
+  walkWeight = 0,
+  animSpeed = 0.88,
+  perfMode = null,
+  followTransform = false,
+  mountRange = null,
+  animRange = null,
   yNudge = 0,
   seed = 1,
   dnaOverrides = null,
@@ -2493,6 +2521,12 @@ export function registerSkinnedShowcaseActor(placeholderGroup, {
     tintStrength,
     height,
     pose,
+    walkWeight,
+    animSpeed,
+    perfMode,
+    followTransform: Boolean(followTransform),
+    mountRange,
+    animRange,
     yNudge,
     seed,
     dnaOverrides,
@@ -2523,9 +2557,9 @@ export function updateSkinnedShowcaseActors(dt, camPos = null, maxDist = 48) {
     pooledElapsed += safeDt;
   }
   if (!showcaseActorRegistry.length) return;
-  const maxR2 = maxDist * maxDist;
-  const mountR2 = (maxDist + 24) * (maxDist + 24);
-  const visR2 = (maxDist + 32) * (maxDist + 32);
+  const defAnimR2 = maxDist * maxDist;
+  const defMountR2 = (maxDist + 24) * (maxDist + 24);
+  const defVisR2 = (maxDist + 32) * (maxDist + 32);
   const isFastFlight = pooledFastCooldown > 0;
   let mountedThisFrame = 0;
   for (let i = 0; i < showcaseActorRegistry.length; i++) {
@@ -2533,6 +2567,14 @@ export function updateSkinnedShowcaseActors(dt, camPos = null, maxDist = 48) {
     if (!rec.placeholder?.parent) {
       if (rec.anchor?.parent) rec.anchor.parent.remove(rec.anchor);
       continue;
+    }
+    if (rec.mounted && rec.anchor && rec.followTransform) {
+      computeReliableWorldMatrix(rec.placeholder, _scWorldMat);
+      _scWorldMat.decompose(_scPos, _scQuat, _scScale);
+      rec.anchor.position.copy(_scPos);
+      rec.anchor.quaternion.copy(_scQuat);
+      rec.anchor.scale.copy(_scScale);
+      rec.anchor.updateMatrixWorld(true);
     }
     let d2 = 0;
     if (camPos) {
@@ -2546,14 +2588,17 @@ export function updateSkinnedShowcaseActors(dt, camPos = null, maxDist = 48) {
       const dz = rec.worldPos.z - camPos.z;
       d2 = dx * dx + dz * dz;
     }
+    const animR2 = rec.animRange ? (rec.animRange * rec.animRange) : defAnimR2;
+    const mountR2 = rec.mountRange ? (rec.mountRange * rec.mountRange) : defMountR2;
+    const visR2 = rec.mountRange ? ((rec.mountRange + 16) * (rec.mountRange + 16)) : defVisR2;
     if (!rec.mounted) {
       rec.placeholder.visible = !camPos || d2 <= visR2;
-      // 仅在玩家低速/漫步且靠近 <=72m 时才按需懒挂精雕室内骨骼人物（单次最多 2 位 / 0.08s 间隔），入殿半秒内自然齐聚且零卡顿！
-      if (showcaseHumanPack && !isFastFlight && mountedThisFrame < 2 && pooledElapsed >= showcaseNextMountTime && (!camPos || d2 <= mountR2)) {
+      // 仅在玩家低速/漫步且靠近时按需懒挂精雕骨骼人物（单次最多 4 位 / 0.04s 间隔），进院入殿半秒内全员齐聚起舞！
+      if (showcaseHumanPack && !isFastFlight && mountedThisFrame < 4 && pooledElapsed >= showcaseNextMountTime && (!camPos || d2 <= mountR2)) {
         mountShowcaseActor(rec, showcaseHumanPack);
         if (rec.mounted) {
           mountedThisFrame++;
-          if (mountedThisFrame >= 2) showcaseNextMountTime = pooledElapsed + 0.08;
+          if (mountedThisFrame >= 4) showcaseNextMountTime = pooledElapsed + 0.04;
         }
       }
       continue;
@@ -2561,10 +2606,13 @@ export function updateSkinnedShowcaseActors(dt, camPos = null, maxDist = 48) {
     const vis = !camPos || d2 <= visR2;
     if (rec.anchor) rec.anchor.visible = vis;
     else if (rec.clone) rec.clone.visible = vis;
-    if (!rec.mixer || !vis || (camPos && d2 > maxR2)) continue;
+    if (!rec.mixer || !vis || (camPos && d2 > animR2)) continue;
     rec.mixer.update(safeDt);
     if (rec.paramKit && rec.dna) {
       applyParametricDNAFrame(rec.paramKit, rec.dna, false);
+    }
+    if (rec.perfMode && rec.clone && rec.paramKit) {
+      applyPerformanceChoreography(rec.clone, rec.paramKit, rec.perfMode, pooledElapsed, rec.seed);
     }
   }
 }

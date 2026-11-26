@@ -2974,7 +2974,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
       fxDtAccum = 0;
     }
 
-    // 大宋教坊司「霓裳露臺」四舞姬舒袖旋舞 + 四部乐工轻俯律动（仅驱动人物本身，不掀翻古筝案与鼓架！）
+    // 大宋教坊司「霓裳露臺」四舞姬舒袖旋舞（仅驱动群组旋行与转向，20 骨真骨骼自行舒袖起舞与稳步落足，双足绝不掀离台面！）
     const nearJiaofang = !hasCam || ((camX - 335) * (camX - 335) + (camZ + 10) * (camZ + 10) <= 220 * 220);
     if (nearJiaofang) {
       for (let i = 0; i < jiaofangDancers.length; i++) {
@@ -2982,19 +2982,10 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
         const ang = d.angle + time * d.speed;
         d.group.position.set(
           Math.cos(ang) * d.radius,
-          0.02 + Math.abs(Math.sin(time * 2.2 + d.phase)) * 0.04,
+          0.02,
           Math.sin(ang) * d.radius,
         );
         d.group.rotation.y = -ang + Math.sin(time * 1.4 + d.phase) * 0.35;
-        if (d.fig) {
-          d.fig.rotation.z = Math.sin(time * 2.2 + d.phase) * 0.06;
-        }
-      }
-      for (let i = 0; i < jiaofangMusicians.length; i++) {
-        const m = jiaofangMusicians[i];
-        const target = m.fig || m.group;
-        target.rotation.z = Math.sin(time * 2.4 + m.phase) * 0.045;
-        target.rotation.x = Math.sin(time * 3.6 + m.phase) * 0.035;
       }
     }
 
@@ -3091,7 +3082,7 @@ export function createImperialBianliangWorld(scene, { previewMode = false, plana
       seal: '皇家乐府',
       sealShort: '可步入',
       region: '东华门外 · 教坊司北轴',
-      desc: '北宋宣徽院教坊司皇家演乐正堂，拾阶跨入七米大敞朱漆雕花大门，内设绢本《霓裳牡丹瑞鹤》七扇大屏风、大晟编钟编磬、御览宝座、赏乐茶阁与教坊使领舞乐伎。',
+      desc: '北宋宣徽院教坊司皇家演乐舞厅，拾阶跨入七米大敞朱漆雕花大门，内设重帐丝竹大歌台、水袖霓裳舞姬、凤首竖箜篌与大晟编钟编磬乐阵、及夜宴赏乐茶榻雅座。',
       doorPos: [335, BIANLIANG_SPEC.cityGroundY + 2.40, -29.0],
       labelPos: [335, BIANLIANG_SPEC.cityGroundY + 18.8, -38.5],
       arrivalPos: [335, BIANLIANG_SPEC.cityGroundY + 0.34, -17.0],

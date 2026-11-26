@@ -46,6 +46,7 @@ import {
 } from '../song-city-landmarks.js';
 import { createOctagonalCurvedRoofGeometry } from '../song-pagoda.js';
 import { buildSongFigure, buildAnimatedSongWalker } from '../song-creatures.js';
+import { registerSkinnedShowcaseActor } from '../instanced-morph-pipeline.js';
 import { createBoatMaterials, createBoat } from '../boat.js';
 import { createBoatSailTSLMaterial } from '../tsl/terrain-foliage-node.js';
 import { createBianliangLivingCrowd } from '../bianliang-living-crowd.js';
@@ -196,8 +197,9 @@ export function buildBianliangLandmarks(ctx) {
 
     // 3) 正南三间歇山彩门大牌楼「大宋教坊司」(local z = +44.5, world z = +34.5)
     const jfPlaqueMain = makePlaqueMat(createSongPlaqueTexture({ bgRgb: [112, 22, 20], borderRgb: [242, 202, 92], glyphs: ['大', '宋', '教', '坊', '司'] }));
-    const jfPlaqueHall = makePlaqueMat(createSongPlaqueTexture({ bgRgb: [28, 44, 48], borderRgb: [238, 198, 90], glyphs: ['梨', '園', '正', '殿'] }));
+    const jfPlaqueHall = makePlaqueMat(createSongPlaqueTexture({ bgRgb: [118, 22, 28], borderRgb: [244, 206, 98], glyphs: ['梨', '園', '正', '殿'] }));
     const jfPlaqueStage = makePlaqueMat(createSongPlaqueTexture({ bgRgb: [108, 26, 36], borderRgb: [244, 204, 96], glyphs: ['霓', '裳', '露', '臺'] }));
+    const jfPlaqueInnerStage = makePlaqueMat(createSongPlaqueTexture({ bgRgb: [132, 24, 34], borderRgb: [246, 208, 96], glyphs: ['大', '曲', '霓', '裳'] }));
     const jfPlaqueEast1 = makePlaqueMat(createSongPlaqueTexture({ bgRgb: [32, 54, 48], borderRgb: [236, 196, 88], glyphs: ['大', '曲', '部'] }));
     const jfPlaqueEast2 = makePlaqueMat(createSongPlaqueTexture({ bgRgb: [32, 54, 48], borderRgb: [236, 196, 88], glyphs: ['法', '曲', '部'] }));
     const jfPlaqueWest1 = makePlaqueMat(createSongPlaqueTexture({ bgRgb: [78, 30, 34], borderRgb: [236, 196, 88], glyphs: ['龜', '茲', '部'] }));
@@ -341,15 +343,36 @@ export function buildBianliangLandmarks(ctx) {
     jfStatic.add(upperOctRoof);
     addCyl(jfStatic, 0.08, 0.34, 1.9, [0, stageTopY + 14.1, stZ], gateBronzeStudMat, 8); // 鎏金宝顶刹柱
 
-    // ★ 霓裳露臺实时歌舞演艺班底（挂于 dynamicGroup，严格人机 1:1 真实身高，彻底清除旧版穿胸方条水袖与浮空木棍！）
+    // ★ 霓裳露臺实时歌舞演艺班底（直挂 20 骨真骨骼表演角色 + followTransform + 飘逸真丝水袖 + 琵琶/横笛/鼓槌，绝不与人群争夺 6 槽池导致静止呆立！）
     const stageDyn = new THREE.Group();
     stageDyn.name = 'jiaofangsi-stage-performance';
     stageDyn.position.set(jx, jy + stageTopY, jz + stZ);
     dynamicGroup.add(stageDyn);
 
+    const stageDancerPresets = [
+      { arch: 'song-lady-plum', robe: 0xc84c68 },
+      { arch: 'song-lady-cyan', robe: 0x3b8c84 },
+      { arch: 'song-lady-ivory', robe: 0xdca04c },
+      { arch: 'song-lady-celadon', robe: 0x58947a },
+    ];
     for (let di = 0; di < 4; di++) {
       const dancerPivot = new THREE.Group();
-      const fig = buildSongFigure({ role: 'lady', scale: 1.02, seed: 301 + di * 19 });
+      const fig = buildSongFigure({ role: 'lady', scale: 1.02, seed: 301 + di * 19, skipPooled: true });
+      const dp = stageDancerPresets[di % stageDancerPresets.length];
+      registerSkinnedShowcaseActor(fig, {
+        archetype: dp.arch,
+        role: 'lady',
+        robeColor: dp.robe,
+        tintStrength: 0.84,
+        height: 1.65,
+        walkWeight: 0.56,
+        animSpeed: 0.92,
+        perfMode: 'dance',
+        followTransform: true,
+        mountRange: 96,
+        animRange: 72,
+        seed: 301 + di * 19,
+      });
       dancerPivot.add(fig);
       stageDyn.add(dancerPivot);
       jiaofangDancers.push({
@@ -357,22 +380,33 @@ export function buildBianliangLandmarks(ctx) {
         fig,
         radius: 3.15,
         angle: (di / 4) * Math.PI * 2,
-        speed: 0.62,
+        speed: 0.58,
         phase: di * 1.57,
       });
     }
-    // 舞台北缘四部乐工（严格 1:1 身高；古筝案与朱漆羯鼓稳落台面，与人物零穿模、律动仅作用于人物不掀翻琴案！）
+    // 舞台北缘四部乐工（20 骨真骨骼实时抚筝/抱琵琶/吹翠笛/击建鼓，绝不呆立不动！）
     const musSpecs = [
-      { x: -3.4, z: -4.4, kind: 'guzheng', seed: 411 },
-      { x: -1.2, z: -4.9, kind: 'pipa', seed: 423 },
-      { x: 1.2, z: -4.9, kind: 'flute', seed: 437 },
-      { x: 3.4, z: -4.4, kind: 'drum', seed: 449 },
+      { x: -3.4, z: -4.4, kind: 'guzheng', arch: 'song-lady-celadon', role: 'lady', robe: 0x4c8a7c, seed: 411 },
+      { x: -1.2, z: -4.9, kind: 'pipa', arch: 'song-lady-cloak', role: 'lady', robe: 0xb6526c, seed: 423 },
+      { x: 1.2, z: -4.9, kind: 'flute', arch: 'song-lady-ivory', role: 'lady', robe: 0xd69650, seed: 437 },
+      { x: 3.4, z: -4.4, kind: 'drum', arch: 'song-scholar', role: 'scholar', robe: 0x3b6874, seed: 449 },
     ];
     for (const ms of musSpecs) {
       const mPivot = new THREE.Group();
       mPivot.position.set(ms.x, 0, ms.z);
-      // 全部舞台乐工统一采用 Blender 5.2 3A 精雕人物（彻底消除旧版 seated 木偶人！）
-      const mFig = buildSongFigure({ role: ms.kind === 'drum' ? 'scholar' : 'lady', scale: 1.00, seed: ms.seed });
+      const mFig = buildSongFigure({ role: ms.role, scale: 1.00, seed: ms.seed, skipPooled: true });
+      registerSkinnedShowcaseActor(mFig, {
+        archetype: ms.arch,
+        role: ms.role,
+        robeColor: ms.robe,
+        tintStrength: 0.84,
+        height: ms.role === 'scholar' ? 1.74 : 1.64,
+        perfMode: ms.kind,
+        followTransform: true,
+        mountRange: 96,
+        animRange: 72,
+        seed: ms.seed,
+      });
       mPivot.add(mFig);
       if (ms.kind === 'guzheng') {
         addBox(mPivot, [1.68, 0.12, 0.42], [0, 0.78, 0.88], km.cedarWarm);
@@ -497,7 +531,7 @@ export function buildBianliangLandmarks(ctx) {
         width: width - 1.4,
         depth: depth - 1.4,
         height: wallH,
-        plaqueMat: jfPlaqueHall,
+        plaqueMat: jfPlaqueInnerStage,
         withPointLight: true,
         colliders,
         colliderTransform: colTx,
@@ -513,16 +547,35 @@ export function buildBianliangLandmarks(ctx) {
       pushLocalObbCollider(colliders, hx, hz, hallBaseY, 0, 1, 0, terraceH + wallH - 0.1, 0, width + 3.0, 13.5, depth + 3.0);
       buildings.push({ x: hx, z: hz, width, depth, kind: 'jiaofangsi-main-hall' });
 
-      // 殿前东西对称双尊正统宋制「三足双耳青铜宝鼎」+ 汉白玉皇家牡丹花台（稳立丹陛踏道两侧庭坪！）
-      for (const sx of [-11.2, 11.2]) {
-        addSongBronzeCauldron(jfStatic, {
-          x: sx,
-          y: 0.14,
-          z: -12.6,
-          scale: 0.78,
-          colliders,
-          worldOffset: [jx, jy, jz],
-        });
+      // 殿外前廊喜庆丝绸欢门彩帷 + 高台牡丹花箱 + 阶前东西双座「御苑汉白玉太湖赏石牡丹花缸」（自然球簇枝叶与多瓣花朵，告别蛋糕桶感！）
+      for (const sSide of [-1, 1]) {
+        const pxEdge = sSide * 11.2;
+        const pzEdge = -12.6;
+        // 汉白玉方池须弥座 + 太湖奇石 + 成簇翠叶与错落牡丹花苞
+        addBox(jfStatic, [3.0, 0.44, 3.0], [pxEdge, 0.22, pzEdge], km.marbleLight);
+        addBox(jfStatic, [2.5, 0.32, 2.5], [pxEdge, 0.58, pzEdge], km.marbleWarm);
+        addBox(jfStatic, [2.15, 0.14, 2.15], [pxEdge, 0.78, pzEdge], gardenLoamMat);
+        addBox(jfStatic, [0.58, 0.92, 0.48], [pxEdge, 1.24, pzEdge], km.ashlarDark, [0.06, 0.32, -0.05]);
+        for (const [ox, oy, oz, bm, r0] of [
+          [-0.55, 1.02, 0.48, peonyCrimsonMat, 0.24],
+          [0.54, 1.04, 0.42, peonyPinkMat, 0.22],
+          [-0.48, 0.98, -0.46, peonyGoldMat, 0.22],
+          [0.52, 1.00, -0.44, peonyCrimsonMat, 0.24],
+          [0.05, 1.12, 0.62, peonyPinkMat, 0.20],
+        ]) {
+          addCyl(jfStatic, 0.34, 0.44, 0.34, [pxEdge + ox, oy, pzEdge + oz], gardenShrubMat, 7);
+          const fCluster = new THREE.Mesh(new THREE.DodecahedronGeometry(r0, 0), bm);
+          fCluster.position.set(pxEdge + ox, oy + 0.24, pzEdge + oz);
+          jfStatic.add(fCluster);
+        }
+        // 高台玉栏内鎏金牡丹花盆 & 喜庆绸幔
+        addBox(jfStatic, [4.8, 0.56, 1.15], [sSide * 9.8, terraceH + 0.28, depth * 0.5 + 1.25], km.marbleWarm);
+        for (const bx0 of [-1.5, 0, 1.5]) {
+          addCyl(jfStatic, 0.42, 0.54, 0.36, [sSide * 9.8 + bx0, terraceH + 0.74, depth * 0.5 + 1.25], gardenShrubMat, 7);
+          addCyl(jfStatic, 0.22, 0.14, 0.22, [sSide * 9.8 + bx0, terraceH + 1.02, depth * 0.5 + 1.25], bx0 === 0 ? peonyCrimsonMat : peonyPinkMat, 6);
+        }
+        addBox(hg, [sideW - 1.2, 0.68, 0.14], [sSide * (sideX + 0.4), terraceH + wallH - 0.88, depth * 0.5 + 0.62], sSide > 0 ? songBannerRed : songBannerCyan);
+        addBox(hg, [sideW - 1.0, 0.12, 0.18], [sSide * (sideX + 0.4), terraceH + wallH - 1.22, depth * 0.5 + 0.64], km.goldTrim);
       }
     }
 
@@ -582,14 +635,29 @@ export function buildBianliangLandmarks(ctx) {
       roofBuilder(jfStatic, 11.4, 44.2, 3.1, [wx + side * 0.4, 10.05, 4.0], mats, songPalaceTile, songEmeraldGlaze);
       colliders.push({ type: 'box', min: [jx + wx + (side > 0 ? -1.4 : -5.6), jy, jz - 19], max: [jx + wx + (side > 0 ? 5.6 : 1.4), jy + 13.2, jz + 27] });
 
-      // 敞轩观舞雅客与四部乐师（一层 4 名 + 二层听曲雅座 2 名 3A 精雕人物，上下两层皆有人气！）
-      for (const [idx, [az, role, robe]] of [
-        [-6.5, 'scholar', 0x426f76],
-        [1.0, 'lady', 0xc86472],
-        [11.0, 'official', 0x7c2d2a],
-        [18.5, 'lady', 0x4c8a7a],
+      // 敞轩观舞雅客与四部乐师（一层 4 名 + 二层听曲雅座 2 名，接入 20 骨赏舞摇扇/举盏动作，绝不僵立！）
+      for (const [idx, [az, arch, role, robe, pm]] of [
+        [-6.5, 'song-scholar', 'scholar', 0x426f76, 'fan'],
+        [1.0, 'song-lady-plum', 'lady', 0xc86472, 'watch'],
+        [11.0, 'song-official', 'courtOfficial', 0x7c2d2a, 'toast'],
+        [18.5, 'song-lady-celadon', 'lady', 0x4c8a7a, 'fan'],
       ].entries()) {
-        const fig = buildSongFigure({ role, scale: 1.00, robeColor: robe, seed: 520 + (side > 0 ? 40 : 0) + idx * 13 });
+        const sd = 520 + (side > 0 ? 40 : 0) + idx * 13;
+        const useShowcase = idx === 1 || idx === 2;
+        const fig = buildSongFigure({ role, scale: 1.00, robeColor: robe, seed: sd, skipPooled: useShowcase });
+        if (useShowcase) {
+          registerSkinnedShowcaseActor(fig, {
+            archetype: arch,
+            role,
+            robeColor: robe,
+            tintStrength: 0.84,
+            perfMode: pm,
+            followTransform: true,
+            mountRange: 80,
+            animRange: 64,
+            seed: sd,
+          });
+        }
         fig.position.set(frontColX + side * 1.15, 0.72, az);
         fig.rotation.y = side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
         jfAudienceGroup.add(fig);
@@ -629,14 +697,25 @@ export function buildBianliangLandmarks(ctx) {
         }
       }
     }
-    // 南牌楼迎宾宣徽侍女与入苑赏舞贵客（4 名 3A 精雕人物！）
-    for (const [gx, gz, gyaw, role, robe, sd] of [
-      [-6.8, 36.5, 0.25, 'lady', 0xc95e68, 601],
-      [6.8, 36.5, -0.25, 'lady', 0x4b8a7c, 607],
-      [-5.2, 24.5, 0.15, 'scholar', 0x3f6874, 613],
-      [5.4, 26.2, -0.20, 'merchant', 0x865436, 619],
+    // 南牌楼迎宾宣徽侍女与入苑赏舞贵客（4 名 3A 活态人物！）
+    for (const [gx, gz, gyaw, arch, role, robe, pm, sd] of [
+      [-6.8, 36.5, 0.25, 'song-lady-plum', 'lady', 0xc95e68, 'fan', 601],
+      [6.8, 36.5, -0.25, 'song-lady-cyan', 'lady', 0x4b8a7c, 'watch', 607],
+      [-5.2, 24.5, 0.15, 'song-scholar', 'scholar', 0x3f6874, 'fan', 613],
+      [5.4, 26.2, -0.20, 'song-merchant', 'merchant', 0x865436, 'watch', 619],
     ]) {
-      const gFig = buildSongFigure({ role, scale: 1.00, robeColor: robe, seed: sd });
+      const gFig = buildSongFigure({ role, scale: 1.00, robeColor: robe, seed: sd, skipPooled: true });
+      registerSkinnedShowcaseActor(gFig, {
+        archetype: arch,
+        role,
+        robeColor: robe,
+        tintStrength: 0.84,
+        perfMode: pm,
+        followTransform: true,
+        mountRange: 80,
+        animRange: 64,
+        seed: sd,
+      });
       gFig.position.set(gx, 0.26, gz);
       gFig.rotation.y = gyaw;
       jfAudienceGroup.add(gFig);

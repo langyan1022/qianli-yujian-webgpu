@@ -469,6 +469,44 @@ function getSharedAccessoryGeos() {
   const tablet = new THREE.BoxGeometry(0.052, 0.34, 0.009);
   tablet.translate(0, 0.15, 0);
 
+  // 9) 大宋教坊司演乐舞器物：
+  //  - 飘逸真丝水袖（自腕袖垂落展开，重力垂坠并随舞姿云舒卷！）
+  const sleeveCuff = new THREE.CylinderGeometry(0.062, 0.044, 0.13, 10, 1, true);
+  sleeveCuff.translate(0, 0.02, 0);
+  const sleeveRibbon = new THREE.CylinderGeometry(0.054, 0.020, 0.58, 10, 4, true);
+  sleeveRibbon.scale(1.30, 1.0, 0.22);
+  // 轴向朝向 -Y（自手腕向下自然柔垂，绝不硬邦邦朝天刺出！）
+  sleeveRibbon.translate(0, -0.30, 0.02);
+
+  //  - 宋制「镶嵌螺钿曲项四弦琵琶」
+  const pipaBody = new THREE.SphereGeometry(0.145, 12, 10);
+  pipaBody.scale(0.92, 1.38, 0.32);
+  pipaBody.translate(0, 0.04, 0);
+  const pipaNeck = new THREE.CylinderGeometry(0.016, 0.024, 0.30, 8);
+  pipaNeck.translate(0, 0.28, 0.01);
+  const pipaHead = new THREE.BoxGeometry(0.036, 0.068, 0.036);
+  pipaHead.rotateX(0.55);
+  pipaHead.translate(0, 0.44, -0.015);
+  const pipaStrings = new THREE.BoxGeometry(0.038, 0.36, 0.004);
+  pipaStrings.translate(0, 0.14, 0.048);
+
+  //  - 宋制「翠玉龙笛」（横吹翠笛）
+  const fluteBody = new THREE.CylinderGeometry(0.011, 0.010, 0.44, 8);
+  fluteBody.rotateZ(Math.PI * 0.5);
+  fluteBody.translate(0.14, 0.06, 0.03);
+  const fluteTassel = new THREE.CylinderGeometry(0.008, 0.022, 0.12, 6);
+  fluteTassel.translate(0.35, -0.02, 0.03);
+
+  //  - 朱漆双鼓槌 & 鎏金编钟槌
+  const drumstickHandle = new THREE.CylinderGeometry(0.009, 0.011, 0.26, 7);
+  drumstickHandle.translate(0, 0.13, 0);
+  const drumstickTip = new THREE.SphereGeometry(0.018, 8, 6);
+  drumstickTip.translate(0, 0.27, 0);
+
+  //  - 汝窑天青酒盏（托于掌心，紧贴手指绝不悬空！）
+  const wineCup = new THREE.CylinderGeometry(0.028, 0.016, 0.042, 10);
+  wineCup.translate(0, 0.022, 0.022);
+
   sharedAccessoryGeos = {
     beardShortOuter, beardShortInner,
     beardLongOuter, beardLongMid, beardLongInner,
@@ -477,6 +515,11 @@ function getSharedAccessoryGeos() {
     daoHandle, daoGuard, daoBlade,
     paraShaft, paraCanopy, paraCap,
     rfanHandle, rfanDisc, ffanLeaf, scrollBody, tablet,
+    sleeveCuff, sleeveRibbon,
+    pipaBody, pipaNeck, pipaHead, pipaStrings,
+    fluteBody, fluteTassel,
+    drumstickHandle, drumstickTip,
+    wineCup,
   };
   return sharedAccessoryGeos;
 }
@@ -539,6 +582,24 @@ function getSharedStaticAccessoryMats() {
     crimsonMat: new THREE.MeshStandardMaterial({ color: 0xb82420, roughness: 0.65, metalness: 0.02 }),
     ivoryMat:   new THREE.MeshStandardMaterial({ color: 0xebe2cc, roughness: 0.44, metalness: 0.04 }),
     bambooMat:  new THREE.MeshStandardMaterial({ color: 0x9c7b46, roughness: 0.66, metalness: 0.04 }),
+    silkSleeveMat: new THREE.MeshStandardMaterial({
+      color: 0xf6ebd8,
+      roughness: 0.48,
+      metalness: 0.04,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+    }),
+    sleevePinkMat: new THREE.MeshStandardMaterial({
+      color: 0xeb9aa4,
+      roughness: 0.46,
+      metalness: 0.04,
+      transparent: true,
+      opacity: 0.86,
+      side: THREE.DoubleSide,
+    }),
+    pipaWoodMat: new THREE.MeshStandardMaterial({ color: 0x6b321d, roughness: 0.42, metalness: 0.08 }),
+    celadonCupMat: new THREE.MeshStandardMaterial({ color: 0x8ec2b8, roughness: 0.24, metalness: 0.08 }),
   };
   return sharedStaticAccMats;
 }
@@ -666,10 +727,52 @@ export function attachParametricRigKit(cloneRoot, archetypeId = '') {
     }
   }
 
-  // --- 挂载于 hand.R / handR 骨骼的角色器物池 ---
+  // --- 挂载于 hand.R / hand.L / chest 骨骼的角色与乐舞器物池 ---
   const handR = findBoneByName(bones, 'hand.R') || findBoneByName(bones, 'forearm.R');
+  const handL = findBoneByName(bones, 'hand.L') || findBoneByName(bones, 'forearm.L');
+  const chestBone = findBoneByName(bones, 'chest') || findBoneByName(bones, 'spine');
+  kit.leftHandGroups = {};
+  kit.chestGroups = {};
+  kit.sleeveRibbons = [];
+
+  if (chestBone) {
+    const { pipaWoodMat, ivoryMat, goldMat } = sMats;
+    const gPipaChest = new THREE.Group();
+    gPipaChest.visible = false;
+    gPipaChest.position.set(-0.04, 0.07, 0.145);
+    gPipaChest.rotation.set(-0.18, 0.08, 0.68);
+    gPipaChest.add(
+      new THREE.Mesh(geos.pipaBody, pipaWoodMat),
+      new THREE.Mesh(geos.pipaNeck, pipaWoodMat),
+      new THREE.Mesh(geos.pipaHead, goldMat),
+      new THREE.Mesh(geos.pipaStrings, ivoryMat),
+    );
+    chestBone.add(gPipaChest);
+    kit.chestGroups.pipa = gPipaChest;
+  }
+
+  if (handL) {
+    const { woodMat, crimsonMat, silkSleeveMat, sleevePinkMat } = sMats;
+    const gSleeveL = new THREE.Group();
+    gSleeveL.visible = false;
+    const ribL = new THREE.Mesh(geos.sleeveRibbon, silkSleeveMat);
+    const cuffL = new THREE.Mesh(geos.sleeveCuff, sleevePinkMat);
+    gSleeveL.add(cuffL, ribL);
+    handL.add(gSleeveL);
+    kit.sleeveRibbons.push(ribL);
+    kit.leftHandGroups.water_sleeves = gSleeveL;
+
+    const gDrumL = new THREE.Group();
+    gDrumL.visible = false;
+    gDrumL.position.set(0, 0.04, 0.02);
+    gDrumL.rotation.set(Math.PI * 0.42, 0, -0.08);
+    gDrumL.add(new THREE.Mesh(geos.drumstickHandle, crimsonMat), new THREE.Mesh(geos.drumstickTip, woodMat));
+    handL.add(gDrumL);
+    kit.leftHandGroups.drumsticks = gDrumL;
+  }
+
   if (handR) {
-    const { woodMat, steelMat, crimsonMat, ivoryMat, bambooMat } = sMats;
+    const { woodMat, steelMat, crimsonMat, ivoryMat, bambooMat, silkSleeveMat, sleevePinkMat, jadeMat, goldMat, celadonCupMat } = sMats;
     const propColorMat = getSharedPropColorMat(0xd86268);
     kit.propColorMat = propColorMat;
 
@@ -722,6 +825,40 @@ export function attachParametricRigKit(cloneRoot, archetypeId = '') {
     gTablet.add(new THREE.Mesh(geos.tablet, ivoryMat));
     handR.add(gTablet);
 
+    const gSleeveR = new THREE.Group();
+    gSleeveR.visible = false;
+    const ribR = new THREE.Mesh(geos.sleeveRibbon, silkSleeveMat);
+    const cuffR = new THREE.Mesh(geos.sleeveCuff, sleevePinkMat);
+    gSleeveR.add(cuffR, ribR);
+    handR.add(gSleeveR);
+    kit.sleeveRibbons.push(ribR);
+
+    const gFlute = new THREE.Group();
+    gFlute.visible = false;
+    gFlute.position.set(-0.04, 0.06, 0.02);
+    gFlute.rotation.set(0.18, 0.06, -0.22);
+    gFlute.add(new THREE.Mesh(geos.fluteBody, jadeMat), new THREE.Mesh(geos.fluteTassel, crimsonMat));
+    handR.add(gFlute);
+
+    const gDrumR = new THREE.Group();
+    gDrumR.visible = false;
+    gDrumR.position.set(0, 0.04, 0.02);
+    gDrumR.rotation.set(Math.PI * 0.42, 0, 0.08);
+    gDrumR.add(new THREE.Mesh(geos.drumstickHandle, crimsonMat), new THREE.Mesh(geos.drumstickTip, woodMat));
+    handR.add(gDrumR);
+
+    const gMallet = new THREE.Group();
+    gMallet.visible = false;
+    gMallet.position.set(0, 0.04, 0.02);
+    gMallet.rotation.set(Math.PI * 0.46, 0, 0.06);
+    gMallet.add(new THREE.Mesh(geos.drumstickHandle, woodMat), new THREE.Mesh(geos.drumstickTip, goldMat));
+    handR.add(gMallet);
+
+    const gWineCup = new THREE.Group();
+    gWineCup.visible = false;
+    gWineCup.add(new THREE.Mesh(geos.wineCup, celadonCupMat));
+    handR.add(gWineCup);
+
     kit.handGroups = {
       spear: gSpear,
       dao: gDao,
@@ -730,10 +867,20 @@ export function attachParametricRigKit(cloneRoot, archetypeId = '') {
       folding_fan: gFoldingFan,
       scroll: gScroll,
       tablet: gTablet,
+      water_sleeves: gSleeveR,
+      flute: gFlute,
+      drumsticks: gDrumR,
+      mallet: gMallet,
+      winecup: gWineCup,
     };
   }
 
-  for (const g of [...Object.values(kit.headGroups), ...Object.values(kit.handGroups)]) {
+  for (const g of [
+    ...Object.values(kit.headGroups),
+    ...Object.values(kit.handGroups),
+    ...Object.values(kit.leftHandGroups),
+    ...Object.values(kit.chestGroups),
+  ]) {
     g.traverse(o => {
       if (o.isMesh) {
         o.castShadow = false;
@@ -810,10 +957,232 @@ export function applyParametricDNAFrame(kit, dna, forceVisibility = false) {
     for (const [pName, grp] of Object.entries(kit.handGroups)) {
       grp.visible = (pName === dna.propType);
     }
+    for (const [pName, grp] of Object.entries(kit.leftHandGroups || {})) {
+      grp.visible = (pName === dna.propType);
+    }
+    for (const [pName, grp] of Object.entries(kit.chestGroups || {})) {
+      grp.visible = (pName === dna.propType);
+    }
     if (kit.propColorMeshes?.length) {
       const m = getSharedPropColorMat(dna.propColor);
       kit.propColorMat = m;
       for (let i = 0; i < kit.propColorMeshes.length; i++) kit.propColorMeshes[i].material = m;
+    }
+  }
+}
+
+// ============================================================================
+// 实时 20 骨教坊乐舞编舞驱动器（零 GC 分配，叠加于 Skeleton 动画之上！）
+// - perfMode: 'dance' | 'guzheng' | 'pipa' | 'flute' | 'drum' | 'chime' | 'watch' | 'toast' | 'fan'
+// - 在人物局部坐标系 (+X=左, +Y=上, +Z=面朝前) 中精准指向目标肢体向量，100% 免疫骨骼 Roll 惯例差异！
+// ============================================================================
+const _chA = new THREE.Vector3();
+const _chB = new THREE.Vector3();
+const _chCur = new THREE.Vector3();
+const _chTgt = new THREE.Vector3();
+const _chAx = new THREE.Vector3();
+const _chCWQ = new THREE.Quaternion();
+const _chPQ = new THREE.Quaternion();
+const _chPQInv = new THREE.Quaternion();
+const _chWQ = new THREE.Quaternion();
+const _chDQ = new THREE.Quaternion();
+
+function rotateBoneCharAxis(bone, cloneRoot, axX, axY, axZ, rad) {
+  if (!bone || !bone.parent || Math.abs(rad) < 1e-4) return;
+  cloneRoot.getWorldQuaternion(_chCWQ);
+  _chAx.set(axX, axY, axZ).normalize().applyQuaternion(_chCWQ);
+  _chWQ.setFromAxisAngle(_chAx, rad);
+  bone.parent.getWorldQuaternion(_chPQ);
+  _chPQInv.copy(_chPQ).invert();
+  _chDQ.copy(_chPQInv).multiply(_chWQ).multiply(_chPQ);
+  bone.quaternion.premultiply(_chDQ);
+  bone.updateMatrixWorld(true);
+}
+
+function aimBoneCharDir(cloneRoot, bone, child, lx, ly, lz, blend = 1.0) {
+  if (!bone || !child || !bone.parent || blend <= 1e-4) return;
+  cloneRoot.getWorldQuaternion(_chCWQ);
+  bone.getWorldPosition(_chA);
+  child.getWorldPosition(_chB);
+  _chCur.subVectors(_chB, _chA);
+  if (_chCur.lengthSq() < 1e-7) return;
+  _chCur.normalize();
+  _chTgt.set(lx, ly, lz).normalize().applyQuaternion(_chCWQ);
+  _chWQ.setFromUnitVectors(_chCur, _chTgt);
+  bone.parent.getWorldQuaternion(_chPQ);
+  _chPQInv.copy(_chPQ).invert();
+  _chDQ.copy(_chPQInv).multiply(_chWQ).multiply(_chPQ);
+  if (blend >= 0.999) {
+    bone.quaternion.premultiply(_chDQ);
+  } else {
+    _chPQ.copy(bone.quaternion).premultiply(_chDQ);
+    bone.quaternion.slerp(_chPQ, blend);
+  }
+  bone.updateMatrixWorld(true);
+}
+
+export function applyPerformanceChoreography(cloneRoot, kit, perfMode, time, seed = 1) {
+  if (!cloneRoot || !kit?.bones || !perfMode) return;
+  const b = kit.bones;
+  const get = n => findBoneByName(b, n);
+  const ph = (seed * 0.73) % (Math.PI * 2);
+  const t = time + ph;
+  const spine = get('spine');
+  const chest = get('chest');
+  const head = get('head');
+  const uL = get('upperarm.L');
+  const fL = get('forearm.L');
+  const hL = get('hand.L');
+  const uR = get('upperarm.R');
+  const fR = get('forearm.R');
+  const hR = get('hand.R');
+
+  cloneRoot.updateMatrixWorld(true);
+
+  if (perfMode === 'dance') {
+    // 大宋《霓裳羽衣舞》：柔腰云手、左升右敛、顾盼生姿 + 水袖飞扬！
+    const phrase = t * 1.35;
+    const alt = Math.sin(phrase); // -1..+1 左右主势舒展交替
+    const liftL = THREE.MathUtils.clamp(0.5 + 0.5 * alt, 0, 1);
+    const liftR = 1.0 - liftL;
+    const sway = Math.sin(phrase * 2.0) * 0.14;
+
+    rotateBoneCharAxis(spine, cloneRoot, 0, 0, 1, alt * 0.14);
+    rotateBoneCharAxis(spine, cloneRoot, 0, 1, 0, sway * 1.4);
+    rotateBoneCharAxis(chest, cloneRoot, 1, 0, 0, -0.06 + Math.cos(phrase) * 0.08);
+    rotateBoneCharAxis(chest, cloneRoot, 0, 1, 0, alt * 0.24);
+    rotateBoneCharAxis(head, cloneRoot, 0, 1, 0, -alt * 0.28);
+    rotateBoneCharAxis(head, cloneRoot, 0, 0, 1, alt * 0.12);
+
+    // 左臂（高举托掌/云手 <-> 腹前柔抱按掌）
+    aimBoneCharDir(
+      cloneRoot, uL, fL,
+      THREE.MathUtils.lerp(0.68, 0.72, liftL),
+      THREE.MathUtils.lerp(-0.18, 0.76, liftL) + Math.sin(t * 2.7) * 0.12,
+      THREE.MathUtils.lerp(0.68, 0.34, liftL),
+      0.92,
+    );
+    aimBoneCharDir(
+      cloneRoot, fL, hL,
+      THREE.MathUtils.lerp(-0.28, 0.38, liftL),
+      THREE.MathUtils.lerp(0.32, 0.94, liftL) + Math.cos(t * 2.7) * 0.14,
+      THREE.MathUtils.lerp(0.90, 0.22, liftL),
+      0.92,
+    );
+
+    // 右臂（与左臂形成舒展对称舞姿，双水袖随腕飘落！）
+    aimBoneCharDir(
+      cloneRoot, uR, fR,
+      THREE.MathUtils.lerp(-0.68, -0.72, liftR),
+      THREE.MathUtils.lerp(-0.18, 0.76, liftR) - Math.sin(t * 2.7) * 0.12,
+      THREE.MathUtils.lerp(0.68, 0.34, liftR),
+      0.92,
+    );
+    aimBoneCharDir(
+      cloneRoot, fR, hR,
+      THREE.MathUtils.lerp(0.28, -0.38, liftR),
+      THREE.MathUtils.lerp(0.32, 0.94, liftR) - Math.cos(t * 2.7) * 0.14,
+      THREE.MathUtils.lerp(0.90, 0.22, liftR),
+      0.92,
+    );
+
+    if (kit.sleeveRibbons?.length) {
+      // 水袖始终受重力朝世界 -Y 垂落并随腕舞出柔和S形波浪（先抵消手腕旋转再施加流风摆动！）
+      const alignGravitySleeve = (rib, parentHand, sgn, idx) => {
+        if (!rib || !parentHand) return;
+        parentHand.getWorldQuaternion(_chPQ);
+        _chPQInv.copy(_chPQ).invert();
+        _chTgt.set(sgn * (0.28 + Math.sin(t * 2.5 + idx) * 0.26), -0.92, -0.18 + Math.cos(t * 2.1 + idx) * 0.16).normalize();
+        _chCur.set(0, -1, 0);
+        _chWQ.setFromUnitVectors(_chCur, _chTgt);
+        rib.quaternion.copy(_chPQInv).multiply(_chWQ);
+      };
+      alignGravitySleeve(kit.sleeveRibbons[0], hL, 1, 0);
+      alignGravitySleeve(kit.sleeveRibbons[1], hR, -1, 1.5);
+    }
+    return;
+  }
+
+  if (perfMode === 'guzheng') {
+    // 十三弦古筝抚琴：微倾伏案，左指按弦揉韵，右掌来回拂挑琴弦！
+    const strum = Math.sin(t * 4.2);
+    const wave = Math.sin(t * 1.8);
+    rotateBoneCharAxis(spine, cloneRoot, 1, 0, 0, 0.16);
+    rotateBoneCharAxis(chest, cloneRoot, 1, 0, 0, 0.10 + wave * 0.04);
+    rotateBoneCharAxis(head, cloneRoot, 1, 0, 0, 0.18);
+    rotateBoneCharAxis(head, cloneRoot, 0, 1, 0, strum * 0.12);
+
+    aimBoneCharDir(cloneRoot, uL, fL, 0.26, -0.54, 0.78 + wave * 0.08, 0.95);
+    aimBoneCharDir(cloneRoot, fL, hL, -0.06, -0.22 + Math.sin(t * 5.2) * 0.10, 0.96, 0.95);
+    aimBoneCharDir(cloneRoot, uR, fR, -0.24 + strum * 0.18, -0.52, 0.80, 0.95);
+    aimBoneCharDir(cloneRoot, fR, hR, 0.08 + strum * 0.22, -0.18 + Math.cos(t * 5.8) * 0.14, 0.96, 0.95);
+    return;
+  }
+
+  if (perfMode === 'pipa') {
+    // 怀抱曲项琵琶：左手托柱按品，右手轮指拂弦！
+    const strum = Math.sin(t * 6.4);
+    const sway = Math.sin(t * 1.6);
+    rotateBoneCharAxis(chest, cloneRoot, 0, 1, 0, sway * 0.10);
+    rotateBoneCharAxis(head, cloneRoot, 0, 0, 1, 0.10 + sway * 0.08);
+    aimBoneCharDir(cloneRoot, uL, fL, 0.56, -0.16, 0.78, 0.95);
+    aimBoneCharDir(cloneRoot, fL, hL, -0.34, 0.72, 0.56, 0.95);
+    aimBoneCharDir(cloneRoot, uR, fR, -0.32, -0.55, 0.74, 0.95);
+    aimBoneCharDir(cloneRoot, fR, hR, 0.58, 0.34 + strum * 0.28, 0.68, 0.95);
+    return;
+  }
+
+  if (perfMode === 'flute') {
+    // 翠玉横笛：双臂右举至腮唇畔，随律幽雅摇曳（全臂随笛声轻盈起伏！）
+    const sway = Math.sin(t * 1.85);
+    const breath = Math.cos(t * 3.1) * 0.08;
+    rotateBoneCharAxis(chest, cloneRoot, 0, 0, 1, sway * 0.09);
+    rotateBoneCharAxis(chest, cloneRoot, 0, 1, 0, sway * 0.14);
+    rotateBoneCharAxis(head, cloneRoot, 0, 0, 1, 0.09 + sway * 0.10);
+    aimBoneCharDir(cloneRoot, uL, fL, 0.34, 0.06 + breath, 0.92, 0.95);
+    aimBoneCharDir(cloneRoot, fL, hL, -0.58, 0.68 + breath, 0.38, 0.95);
+    aimBoneCharDir(cloneRoot, uR, fR, -0.56, 0.14 + breath * 0.8, 0.78, 0.95);
+    aimBoneCharDir(cloneRoot, fR, hR, 0.24, 0.82 + breath, 0.42, 0.95);
+    return;
+  }
+
+  if (perfMode === 'drum' || perfMode === 'chime') {
+    // 击建鼓 / 奏编钟：双槌交替扬落叩击，意气飞扬！
+    const beatL = Math.max(0, Math.sin(t * 4.4));
+    const beatR = Math.max(0, -Math.sin(t * 4.4));
+    const torsoRot = Math.sin(t * 2.2) * 0.12;
+    rotateBoneCharAxis(spine, cloneRoot, 1, 0, 0, 0.10);
+    rotateBoneCharAxis(chest, cloneRoot, 0, 1, 0, torsoRot);
+    rotateBoneCharAxis(head, cloneRoot, 1, 0, 0, 0.08 + Math.abs(Math.sin(t * 4.4)) * 0.06);
+    if (perfMode === 'drum') {
+      aimBoneCharDir(cloneRoot, uL, fL, 0.28, -0.35 + beatL * 0.38, 0.86, 0.95);
+      aimBoneCharDir(cloneRoot, fL, hL, -0.14, 0.10 + beatL * 0.56, 0.88, 0.95);
+    } else {
+      aimBoneCharDir(cloneRoot, uL, fL, 0.28, -0.68, 0.55, 0.9);
+      aimBoneCharDir(cloneRoot, fL, hL, -0.20, 0.18, 0.88, 0.9);
+    }
+    aimBoneCharDir(cloneRoot, uR, fR, -0.28, -0.25 + beatR * 0.46, 0.86, 0.95);
+    aimBoneCharDir(cloneRoot, fR, hR, 0.10 + Math.sin(t * 1.4) * 0.16, 0.15 + beatR * 0.62, 0.86, 0.95);
+    return;
+  }
+
+  if (perfMode === 'toast' || perfMode === 'fan' || perfMode === 'watch') {
+    // 堂上观舞雅客：顾盼微笑、轻轻挥扇 / 举盏品茗！
+    const look = Math.sin(t * 0.95);
+    rotateBoneCharAxis(chest, cloneRoot, 0, 1, 0, look * 0.14);
+    rotateBoneCharAxis(head, cloneRoot, 0, 1, 0, look * 0.26);
+    rotateBoneCharAxis(head, cloneRoot, 1, 0, 0, Math.sin(t * 1.9) * 0.06);
+    if (perfMode === 'toast' || perfMode === 'fan') {
+      const wave = Math.sin(t * 2.4);
+      aimBoneCharDir(cloneRoot, uR, fR, -0.26, -0.44 + (perfMode === 'toast' ? 0.18 : 0.08), 0.82, 0.90);
+      aimBoneCharDir(cloneRoot, fR, hR, 0.36 + wave * 0.14, 0.52 + wave * 0.12, 0.72, 0.90);
+      aimBoneCharDir(cloneRoot, uL, fL, 0.24, -0.78, 0.46, 0.85);
+      aimBoneCharDir(cloneRoot, fL, hL, -0.22, -0.10, 0.94, 0.85);
+    } else {
+      aimBoneCharDir(cloneRoot, uL, fL, 0.25, -0.68, 0.54, 0.85);
+      aimBoneCharDir(cloneRoot, fL, hL, -0.35, 0.24, 0.86, 0.85);
+      aimBoneCharDir(cloneRoot, uR, fR, -0.25, -0.68, 0.54, 0.85);
+      aimBoneCharDir(cloneRoot, fR, hR, 0.35, 0.24, 0.86, 0.85);
     }
   }
 }

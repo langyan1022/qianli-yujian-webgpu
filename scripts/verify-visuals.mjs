@@ -201,7 +201,7 @@ try {
   await pBl.waitForTimeout(900);
   await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_jinmingchi_drill_ground.png') });
 
-  // 2g) 大宋教坊司「霓裳露臺」实景核验（校验 1:1 真实 3A GLB 舞姬与四部乐工、零木偶人、织金圆毯与双层敞轩重廊！）
+  // 2g) 大宋教坊司「霓裳露臺」实景与活态演艺动效核验（校验 20 骨舞姬水袖起舞、四部乐工奏乐位移、零木偶人！）
   await pBl.evaluate(() => {
     const bl = window.__bianliang;
     bl.touring.setMode('walk', { silent: true });
@@ -210,8 +210,32 @@ try {
     bl.sim.state.player.yaw = 0;
     bl.sim.state.player.pitch = 0.04;
   });
-  await pBl.waitForTimeout(1600);
+  await pBl.waitForTimeout(1800);
+  const sampleStageActors = () => {
+    const root = window.__bianliang.world.root.parent;
+    const actors = root.getObjectByName('song-skinned-showcase-actors-root')?.children || [];
+    const dancers = actors.filter(a => a.position.z > -12 && a.position.z < 5 && a.position.y > 3.5);
+    return dancers.map(a => {
+      const arm = a.getObjectByName('forearm.R') || a.getObjectByName('forearmR') || a.getObjectByName('upperarm.L');
+      return {
+        x: Number(a.position.x.toFixed(3)),
+        z: Number(a.position.z.toFixed(3)),
+        qx: arm ? Number(arm.quaternion.x.toFixed(3)) : 0,
+        qy: arm ? Number(arm.quaternion.y.toFixed(3)) : 0,
+        qz: arm ? Number(arm.quaternion.z.toFixed(3)) : 0,
+      };
+    });
+  };
+  const stageSample1 = await pBl.evaluate(sampleStageActors);
   await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_jiaofangsi_stage.png') });
+  await pBl.waitForTimeout(750);
+  const stageSample2 = await pBl.evaluate(sampleStageActors);
+  const movedPerformers = stageSample1.filter((s, i) => {
+    const s2 = stageSample2[i];
+    if (!s2) return false;
+    return Math.hypot(s2.x - s.x, s2.z - s.z) > 0.15 || Math.hypot(s2.qx - s.qx, s2.qy - s.qy, s2.qz - s.qz) > 0.025;
+  }).length;
+  check('bianliang.jiaofangsiPerformersAnimating', movedPerformers >= 7, `mounted=${stageSample1.length}, animated=${movedPerformers}`);
 
   // 2g-2) 大宋教坊司大院全景（中轴纵览南彩门 + 莲池八角霓裳露臺 + 东西双层敞轩四部重廊 + 牡丹太湖石花坛 + 北轴梨園正殿！）
   await pBl.evaluate(() => {
