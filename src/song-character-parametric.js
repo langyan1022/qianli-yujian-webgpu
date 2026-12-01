@@ -545,6 +545,7 @@ function getSharedBeardMat(hex, hairMaps) {
       metalness: 0.02,
       side: THREE.DoubleSide,
     });
+    m.customProgramCacheKey = () => 'param-acc-beard-v1';
     sharedDynamicBeardMats.set(key, m);
   }
   return m;
@@ -554,6 +555,7 @@ function getSharedFlowerMat(hex) {
   let m = sharedDynamicFlowerMats.get(key);
   if (!m) {
     m = new THREE.MeshStandardMaterial({ color: key, roughness: 0.62, metalness: 0.02 });
+    m.customProgramCacheKey = () => 'param-acc-opaque-v1';
     sharedDynamicFlowerMats.set(key, m);
   }
   return m;
@@ -568,6 +570,7 @@ function getSharedPropColorMat(hex) {
       metalness: 0.02,
       side: THREE.DoubleSide,
     });
+    m.customProgramCacheKey = () => 'param-acc-opaque-ds-v1';
     sharedDynamicPropMats.set(key, m);
   }
   return m;
@@ -601,7 +604,43 @@ function getSharedStaticAccessoryMats() {
     pipaWoodMat: new THREE.MeshStandardMaterial({ color: 0x6b321d, roughness: 0.42, metalness: 0.08 }),
     celadonCupMat: new THREE.MeshStandardMaterial({ color: 0x8ec2b8, roughness: 0.24, metalness: 0.08 }),
   };
+  for (const [k, m] of Object.entries(sharedStaticAccMats)) {
+    const isSilk = k === 'silkSleeveMat' || k === 'sleevePinkMat';
+    m.customProgramCacheKey = () => (isSilk ? 'param-acc-silk-alpha-ds-v1' : 'param-acc-opaque-v1');
+  }
   return sharedStaticAccMats;
+}
+
+export function createParametricAccessoryWarmupGroup() {
+  const g = new THREE.Group();
+  g.name = 'async-warmup-parametric-acc';
+  const makeGeo = (indexed = true) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0], 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2));
+    if (indexed) geo.setIndex([0, 1, 2]);
+    return geo;
+  };
+  const geoIdx = makeGeo(true);
+  const geoNonIdx = makeGeo(false);
+  const sMats = getSharedStaticAccessoryMats();
+  const hairMaps = getHairCardTextures();
+  const specs = [
+    [geoIdx, sMats.goldMat],
+    [geoNonIdx, sMats.goldMat],
+    [geoIdx, sMats.silkSleeveMat],
+    [geoIdx, getSharedBeardMat(0x3f3731, hairMaps)],
+    [geoIdx, getSharedPropColorMat(0xdca83c)],
+  ];
+  for (let i = 0; i < specs.length; i++) {
+    const mesh = new THREE.Mesh(specs[i][0], specs[i][1]);
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    g.add(mesh);
+  }
+  return g;
 }
 
 /**

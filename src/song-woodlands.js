@@ -366,16 +366,16 @@ function createPeachBlossomGeometries() {
 
   floralTwigs.forEach(([a, b], tIdx) => {
     const isOuterTwig = b[3] === undefined && Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) > 0.12;
-    const clustersOnTwig = tIdx % 3 === 0 ? 5 : 6;
+    const clustersOnTwig = 4;
     for (let k = 0; k < clustersOnTwig; k++) {
-      const frac = 0.20 + (k / Math.max(1, clustersOnTwig - 1)) * 0.84;
+      const frac = 0.22 + (k / Math.max(1, clustersOnTwig - 1)) * 0.80;
       const bx = THREE.MathUtils.lerp(a[0], b[0], frac);
       const by = THREE.MathUtils.lerp(a[1], b[1], frac);
       const bz = THREE.MathUtils.lerp(a[2], b[2], frac);
       const seed = tIdx * 17 + k * 7;
 
-      // 每个枝节簇生 1~2 朵朝向各异的立体五瓣桃花（梢头单朵更显清疏，中段双朵簇拥）
-      const flowersAtNode = (k === clustersOnTwig - 1 || k === 0) ? 1 : 2;
+      // 每个枝节簇生 1 朵（梢头及中坚枝节偶双朵）立体五瓣桃花，疏朗见枝且三角面减半
+      const flowersAtNode = (k === 1 && (tIdx % 2 === 0)) ? 2 : 1;
       for (let f = 0; f < flowersAtNode; f++) {
         const ang = hash2(seed + f * 3, 1) * TAU;
         const offR = 0.016 + hash2(seed + f * 5, 2) * 0.032;
@@ -385,7 +385,7 @@ function createPeachBlossomGeometries() {
         const nx = Math.cos(ang) * 0.65 + (bx > 0 ? 0.25 : -0.25);
         const ny = 0.55 + hash2(seed, f + 9) * 0.65;
         const nz = Math.sin(ang) * 0.65 + (bz > 0 ? 0.25 : -0.25);
-        const rad = (0.044 + hash2(seed + f, 11) * 0.026) * (isOuterTwig ? 1.0 : 0.92);
+        const rad = (0.050 + hash2(seed + f, 11) * 0.028) * (isOuterTwig ? 1.0 : 0.92);
         const pal = blossomPalettes[(tIdx + k + f) % blossomPalettes.length];
         pushFivePetalBlossom(bPos, bCol, bIdx, fx, fy, fz, nx, ny, nz, rad, pal[0], pal[1], pal[2], ang);
       }

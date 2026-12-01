@@ -26,6 +26,7 @@ import {
   loadRealCreatureAssetPack,
   loadRealSongHumanPack,
   loadRealSongCarriagePack,
+  yieldMacro,
 } from './instanced-morph-pipeline.js';
 import { computeCitizenParametricDNA } from './song-character-parametric.js';
 import { precompileObjectAsync } from './tsl/webgpu-core.js';
@@ -1880,6 +1881,7 @@ export function createSongLivingWorld({
           hInst.visible = false;
           await precompileObjectAsync(hInst);
           root.add(hInst);
+          await yieldMacro();
           if (si === 0) {
             entry.mesh = hInst;
             entry.list = subList;
@@ -2067,10 +2069,11 @@ export function createSongLivingWorld({
       nextGpuWarmTime = elapsed + 0.25;
       return true;
     };
-    const CROWD_CULL_R = 175;
+    const isStreetLevel = hasViewer && (viewerPos.y - Math.max(0, groundAt(vx, vz))) < 18;
+    const CROWD_CULL_R = isStreetLevel ? 115 : 155;
     const CROWD_CULL_R2 = CROWD_CULL_R * CROWD_CULL_R;
-    const AIR_CULL_R2 = 580 * 580;
-    const ANIMAL_CULL_R2 = 175 * 175;
+    const AIR_CULL_R2 = 460 * 460;
+    const ANIMAL_CULL_R2 = 145 * 145;
     const forceSyncAll = needsFullMorphSync;
     if (needsFullMorphSync) needsFullMorphSync = false;
 
@@ -2268,7 +2271,7 @@ export function createSongLivingWorld({
 
     // 2. 更新城池彩棚马车（6 款 Blender 精雕北宋马车 + 1:1 紧缩同步 Horse.glb 奔马 + 坐姿宋代执缰车夫，绝无空车/脱马！）
     if (mwCarriageBuckets) {
-      const CAR_CULL_R2 = 320 * 320;
+      const CAR_CULL_R2 = 240 * 240;
       const hColArr = carriageHorseMorphMesh?.instanceColor?.array;
       const COACHMAN_SEAT_BY_STYLE = {
         'carriage-wood-cabin':       [0.64, 0.98],
@@ -2713,21 +2716,21 @@ export function createSongLivingWorld({
     };
 
     if (hasViewer && !isFastFlight && animalMeshes.fox) {
-      foxNearLOD = ensureNearCreaturePool(foxNearLOD, 'fox', 26, 4, 'song-living-fox-skinned-lod', animalMeshes.fox.list);
+      foxNearLOD = ensureNearCreaturePool(foxNearLOD, 'fox', 26, 2, 'song-living-fox-skinned-lod', animalMeshes.fox.list);
       foxNearOccupied = foxNearLOD ? foxNearLOD.update(dt, animalMeshes.fox.list, viewerPos, it => sampleAnimalNearPose(it, 0.78, false)) : null;
     } else {
       if (foxNearLOD) foxNearLOD.update(dt, [], viewerPos, () => null);
       foxNearOccupied = null;
     }
     if (hasViewer && !isFastFlight && animalMeshes.dog) {
-      dogNearLOD = ensureNearCreaturePool(dogNearLOD, 'dog', 28, 4, 'song-living-dog-skinned-lod', animalMeshes.dog.list);
+      dogNearLOD = ensureNearCreaturePool(dogNearLOD, 'dog', 28, 2, 'song-living-dog-skinned-lod', animalMeshes.dog.list);
       dogNearOccupied = dogNearLOD ? dogNearLOD.update(dt, animalMeshes.dog.list, viewerPos, it => sampleAnimalNearPose(it, 0.94, true)) : null;
     } else {
       if (dogNearLOD) dogNearLOD.update(dt, [], viewerPos, () => null);
       dogNearOccupied = null;
     }
     if (hasViewer && !isFastFlight && animalMeshes.wolf) {
-      wolfNearLOD = ensureNearCreaturePool(wolfNearLOD, 'wolf', 32, 4, 'song-living-wolf-skinned-lod', animalMeshes.wolf.list);
+      wolfNearLOD = ensureNearCreaturePool(wolfNearLOD, 'wolf', 32, 2, 'song-living-wolf-skinned-lod', animalMeshes.wolf.list);
       wolfNearOccupied = wolfNearLOD ? wolfNearLOD.update(dt, animalMeshes.wolf.list, viewerPos, it => sampleAnimalNearPose(it, 1.18, true)) : null;
     } else {
       if (wolfNearLOD) wolfNearLOD.update(dt, [], viewerPos, () => null);

@@ -903,7 +903,10 @@ function buildLoadedBasketParts(cx = 0, baseY = 0, cz = 0, isMask = false) {
 }
 
 // 供 village-life.js 百人同屏实例化使用的精雕宋代村民部件库
-export function createVillagerGeometries() {
+export function createVillagerGeometries({ compact = true } = {}) {
+  const prevScale = activeSegmentScale;
+  if (compact) activeSegmentScale = Math.min(prevScale, 0.52);
+  try {
   // 1. 宋式交领右衽短褐上衣（白色基底乘以实例青/缃/褐衣色，下摆在 y=0.55 自然散开叠压裤腿）
   const robeParts = buildSongUpperTunicParts({
     robeHex: 0xffffff,
@@ -1014,6 +1017,9 @@ export function createVillagerGeometries() {
   const pole = joinParts(poleParts);
 
   return { robe, head, strawHat, sleeve, hand, foot, basket, pole };
+  } finally {
+    activeSegmentScale = prevScale;
+  }
 }
 
 const SONG_ROBE_PALETTE = [0x4c6e69, 0x6e806d, 0x897859, 0x455f6b, 0x8e866d, 0x5c6f58, 0x6a6455];
@@ -2529,7 +2535,7 @@ export function createUrbanCrowdGeometries({ compact = false, withMorphs = false
   if (!withMorphs && compact && cachedUrbanCrowdsCompact) return cachedUrbanCrowdsCompact;
   if (!withMorphs && !compact && cachedUrbanCrowds) return cachedUrbanCrowds;
   const prevScale = activeSegmentScale;
-  if (compact) activeSegmentScale = 0.56;
+  if (compact) activeSegmentScale = 0.44;
   try {
 
   const buildCitizenVariant = ({

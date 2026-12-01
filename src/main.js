@@ -45,7 +45,10 @@ import {
   updateSkinnedShowcaseActors,
   deferAsyncAssetPacksUntilBootComplete,
   releaseAsyncAssetPacksAfterBoot,
+  createMorphPipelineWarmupGroup,
 } from './instanced-morph-pipeline.js';
+import { createBuildingWarmupGroup } from './song-building-assets.js';
+import { createStatueWarmupGroup } from './song-statue-assets.js';
 import { createEventScope } from './lifecycle.js';
 import './style.css';
 const events = createEventScope();
@@ -235,10 +238,10 @@ const defaultQualityByGpu=(gpuInfo?.isIntegrated||gpuInfo?.isSoftware)?'medium':
 const initialQuality=(()=>{try{const value=safeStorage.getItem('qianli-quality');return ['high','medium','low'].includes(value)?value:defaultQualityByGpu;}catch(error){return defaultQualityByGpu;}})();
 const BOOT_TIPS=[
   '按 Tab 或点击右上「舆图」，三大城池朱印方位与主角当前剑影一目了然。',
-  '按 F 切换「自在御剑」模式，收起光门，任意寻访深山古刹、江南水城与北境山城。',
+  '按 R 切换「自在御剑」/ 逐鹤模式，按 F 随时落地漫步或重返御剑，任意寻访深山古刹、江南水城与北境山城。',
   '按 T 实时流转天象：晴空朗日、江天烟岚、东边日出西边雨、潇湘滂沱大雨皆可领略。',
   '自在御剑时按 O 开启取景拍照，可切换航拍/侧跟机位、九宫格构图与云雾暮色滤镜。',
-  '中键拖动可 360° 环绕端详飞檐斗拱、五桅宝船与七叠月牙梯田，按 W 即可恢复跟随。',
+  '鼠标拖拽可上下左右自由观景，中键拖动可 360° 环绕端详飞檐斗拱与宝船，按 W 即可恢复跟随。',
 ];
 const bootStartMs=performance.now();
 let bootLastTipSlot=-1;
@@ -339,15 +342,18 @@ if(savedMuted&&audio.toggle)audio.toggle();
 const keys=new Set();
 const pointer={x:0,y:0};
 let pointerActiveUntil=0;
-let pointerLockEnabled=false;
-let intentionalPointerUnlock=false;
-let pointerLockNotified=false;
-const isPointerLocked=()=>false;
-function requestCanvasPointerLock(){
-  // 已移除鼠标锁定，避免与页面点击和 Esc 暂停冲突
-}
-function releaseCanvasPointerLock(){
-  try{if(document.pointerLockElement)document.exitPointerLock?.();}catch(error){/* 忽略退出指针锁定异常 */}
+const PITCH_MIN=-0.85,PITCH_MAX=0.85,DRAG_YAW_SENS=0.0052,DRAG_PITCH_SENS=0.0044;
+const clampSafePitch=v=>Number.isFinite(v)?THREE.MathUtils.clamp(v,PITCH_MIN,PITCH_MAX):0;
+const INTERACTIVE_HUD_SELECTOR='button,input,select,textarea,a,[role="button"],[role="dialog"],.top-controls,.touch-controls,.menu-card,.flight-help,.map-panel,.flight-result,.teleport-picker,.teleport-prompt-btn,.crimson-loong-hud,.sig-modal-backdrop,.sig-modal-card';
+const dragLook={active:false,x:0,y:0,pointerId:null,btnMask:0,flightPitch:0};
+function endDragLook(){
+  dragLook.active=false;
+  if(dragLook.pointerId!==null){
+    try{if(renderer.domElement.hasPointerCapture?.(dragLook.pointerId))renderer.domElement.releasePointerCapture(dragLook.pointerId);}catch(error){/* 忽略指针捕获释放异常 */}
+  }
+  dragLook.pointerId=null;
+  dragLook.btnMask=0;
+  if(!orbit.dragging&&renderer.domElement)renderer.domElement.style.cursor='';
 }
 let photoMode=false;
 let photoCompose='none';
@@ -355,8 +361,8 @@ const cameraModes=['follow','first','side','aerial'];
 const cameraModeLabel=m=>m==='first'?'第一人称':m==='side'?'侧跟':m==='aerial'?'航拍':'跟随';
 let cameraMode=(()=>{try{const saved=safeStorage.getItem('qianli-camera-mode');return cameraModes.includes(saved)?saved:'follow';}catch(error){return 'follow';}})();
 const dead=(v,dz=.16)=>Math.abs(v)<dz?0:Math.sign(v)*(Math.abs(v)-dz)/(1-dz);
-const pointerTurn=()=>performance.now()<pointerActiveUntil?dead(pointer.x,isPointerLocked()?.05:.16):0;
-const pointerPitch=()=>performance.now()<pointerActiveUntil?dead(pointer.y,isPointerLocked()?.05:.16):0;
+const pointerTurn=()=>performance.now()<pointerActiveUntil?dead(pointer.x,.16):0;
+const pointerPitch=()=>performance.now()<pointerActiveUntil?dead(pointer.y,.16):0;
 const savedCameraDistance=(()=>{try{const value=Number(safeStorage.getItem('qianli-camera-distance'));return Number.isFinite(value)&&value>0?THREE.MathUtils.clamp(value,2.4,24):5.2;}catch(error){return 5.2;}})();
 const orbit={active:false,dragging:false,yaw:0,pitch:.15,distance:savedCameraDistance,x:0,y:0,pointerId:null};
 function saveCameraDistance(){try{safeStorage.setItem('qianli-camera-distance',String(Math.round(orbit.distance*100)/100));}catch(error){/* 本地存储不可用时忽略 */}}
@@ -405,12 +411,12 @@ ui=new UI({
       }catch(e){/* 忽略焦点限制 */}
     }
   },
-  explore:()=>{if(freeFlight)return;enterFreeFlight();},
-  freeFlight:()=>{if(freeFlight)exitFreeFlight();else enterFreeFlight();},
+  explore:()=>{if(touring.mode!=='flight')touring.setMode('flight',{silent:true});if(freeFlight)return;enterFreeFlight();},
+  freeFlight:()=>{if(touring.mode!=='flight')touring.setMode('flight',{silent:true});if(freeFlight)exitFreeFlight();else enterFreeFlight();},
   replay:()=>{resetFlight();mode='intro';introTime=0;ui.setMode('intro');},
   fullscreen:()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen(),
   codex:()=>ui.toggleCodex(),
-  enterableHalls:()=>{if(mode==='intro')begin();if(mode==='paused')resume();releaseCanvasPointerLock();keys.clear();pointer.x=pointer.y=0;interiorGuide?.togglePanel(sim.state.player.position);},
+  enterableHalls:()=>{if(mode==='intro')begin();if(mode==='paused')resume();endOrbitDrag();endDragLook();keys.clear();pointer.x=pointer.y=0;interiorGuide?.togglePanel(sim.state.player.position);},
   rendererToggle:()=>{ui.toast(`当前渲染管线 · ${backendLabel}`,2.4);},
   photo:()=>{photoMode?exitPhoto():enterPhoto();},
   gallery:()=>{if(mode==='paused')resume();ui.toggleGallery(galleryEntries);},
@@ -427,15 +433,15 @@ ui=new UI({
   speedScale:value=>{sim.setSpeedScale(value);try{safeStorage.setItem('qianli-speed-scale',String(value));}catch(error){/* 本地存储不可用时忽略 */}},
   stickSensitivity:value=>{touch?.setSensitivity(value);},
   waterDemo:()=>{ui.toast(`当前江面已原生运行于 ${backendLabel} 实时镜面反射管线`,2.6);},
-  touch:()=>{const next=!touch.active;if(next)releaseCanvasPointerLock();touch.setEnabled(next);ui.setTouchToggle(next);ui.toast(next?'已开启触屏操作':'已切回键鼠操作',2.6);},
-  pointerLock:enabled=>{pointerLockEnabled=Boolean(enabled);try{safeStorage.setItem('qianli-pointer-lock',pointerLockEnabled?'1':'0');}catch(error){/* 本地存储不可用时忽略 */}if(!pointerLockEnabled)releaseCanvasPointerLock();ui.setPointerLockEnabled?.(pointerLockEnabled);ui.toast(pointerLockEnabled?'已开启鼠标锁定（点击画面锁定，Esc 退出）':'已关闭鼠标锁定',2.4);},
+  touch:()=>{const next=!touch.active;if(next){endOrbitDrag();endDragLook();}touch.setEnabled(next);ui.setTouchToggle(next);ui.toast(next?'已开启触屏操作':'已切回键鼠操作',2.6);},
+  pointerLock:()=>{ui.setPointerLockEnabled?.(false);ui.toast('已全面启用左/右键拖拽自由转动视角（无需鼠标锁定）',2.4);},
 },{terrain:world.colliders});
 ui.setCameraDistance(orbit.distance);
 ui.setSpeedScale(savedSpeedScale);
 ui.setWeatherState(weather.getState());
 ui.setDayNightState(dayNight.getState());
 ui.setCameraMode(cameraMode,cameraModeLabel(cameraMode));
-ui.setPointerLockEnabled?.(pointerLockEnabled);
+ui.setPointerLockEnabled?.(false);
 bootMark('routes-ready');
 let galleryEntries=loadGallery();
 bootMark('gallery-loaded');
@@ -459,7 +465,7 @@ await nextPaintFrame();
 const touch=createTouchControls({
   canvas:renderer.domElement,
   onOrbitStart(){if(mode!=='playing')return;orbit.active=true;orbit.dragging=true;pointer.x=pointer.y=0;},
-  onOrbit(dx,dy){orbit.yaw-=dx*.007;orbit.pitch=THREE.MathUtils.clamp(orbit.pitch+dy*.005,-.3,1.12);},
+  onOrbit(dx,dy){if(!orbit.active)return;orbit.yaw-=dx*.007;orbit.pitch=THREE.MathUtils.clamp(orbit.pitch+dy*.005,-.3,1.12);},
   onOrbitEnd(){orbit.dragging=false;},
   onFollow(){orbit.active=false;},
   onZoom(factor){orbit.distance=THREE.MathUtils.clamp(orbit.distance*factor,2.4,freeFlight?24:10);saveCameraDistance();},
@@ -495,7 +501,8 @@ function enterBianliangRealm({returnState=null}={}){
     if(activeSecretRealm==='bianliang')return;
     exitCrimsonLoongRealm({silent:true});
   }
-  releaseCanvasPointerLock();
+  endOrbitDrag();
+  endDragLook();
   if(mode==='paused')mode='playing';
   inSecretRealm=true;
   activeSecretRealm='bianliang';
@@ -511,7 +518,6 @@ function enterBianliangRealm({returnState=null}={}){
   if(photoMode)exitPhoto();
   keys.clear();
   pointer.x=pointer.y=0;
-  endOrbitDrag();
 
   sim.state.player.velocity=[0,0,0];
   sim.forwardSpeed=0;
@@ -519,10 +525,6 @@ function enterBianliangRealm({returnState=null}={}){
   realmExitCooldown=4.0;
 
   audio.update({...sim.state,paused:true});
-  if(rendering.sun?.shadow?.map){
-    rendering.sun.shadow.map.dispose();
-    rendering.sun.shadow.map=null;
-  }
   renderer.domElement.style.visibility='hidden';
   ui.root.dataset.secretRealm='active';
   ui.root.dataset.activeRealm='bianliang';
@@ -548,7 +550,8 @@ function enterBianliangRealm({returnState=null}={}){
 
 function enterCrimsonLoongRealm({initialTime=8.2,returnState=null}={}){
   if(inSecretRealm)return;
-  releaseCanvasPointerLock();
+  endOrbitDrag();
+  endDragLook();
   inSecretRealm=true;
   activeSecretRealm='crimsonLoong';
   if(realmTeleportFallbackTimer){clearTimeout(realmTeleportFallbackTimer);realmTeleportFallbackTimer=0;}
@@ -569,6 +572,7 @@ function enterCrimsonLoongRealm({initialTime=8.2,returnState=null}={}){
   keys.clear();
   pointer.x=pointer.y=0;
   endOrbitDrag();
+  endDragLook();
 
   // 记录返回恢复位姿，出谷返回时即悬停于入谷前原处或望江启程阵，清爽纯粹
   const retPos=preRealmReturnState?.position??[-182,58,148];
@@ -584,10 +588,6 @@ function enterCrimsonLoongRealm({initialTime=8.2,returnState=null}={}){
 
   // 彻底静音并挂起大世界画布与阴影贴图，释放 GPU 显存与合成带宽供独立秘境满帧运行
   audio.update({...sim.state,paused:true});
-  if(rendering.sun?.shadow?.map){
-    rendering.sun.shadow.map.dispose();
-    rendering.sun.shadow.map=null;
-  }
   renderer.domElement.style.visibility='hidden';
   ui.root.dataset.secretRealm='active';
   ui.root.dataset.activeRealm='crimsonLoong';
@@ -616,17 +616,25 @@ function exitCrimsonLoongRealm({silent=false}={}){
   const exitingRealm=activeSecretRealm||'crimsonLoong';
   if(realmTeleportFallbackTimer){clearTimeout(realmTeleportFallbackTimer);realmTeleportFallbackTimer=0;}
   if(ui.teleportPickerVisible)ui.hideTeleportPicker(false);
-  try{
-    realmIframeEl?.contentWindow?.postMessage({type:exitingRealm==='bianliang'?'dispose-bianliang-realm':'dispose-crimson-loong-realm'},'*');
-  }catch(e){/* 忽略卸载通知异常 */}
-  if(realmIframeEl){
-    try{realmIframeEl.src='about:blank';}catch(e){/* 忽略清理异常 */}
-    realmIframeEl.remove();
-    realmIframeEl=null;
-  }
-  if(realmOverlayEl){
-    realmOverlayEl.remove();
-    realmOverlayEl=null;
+  const deadIframe = realmIframeEl;
+  const deadOverlay = realmOverlayEl;
+  realmIframeEl = null;
+  realmOverlayEl = null;
+  if (deadOverlay) deadOverlay.style.display = 'none';
+  try {
+    deadIframe?.contentWindow?.__disposeBianliangRealm?.({ deferRenderer: true });
+  } catch (e) { /* 忽略同步清理异常 */ }
+  try {
+    deadIframe?.contentWindow?.postMessage({ type: exitingRealm === 'bianliang' ? 'dispose-bianliang-realm' : 'dispose-crimson-loong-realm' }, '*');
+  } catch (e) { /* 忽略卸载通知异常 */ }
+  if (deadIframe) {
+    setTimeout(() => {
+      try { deadIframe.src = 'about:blank'; } catch (e) { /* 忽略清理异常 */ }
+      try { deadIframe.remove(); } catch (e) {}
+      try { deadOverlay?.remove(); } catch (e) {}
+    }, 180);
+  } else if (deadOverlay) {
+    deadOverlay.remove();
   }
   inSecretRealm=false;
   activeSecretRealm=null;
@@ -649,6 +657,7 @@ function exitCrimsonLoongRealm({silent=false}={}){
       sim.state.player.position=[...preRealmReturnState.position];
       sim.state.player.yaw=preRealmReturnState.yaw??0;
       sim.state.player.pitch=preRealmReturnState.pitch??-0.05;
+      dragLook.flightPitch=THREE.MathUtils.clamp(sim.state.player.pitch,PITCH_MIN,PITCH_MAX);
     }
     snapCamera();
     camera.fov=62;
@@ -765,7 +774,8 @@ teleportFormations=createTeleportFormations({
 
 function openTeleportModal(sourceNode=null){
   if(!teleportFormations)return;
-  releaseCanvasPointerLock();
+  endOrbitDrag();
+  endDragLook();
   const activeNode=sourceNode
     ??(inSecretRealm?teleportFormations.getFormationById(activeSecretRealm||'crimsonLoong'):teleportFormations.getCurrentFormation(sim.state.player.position));
   if(!activeNode){
@@ -832,6 +842,7 @@ function teleportToFormation(id,{immediate=false,fromSecretRealm=false,sourceRea
     ui.hideHelp();
   }
   endOrbitDrag();
+  endDragLook();
   orbit.active=false;
   orbit.yaw=0;
   orbit.pitch=0.15;
@@ -863,7 +874,9 @@ function teleportToFormation(id,{immediate=false,fromSecretRealm=false,sourceRea
     ui.updateTeleportRitual?.(null);
     sim.state.player.position=[...target.arrivalPosition];
     sim.state.player.yaw=target.arrivalYaw;
-    sim.state.player.pitch=target.arrivalPitch;
+    const arrPitch=clampSafePitch(target.arrivalPitch);
+    sim.state.player.pitch=arrPitch;
+    dragLook.flightPitch=arrPitch;
     sim.state.player.bank=0;
     sim.state.player.velocity=[Math.sin(target.arrivalYaw)*14,0,-Math.cos(target.arrivalYaw)*14];
     sim.forwardSpeed=14;
@@ -1016,6 +1029,7 @@ function updateTeleportRitualFrame(dt){
     p.position=[...arrivedTarget.arrivalPosition];
     p.yaw=arrivedTarget.arrivalYaw;
     p.pitch=arrivedTarget.arrivalPitch;
+    dragLook.flightPitch=THREE.MathUtils.clamp(arrivedTarget.arrivalPitch??0,PITCH_MIN,PITCH_MAX);
     p.bank=0;
     p.boosting=false;
     p.velocity=[Math.sin(arrivedTarget.arrivalYaw)*14,0,-Math.cos(arrivedTarget.arrivalYaw)*14];
@@ -1050,13 +1064,16 @@ const touring=createXianxiaTouringController({
   resolveActorCollision:(x,y,z,r)=>world.resolveHeroActorCollision?.(x,y,z,r),
   maxBounds:[WORLD_BOUNDS.min[0]+20,WORLD_BOUNDS.max[0]-20,WORLD_BOUNDS.min[2]+20,WORLD_BOUNDS.max[2]-20],
   onToast:(msg,sec)=>ui?.toast(msg,sec),
-  onModeChange:info=>ui?.setTouringMode?.(info),
-  flightKeyHint:'R',
+  onModeChange:info=>{if(info?.mode==='flight')dragLook.flightPitch=clampSafePitch(sim.state.player.pitch);ui?.setTouringMode?.(info);},
+  flightKeyHint:'F',
 });
-function ensureFreeForTouring(){
+function prepareForTouringToggle(){
   if(mode==='intro')begin();
   if(mode==='paused')resume();
   if(photoMode)exitPhoto();
+}
+function ensureFreeForTouring(){
+  prepareForTouringToggle();
   if(!freeFlight){
     freeFlight=true;
     challenge.explore();
@@ -1068,13 +1085,13 @@ function ensureFreeForTouring(){
 }
 function toggleWalkMode(){
   audio.unlock();
-  if(touring.mode!=='walk')ensureFreeForTouring();
-  touring.toggleWalk();
+  prepareForTouringToggle();
+  return touring.toggleWalk();
 }
 function toggleBoatMode(){
   audio.unlock();
-  if(touring.mode!=='boat')ensureFreeForTouring();
-  touring.toggleBoat();
+  prepareForTouringToggle();
+  return touring.toggleBoat();
 }
 
 // 千里江山主世界「可步入精装殿宇」双轨导引系统（宏伟三进禅寺 + 三进玄门道宫 + 北宋官衙均衡收录！）
@@ -1176,10 +1193,12 @@ const interiorGuide = createSongInteriorGuide({
     sim.state.player.position = [ax, groundY + 0.08, az];
     sim.state.player.yaw = entry.arrivalYaw ?? 0;
     sim.state.player.pitch = -0.04;
+    dragLook.flightPitch = -0.04;
     sim.state.player.bank = 0;
     sim.state.player.velocity = [0, 0, 0];
     sim.forwardSpeed = 0;
     endOrbitDrag();
+    endDragLook();
     orbit.active = false;
     if (touring.mode !== 'walk') touring.setMode('walk', { silent: true });
     snapCamera();
@@ -1187,7 +1206,7 @@ const interiorGuide = createSongInteriorGuide({
   },
 });
 
-function resetFlight(){if(touring.mode!=='flight')touring.setMode('flight',{silent:true});freeFlight=false;ui.setFreeFlight(false);sim.returnToStart();sim.state.player.position=[...route.start];challenge.reset();guide.reset(challenge.course[0].position);keys.clear();pointer.x=pointer.y=0;endOrbitDrag();orbit.active=false;orbit.yaw=0;orbit.pitch=.15;orbit.distance=5.2;}
+function resetFlight(){if(touring.mode!=='flight')touring.setMode('flight',{silent:true});freeFlight=false;ui.setFreeFlight(false);sim.returnToStart();sim.state.player.position=[...route.start];challenge.reset();guide.reset(challenge.course[0].position);keys.clear();pointer.x=pointer.y=0;endOrbitDrag();endDragLook();dragLook.flightPitch=0;orbit.active=false;orbit.yaw=0;orbit.pitch=.15;orbit.distance=5.2;}
 function enterFreeFlight(){
   if(mode==='intro')begin();
   freeFlight=true;
@@ -1213,7 +1232,7 @@ function photoTitle(){
 
 function enterPhoto(){
   if(mode!=='playing')return;
-  releaseCanvasPointerLock();
+  endOrbitDrag();endDragLook();
   photoMode=true;keys.clear();pointer.x=pointer.y=0;orbit.active=false;
   photoCompose='none';ui.setPhotoCompose('none');ui.setPhotoMode(true,photoTitle());ui.setPhotoCamera(cameraMode);ui.setPhotoStyle('clear');applyPhotoStyle('clear');touch.setVisible(false);touch.reset();
 }
@@ -1326,22 +1345,30 @@ ui.setRoutes(routes.map(item=>({...item,gatesCount:item.course.length})),records
 }
 
 let backendNotified=false;
-function begin(){if(!backendNotified){backendNotified=true;setTimeout(()=>ui.toast(`渲染后端 · ${backendLabel}`,2.2),900);}audio.unlock();mode='playing';transition=1.8;world.setGrowth(1);keys.clear();pointer.x=pointer.y=0;ui.setMode('playing');touch.setVisible(true);requestCanvasPointerLock();if(touch.enabled&&!touch.introduced){touch.introduced=true;ui.toast('左侧摇杆转向与俯仰，右侧按钮升降、疾飞与前飞切换；双指拖动环绕视角。',5);}setTimeout(()=>{if(mode==='playing'&&!freeFlight)ui.toast(`今日路线：「${dailyRoute().name}」，完成另有修为`,3.6);},1600);}
-function pause(){if(mode==='playing'){mode='paused';releaseCanvasPointerLock();keys.clear();pointer.x=pointer.y=0;endOrbitDrag();ui.setMode('paused');ui.setCameraDistance(orbit.distance);touch.setVisible(false);touch.reset();}}
-function resume(){if(mode==='paused'){mode='playing';keys.clear();pointer.x=pointer.y=0;ui.setMode('playing');touch.setVisible(true);requestCanvasPointerLock();}}
+function begin(){if(!backendNotified){backendNotified=true;setTimeout(()=>ui.toast(`渲染后端 · ${backendLabel}`,2.2),900);}audio.unlock();mode='playing';transition=1.8;world.setGrowth(1);keys.clear();pointer.x=pointer.y=0;ui.setMode('playing');touch.setVisible(true);if(touch.enabled&&!touch.introduced){touch.introduced=true;ui.toast('左侧摇杆转向与俯仰，右侧按钮升降、疾飞与前飞切换；双指拖动环绕视角。',5);}setTimeout(()=>{if(mode==='playing'&&!freeFlight)ui.toast(`今日路线：「${dailyRoute().name}」，完成另有修为`,3.6);},1600);}
+function pause(){if(mode==='playing'){mode='paused';keys.clear();pointer.x=pointer.y=0;endOrbitDrag();endDragLook();ui.setMode('paused');ui.setCameraDistance(orbit.distance);touch.setVisible(false);touch.reset();}}
+function resume(){if(mode==='paused'){mode='playing';keys.clear();pointer.x=pointer.y=0;ui.setMode('playing');touch.setVisible(true);}}
 function snapCamera(){
   const p=sim.state.player;
+  const effPitch=clampSafePitch(p.pitch);
+  const cosP=Math.cos(effPitch);
+  const tCam=touring?.getCameraParams?.(cameraMode);
   if(cameraMode==='first'&&!orbit.active){
     const fx=Math.sin(p.yaw),fz=-Math.cos(p.yaw);
+    const eyeFwd=tCam?.eyeOffsetFwd??.22;
+    const eyeH=tCam?.eyeHeight??1.64;
     camera.up.set(0,1,0);
-    camera.position.set(p.position[0]+fx*.22,p.position[1]+1.64,p.position[2]+fz*.22);
-    camera.lookAt(p.position[0]+fx*32,p.position[1]+1.64+Math.sin(p.pitch)*28,p.position[2]+fz*32);
-    camera.fov=70;camera.updateProjectionMatrix();
+    camera.position.set(p.position[0]+fx*eyeFwd,p.position[1]+eyeH,p.position[2]+fz*eyeFwd);
+    camera.lookAt(p.position[0]+fx*cosP*42,p.position[1]+eyeH+Math.sin(effPitch)*42,p.position[2]+fz*cosP*42);
+    camera.fov=tCam?.fov??70;camera.updateProjectionMatrix();
     transition=0;return;
   }
+  const dist=Number.isFinite(tCam?.dist)?tCam.dist:13;
+  const height=Number.isFinite(tCam?.height)?tCam.height:4.4;
+  const lookDist=tCam?24:32;
   camera.up.set(0,1,0);
-  camera.position.set(p.position[0]-Math.sin(p.yaw)*13,p.position[1]+4.4,p.position[2]+Math.cos(p.yaw)*13);
-  camera.lookAt(p.position[0]+Math.sin(p.yaw)*24,p.position[1]+2,p.position[2]-Math.cos(p.yaw)*24);
+  camera.position.set(p.position[0]-Math.sin(p.yaw)*dist,p.position[1]+height,p.position[2]+Math.cos(p.yaw)*dist);
+  camera.lookAt(p.position[0]+Math.sin(p.yaw)*cosP*lookDist,p.position[1]+(tCam?.lookUp??2)+Math.sin(effPitch)*lookDist,p.position[2]-Math.cos(p.yaw)*cosP*lookDist);
   transition=0;
 }
 function controls(){
@@ -1350,13 +1377,12 @@ function controls(){
   const keyboardForward=keys.has('KeyW')?1:0;
   const keyTurn=keys.has('KeyA')||keys.has('ArrowLeft')?-1:keys.has('KeyD')||keys.has('ArrowRight')?1:0;
   const keyPitch=keys.has('ArrowUp')?.65:keys.has('ArrowDown')?-.65:0;
-  const keyboardTurn=keyTurn!==0?keyTurn:(isFlight?pointerTurn():0);
-  const keyboardPitch=keyPitch!==0?keyPitch:(isFlight?pointerPitch():0);
+  const flightPitchInput=isFlight?THREE.MathUtils.clamp(dragLook.flightPitch/0.95,-1,1):0;
   const keyboardLift=keys.has('Space')||keys.has('KeyE')?1:keys.has('KeyQ')||keys.has('KeyC')?-1:0;
   return {
     forward:Math.max(keyboardForward,active?t.forward:0),
-    turn:orbit.active?0:active&&t.turn?t.turn:keyboardTurn,
-    pitch:orbit.active?0:active&&t.pitch?t.pitch:keyboardPitch,
+    turn:orbit.active?0:active&&t.turn?t.turn:keyTurn,
+    pitch:active&&t.pitch?t.pitch:(isFlight?flightPitchInput:(orbit.active?0:keyPitch)),
     lift:active&&t.lift?t.lift:keyboardLift,
     boost:Boolean(active&&t.boost)||keys.has('ShiftLeft')||keys.has('ShiftRight'),brake:keys.has('KeyS'),
   };
@@ -1405,11 +1431,11 @@ addEventListener('keydown',event=>{
     return;
   }
   if(event.code==='KeyO'&&mode==='playing'){enterPhoto();return;}
-  if(event.code==='KeyI'&&(mode==='playing'||mode==='paused')){if(mode==='paused')resume();releaseCanvasPointerLock();keys.clear();pointer.x=pointer.y=0;interiorGuide.togglePanel(sim.state.player.position);return;}
+  if(event.code==='KeyI'&&(mode==='playing'||mode==='paused')){if(mode==='paused')resume();keys.clear();pointer.x=pointer.y=0;interiorGuide.togglePanel(sim.state.player.position);return;}
   if((event.code==='KeyG'||event.code==='KeyJ')&&(mode==='playing'||mode==='paused')){if(ui.teleportPickerVisible)ui.hideTeleportPicker();else if(teleportFormations?.getCurrentFormation(sim.state.player.position))openTeleportModal();return;}
   if(event.code==='Escape'||event.code==='KeyP'){if(interiorGuide.isPanelOpen){interiorGuide.closePanel();return;}if(ui.teleportPickerVisible){ui.hideTeleportPicker();return;}if(ui.routePickerVisible){ui.hideRoutePicker();return;}mode==='paused'?resume():pause();return;}
-  if(event.code==='KeyF'){if(touring.mode!=='flight')touring.setMode('flight',{silent:true});freeFlight?exitFreeFlight():enterFreeFlight();return;}
-  if(event.code==='KeyR'&&mode==='playing'){toggleWalkMode();return;}
+  if(event.code==='KeyF'&&(mode==='playing'||mode==='paused')){toggleWalkMode();return;}
+  if(event.code==='KeyR'){if(touring.mode!=='flight')touring.setMode('flight',{silent:true});freeFlight?exitFreeFlight():enterFreeFlight();return;}
   if(event.code==='KeyU'){document.body.classList.toggle('is-ui-hidden');return;}
   if(event.code==='KeyV'&&mode==='playing'){cycleCameraMode();return;}
   if(event.code==='KeyB'&&mode==='playing'){
@@ -1425,7 +1451,7 @@ addEventListener('keydown',event=>{
   if(event.code==='KeyN'){const next=dayNight.cyclePhase();ui.setDayNightState(next);ui.toast(`时辰流转 · ${next.label}（${next.shichen}）`,2.6);return;}
   if(event.code==='KeyT'){const next=weather.cycleWeather();ui.setWeatherState(next);ui.toast(`天象流转 · ${next.label}`,2.5);return;}
   if(event.code==='KeyH'){if(mode==='paused')resume();ui.showHelp();return;}
-  if(event.code==='Tab'){ui.toggleMap();if(ui.mapVisible)releaseCanvasPointerLock();return;}
+  if(event.code==='Tab'){ui.toggleMap();if(ui.mapVisible){orbit.active=false;endOrbitDrag();endDragLook();}return;}
   if(event.code==='Enter'&&mode==='intro'){begin();return;}
   if(event.code==='KeyW'){endOrbitDrag();orbit.active=false;pointer.x=pointer.y=0;}
   keys.add(event.code);
@@ -1444,44 +1470,88 @@ addEventListener('keyup',event=>{
     }catch(e){/* 忽略跨窗口转发异常 */}
   }
 }, { signal: events.signal });
-addEventListener('blur',()=>{if(inSecretRealm)return;keys.clear();pause();}, { signal: events.signal });
-addEventListener('mousemove',event=>{
-  if(mode!=='playing'||interiorGuide.isPanelOpen){pointer.x=pointer.y=0;return;}
-  if(touch.enabled){pointer.x=pointer.y=0;return;}
-  const locked=isPointerLocked();
+addEventListener('blur',()=>{if(inSecretRealm)return;keys.clear();endOrbitDrag();endDragLook();pause();}, { signal: events.signal });
+addEventListener('pointermove',event=>{
+  if(mode!=='playing'||interiorGuide.isPanelOpen){pointer.x=pointer.y=0;endOrbitDrag();endDragLook();return;}
   if(orbit.dragging){
-    if(!(event.buttons&4)){endOrbitDrag();return;}
-    const dx=locked?(event.movementX||0):(event.clientX-orbit.x);
-    const dy=locked?(event.movementY||0):(event.clientY-orbit.y);
+    if(orbit.pointerId!==null&&event.pointerId!==orbit.pointerId)return;
+    if(typeof event.buttons==='number'&&!(event.buttons&4)){endOrbitDrag();return;}
+    const dx=event.clientX-orbit.x;
+    const dy=event.clientY-orbit.y;
     orbit.yaw-=dx*.007;
     orbit.pitch=THREE.MathUtils.clamp(orbit.pitch+dy*.005,-.3,1.12);
     orbit.x=event.clientX;orbit.y=event.clientY;return;
   }
-  if(orbit.active)return;
-  if(locked){
-    pointer.x=THREE.MathUtils.clamp(pointer.x+(event.movementX||0)*.0032,-1,1);
-    pointer.y=THREE.MathUtils.clamp(pointer.y-(event.movementY||0)*.0032,-1,1);
-    pointerActiveUntil=performance.now()+1200;
+  if(dragLook.active){
+    if(dragLook.pointerId!==null&&event.pointerId!==dragLook.pointerId)return;
+    if(typeof event.buttons==='number'&&!(event.buttons&dragLook.btnMask)){endDragLook();return;}
+    const dx=THREE.MathUtils.clamp(event.clientX-dragLook.x,-240,240);
+    const dy=THREE.MathUtils.clamp(event.clientY-dragLook.y,-240,240);
+    dragLook.x=event.clientX;
+    dragLook.y=event.clientY;
+    if(dx!==0||dy!==0){
+      const p=sim.state.player;
+      p.yaw=Math.atan2(Math.sin(p.yaw+dx*DRAG_YAW_SENS),Math.cos(p.yaw+dx*DRAG_YAW_SENS));
+      if(touring.mode==='flight'){
+        dragLook.flightPitch=THREE.MathUtils.clamp(dragLook.flightPitch-dy*DRAG_PITCH_SENS,PITCH_MIN,PITCH_MAX);
+        p.pitch=dragLook.flightPitch;
+      }else{
+        p.pitch=THREE.MathUtils.clamp(p.pitch-dy*DRAG_PITCH_SENS,PITCH_MIN,PITCH_MAX);
+      }
+    }
     return;
   }
-  if(event.target?.closest?.('button,.touch-controls,.menu-card,.flight-help,.map-panel,.flight-result,.teleport-picker,.teleport-prompt-btn,.crimson-loong-hud,.sig-modal-backdrop,.sig-modal-card')){pointer.x=pointer.y=0;return;}
-  pointer.x=(event.clientX/innerWidth-.5)*2;
-  pointer.y=(.5-event.clientY/innerHeight)*2;
-  pointerActiveUntil=performance.now()+2500;
 }, { signal: events.signal });
 renderer.domElement.addEventListener('pointerdown',event=>{
-  if(event.button!==1||mode!=='playing'||interiorGuide.isPanelOpen)return;
-  event.preventDefault();orbit.active=orbit.dragging=true;orbit.x=event.clientX;orbit.y=event.clientY;
-  pointer.x=pointer.y=0;orbit.pointerId=event.pointerId;renderer.domElement.setPointerCapture(event.pointerId);
+  if(event.pointerType==='touch')return;
+  if(event.target!==renderer.domElement||event.target?.closest?.(INTERACTIVE_HUD_SELECTOR))return;
+  if(mode!=='playing'||interiorGuide.isPanelOpen||ui.teleportPickerVisible||ui.routePickerVisible||ui.paintingViewerVisible)return;
+  if(orbit.dragging||dragLook.active)return;
+  audio.unlock();
+  if(event.button===1){
+    event.preventDefault();
+    endDragLook();
+    orbit.active=orbit.dragging=true;orbit.x=event.clientX;orbit.y=event.clientY;
+    pointer.x=pointer.y=0;orbit.pointerId=event.pointerId;
+    renderer.domElement.style.cursor='grabbing';
+    try{renderer.domElement.setPointerCapture?.(event.pointerId);}catch(error){/* 忽略指针捕获异常 */}
+    return;
+  }
+  if(!photoMode&&(event.button===0||event.button===2)){
+    event.preventDefault();
+    endOrbitDrag();
+    orbit.active=false;
+    dragLook.active=true;
+    dragLook.x=event.clientX;
+    dragLook.y=event.clientY;
+    dragLook.pointerId=event.pointerId;
+    dragLook.btnMask=event.button===2?2:1;
+    pointer.x=pointer.y=0;
+    renderer.domElement.style.cursor='grabbing';
+    try{renderer.domElement.setPointerCapture?.(event.pointerId);}catch(error){/* 忽略指针捕获异常 */}
+  }
 }, { signal: events.signal });
 function endOrbitDrag(){
   orbit.dragging=false;
-  if(orbit.pointerId!==null&&renderer.domElement.hasPointerCapture(orbit.pointerId))renderer.domElement.releasePointerCapture(orbit.pointerId);
+  if(orbit.pointerId!==null){
+    try{if(renderer.domElement.hasPointerCapture?.(orbit.pointerId))renderer.domElement.releasePointerCapture(orbit.pointerId);}catch(error){/* 忽略指针捕获释放异常 */}
+  }
   orbit.pointerId=null;
+  if(!dragLook.active&&renderer.domElement)renderer.domElement.style.cursor='';
 }
-addEventListener('pointerup',event=>{if(!(event.buttons&4))endOrbitDrag();}, { signal: events.signal });
-renderer.domElement.addEventListener('pointercancel',endOrbitDrag, { signal: events.signal });
-renderer.domElement.addEventListener('lostpointercapture',endOrbitDrag, { signal: events.signal });
+addEventListener('pointerup',event=>{
+  if(orbit.dragging&&event.pointerId===orbit.pointerId)endOrbitDrag();
+  if(dragLook.active&&event.pointerId===dragLook.pointerId)endDragLook();
+}, { signal: events.signal });
+addEventListener('pointercancel',event=>{
+  if(orbit.dragging&&event.pointerId===orbit.pointerId)endOrbitDrag();
+  if(dragLook.active&&event.pointerId===dragLook.pointerId)endDragLook();
+}, { signal: events.signal });
+renderer.domElement.addEventListener('lostpointercapture',event=>{
+  if(orbit.dragging&&event.pointerId===orbit.pointerId)endOrbitDrag();
+  if(dragLook.active&&event.pointerId===dragLook.pointerId)endDragLook();
+}, { signal: events.signal });
+renderer.domElement.addEventListener('contextmenu',event=>{event.preventDefault();}, { signal: events.signal });
 renderer.domElement.addEventListener('auxclick',event=>{if(event.button===1)event.preventDefault();}, { signal: events.signal });
 renderer.domElement.addEventListener('wheel',event=>{
   if(mode!=='playing'||interiorGuide.isPanelOpen||!orbit.active)return;
@@ -1489,8 +1559,8 @@ renderer.domElement.addEventListener('wheel',event=>{
   const delta=event.deltaY*(event.deltaMode===1?16:event.deltaMode===2?innerHeight:1);
   orbit.distance=THREE.MathUtils.clamp(orbit.distance*Math.exp(delta*.0015),2.4,10);
 }, { passive:false, signal: events.signal });
-renderer.domElement.addEventListener('pointerleave',()=>{if(!isPointerLocked())pointer.x=pointer.y=0;}, { signal: events.signal });
-renderer.domElement.addEventListener('click',()=>{audio.unlock();if(mode==='playing'&&!photoMode&&!interiorGuide.isPanelOpen)requestCanvasPointerLock();}, { signal: events.signal });
+renderer.domElement.addEventListener('pointerleave',()=>{pointer.x=pointer.y=0;}, { signal: events.signal });
+renderer.domElement.addEventListener('click',()=>{audio.unlock();}, { signal: events.signal });
 const syncViewportSize=()=>{
   const el=renderer.domElement;
   const w=Math.max(1,Math.round(el?.clientWidth||window.innerWidth||1280));
@@ -1520,10 +1590,8 @@ function followCamera(dt){
     const eye=new THREE.Vector3(position.x+fx*eyeFwd,position.y+eyeH+walkBob,position.z+fz*eyeFwd);
     const snapAlpha=transition>0?1-Math.exp(-dt*10):1;
     camera.position.lerp(eye,snapAlpha);
-    const glanceYaw=photoMode?0:pointerTurn()*.12;
-    const glancePitch=photoMode?0:pointerPitch()*.08;
-    const effYaw=p.yaw+glanceYaw;
-    const effPitch=THREE.MathUtils.clamp(p.pitch+glancePitch,-.78,.78);
+    const effYaw=p.yaw;
+    const effPitch=clampSafePitch(p.pitch);
     const cosP=Math.cos(effPitch);
     lookAt.set(
       camera.position.x+Math.sin(effYaw)*cosP*42,
@@ -1539,21 +1607,28 @@ function followCamera(dt){
     return;
   }
   camera.up.set(0,1,0);
-  const height=tCam?tCam.height:THREE.MathUtils.lerp(1.65,4.4,THREE.MathUtils.smoothstep(p.position[1],4,18));
+  const effPitch=clampSafePitch(p.pitch);
+  const height=Number.isFinite(tCam?.height)?tCam.height:THREE.MathUtils.lerp(1.65,4.4,THREE.MathUtils.smoothstep(p.position[1],4,18));
   const pivot=position.clone().add(new THREE.Vector3(0,tCam?.lookUp??1.15,0));
-  const distance=tCam?tCam.dist:THREE.MathUtils.lerp(8,13,THREE.MathUtils.smoothstep(p.position[1],4,18));
+  const distance=Number.isFinite(tCam?.dist)?tCam.dist:THREE.MathUtils.lerp(8,13,THREE.MathUtils.smoothstep(p.position[1],4,18));
   const orbitDistance=orbit.distance,angle=p.yaw+orbit.yaw;
   const target=orbit.active?pivot.clone().add(new THREE.Vector3(-Math.sin(angle)*orbitDistance*Math.cos(orbit.pitch),Math.sin(orbit.pitch)*orbitDistance,Math.cos(angle)*orbitDistance*Math.cos(orbit.pitch))):(()=>{
-    const base=position.clone().add(new THREE.Vector3(-Math.sin(p.yaw)*distance,height,Math.cos(p.yaw)*distance));
+    const pitchScale=tCam?0.55:0.45;
+    const horizDist=cameraMode==='follow'?distance*Math.cos(effPitch*0.55):distance;
+    const camY=cameraMode==='follow'?Math.max(tCam?0.72:1.05,height-Math.sin(effPitch)*distance*pitchScale):height;
+    const base=position.clone().add(new THREE.Vector3(-Math.sin(p.yaw)*horizDist,camY,Math.cos(p.yaw)*horizDist));
     if(tCam?.sideOff){
       const side=new THREE.Vector3(Math.cos(p.yaw),0,Math.sin(p.yaw));
       base.add(side.multiplyScalar(tCam.sideOff));
+      base.y=Math.max(position.y+0.8,base.y-Math.sin(effPitch)*distance*0.35);
+    }else if(tCam&&cameraMode!=='follow'){
+      base.y=Math.max(position.y+0.8,base.y-Math.sin(effPitch)*distance*0.35);
     }else if(!tCam&&cameraMode==='side'){
       const side=new THREE.Vector3(Math.cos(p.yaw),0,Math.sin(p.yaw));
       base.add(side.multiplyScalar(distance*.95));
-      base.y=position.y+height*.55;
+      base.y=Math.max(position.y+0.9,position.y+height*.55-Math.sin(effPitch)*distance*0.35);
     }else if(!tCam&&cameraMode==='aerial'){
-      base.y=position.y+distance*.95;
+      base.y=Math.max(position.y+2.5,position.y+distance*.95-Math.sin(effPitch)*distance*0.42);
       base.x+=-Math.sin(p.yaw)*distance*.6;
       base.z+=Math.cos(p.yaw)*distance*.6;
     }
@@ -1586,13 +1661,20 @@ function followCamera(dt){
     _camSample.lerpVectors(pivot,desired,i/18);
     if(sim.pointHitsCollider(_camSample.x,_camSample.y,_camSample.z,.46)||boatBlocked(_camSample)){target.lerpVectors(pivot,desired,Math.max(.02,(i-1.15)/18));break;}
   }
-  camera.position.lerp(target,1-Math.exp(-dt*(transition>0?2.5:6)));
+  camera.position.lerp(target,1-Math.exp(-dt*(transition>0?2.5:(dragLook.active?16:6))));
   for(let i=1;i<=16;i++){
     _camSample.lerpVectors(pivot,camera.position,i/16);
     if(sim.pointHitsCollider(_camSample.x,_camSample.y,_camSample.z,.42)||boatBlocked(_camSample)){camera.position.lerpVectors(pivot,camera.position,Math.max(.02,(i-1.15)/16));break;}
   }
-  if(orbit.active||cameraMode!=='follow')lookAt.copy(pivot);
-  else lookAt.copy(position).add(new THREE.Vector3(Math.sin(p.yaw)*24,(tCam?.lookUp??Math.min(2,height))+Math.sin(p.pitch)*(tCam?14:22),-Math.cos(p.yaw)*24));
+  if(orbit.active)lookAt.copy(pivot);
+  else if(cameraMode!=='follow'){
+    lookAt.copy(pivot);
+    lookAt.y+=Math.sin(effPitch)*6;
+  }else{
+    const lookDist=tCam?24:32;
+    const cosP=Math.cos(effPitch);
+    lookAt.copy(position).add(new THREE.Vector3(Math.sin(p.yaw)*cosP*lookDist,(tCam?.lookUp??Math.min(2,height))+Math.sin(effPitch)*lookDist,-Math.cos(p.yaw)*cosP*lookDist));
+  }
   camera.lookAt(lookAt);
   camera.fov=THREE.MathUtils.lerp(camera.fov,(tCam?.fov??62)+Math.min(12,Math.max(0,p.speed-24)*.33),1-Math.exp(-dt*3));camera.updateProjectionMatrix();
   transition=Math.max(0,transition-dt);
@@ -1619,12 +1701,6 @@ function frame(now){
   sim.colliders=world.colliders;
   if(mode==='playing'){
     touch.update(dt);
-    if(isPointerLocked()&&!orbit.dragging){
-      const decay=Math.exp(-dt*4.5);
-      pointer.x*=decay;pointer.y*=decay;
-      if(Math.abs(pointer.x)<.004)pointer.x=0;
-      if(Math.abs(pointer.y)<.004)pointer.y=0;
-    }
     if(orbit.active){
       orbit.yaw+=((keys.has('ArrowRight')?1:0)-(keys.has('ArrowLeft')?1:0))*elapsed;
       orbit.pitch=THREE.MathUtils.clamp(orbit.pitch+((keys.has('ArrowUp')?1:0)-(keys.has('ArrowDown')?1:0))*elapsed*.65,-.3,1.12);
@@ -1635,7 +1711,13 @@ function frame(now){
       const dnNight=dayNight.getState?.()?.nightFactor??0;
       if(!photoMode){
         if(touring.mode==='flight'){
-          sim.update(elapsed,challenge.state.phase==='finished'?{brake:true}:controls());
+          if(!orbit.active){
+            const keyPitch=(keys.has('ArrowUp')?1:0)-(keys.has('ArrowDown')?1:0);
+            if(keyPitch!==0){
+              dragLook.flightPitch=THREE.MathUtils.clamp(dragLook.flightPitch+keyPitch*1.05*dt,PITCH_MIN,PITCH_MAX);
+            }
+          }
+          sim.update(elapsed,challenge.state.phase==='finished'?{brake:true,pitch:THREE.MathUtils.clamp(dragLook.flightPitch/0.95,-1,1)}:controls());
           touring.update(dt,time,{nightFactor:dnNight});
         }else{
           const ctrl=controls();
@@ -1688,11 +1770,14 @@ function frame(now){
           }
         }
       }
-      challenge.update(elapsed,sim.state.player);
-      const pass=challenge.state.event;
-      if(pass?.type==='pass'||pass?.type==='finish'){
-        sim.refillEnergy(pass.energyReward*progression.multiplier);progression.add(pass.type==='finish'?90:14,'gate');ui.hideHelp();
-        if(pass.type==='finish'){audio.cue(0,true);saveResult();}else audio.cue(challenge.state.index,false,pass.quality==='穿心');
+      const craneChallengeActive=!freeFlight&&touring.mode==='flight';
+      if(craneChallengeActive){
+        challenge.update(elapsed,sim.state.player);
+        const pass=challenge.state.event;
+        if(pass?.type==='pass'||pass?.type==='finish'){
+          sim.refillEnergy(pass.energyReward*progression.multiplier);progression.add(pass.type==='finish'?90:14,'gate');ui.hideHelp();
+          if(pass.type==='finish'){audio.cue(0,true);saveResult();}else audio.cue(challenge.state.index,false,pass.quality==='穿心');
+        }
       }
       followCamera(dt);
       for(const event of sim.state.events??[]){
@@ -1746,11 +1831,12 @@ function frame(now){
   ui.update(state, scrollPositionAt(state.player.position[0]));
   touch.updateHud({energy:state.player.energy,boosting:state.player.boosting,overdriveLevel:state.overdriveLevel??0,cameraMode,orbitActive:orbit.active});
   touch.setVisible(mode==='playing'&&!photoMode&&!teleportRitual?.active&&!ui.teleportPickerVisible&&!ui.routePickerVisible&&!ui.paintingViewerVisible);
-  const marker=guide.update(mode==='playing'?dt:0,time,challenge.state,camera,state.player);
-  guide.root.visible=!freeFlight&&mode==='playing'&&guide.root.visible;
-  ui.updateChallenge(challenge.state,marker);
-  gates.update(mode==='playing'?dt:0,time,challenge.state);
-  gates.root.visible=!freeFlight&&mode!=='intro';
+  const craneVisible=!freeFlight&&touring.mode==='flight';
+  const marker=guide.update(mode==='playing'&&craneVisible?dt:0,time,challenge.state,camera,state.player);
+  guide.root.visible=craneVisible&&mode==='playing'&&guide.root.visible;
+  ui.updateChallenge(craneVisible?challenge.state:{...challenge.state,phase:'explore'},craneVisible?marker:null);
+  gates.update(mode==='playing'&&craneVisible?dt:0,time,challenge.state);
+  gates.root.visible=craneVisible&&mode!=='intro';
   opening.update(introTime,mode==='intro');
   interiorGuide.update(dt,time,camera,state.player.position,{
     hidden:mode!=='playing'||inSecretRealm||photoMode||document.body.classList.contains('is-ui-hidden'),
@@ -1764,9 +1850,9 @@ function frame(now){
   requestAnimationFrame(frame);
 }
 const qualityPresets={
-  high:{pixelRatio:1.25,shadows:true,shadowSize:1536,far:4600,fogNear:420,fogFar:3500,moss:true,mist:true},
-  medium:{pixelRatio:1.0,shadows:true,shadowSize:1024,far:4000,fogNear:380,fogFar:3100,moss:true,mist:true},
-  low:{pixelRatio:0.85,shadows:false,shadowSize:512,far:3200,fogNear:340,fogFar:2550,moss:false,mist:false},
+  high:{pixelRatio:1.1,shadows:true,shadowSize:1280,far:4000,fogNear:400,fogFar:3100,moss:true,mist:true},
+  medium:{pixelRatio:0.95,shadows:true,shadowSize:1024,far:3400,fogNear:360,fogFar:2650,moss:true,mist:true},
+  low:{pixelRatio:0.82,shadows:false,shadowSize:512,far:2800,fogNear:300,fogFar:2200,moss:false,mist:false},
 };
 const savedQuality=initialQuality;
 function applyQuality(level,persist=true){
@@ -1852,8 +1938,31 @@ await nextPaintFrame();
 // 严格保持阴影状态与完整视距一致，利用 WebGPU 原生 compileAsync（多核并行 createRenderPipelineAsync）一次预热全卷所有唯一材质管线
 // （含已被远距裁剪的林木/花草/荷塘与初始隐藏的御剑罡气/水花/流光特效），彻底根除飞行途中首次入镜的同步管线编译卡顿（1~9 FPS 掉帧）！
 world.setWaterMirrorWarmupDefer?.(3);
+const asyncWarmupTex=new THREE.DataTexture(new Uint8Array([255,255,255,255]),1,1,THREE.RGBAFormat);
+asyncWarmupTex.colorSpace=THREE.SRGBColorSpace;
+asyncWarmupTex.wrapS=asyncWarmupTex.wrapT=THREE.RepeatWrapping;
+asyncWarmupTex.minFilter=THREE.LinearMipmapLinearFilter;
+asyncWarmupTex.magFilter=THREE.LinearFilter;
+asyncWarmupTex.generateMipmaps=true;
+asyncWarmupTex.needsUpdate=true;
+const asyncWarmupNorm=new THREE.DataTexture(new Uint8Array([128,128,255,255]),1,1,THREE.RGBAFormat);
+asyncWarmupNorm.wrapS=asyncWarmupNorm.wrapT=THREE.RepeatWrapping;
+asyncWarmupNorm.minFilter=THREE.LinearMipmapLinearFilter;
+asyncWarmupNorm.magFilter=THREE.LinearFilter;
+asyncWarmupNorm.generateMipmaps=true;
+asyncWarmupNorm.needsUpdate=true;
+const asyncWarmupRoot=new THREE.Group();
+asyncWarmupRoot.name='async-shader-warmup-root';
+asyncWarmupRoot.position.fromArray(sim.state.player.position);
+asyncWarmupRoot.add(
+  createBuildingWarmupGroup(asyncWarmupTex,asyncWarmupNorm),
+  createStatueWarmupGroup(asyncWarmupTex,asyncWarmupNorm),
+  createMorphPipelineWarmupGroup(asyncWarmupTex,asyncWarmupNorm),
+);
+scene.add(asyncWarmupRoot);
 await precompileSceneMaterialsAsync(renderer, scene, camera, [
   world.root,
+  asyncWarmupRoot,
   effects?.air,
   effects?.airOuter,
   effects?.qiShield,
@@ -1864,6 +1973,17 @@ await precompileSceneMaterialsAsync(renderer, scene, camera, [
   effects?.sprayWings,
   effects?.mist,
 ].filter(Boolean), { warmupShadows: true });
+scene.remove(asyncWarmupRoot);
+asyncWarmupRoot.traverse(o=>{
+  if(o.isSkinnedMesh)o.skeleton?.dispose?.();
+  if(o.isMesh){
+    o.geometry?.dispose?.();
+    const ms=Array.isArray(o.material)?o.material:[o.material];
+    for(const m of ms)m?.dispose?.();
+  }
+});
+asyncWarmupTex.dispose();
+asyncWarmupNorm.dispose();
 rendering.render(.016);
 if(renderer.info?.reset)renderer.info.reset();
 // 冻结 scene 根节点自动矩阵更新（防止 scene.updateMatrixWorld() 每帧向下游 3 万节点强制广播 force=true 触发矩阵乘法风暴！）

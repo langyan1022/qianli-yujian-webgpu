@@ -62,8 +62,8 @@ export class UI {
         <nav class="top-controls" aria-label="游览菜单">
           <button class="challenge-start" data-action="restart" hidden>逐鹤挑战</button>
           <button class="routes-button" data-action="routes" aria-haspopup="dialog">路线</button>
-          <button class="free-toggle" data-action="freeFlight" aria-pressed="false">自由</button>
-          <button class="walk-mode-button" data-action="walkMode" aria-pressed="false" title="按 R 切换徒步漫游（步入江面自动催动仙家「踏水凌波」，绝不水中走路）">漫步 <span>R</span></button>
+          <button class="free-toggle" data-action="freeFlight" aria-pressed="false" title="按 R 切换自在御剑 / 逐鹤挑战">自由</button>
+          <button class="walk-mode-button" data-action="walkMode" aria-pressed="false" title="按 F 切换徒步漫游 / 御剑飞行（步入江面自动催动仙家「踏水凌波」，绝不水中走路）">漫步 <span>F</span></button>
           <button class="boat-mode-button" data-action="boatMode" aria-pressed="false" title="按 B 召唤青篷仙舟泛游江河湖泊（空格随波自流）">泛舟 <span>B</span></button>
           <button class="photo-button" data-action="photo">拍照</button>
           <button class="map-toggle" data-action="map" aria-expanded="false">舆图</button>
@@ -119,11 +119,11 @@ export class UI {
           <ol class="help-steps">
             <li data-step="0"><kbd>空格</kbd><span>按住升高</span><i>↑</i></li>
             <li data-step="1"><kbd>W</kbd><span>按住前飞</span><i>↑</i></li>
-            <li data-step="2"><kbd>鼠标</kbd><span>转向后回中</span><i>↔</i></li>
+            <li data-step="2"><kbd>拖拽</kbd><span>鼠标转视角</span><i>↔</i></li>
           </ol>
           <p class="help-energy"><kbd>Shift</kbd> 疾飞消耗剑气；精准穿门补充。</p>
-          <p class="help-camera"><kbd>V</kbd> 切换第一人称 / 跟随视角；<kbd>中键拖动</kbd> 环绕视角；<kbd>W</kbd> 恢复跟随。</p>
-          <p class="help-footnote">依次穿过淡金色光门推进。鼠标回中保持直行，松开 W 可以悬停；<kbd>H</kbd> 重看操作。</p>
+          <p class="help-camera"><kbd>鼠标拖拽视角</kbd> 上下左右观景；<kbd>F</kbd> 漫步/御剑；<kbd>R</kbd> 自由/逐鹤；<kbd>V</kbd> 切视角；<kbd>中键拖动</kbd> 环绕。</p>
+          <p class="help-footnote">依次穿过淡金色光门推进。左/右键拖拽画面可自由仰俯转向，松开 W 可以悬停；<kbd>H</kbd> 重看操作。</p>
         </div>
         <aside class="codex-panel" aria-label="山水图鉴" hidden>
           <div class="codex-heading"><span>山水图鉴</span><small class="codex-progress">0 / 0</small><button data-action="codex" aria-label="收起图鉴">收起</button></div>
@@ -153,9 +153,9 @@ export class UI {
           </div>
         </aside>
         <div class="controls-note">
-          <span><kbd>W</kbd> 前行</span><span><kbd>空格</kbd> 上升/跳跃</span><span><kbd>Q</kbd> 下降</span><span><kbd>Shift</kbd> 疾行</span><span><kbd>R</kbd> 漫步/踏水</span><span><kbd>B</kbd> 泛舟</span><span><kbd>V</kbd> 视角</span><span><kbd>N</kbd> 时辰</span><span><kbd>T</kbd> 天象</span><button data-action="help"><kbd>H</kbd> 操作帮助</button>
+          <span><kbd>W</kbd> 前行</span><span><kbd>空格</kbd> 上升/跳跃</span><span><kbd>Q</kbd> 下降</span><span><kbd>Shift</kbd> 疾行</span><span><kbd>F</kbd> 漫步/御剑</span><span><kbd>R</kbd> 自由/逐鹤</span><span><kbd>B</kbd> 泛舟</span><span><kbd>V</kbd> 视角</span><span><kbd>N</kbd> 时辰</span><span><kbd>T</kbd> 天象</span><button data-action="help"><kbd>H</kbd> 操作帮助</button>
         </div>
-        <p class="camera-note">移动鼠标平滑转向 · <kbd>R</kbd> 收剑漫步（入水自动踏水凌波）· <kbd>B</kbd> 召舟泛游 · <kbd>Esc</kbd> 暂停 · <kbd>V</kbd> 第一人称 · <kbd>U</kbd> 隐藏界面</p>
+        <p class="camera-note">鼠标拖拽视角（上下左右自由观景）· <kbd>F</kbd> 漫步/御剑（入水自动踏水凌波）· <kbd>R</kbd> 自由/逐鹤 · <kbd>B</kbd> 召舟泛游 · <kbd>V</kbd> 视角 · <kbd>Esc</kbd> 暂停 · <kbd>U</kbd> 隐藏界面</p>
         <button class="hint-toggle" data-action="hints" aria-expanded="true">收起说明</button>
         <p class="touch-note">左摇杆 转向与俯仰 · 右侧 升 / 降 / 疾飞 / 前飞切换 · 双指拖动环绕视角 · 轻点画面恢复跟随</p>
         <div class="toast" role="status" aria-live="polite"></div>
@@ -165,10 +165,10 @@ export class UI {
           <h2>歇剑</h2><p class="pause-location">停在江上，山河仍在。</p>
           <button class="menu-primary" data-action="resume">继续游览</button>
           <button class="menu-choice" data-action="enterableHalls">可步入精装殿宇 · 禅寺大雄宝殿与北宋官衙 <small>I 键 · 一键直抵敞开正门并自动落地漫步</small></button>
-          <button class="menu-choice" data-action="walkMode">收剑落地 · 徒步漫游 / 踏水凌波 <small>R 键 · 步履山川桥巷，入水轻功浮莲</small></button>
+          <button class="menu-choice" data-action="walkMode">收剑落地 · 徒步漫游 / 踏水凌波 <small>F 键 · 步履山川桥巷，入水轻功浮莲，再按 F 重返御剑</small></button>
           <button class="menu-choice" data-action="boatMode">召舟泛游 · 宋式青篷画舫仙舟 <small>B 键 · 泛舟千里江河，空格随波自流</small></button>
           <button class="menu-choice" data-action="routes">选择路线 <small>入门 · 贴水 · 云海</small></button>
-          <button class="menu-choice" data-action="freeFlight">自由飞行 <small>收起光门，随意御剑</small></button>
+          <button class="menu-choice" data-action="freeFlight">自由飞行 / 逐鹤切换 <small>R 键 · 收起或开启光门，随意御剑</small></button>
           <button class="menu-choice" data-action="viewPainting">赏原画 <small>全卷与放大观赏</small></button>
           <button class="menu-choice" data-action="gallery">取景册 <small>拍过的照片</small></button>
           <button class="menu-choice" data-action="codex">山水图鉴 <small>已收录的地标</small></button>
@@ -187,7 +187,7 @@ export class UI {
           <button class="menu-choice" data-action="home">回到江面 <small>返回起始渡口</small></button>
           <button class="menu-choice" data-action="replay">重看开场 <small>从渡口重新入画</small></button>
           <button class="menu-choice" data-action="fullscreen">全屏游览</button>
-          <div class="menu-help"><span><kbd>W</kbd> 前飞</span><span><kbd>空格</kbd> 上升</span><span><kbd>Q</kbd> 下降</span><span><kbd>S</kbd> 悬停</span><span><kbd>Shift</kbd> 疾飞</span><span><kbd>V</kbd> 视角</span><span><kbd>鼠标 / A D</kbd> 转向</span></div>
+          <div class="menu-help"><span><kbd>W</kbd> 前飞</span><span><kbd>空格</kbd> 上升</span><span><kbd>Q</kbd> 下降</span><span><kbd>S</kbd> 悬停</span><span><kbd>Shift</kbd> 疾飞</span><span><kbd>F</kbd> 漫步/御剑</span><span><kbd>R</kbd> 自由/逐鹤</span><span><kbd>V</kbd> 视角</span><span><kbd>鼠标拖拽 / A D</kbd> 视角转向</span></div>
           <p class="credits">原画：王希孟《千里江山图》<br>扫描来源：Wikimedia Commons<br>标题字体：马善政 · SIL OFL</p>
         </div>
       </section>
@@ -1055,7 +1055,7 @@ export class UI {
       walkBtn.classList.toggle('is-active', isWalk);
       walkBtn.setAttribute('aria-pressed', String(isWalk));
       const sp = walkBtn.querySelector('span');
-      if (sp) sp.textContent = isWalk ? (info.waterWalking ? '踏水' : '漫步') : 'R';
+      if (sp) sp.textContent = isWalk ? (info.waterWalking ? '踏水' : '返飞') : 'F';
     }
     if (boatBtn) {
       const isBoat = info.mode === 'boat';
@@ -1075,6 +1075,7 @@ export class UI {
     if (toggle) {
       toggle.setAttribute('aria-pressed', String(this.freeFlight));
       toggle.textContent = this.freeFlight ? '逐鹤' : '自由';
+      toggle.title = this.freeFlight ? '按 R 切回逐鹤挑战' : '按 R 进入自在御剑';
       toggle.classList.toggle('is-active', this.freeFlight);
     }
   }

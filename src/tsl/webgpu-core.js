@@ -175,6 +175,7 @@ export async function precompileSceneMaterialsAsync(renderer, scene, camera, roo
   const touchedVis = new Map();
   const touchedCount = new Map();
   const touchedDrawRange = new Map();
+  const touchedGroups = new Map();
   const touchedShadow = new Map();
   const touchedCull = new Map();
 
@@ -216,22 +217,43 @@ export async function precompileSceneMaterialsAsync(renderer, scene, camera, roo
         }
       }
       const isSwordVfx = typeof obj.name === 'string' && obj.name.startsWith('sword-');
+      if (obj.geometry && (warmupShadows || hasNew || isSwordVfx || needsShadowCompile)) {
+        const geo = obj.geometry;
+        const maxVerts = geo.index ? geo.index.count : (geo.attributes?.position?.count || 0);
+        const minStep = (obj.isLine || obj.isLineSegments) ? 2 : (obj.isPoints ? 1 : 6);
+        if (Array.isArray(geo.groups) && geo.groups.length > 1) {
+          if (!touchedGroups.has(geo)) {
+            touchedGroups.set(geo, geo.groups.map(g => g.count));
+            for (let g = 0; g < geo.groups.length; g++) {
+              if (geo.groups[g].count > minStep) geo.groups[g].count = minStep;
+            }
+          }
+          if (geo.drawRange && geo.drawRange.count === 0 && maxVerts >= 2) {
+            if (!touchedDrawRange.has(geo)) touchedDrawRange.set(geo, { ...geo.drawRange });
+            geo.setDrawRange(0, maxVerts);
+          }
+        } else if (geo.drawRange && maxVerts >= 2) {
+          const drStart = geo.drawRange.start || 0;
+          const drCount = geo.drawRange.count;
+          if (drCount === 0 || drCount > minStep) {
+            if (!touchedDrawRange.has(geo)) touchedDrawRange.set(geo, { ...geo.drawRange });
+            const safeStart = drStart < maxVerts ? drStart : 0;
+            const remain = maxVerts - safeStart;
+            geo.setDrawRange(safeStart, Math.min(remain, minStep));
+          }
+        }
+      }
+      if (obj.isInstancedMesh && (warmupShadows || hasNew || isSwordVfx || needsShadowCompile)) {
+        if ((obj.instanceMatrix?.count || 0) > 0 && obj.count !== 1) {
+          if (!touchedCount.has(obj)) touchedCount.set(obj, obj.count);
+          obj.count = 1;
+        }
+      }
       if (!hasNew && !isSwordVfx && !needsShadowCompile) return;
       ensureVisibleChain(obj);
       if (obj.frustumCulled) {
         if (!touchedCull.has(obj)) touchedCull.set(obj, true);
         obj.frustumCulled = false;
-      }
-      if (obj.isInstancedMesh && obj.count === 0 && (obj.instanceMatrix?.count || 0) > 0) {
-        if (!touchedCount.has(obj)) touchedCount.set(obj, 0);
-        obj.count = 1;
-      }
-      if (obj.geometry && obj.geometry.drawRange && obj.geometry.drawRange.count === 0) {
-        const maxVerts = obj.geometry.index ? obj.geometry.index.count : (obj.geometry.attributes?.position?.count || 0);
-        if (maxVerts >= 2) {
-          if (!touchedDrawRange.has(obj.geometry)) touchedDrawRange.set(obj.geometry, { ...obj.geometry.drawRange });
-          obj.geometry.setDrawRange(0, Math.min(maxVerts, 6));
-        }
       }
       if (needsShadowCompile && !obj.castShadow && !isSwordVfx) {
         touchedShadow.set(obj, false);
@@ -243,7 +265,7 @@ export async function precompileSceneMaterialsAsync(renderer, scene, camera, roo
   try {
     await renderer.compileAsync(scene, camera);
     // WebGPU compileAsync 仅编译主相机管线，不执行阴影通道；若启用 warmupShadows，则在还原远距阴影状态前执行一次轻量阴影预热渲染，
-    // 让远距竹林/桃林/静态地形块的 ShadowMaterial 管线在 96% 载入期一次编译完毕，彻底杜绝疾飞途中首次触发阴影同步编译！
+    // 让远距竹林/桃林/静态地形块的 ShadowMaterial 管线及静态区块 GPU 缓冲在 96% 载入期一次预热完毕，彻底杜绝进城突发上传与编译卡顿！
     if (warmupShadows && touchedShadow.size > 0) {
       const shadowLights = [];
       scene.traverse(l => {
@@ -261,6 +283,9 @@ export async function precompileSceneMaterialsAsync(renderer, scene, camera, roo
     console.warn('[WebGPU precompileSceneMaterialsAsync] 降级为按需编译:', err?.message || err);
   } finally {
     for (const [obj, prevSh] of touchedShadow.entries()) obj.castShadow = prevSh;
+    for (const [geo, prevCounts] of touchedGroups.entries()) {
+      for (let g = 0; g < prevCounts.length && g < geo.groups.length; g++) geo.groups[g].count = prevCounts[g];
+    }
     for (const [geo, prevDr] of touchedDrawRange.entries()) geo.setDrawRange(prevDr.start, prevDr.count);
     for (const [obj, prevCnt] of touchedCount.entries()) obj.count = prevCnt;
     for (const [obj, prevCull] of touchedCull.entries()) obj.frustumCulled = prevCull;
@@ -305,6 +330,8 @@ export function precompileObjectAsync(obj) {
 
     const touchedVis = new Map();
     const touchedCount = [];
+    const touchedDrawRange = new Map();
+    const touchedGroups = new Map();
     const touchedCull = [];
     const origParent = obj.parent;
     const detachedForCompile = Boolean(origParent && !obj.visible);
@@ -332,13 +359,39 @@ export function precompileObjectAsync(obj) {
           if (o.castShadow) _precompiledMatKeys.add(`${tag}|SH:1`);
         }
       }
+      if (o.geometry) {
+        const geo = o.geometry;
+        const maxVerts = geo.index ? geo.index.count : (geo.attributes?.position?.count || 0);
+        const minStep = (o.isLine || o.isLineSegments) ? 2 : (o.isPoints ? 1 : 6);
+        if (Array.isArray(geo.groups) && geo.groups.length > 1) {
+          if (!touchedGroups.has(geo)) {
+            touchedGroups.set(geo, geo.groups.map(g => g.count));
+            for (let g = 0; g < geo.groups.length; g++) {
+              if (geo.groups[g].count > minStep) geo.groups[g].count = minStep;
+            }
+          }
+          if (geo.drawRange && geo.drawRange.count === 0 && maxVerts >= 2) {
+            if (!touchedDrawRange.has(geo)) touchedDrawRange.set(geo, { ...geo.drawRange });
+            geo.setDrawRange(0, maxVerts);
+          }
+        } else if (geo.drawRange && maxVerts >= 2) {
+          const drStart = geo.drawRange.start || 0;
+          const drCount = geo.drawRange.count;
+          if (drCount === 0 || drCount > minStep) {
+            if (!touchedDrawRange.has(geo)) touchedDrawRange.set(geo, { ...geo.drawRange });
+            const safeStart = drStart < maxVerts ? drStart : 0;
+            const remain = maxVerts - safeStart;
+            geo.setDrawRange(safeStart, Math.min(remain, minStep));
+          }
+        }
+      }
       ensureLocalVisibleChain(o);
       if (o.frustumCulled) {
         touchedCull.push([o, true]);
         o.frustumCulled = false;
       }
-      if (o.isInstancedMesh && o.count === 0 && (o.instanceMatrix?.count || 0) > 0) {
-        touchedCount.push([o, 0]);
+      if (o.isInstancedMesh && (o.instanceMatrix?.count || 0) > 0 && o.count !== 1) {
+        touchedCount.push([o, o.count]);
         o.count = 1;
       }
     });
@@ -349,6 +402,10 @@ export function precompileObjectAsync(obj) {
       /* ignore */
     } finally {
       for (let i = 0; i < touchedCount.length; i++) touchedCount[i][0].count = touchedCount[i][1];
+      for (const [geo, prevCounts] of touchedGroups.entries()) {
+        for (let g = 0; g < prevCounts.length && g < geo.groups.length; g++) geo.groups[g].count = prevCounts[g];
+      }
+      for (const [geo, prevDr] of touchedDrawRange.entries()) geo.setDrawRange(prevDr.start, prevDr.count);
       for (let i = 0; i < touchedCull.length; i++) touchedCull[i][0].frustumCulled = touchedCull[i][1];
       for (const [node, prevVis] of touchedVis.entries()) node.visible = prevVis;
       if (detachedForCompile && !obj.parent) origParent.add(obj);

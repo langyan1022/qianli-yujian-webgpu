@@ -24,7 +24,7 @@ import {
   instanceColor,
 } from 'three/tsl';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
-import { createSongGLTFLoader } from './gltf-loader-factory.js';
+import { createSongGLTFLoader, downscaleMaterialTextures } from './gltf-loader-factory.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { SongStandardNodeMaterial, makeClothMaskDiffuseResolver } from './tsl/material-base.js';
 import { precompileObjectAsync } from './tsl/webgpu-core.js';
@@ -33,6 +33,7 @@ import {
   attachParametricRigKit,
   applyParametricDNAFrame,
   applyPerformanceChoreography,
+  createParametricAccessoryWarmupGroup,
 } from './song-character-parametric.js';
 
 // ============================================================================
@@ -843,6 +844,10 @@ export function createMorphInstancedPBRMaterial({
     opts.bumpScale = bumpScale;
   }
   const mat = new SongStandardNodeMaterial(opts);
+  const hasNrm = Boolean(normalMap);
+  const hasBump = !hasNrm && Boolean(bumpMap);
+  const morphSig = `${textureMap ? 1 : 0}${hasNrm ? 1 : 0}${hasBump ? 1 : 0}${roughnessMap ? 1 : 0}${clothTint ? 1 : 0}${(vertexColors && !textureMap) ? 1 : 0}${doubleSide ? 1 : 0}`;
+  mat.customProgramCacheKey = () => `song-morph-pbr-${morphSig}`;
   return mat;
 }
 
@@ -880,6 +885,9 @@ export function createNearSkinnedLODPool({
           o.material = o.material.clone();
           if (o.material.map) o.material.map.colorSpace = THREE.SRGBColorSpace;
           o.material.roughness = Math.min(0.84, o.material.roughness ?? 0.72);
+          const sm = o.material;
+          const skSig = `creature-skinned-pbr-${sm.map ? 1 : 0}${sm.normalMap ? 1 : 0}${sm.roughnessMap ? 1 : 0}${sm.metalnessMap ? 1 : 0}${sm.side ?? 0}`;
+          sm.customProgramCacheKey = () => skSig;
           slotMats.push(o.material);
         }
       }
@@ -1002,8 +1010,6 @@ export function loadRealCreatureAssetPack(manifestUrl = './assets/creatures/mani
     }
   });
 
-  const yieldMainThread = () => new Promise(r => setTimeout(r, 0));
-
   cachedPackPromise = waitForAsyncBootGate()
     .then(() => fetch(manifestUrl))
     .then(res => (res.ok ? res.json() : null))
@@ -1011,12 +1017,12 @@ export function loadRealCreatureAssetPack(manifestUrl = './assets/creatures/mani
       if (!manifest?.creatures) return null;
       const result = {};
       const entries = Object.entries(manifest.creatures);
-      // 逐只流式加载并让出主线程帧间隙；优先用轻量 LOD1 (~1.9k 面 + 512px) 烘焙中远景群体 Morph（省 10× 显存与三角面），
-      // 近景 < 28-32m 再无损切换完整高清 LOD0 SkinnedMesh，彻底根除进入十秒时的主线程/GPU 冻屏！
+      // 逐只流式加载并以帧级宏任务让出主线程；降采样 512px 并释放临时 LOD1 资源，彻底根除突刺与显存膨胀！
       for (const [key, cfg] of entries) {
         try {
-          await yieldMainThread();
+          await yieldMacro();
           const loaded = await loadModelFile(cfg.url);
+          await downscaleMaterialTextures(loaded.scene, { mapMax: 512, normMax: 512, ormMax: 256 });
           let primaryMesh = null;
           let skinnedMesh = null;
           loaded.scene.traverse(o => {
@@ -1031,10 +1037,11 @@ export function loadRealCreatureAssetPack(manifestUrl = './assets/creatures/mani
               let bakeScene = loaded.scene;
               let bakeMesh = skinnedMesh;
               let bakeClip = clip;
+              let lod1Loaded = null;
               if (cfg.lod1Url) {
                 try {
-                  await yieldMainThread();
-                  const lod1Loaded = await loadModelFile(cfg.lod1Url);
+                  await yieldMacro();
+                  lod1Loaded = await loadModelFile(cfg.lod1Url);
                   let lod1Skinned = null;
                   lod1Loaded.scene.traverse(o => {
                     if (o.isSkinnedMesh && !lod1Skinned) lod1Skinned = o;
@@ -1048,17 +1055,36 @@ export function loadRealCreatureAssetPack(manifestUrl = './assets/creatures/mani
                   // LOD1 缺失时静默回退至 LOD0
                 }
               }
-              await yieldMainThread();
+              await yieldMacro();
+              const vCount = bakeMesh.geometry?.attributes?.position?.count || 0;
               const baked = bakeSkinnedClipToMorphTargets(bakeScene, bakeMesh, bakeClip, {
-                numFrames: cfg.numFrames ?? 12,
+                numFrames: Math.min(cfg.numFrames ?? 10, 10),
                 targetHeight: cfg.targetHeight ?? 0.60,
                 rotY: cfg.rotY ?? 0,
                 alignMinYToZero: cfg.alignMinYToZero !== false,
+                bakeMorphNormals: vCount <= 1200,
               });
-              const srcMap = bakeMesh.material?.map || skinnedMesh.material?.map || null;
-              const srcNormalMap = bakeMesh.material?.normalMap || skinnedMesh.material?.normalMap || null;
-              const srcRoughnessMap = bakeMesh.material?.roughnessMap || skinnedMesh.material?.roughnessMap || null;
+              const srcMap = skinnedMesh.material?.map || null;
+              const srcNormalMap = skinnedMesh.material?.normalMap || null;
+              const srcRoughnessMap = skinnedMesh.material?.roughnessMap || null;
               if (srcMap) srcMap.colorSpace = THREE.SRGBColorSpace;
+              if (lod1Loaded?.scene) {
+                lod1Loaded.scene.traverse(o => {
+                  if (o.isMesh) {
+                    o.geometry?.dispose?.();
+                    const ms = Array.isArray(o.material) ? o.material : [o.material];
+                    for (const m of ms) {
+                      if (!m) continue;
+                      m.map?.dispose?.();
+                      m.normalMap?.dispose?.();
+                      m.roughnessMap?.dispose?.();
+                      m.metalnessMap?.dispose?.();
+                      m.aoMap?.dispose?.();
+                      m.dispose?.();
+                    }
+                  }
+                });
+              }
               result[key] = {
                 kind: 'skinned',
                 geometry: baked.geometry,
@@ -1076,7 +1102,7 @@ export function loadRealCreatureAssetPack(manifestUrl = './assets/creatures/mani
               };
             }
           } else if (primaryMesh?.geometry) {
-            await yieldMainThread();
+            await yieldMacro();
             const normGeo = normalizeMorphGLBGeometry(primaryMesh.geometry, {
               targetHeight: cfg.targetHeight ?? null,
               targetSpan: cfg.targetSpan ?? null,
@@ -1087,6 +1113,10 @@ export function loadRealCreatureAssetPack(manifestUrl = './assets/creatures/mani
               palette: cfg.palette ?? null,
               synthesizeStandingBase: cfg.synthesizeStandingBase ?? (key === 'horse'),
             });
+            const rawV = normGeo?.attributes?.position?.count || 0;
+            if (normGeo?.index && rawV > 0 && rawV <= 1024) {
+              padIndexedMorphGeometry(normGeo, rawV <= 512 ? 512 : 1024);
+            }
             const srcMap = primaryMesh.material?.map || null;
             if (srcMap) srcMap.colorSpace = THREE.SRGBColorSpace;
             result[key] = {
@@ -1650,24 +1680,123 @@ export function createHumanNearSkinnedLODPool({
  *  - song-official (北宋文官展脚幞头 / 绯紫公服长髯)
  *  - song-commoner (市井百姓包巾短褐)
  */
-let cachedHumanPackPromise = null;
+const MAINWORLD_HUMAN_PRIORITY = [
+  'song-scholar',
+  'song-scholar-white',
+  'song-monk',
+  'song-commoner',
+  'song-guard',
+  'song-patrol',
+  'song-lady',
+  'song-merchant',
+  'song-laborer',
+  'song-porter',
+  'song-woman',
+  'song-boy',
+  'song-girl',
+  'song-official',
+  'song-lady-cloak',
+  'song-peasant-woman',
+  'song-woman-tan',
+  'song-elder-woman',
+  'song-elder-matron',
+  'song-lady-celadon',
+  'song-lady-ivory',
+  'song-lady-plum',
+  'song-lady-cyan',
+  'song-kid-straw',
+  'song-boy-toddler',
+];
+const MAINWORLD_HUMAN_PRIORITY_INDEX = new Map(
+  MAINWORLD_HUMAN_PRIORITY.map((key, index) => [key, index]),
+);
+const humanPackLoadCache = new Map();
 
-export function loadRealSongHumanPack(manifestUrl = './assets/humans/manifest.json') {
+const padIndexedMorphGeometry = (geo, padTo = 4096) => {
+  if (!geo?.index || !geo.attributes?.position) return geo;
+  const vCount = geo.attributes.position.count;
+  if (vCount <= 0 || vCount >= padTo) return geo;
+  if (!geo.boundingBox) geo.computeBoundingBox();
+  if (!geo.boundingSphere) geo.computeBoundingSphere();
+  const padAttr = attr => {
+    if (!attr || attr.count !== vCount) return attr;
+    const Ctor = attr.array.constructor;
+    const out = new Ctor(padTo * attr.itemSize);
+    out.set(attr.array);
+    return new THREE.BufferAttribute(out, attr.itemSize, attr.normalized);
+  };
+  for (const k of Object.keys(geo.attributes)) {
+    geo.setAttribute(k, padAttr(geo.attributes[k]));
+  }
+  for (const mk of Object.keys(geo.morphAttributes)) {
+    const list = geo.morphAttributes[mk];
+    if (Array.isArray(list)) {
+      geo.morphAttributes[mk] = list.map(padAttr);
+    }
+  }
+  return geo;
+};
+
+export function loadRealSongHumanPack(manifestUrlOrOpts = './assets/humans/manifest.json', maybeOpts = null) {
   if (typeof window === 'undefined' || typeof fetch !== 'function') {
     return Promise.resolve(null);
   }
-  if (cachedHumanPackPromise) return cachedHumanPackPromise;
+  let manifestUrl = './assets/humans/manifest.json';
+  let onBatch = null;
+  if (typeof manifestUrlOrOpts === 'string') {
+    manifestUrl = manifestUrlOrOpts;
+    onBatch = typeof maybeOpts === 'function' ? maybeOpts : (typeof maybeOpts?.onBatch === 'function' ? maybeOpts.onBatch : null);
+  } else if (manifestUrlOrOpts && typeof manifestUrlOrOpts === 'object') {
+    manifestUrl = manifestUrlOrOpts.manifestUrl || './assets/humans/manifest.json';
+    onBatch = typeof manifestUrlOrOpts.onBatch === 'function' ? manifestUrlOrOpts.onBatch : null;
+  }
+
+  const existing = humanPackLoadCache.get(manifestUrl);
+  if (existing) {
+    if (onBatch) {
+      if (Object.keys(existing.partial).length > 0) {
+        const snapshot = { ...existing.partial };
+        Promise.resolve().then(() => {
+          try {
+            onBatch(snapshot);
+          } catch (err) {
+            console.warn('[song-human-pipeline] onBatch 回调异常:', err?.message || err);
+          }
+        });
+      }
+      if (!existing.done) existing.listeners.add(onBatch);
+    }
+    return existing.promise;
+  }
+
+  const state = {
+    partial: {},
+    done: false,
+    listeners: new Set(),
+    promise: null,
+  };
+  if (onBatch) state.listeners.add(onBatch);
 
   const gltfLoader = createSongGLTFLoader();
-  cachedHumanPackPromise = waitForAsyncBootGate()
+  state.promise = waitForAsyncBootGate()
     .then(() => fetch(manifestUrl))
     .then(res => (res.ok ? res.json() : null))
     .then(async manifest => {
       if (!manifest?.humans) return null;
       const result = {};
-      const entries = Object.entries(manifest.humans);
-      // 分批并发下载（每批 4 套）并在每次 CPU 蒙皮烘焙前让出事件循环，彻底杜绝流式加载期间掉帧或主线程假死！
-      const BATCH_SIZE = 4;
+      const entries = Object.entries(manifest.humans)
+        .map((entry, idx) => ({
+          entry,
+          idx,
+          prio: MAINWORLD_HUMAN_PRIORITY_INDEX.has(entry[0])
+            ? MAINWORLD_HUMAN_PRIORITY_INDEX.get(entry[0])
+            : MAINWORLD_HUMAN_PRIORITY.length + idx,
+        }))
+        .sort((a, b) => a.prio - b.prio)
+        .map(item => item.entry);
+
+      // 每批错峰下载 2 套并在贴图降采样与 CPU 蒙皮烘焙前让出事件循环，每批完成立即通过 onBatch 渐进推送！
+      const BATCH_SIZE = 2;
       for (let bi = 0; bi < entries.length; bi += BATCH_SIZE) {
         const batch = entries.slice(bi, bi + BATCH_SIZE);
         const loadedBatch = await Promise.all(batch.map(async ([key, cfg]) => {
@@ -1684,6 +1813,7 @@ export function loadRealSongHumanPack(manifestUrl = './assets/humans/manifest.js
             return null;
           }
         }));
+        let batchAdded = 0;
         for (const item of loadedBatch) {
           if (!item?.gltf) continue;
           const { key, cfg, gltf, lod1Gltf } = item;
@@ -1694,6 +1824,7 @@ export function loadRealSongHumanPack(manifestUrl = './assets/humans/manifest.js
             });
             if (!skinnedMesh) continue;
 
+            await downscaleMaterialTextures(gltf.scene, { mapMax: 512, normMax: 512, ormMax: 256 });
             const walkClip = gltf.animations?.find(a => a.name === (cfg.walkClip || 'Walk')) || gltf.animations?.[0] || null;
             const idleClip = gltf.animations?.find(a => a.name === (cfg.idleClip || 'Idle')) || walkClip;
             const srcMaterial = skinnedMesh.material;
@@ -1725,6 +1856,9 @@ export function loadRealSongHumanPack(manifestUrl = './assets/humans/manifest.js
                   bakeMorphNormals: false,
                 })
               : null;
+            if (baked?.geometry) {
+              padIndexedMorphGeometry(baked.geometry, 4096);
+            }
 
             // 立即释放仅用于烘焙的 LOD1 临时纹理与几何，防止 25 套重复 1024px 贴图驻留显存！
             if (lod1Gltf) {
@@ -1744,7 +1878,7 @@ export function loadRealSongHumanPack(manifestUrl = './assets/humans/manifest.js
               });
             }
 
-            result[key] = {
+            const entryObj = {
               id: key,
               kind: 'skinned',
               sourceScene: gltf.scene,
@@ -1756,16 +1890,34 @@ export function loadRealSongHumanPack(manifestUrl = './assets/humans/manifest.js
               yOffset: baked?.offset?.y ?? 0,
               targetHeight: cfg.targetHeight ?? 1.75,
             };
+            result[key] = entryObj;
+            state.partial[key] = entryObj;
+            batchAdded++;
           } catch (err) {
             console.warn(`[song-human-pipeline] 烘焙 ${key} 失败，保持程序化回退:`, err?.message || err);
+          }
+        }
+        if (batchAdded > 0 && state.listeners.size > 0) {
+          const snapshot = { ...state.partial };
+          for (const listener of state.listeners) {
+            try {
+              listener(snapshot);
+            } catch (err) {
+              console.warn('[song-human-pipeline] onBatch 回调异常:', err?.message || err);
+            }
           }
         }
       }
       return Object.keys(result).length ? result : null;
     })
-    .catch(() => null);
+    .catch(() => null)
+    .finally(() => {
+      state.done = true;
+      state.listeners.clear();
+    });
 
-  return cachedHumanPackPromise;
+  humanPackLoadCache.set(manifestUrl, state);
+  return state.promise;
 }
 
 // ============================================================================
@@ -1779,9 +1931,14 @@ let showcaseNextMountTime = 0;
 function requestShowcaseHumanPack() {
   if (showcasePackRequested) return;
   showcasePackRequested = true;
-  loadRealSongHumanPack().then(pack => {
-    if (pack) showcaseHumanPack = pack;
-  });
+  const mergeShowcasePack = partialPack => {
+    if (!partialPack) return;
+    showcaseHumanPack = showcaseHumanPack
+      ? { ...showcaseHumanPack, ...partialPack }
+      : { ...partialPack };
+  };
+  loadRealSongHumanPack('./assets/humans/manifest.json', { onBatch: mergeShowcasePack })
+    .then(mergeShowcasePack);
 }
 
 // ============================================================================
@@ -1834,10 +1991,13 @@ function pickPooledHumanArchetype(role = 'villager', seed = 1, carrying = false)
   const r = String(role || 'villager').toLowerCase();
   let pool = null;
   let dnaRole = 'townsfolk';
-  if (r === 'soldier' || r === 'guard' || r === 'general' || r === 'warrior' || r === 'swordsman') {
+  if (r === 'imperialguard') {
+    pool = ['song-guard'];
+    dnaRole = 'imperialGuard';
+  } else if (r === 'soldier' || r === 'guard' || r === 'general' || r === 'warrior' || r === 'swordsman' || r === 'citysoldier' || r === 'sentry') {
     pool = ['song-guard', 'song-patrol'];
     dnaRole = s % 2 === 0 ? 'imperialGuard' : 'citySoldier';
-  } else if (r === 'bailiff' || r === 'official' || r === 'magistrate' || r === 'minister') {
+  } else if (r === 'bailiff' || r === 'official' || r === 'courtofficial' || r === 'magistrate' || r === 'minister') {
     pool = r === 'bailiff' ? ['song-patrol', 'song-official'] : ['song-official'];
     dnaRole = r === 'bailiff' && s % 2 === 0 ? 'citySoldier' : 'courtOfficial';
   } else if (r === 'emperor') {
@@ -1846,32 +2006,39 @@ function pickPooledHumanArchetype(role = 'villager', seed = 1, carrying = false)
   } else if (r === 'empress') {
     pool = ['song-lady-cloak'];
     dnaRole = 'lady';
-  } else if (r === 'monk' || r === 'abbot' || r === 'daoist' || r === 'priest') {
+  } else if (r === 'monk' || r === 'abbot' || r === 'priest') {
     pool = ['song-monk'];
     dnaRole = 'scholar';
-  } else if (r === 'scholar' || r === 'poet' || r === 'elder' || r === 'traveler') {
+  } else if (r === 'taoist' || r === 'daoist' || r === 'hermit' || r === 'recluse' || r === 'scholar' || r === 'poet' || r === 'elder' || r === 'traveler') {
     pool = ['song-scholar', 'song-scholar-white'];
     dnaRole = 'scholar';
-  } else if (r === 'lady' || r === 'dancer' || r === 'noblewoman' || r === 'maid') {
+  } else if (r === 'lady' || r === 'dancer' || r === 'noblewoman' || r === 'maid' || r === 'parasollady' || r === 'palaceattendant') {
     pool = ['song-lady', 'song-lady-cloak', 'song-lady-ivory', 'song-lady-plum', 'song-lady-cyan', 'song-lady-celadon'];
     dnaRole = 'lady';
-  } else if (r === 'merchant' || r === 'vendor' || r === 'host' || r === 'shopkeeper' || r === 'innkeeper') {
+  } else if (r === 'merchant' || r === 'vendor' || r === 'host' || r === 'shopkeeper' || r === 'innkeeper' || r === 'hawker') {
     pool = ['song-merchant', 'song-commoner'];
     dnaRole = 'merchant';
   } else if (r === 'washer' || r === 'woman' || r === 'wife') {
     pool = ['song-woman', 'song-woman-tan', 'song-peasant-woman', 'song-elder-woman', 'song-elder-matron'];
     dnaRole = 'townsfolk';
-  } else if (r === 'farmer' || r === 'fisherman' || r === 'rafter' || r === 'porter' || r === 'laborer' || r === 'groom' || r === 'sailor' || r === 'boatman') {
+  } else if (r === 'farmer' || r === 'fisherman' || r === 'rafter' || r === 'porter' || r === 'laborer' || r === 'groom' || r === 'sailor' || r === 'boatman' || r === 'woodcutter' || r === 'forester' || r === 'herder' || r === 'shepherd') {
     pool = carrying ? ['song-porter', 'song-laborer'] : ['song-laborer', 'song-porter', 'song-commoner'];
     dnaRole = 'porter';
+  } else if (r === 'kiteflier') {
+    pool = ['song-commoner', 'song-scholar', 'song-lady'];
+    dnaRole = 'townsfolk';
   } else if (r === 'child' || r === 'boy' || r === 'girl') {
     pool = ['song-boy', 'song-boy-toddler', 'song-girl', 'song-kid-straw'];
     dnaRole = 'child';
+  } else if (r === 'villager' || r === 'townsfolk' || r === 'citizen' || r === 'commoner' || r === 'guest') {
+    pool = carrying
+      ? ['song-porter', 'song-laborer', 'song-commoner']
+      : ['song-commoner', 'song-woman', 'song-woman-tan', 'song-peasant-woman', 'song-elder-woman', 'song-elder-matron', 'song-merchant', 'song-scholar'];
+    dnaRole = carrying ? 'porter' : 'townsfolk';
   } else {
     pool = [
       'song-commoner', 'song-woman', 'song-woman-tan', 'song-peasant-woman',
-      'song-elder-woman', 'song-elder-matron', 'song-laborer', 'song-porter',
-      'song-scholar', 'song-merchant', 'song-boy', 'song-girl',
+      'song-elder-woman', 'song-elder-matron', 'song-scholar', 'song-merchant',
     ];
     dnaRole = 'townsfolk';
   }
@@ -1934,12 +2101,12 @@ function isBranchVisible(obj) {
 
 function ensurePooledBucket(archId, pack) {
   if (pooledArchBuckets.has(archId)) return pooledArchBuckets.get(archId);
-  const hEntry = pack[archId];
+  const hEntry = pack?.[archId];
   if (!hEntry?.geometry || !hEntry?.sourceScene || !pooledGroupRoot) return null;
 
   const isArmor = archId === 'song-guard' || archId === 'song-patrol';
   const tintStrength = archId === 'song-monk' ? 0.56 : (isArmor ? 0.88 : 0.82);
-  const cap = 256;
+  const cap = 384;
   const mat = createSongHumanPBRMaterial(hEntry.srcMaterial, {
     isInstancedMorph: true,
     tintStrength,
@@ -1960,9 +2127,6 @@ function ensurePooledBucket(archId, pack) {
   const driver = createInstancedMorphDriver(inst);
   inst.count = 0;
   inst.visible = false;
-  precompileObjectAsync(inst).then(() => {
-    if (pooledGroupRoot && !inst.parent) pooledGroupRoot.add(inst);
-  });
 
   // 近景真骨骼池（SkeletonUtils.clone）改为首次进入 <=40m 近景时按需懒创建，启动瞬间零多余骨骼克隆开销！
   const bk = {
@@ -1974,9 +2138,17 @@ function ensurePooledBucket(archId, pack) {
     nearPool: null,
     tintStrength,
     records: pooledRecordsByArch.get(archId) || [],
+    visibleRecs: [],
     nearCands: [],
     occupied: new Set(),
+    prevOccupied: new Set(),
+    mounted: false,
+    syncedAfterMount: false,
   };
+  precompileObjectAsync(inst).then(() => {
+    if (pooledGroupRoot && !inst.parent) pooledGroupRoot.add(inst);
+    bk.mounted = Boolean(inst.parent);
+  });
   pooledArchBuckets.set(archId, bk);
   return bk;
 }
@@ -1987,6 +2159,7 @@ export function registerPooledWorldHuman(placeholderGroup, {
   carrying = false,
   isWalker = false,
   robeColor = null,
+  robeHex = null,
 } = {}) {
   if (typeof window === 'undefined' || !placeholderGroup) return;
   placeholderGroup.userData.keepEmpty = true;
@@ -1995,7 +2168,8 @@ export function registerPooledWorldHuman(placeholderGroup, {
   });
   const { archId, dnaRole } = pickPooledHumanArchetype(role, seed, carrying);
   const dna = computeCitizenParametricDNA(Math.abs(Math.floor(seed * 31 + 17)), dnaRole, archId);
-  if (robeColor != null) dna.primaryTint = robeColor;
+  const resolvedRobeColor = robeColor ?? robeHex;
+  if (resolvedRobeColor != null) dna.primaryTint = resolvedRobeColor;
   else if (String(role).toLowerCase() === 'emperor') dna.primaryTint = 0xd49a2a;
   else if (String(role).toLowerCase() === 'empress') dna.primaryTint = 0x2f8a74;
   const rec = {
@@ -2019,9 +2193,14 @@ export function registerPooledWorldHuman(placeholderGroup, {
 
   if (!pooledPackRequested) {
     pooledPackRequested = true;
-    loadRealSongHumanPack().then(pack => {
-      if (pack) pooledHumanPack = pack;
-    });
+    const mergePooledPack = partialPack => {
+      if (!partialPack) return;
+      pooledHumanPack = pooledHumanPack
+        ? { ...pooledHumanPack, ...partialPack }
+        : { ...partialPack };
+    };
+    loadRealSongHumanPack('./assets/humans/manifest.json', { onBatch: mergePooledPack })
+      .then(mergePooledPack);
   }
 }
 
@@ -2030,6 +2209,18 @@ let pooledPrevCamZ = NaN;
 let pooledFastCooldown = 0;
 let pooledNextBucketTime = 0;
 let pooledNextNearPoolTime = 0;
+
+// 占位回退与替换 Morph 绘制共用同一视距边界（120m），彻底杜绝 100m 接管后退至 120m 处人物凭空隐身或中远景回显木偶人！
+const POOLED_HUMAN_DRAW_DIST = 120;
+const POOLED_HUMAN_DRAW_DIST_R2 = POOLED_HUMAN_DRAW_DIST * POOLED_HUMAN_DRAW_DIST;
+
+function setsEqual(a, b) {
+  if (a.size !== b.size) return false;
+  for (const v of a) {
+    if (!b.has(v)) return false;
+  }
+  return true;
+}
 
 function updateProceduralFigureDistanceCull(camPos) {
   if (!camPos || !Number.isFinite(camPos.x) || !Number.isFinite(camPos.z)) return;
@@ -2041,7 +2232,7 @@ function updateProceduralFigureDistanceCull(camPos) {
   procCullCamX = cx;
   procCullCamZ = cz;
 
-  const PROC_CULL_R2 = 150 * 150;
+  const PROC_CULL_R2 = POOLED_HUMAN_DRAW_DIST_R2;
   for (let i = 0; i < pooledWorldHumans.length; i++) {
     const rec = pooledWorldHumans[i];
     if (rec.hiddenProc) continue;
@@ -2112,7 +2303,7 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
     if (!pooledSceneMounted) return;
   }
 
-  // 先将新登记的占位人物归入轻量级按原型分组表，并立即隐藏其旧程序化占位网格（杜绝远处 125 万面旧占位人常驻渲染！）
+  // 将新登记的占位人物归入轻量级按原型分组表（绝不提前摘除尚未加载或尚未就绪的占位网格，防止未就绪人物消失！）
   const detectMovingAncestor = (obj, roleStr) => {
     if (/^(rafter|boatman|sailor|fisherman|passenger|rower|helmsman|ferryman|crew|emperor|empress|dancer|musician)$/i.test(roleStr || '')) return true;
     let p = obj;
@@ -2133,19 +2324,12 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
     }
     arr.push(rec);
     rec.isMovingParent = rec.isWalker || detectMovingAncestor(rec.placeholder, rec.rawRole);
+    if (rec.isMovingParent) {
+      setBranchMatrixFrozen(rec.placeholder, false);
+    }
     const existingBk = pooledArchBuckets.get(rec.archId);
     if (existingBk) {
-      if (!rec.hiddenProc) {
-        hidePlaceholderProceduralMeshes(rec.placeholder, rec.isMovingParent);
-        rec.hiddenProc = true;
-      }
-      rec.registeredInBucket = true;
-    } else if (!rec.isMovingParent) {
-      // 尚未建桶的远景静态占位人先按需隐藏防 125 万面全图常驻；移动船筏上的艄公/乘客保留可见直至真模型桶无缝接管，绝不出现空筏/空船！
-      if (!rec.hiddenProc) {
-        hidePlaceholderProceduralMeshes(rec.placeholder, false);
-        rec.hiddenProc = true;
-      }
+      existingBk.syncedAfterMount = false;
     }
   }
 
@@ -2167,7 +2351,7 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
   const isFastFlight = pooledFastCooldown > 0;
   const NEAR_R = Math.min(22, Math.max(18, maxDist * 0.65));
   const NEAR_R2 = NEAR_R * NEAR_R;
-  const FAR_R2 = 140 * 140;
+  const FAR_R2 = POOLED_HUMAN_DRAW_DIST_R2;
 
   // 近景真骨骼池适度扩充：令街肆/教坊廊客近景 10 人同屏保持真骨骼生动呼吸与招手（绝无半身呆立塑像感！）
   let lazyCreatedThisFrame = 0;
@@ -2178,16 +2362,35 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
     bIdx++;
     if (!recs.length) continue;
     let bk = pooledArchBuckets.get(archId);
-    // 已建桶按 4 帧轮巡刷新（低速静止时近景骨骼动画仍保持 60fps 全速播放，远景 Morph 动画省 75% CPU 遍历！）
-    if (bk && pooledTick > 6 && camSpeed < 12 && ((bIdx % 4) !== (pooledTick % 4))) {
+    // 已建桶但异步预编译尚未挂入场景时保留占位网格可见，避免出现空亭/隐身闪烁
+    if (bk && !bk.inst.parent) continue;
+    // 已建桶且已完成首次挂载同步后，按 4 帧轮巡刷新（低速静止时近景骨骼动画仍保持 60fps 全速播放，远景 Morph 动画省 75% CPU 遍历；
+    // 若近景真骨骼接管集合发生变化，则立即穿透重排 Morph 槽位，杜绝跨界双绘或隐身帧！）
+    let nearUpdatedInThrottle = false;
+    if (bk && bk.syncedAfterMount && pooledTick > 6 && camSpeed < 12 && ((bIdx % 4) !== (pooledTick % 4)) && !bk.records?.some(r => r.isMovingParent)) {
+      bk.prevOccupied.clear();
+      for (const r of bk.occupied) bk.prevOccupied.add(r);
       if (!isFastFlight && bk.nearPool && bk.nearCands.length > 0 && pooledSkinnedBudgetLeft > 0) {
-        bk.occupied = bk.nearPool.update(dt, bk.nearCands);
+        const candsForPool = bk.nearCands.length > pooledSkinnedBudgetLeft
+          ? bk.nearCands.slice(0, pooledSkinnedBudgetLeft)
+          : bk.nearCands;
+        bk.occupied = bk.nearPool.update(dt, candsForPool);
         pooledSkinnedBudgetLeft = Math.max(0, pooledSkinnedBudgetLeft - bk.occupied.size);
+        nearUpdatedInThrottle = true;
+      } else if (bk.nearPool && bk.occupied.size > 0) {
+        bk.occupied = bk.nearPool.update(dt, []);
+        nearUpdatedInThrottle = true;
       }
-      continue;
+      if (setsEqual(bk.prevOccupied, bk.occupied)) {
+        continue;
+      }
     }
     if (!bk) {
-      if (isFastFlight || lazyCreatedThisFrame >= 1 || pooledElapsed < pooledNextBucketTime) continue;
+      // 仅当该原型 GLB 已流式加载就绪时才尝试建桶，未加载原型保持占位可见！
+      const hEntry = pooledHumanPack[archId];
+      if (!hEntry?.geometry || !hEntry?.sourceScene) continue;
+      // 疾飞抵达山亭时不跳过轻量 Morph 桶创建（单帧最多创建 4 桶、0.04s 短冷却，仅对重型真骨骼 LOD 池保留疾飞节流！）
+      if (lazyCreatedThisFrame >= 4 || (lazyCreatedThisFrame === 0 && pooledElapsed < pooledNextBucketTime)) continue;
       let hasNearby = false;
       for (let i = 0; i < recs.length; i++) {
         const rec = recs[i];
@@ -2218,20 +2421,12 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
       bk = ensurePooledBucket(archId, pooledHumanPack);
       if (!bk) continue;
       lazyCreatedThisFrame++;
-      pooledNextBucketTime = pooledElapsed + 0.16;
-      for (let i = 0; i < recs.length; i++) {
-        if (!recs[i].hiddenProc) {
-          hidePlaceholderProceduralMeshes(recs[i].placeholder, recs[i].isMovingParent);
-          recs[i].hiddenProc = true;
-        }
-        recs[i].registeredInBucket = true;
-      }
+      if (!bk.inst.parent) continue;
     }
 
+    // 阶段 1：收集本帧视距内可见人物变换与近景真骨骼候选列表（先于 nearPool 与 Morph 装填，确保两层严格互斥无延迟！）
+    bk.visibleRecs.length = 0;
     bk.nearCands.length = 0;
-    const colArr = bk.inst.instanceColor?.array;
-    let active = 0;
-
     for (let i = 0; i < recs.length; i++) {
       const rec = recs[i];
       const ph = rec.placeholder;
@@ -2260,6 +2455,7 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
         rec.scInit = true;
       }
 
+      bk.visibleRecs.push(rec);
       if (d2 <= NEAR_R2) {
         bk.nearCands.push({
           ref: rec,
@@ -2277,8 +2473,62 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
           d2,
         });
       }
+    }
+    if (bk.nearCands.length > 1) {
+      bk.nearCands.sort((a, b) => a.d2 - b.d2);
+    }
 
-      if (bk.occupied.has(rec)) continue;
+    // 阶段 2：优先执行近景真骨骼 LOD 池建池与本帧更新，算出本帧准确的 bk.occupied 集合
+    let occupiedChanged = nearUpdatedInThrottle;
+    if (!nearUpdatedInThrottle) {
+      bk.prevOccupied.clear();
+      for (const r of bk.occupied) bk.prevOccupied.add(r);
+      if (!isFastFlight && bk.nearCands.length > 0 && pooledSkinnedBudgetLeft > 0) {
+        const candsForPool = bk.nearCands.length > pooledSkinnedBudgetLeft
+          ? bk.nearCands.slice(0, pooledSkinnedBudgetLeft)
+          : bk.nearCands;
+        if (!bk.nearPool && lazyNearPoolsThisFrame < 1 && pooledElapsed >= pooledNextNearPoolTime && bk.hEntry?.sourceScene) {
+          lazyNearPoolsThisFrame++;
+          pooledNextNearPoolTime = pooledElapsed + 0.18;
+          bk.nearPool = createHumanNearSkinnedLODPool({
+            parent: pooledGroupRoot,
+            sourceScene: bk.hEntry.sourceScene,
+            srcMaterial: bk.hEntry.srcMaterial,
+            walkClip: bk.hEntry.walkClip,
+            idleClip: bk.hEntry.idleClip,
+            maxSlots: 3,
+            baseScale: 1.0,
+            yOffset: bk.hEntry.yOffset ?? 0,
+            rotY: 0,
+            maxDist: 26,
+            tintStrength: bk.tintStrength,
+            name: `pooled-world-human-skinned-${archId}`,
+          });
+        }
+        if (bk.nearPool) {
+          bk.occupied = bk.nearPool.update(dt, candsForPool);
+          pooledSkinnedBudgetLeft = Math.max(0, pooledSkinnedBudgetLeft - bk.occupied.size);
+        }
+      } else if (bk.nearPool) {
+        bk.occupied = bk.nearPool.update(dt, []);
+      }
+      occupiedChanged = !setsEqual(bk.prevOccupied, bk.occupied);
+    }
+
+    // 阶段 3：基于本帧最新 bk.occupied 装填剩余非真骨骼人物的 Morph 实例槽位，并在交接变化时强制提交 morphTexture！
+    const colArr = bk.inst.instanceColor?.array;
+    let active = 0;
+    for (let i = 0; i < bk.visibleRecs.length; i++) {
+      const rec = bk.visibleRecs[i];
+      if (bk.occupied.has(rec)) {
+        // 近景真骨骼槽位已就绪并接管渲染，安全隐藏旧程序化占位网格
+        if (!rec.hiddenProc) {
+          hidePlaceholderProceduralMeshes(rec.placeholder, rec.isMovingParent);
+          rec.hiddenProc = true;
+        }
+        rec.registeredInBucket = true;
+        continue;
+      }
       if (active >= bk.cap) continue;
 
       _pDummy.position.set(rec.wx, rec.wy, rec.wz);
@@ -2299,6 +2549,11 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
       if (bk.driver) {
         bk.driver.setPhase(active, rec.isWalker ? (pooledElapsed * 0.95 + rec.phase * 0.35) : 0, rec.isWalker ? 1.0 : 0.0);
       }
+      if (!rec.hiddenProc) {
+        hidePlaceholderProceduralMeshes(rec.placeholder, rec.isMovingParent);
+        rec.hiddenProc = true;
+      }
+      rec.registeredInBucket = true;
       active++;
     }
 
@@ -2313,41 +2568,14 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
         bk.inst.instanceColor.addUpdateRange?.(0, active * 3);
         bk.inst.instanceColor.needsUpdate = true;
       }
-      if (bk.driver && ((bIdx % 3) === (pooledTick % 3) || pooledTick < 4)) {
+      if (bk.driver && ((bIdx % 3) === (pooledTick % 3) || pooledTick < 4 || !bk.syncedAfterMount || occupiedChanged)) {
         bk.driver.commit();
       }
     }
-
-    if (!isFastFlight && bk.nearCands.length > 0 && pooledSkinnedBudgetLeft > 0) {
-      if (bk.nearCands.length > pooledSkinnedBudgetLeft) {
-        bk.nearCands.sort((a, b) => a.d2 - b.d2);
-        bk.nearCands.length = pooledSkinnedBudgetLeft;
-      }
-      if (!bk.nearPool && lazyNearPoolsThisFrame < 1 && pooledElapsed >= pooledNextNearPoolTime && bk.hEntry?.sourceScene) {
-        lazyNearPoolsThisFrame++;
-        pooledNextNearPoolTime = pooledElapsed + 0.50;
-        bk.nearPool = createHumanNearSkinnedLODPool({
-          parent: pooledGroupRoot,
-          sourceScene: bk.hEntry.sourceScene,
-          srcMaterial: bk.hEntry.srcMaterial,
-          walkClip: bk.hEntry.walkClip,
-          idleClip: bk.hEntry.idleClip,
-          maxSlots: 5,
-          baseScale: 1.0,
-          yOffset: bk.hEntry.yOffset ?? 0,
-          rotY: 0,
-          maxDist: 26,
-          tintStrength: bk.tintStrength,
-          name: `pooled-world-human-skinned-${archId}`,
-        });
-      }
-      if (bk.nearPool) {
-        bk.occupied = bk.nearPool.update(dt, bk.nearCands);
-        pooledSkinnedBudgetLeft = Math.max(0, pooledSkinnedBudgetLeft - bk.occupied.size);
-      }
-    } else if (bk.nearPool) {
-      bk.occupied = bk.nearPool.update(dt, []);
-    }
+    bk.syncedAfterMount = true;
+  }
+  if (lazyCreatedThisFrame > 0) {
+    pooledNextBucketTime = pooledElapsed + 0.04;
   }
 }
 
@@ -2494,6 +2722,7 @@ export function registerSkinnedShowcaseActor(placeholderGroup, {
   archetype = 'song-scholar',
   role = null,
   robeColor = null,
+  robeHex = null,
   tintStrength = 0.78,
   height = null,
   pose = 'idle',
@@ -2517,7 +2746,7 @@ export function registerSkinnedShowcaseActor(placeholderGroup, {
     placeholder: placeholderGroup,
     archetype,
     role: role || (archetype === 'song-official' ? 'courtOfficial' : archetype === 'song-guard' ? 'imperialGuard' : archetype === 'song-lady' ? 'lady' : 'scholar'),
-    robeColor,
+    robeColor: robeColor ?? robeHex,
     tintStrength,
     height,
     pose,
@@ -2593,12 +2822,12 @@ export function updateSkinnedShowcaseActors(dt, camPos = null, maxDist = 48) {
     const visR2 = rec.mountRange ? ((rec.mountRange + 16) * (rec.mountRange + 16)) : defVisR2;
     if (!rec.mounted) {
       rec.placeholder.visible = !camPos || d2 <= visR2;
-      // 仅在玩家低速/漫步且靠近时按需懒挂精雕骨骼人物（单次最多 4 位 / 0.04s 间隔），进院入殿半秒内全员齐聚起舞！
-      if (showcaseHumanPack && !isFastFlight && mountedThisFrame < 4 && pooledElapsed >= showcaseNextMountTime && (!camPos || d2 <= mountR2)) {
+      // 仅在玩家低速/漫步且靠近时每帧至多挂载 2 位精雕骨骼人物（0.05s 间隔），0.5s 内舞姬乐工齐聚且零突刺！
+      if (showcaseHumanPack && !isFastFlight && mountedThisFrame < 2 && pooledElapsed >= showcaseNextMountTime && (!camPos || d2 <= mountR2)) {
         mountShowcaseActor(rec, showcaseHumanPack);
         if (rec.mounted) {
           mountedThisFrame++;
-          if (mountedThisFrame >= 4) showcaseNextMountTime = pooledElapsed + 0.04;
+          if (mountedThisFrame >= 2) showcaseNextMountTime = pooledElapsed + 0.05;
         }
       }
       continue;
@@ -2769,37 +2998,166 @@ export function loadRealSongCarriagePack(manifestUrl = './assets/carriages/manif
       if (!manifest?.carriages) return null;
       const result = {};
       const entries = Object.entries(manifest.carriages);
-      await Promise.all(entries.map(async ([key, cfg]) => {
-        try {
-          const gltf = await new Promise((resolve, reject) => {
-            gltfLoader.load(cfg.url, resolve, undefined, reject);
-          });
-          let mesh = null;
-          gltf.scene.traverse(o => { if (o.isMesh && !mesh) mesh = o; });
-          if (!mesh?.geometry) return;
-          const srcMaterial = mesh.material;
-          if (srcMaterial?.map) srcMaterial.map.colorSpace = THREE.SRGBColorSpace;
-          result[key] = {
-            id: key,
-            label: cfg.label || key,
-            role: cfg.role || 'merchant',
-            geometry: mesh.geometry,
-            srcMaterial,
-            hasTintZone: Boolean(cfg.hasTintZone),
-            wheelCenterY: cfg.wheelCenterY ?? 0.58,
-            wheelCenterZ: cfg.wheelCenterZ ?? -0.55,
-            wheelRadius: cfg.wheelRadius ?? 0.58,
-            wheelMinX: cfg.wheelMinX ?? 0.65,
-            horseOffsetZ: cfg.horseOffsetZ ?? 1.78,
-            shaftFrontZ: cfg.shaftFrontZ ?? 2.35,
-          };
-        } catch (err) {
-          console.warn(`[song-carriage-pipeline] 加载 ${key} (${cfg.url}) 失败:`, err?.message || err);
-        }
-      }));
+      for (let ci = 0; ci < entries.length; ci += 1) {
+        const slice = entries.slice(ci, ci + 1);
+        await Promise.all(slice.map(async ([key, cfg]) => {
+          try {
+            const gltf = await new Promise((resolve, reject) => {
+              gltfLoader.load(cfg.url, resolve, undefined, reject);
+            });
+            await downscaleMaterialTextures(gltf.scene, { mapMax: 512, normMax: 512, ormMax: 256 });
+            let mesh = null;
+            gltf.scene.traverse(o => { if (o.isMesh && !mesh) mesh = o; });
+            if (!mesh?.geometry) return;
+            const srcMaterial = mesh.material;
+            if (srcMaterial?.map) srcMaterial.map.colorSpace = THREE.SRGBColorSpace;
+            result[key] = {
+              id: key,
+              label: cfg.label || key,
+              role: cfg.role || 'merchant',
+              geometry: mesh.geometry,
+              srcMaterial,
+              hasTintZone: Boolean(cfg.hasTintZone),
+              wheelCenterY: cfg.wheelCenterY ?? 0.58,
+              wheelCenterZ: cfg.wheelCenterZ ?? -0.55,
+              wheelRadius: cfg.wheelRadius ?? 0.58,
+              wheelMinX: cfg.wheelMinX ?? 0.65,
+              horseOffsetZ: cfg.horseOffsetZ ?? 1.78,
+              shaftFrontZ: cfg.shaftFrontZ ?? 2.35,
+            };
+          } catch (err) {
+            console.warn(`[song-carriage-pipeline] 加载 ${key} (${cfg.url}) 失败:`, err?.message || err);
+          }
+        }));
+        await yieldMacro();
+      }
       return Object.keys(result).length ? result : null;
     })
     .catch(() => null);
 
   return cachedCarriagePackPromise;
+}
+
+export function createMorphPipelineWarmupGroup(dummyTex, dummyNormTex) {
+  const g = new THREE.Group();
+  g.name = 'async-warmup-morph-carriages';
+
+  const makeTriGeo = ({ withVehAttr = false, withColor = false, withColor1 = false, morphFrames = 0, padTo = 0, withSkin = false, idx32 = false } = {}) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0], 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2));
+    if (withColor) {
+      geo.setAttribute('color', new THREE.Float32BufferAttribute([1, 1, 1, 1, 1, 1, 1, 1, 1], 3));
+    }
+    if (withColor1) {
+      geo.setAttribute('color_1', new THREE.Float32BufferAttribute([1, 1, 1, 1, 1, 1, 1, 1, 1], 3));
+    }
+    if (withVehAttr) {
+      geo.setAttribute('aVehAnim', new THREE.InstancedBufferAttribute(new Float32Array([0, 0, 0, 0]), 4));
+    }
+    if (withSkin) {
+      geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4));
+      geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], 4));
+    }
+    geo.setIndex(idx32 ? new THREE.Uint32BufferAttribute([0, 1, 2], 1) : [0, 1, 2]);
+    if (morphFrames > 0) {
+      const mPos = [];
+      for (let f = 0; f < morphFrames; f++) {
+        mPos.push(new THREE.Float32BufferAttribute(new Float32Array(9), 3));
+      }
+      geo.morphAttributes.position = mPos;
+      geo.morphTargetsRelative = true;
+    }
+    if (padTo > 3) {
+      padIndexedMorphGeometry(geo, padTo);
+    }
+    return geo;
+  };
+
+  for (const hasTintZone of [true, false]) {
+    const cMat = createSongCarriagePBRMaterial({
+      map: dummyTex,
+      normalMap: dummyNormTex,
+      roughnessMap: dummyTex,
+      metalnessMap: dummyTex,
+    }, { isInstanced: true, hasTintZone });
+    const cInst = new THREE.InstancedMesh(
+      makeTriGeo({ withVehAttr: true, withColor: true, withColor1: true }),
+      cMat,
+      1,
+    );
+    cInst.setMatrixAt(0, new THREE.Matrix4());
+    cInst.setColorAt(0, new THREE.Color(0xffffff));
+    cInst.castShadow = false;
+    cInst.receiveShadow = true;
+    cInst.frustumCulled = false;
+    g.add(cInst);
+  }
+
+  const hMat = createSongHumanPBRMaterial({ map: dummyTex }, { isInstancedMorph: true });
+  const hGeo = makeTriGeo({ withColor: true, morphFrames: 10, padTo: 4096 });
+  const hInst = new THREE.InstancedMesh(hGeo, hMat, 1);
+  hInst.setMatrixAt(0, new THREE.Matrix4());
+  hInst.setColorAt(0, new THREE.Color(0xffffff));
+  hInst.setMorphAt(0, { morphTargetInfluences: new Array(10).fill(0) });
+  hInst.receiveShadow = true;
+  hInst.frustumCulled = false;
+  g.add(hInst);
+
+  const birdMat = createMorphInstancedPBRMaterial({ bumpMap: dummyTex, doubleSide: true, vertexColors: true });
+  const birdInst = new THREE.InstancedMesh(makeTriGeo({ withColor: true, morphFrames: 12, padTo: 512 }), birdMat, 1);
+  birdInst.setMatrixAt(0, new THREE.Matrix4());
+  birdInst.setMorphAt(0, { morphTargetInfluences: new Array(12).fill(0) });
+  birdInst.receiveShadow = false;
+  birdInst.frustumCulled = false;
+  g.add(birdInst);
+
+  const beastMat = createMorphInstancedPBRMaterial({ bumpMap: dummyTex, doubleSide: false, vertexColors: true });
+  const beastInst = new THREE.InstancedMesh(makeTriGeo({ withColor: true, morphFrames: 15, padTo: 1024 }), beastMat, 1);
+  beastInst.setMatrixAt(0, new THREE.Matrix4());
+  beastInst.setColorAt(0, new THREE.Color(0xffffff));
+  beastInst.setMorphAt(0, { morphTargetInfluences: new Array(15).fill(0) });
+  beastInst.receiveShadow = true;
+  beastInst.frustumCulled = false;
+  g.add(beastInst);
+
+  const addSkinnedStub = (boneCount, mat, geoOpts = {}) => {
+    const bones = [];
+    const skGroup = new THREE.Group();
+    for (let b = 0; b < boneCount; b++) {
+      const bone = new THREE.Bone();
+      bones.push(bone);
+      skGroup.add(bone);
+    }
+    const skMesh = new THREE.SkinnedMesh(makeTriGeo({ withSkin: true, ...geoOpts }), mat);
+    skMesh.add(skGroup);
+    skMesh.bind(new THREE.Skeleton(bones));
+    skMesh.castShadow = false;
+    skMesh.receiveShadow = true;
+    skMesh.frustumCulled = false;
+    g.add(skMesh);
+  };
+
+  const cSkMat = new THREE.MeshStandardMaterial({
+    map: dummyTex,
+    normalMap: dummyNormTex,
+    roughnessMap: dummyTex,
+    metalnessMap: dummyTex,
+    side: THREE.DoubleSide,
+  });
+  cSkMat.customProgramCacheKey = () => 'creature-skinned-pbr-11112';
+  addSkinnedStub(40, cSkMat);
+
+  const hSkMat = createSongHumanPBRMaterial({
+    map: dummyTex,
+    normalMap: dummyNormTex,
+    roughnessMap: dummyTex,
+    metalnessMap: dummyTex,
+  }, { isInstancedMorph: false, isStaticInstanced: false });
+  addSkinnedStub(20, hSkMat, { withColor: true, idx32: false });
+  addSkinnedStub(20, hSkMat, { withColor: true, idx32: true });
+  g.add(createParametricAccessoryWarmupGroup());
+
+  return g;
 }

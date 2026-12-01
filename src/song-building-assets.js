@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { createSongGLTFLoader } from './gltf-loader-factory.js';
+import { createSongGLTFLoader, downscaleMaterialTextures } from './gltf-loader-factory.js';
 import { SongStandardNodeMaterial } from './tsl/material-base.js';
 import { waitForAsyncBootGate, yieldMacro } from './instanced-morph-pipeline.js';
 import { precompileObjectAsync } from './tsl/webgpu-core.js';
@@ -262,6 +262,31 @@ export function createSongBuildingPBRMaterial(srcMaterial, { isLod1 = false } = 
   return mat;
 }
 
+export function createBuildingWarmupGroup(dummyTex, dummyNormTex) {
+  const g = new THREE.Group();
+  g.name = 'async-warmup-buildings';
+  const makeStub = (mat, castSh) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0], 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2));
+    geo.setIndex([0, 1, 2]);
+    const inst = new THREE.InstancedMesh(geo, mat, 1);
+    inst.setMatrixAt(0, new THREE.Matrix4());
+    inst.setColorAt(0, new THREE.Color(0xffffff));
+    inst.castShadow = castSh;
+    inst.receiveShadow = true;
+    inst.frustumCulled = false;
+    return inst;
+  };
+  g.add(
+    makeStub(createSongBuildingPBRMaterial({ map: dummyTex, normalMap: dummyNormTex }, { isLod1: false }), true),
+    makeStub(createSongBuildingPBRMaterial({ map: dummyTex }, { isLod1: false }), true),
+    makeStub(createSongBuildingPBRMaterial({ map: dummyTex }, { isLod1: true }), false),
+  );
+  return g;
+}
+
 let cachedBuildingPackPromise = null;
 
 export function loadRealSongBuildingPack(manifestUrl = './assets/buildings/manifest.json') {
@@ -290,8 +315,8 @@ export function loadRealSongBuildingPack(manifestUrl = './assets/buildings/manif
       const entries = Object.entries(manifest.buildings);
       const result = {};
 
-      // 每批并行加载 3 栋（含 LOD0 + LOD1），批间让出绘制帧，确保 0 帧率卡顿！
-      const BATCH = 3;
+      // 逐栋错峰加载，批间降采样并让出绘制帧，彻底避免贴图解码竞争与帧率突刺！
+      const BATCH = 1;
       for (let i = 0; i < entries.length; i += BATCH) {
         const slice = entries.slice(i, i + BATCH);
         await Promise.all(slice.map(async ([key, cfg]) => {
@@ -304,9 +329,20 @@ export function loadRealSongBuildingPack(manifestUrl = './assets/buildings/manif
             if (!m0) return;
             const m1 = extractMesh(gltf1) || m0;
             // LOD1 直接共享 LOD0 的 BaseColor 纹理对象（零重复显存占用！），并释放 LOD1 冗余贴图
-            if (m1 !== m0 && m1.material?.map && m1.material.map !== m0.material?.map) {
-              m1.material.map.dispose?.();
+            if (m1 !== m0 && m1.material && m1.material !== m0.material) {
+              const disposables = [
+                m1.material.map,
+                m1.material.normalMap,
+                m1.material.roughnessMap,
+                m1.material.metalnessMap,
+                m1.material.aoMap,
+                m1.material.emissiveMap,
+              ];
+              for (const tex of disposables) {
+                if (tex && tex !== m0.material?.map) tex.dispose?.();
+              }
             }
+            await downscaleMaterialTextures(m0.material, { mapMax: 768, normMax: 512, ormMax: 256 });
             const mat0 = createSongBuildingPBRMaterial(m0.material, { isLod1: false });
             const mat1 = createSongBuildingPBRMaterial(m0.material, { isLod1: true });
             result[key] = {
@@ -603,7 +639,7 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
           maxFarR,
         });
 
-        if ((idx + 1) % 2 === 0) await yieldMacro();
+        await yieldMacro();
       }
 
       loaded = true;

@@ -1095,17 +1095,27 @@ function buildParametricHeadGeometry({
     return g;
   })();
 
+  const ensureIndexed = geo => {
+    if (!geo.index) {
+      const cnt = geo.attributes.position.count;
+      const idx = cnt > 65535 ? new Uint32Array(cnt) : new Uint16Array(cnt);
+      for (let i = 0; i < cnt; i++) idx[i] = i;
+      geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    }
+    return geo;
+  };
+
   const skinAddons = [makeEar(-1), makeEar(1), neckGeo].map((g, gIdx) => {
-    const nonIdx = g.index ? g.toNonIndexed() : g;
-    const cnt = nonIdx.attributes.position.count;
+    const idxG = ensureIndexed(g);
+    const cnt = idxG.attributes.position.count;
     const u = new Float32Array(cnt * 2);
     const col = new Float32Array(cnt * 3);
     const isNeck = gIdx === 2;
     for (let i = 0; i < cnt; i++) {
       u[i * 2] = atlasMapU(0.24);
       u[i * 2 + 1] = atlasMapV(0.36);
-      const py = nonIdx.attributes.position.getY(i);
-      const pz = nonIdx.attributes.position.getZ(i);
+      const py = idxG.attributes.position.getY(i);
+      const pz = idxG.attributes.position.getZ(i);
       let s = 0.90;
       if (isNeck) {
         // 下巴底强阴暗 AO (0.58) -> 中颈 (0.82) -> 领口微暗 (0.74)，真实自然衔接！
@@ -1115,15 +1125,14 @@ function buildParametricHeadGeometry({
       }
       col[i * 3] = s; col[i * 3 + 1] = s * 0.95; col[i * 3 + 2] = s * 0.92;
     }
-    nonIdx.setAttribute('uv', new THREE.Float32BufferAttribute(u, 2));
-    nonIdx.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    return nonIdx;
+    idxG.setAttribute('uv', new THREE.Float32BufferAttribute(u, 2));
+    idxG.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    return idxG;
   });
 
-  const headNonIdx = headGeo.toNonIndexed();
-  const merged = mergeGeometries([headNonIdx, ...skinAddons], false);
+  ensureIndexed(headGeo);
+  const merged = mergeGeometries([headGeo, ...skinAddons], false);
   headGeo.dispose();
-  headNonIdx.dispose();
   skinAddons.forEach(g => g.dispose());
   headGeoCache.set(qKey, merged);
   return merged;
@@ -1133,7 +1142,13 @@ function buildParametricHeadGeometry({
 // 4. 高精几何基元工具（带规范 UV 与柔滑顶点着色，适配丝绸/山文甲 PBR 凹凸贴图！）
 // ============================================================================
 function prepPart(rawGeo, colorHex, shadeFn = null, uvScale = 2.6) {
-  const g = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo;
+  const g = rawGeo;
+  if (!g.index) {
+    const cnt = g.attributes.position.count;
+    const idx = cnt > 65535 ? new Uint32Array(cnt) : new Uint16Array(cnt);
+    for (let i = 0; i < cnt; i++) idx[i] = i;
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+  }
   const pos = g.attributes.position;
   if (!g.attributes.normal) g.computeVertexNormals();
   if (!g.attributes.uv) {
@@ -2074,10 +2089,11 @@ const STATIC_HUMAN_CACHE = new Map();
 const WALKER_HUMAN_CACHE = new Map();
 
 function buildStaticHumanTemplates(params) {
+  const buildBucket = params.build.shoulder > 1.05 ? 2 : (params.build.shoulder < 0.94 ? 0 : 1);
   const cacheKey = JSON.stringify({
     r: params.role, g: params.gender, a: params.age,
-    b: [Math.round(params.build.shoulder * 20), Math.round(params.build.waist * 20)],
-    f: [params.face.preset, Math.round(params.face.jawWidth * 10), params.face.beard ? 1 : 0],
+    b: buildBucket,
+    f: [params.face.preset, params.face.beard ? 1 : 0],
     c: params.robeColor, sc: params.skirtColor, hg: params.headgear,
     ar: params.armorStyle, car: params.carrying, kr: params.kiteReel,
     rd: params.rod, cp: params.cape, st: params.seated, wp: params.withWeapon,
@@ -2438,10 +2454,11 @@ export function buildParametricSongFigure(opts = {}) {
 
 export function buildParametricSongWalker(opts = {}) {
   const params = normalizeSongHumanParams(opts);
+  const buildBucket = params.build.shoulder > 1.05 ? 2 : (params.build.shoulder < 0.94 ? 0 : 1);
   const cacheKey = JSON.stringify({
     r: params.role, g: params.gender, a: params.age,
-    b: [Math.round(params.build.shoulder * 20), Math.round(params.build.waist * 20)],
-    f: [params.face.preset, Math.round(params.face.jawWidth * 10), params.face.beard ? 1 : 0],
+    b: buildBucket,
+    f: [params.face.preset, params.face.beard ? 1 : 0],
     c: params.robeColor, hg: params.headgear, ar: params.armorStyle, car: params.carrying, wp: params.withWeapon,
   });
 

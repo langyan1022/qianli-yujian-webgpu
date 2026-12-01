@@ -217,15 +217,63 @@ export function beam(parent, a, b, radius, material, segments = 7) {
   return object;
 }
 
-// 零克隆直写高速几何合并器：彻底消除 consolidate() 与 foundationBatch 的 10 万+ 次 .toNonIndexed()/.clone()/Float64Array GC 风暴！
+// 零克隆直写高速索引保留几何合并器：彻底消除 consolidate() 与 foundationBatch 的非索引 4× 顶点膨胀与 GC 风暴！
 const _mergeNrmMat = new THREE.Matrix3();
+let _remapStamp = new Int32Array(65536);
+let _remapIdx = new Int32Array(65536);
+let _remapGen = 1;
 export function mergeEntriesDirect(entries, matSlab = null) {
   if (!entries.length) return null;
   const firstGeom = entries[0].geom;
   const attrNames = Object.keys(firstGeom.attributes);
+  const plans = new Array(entries.length);
   let totalVerts = 0;
-  for (let i = 0; i < entries.length; i++) totalVerts += entries[i].count;
-  if (totalVerts <= 0) return null;
+  let totalIndices = 0;
+
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    const { geom, start, count } = entry;
+    const posCount = geom.attributes.position.count;
+    const indexArr = geom.index ? geom.index.array : null;
+    totalIndices += count;
+
+    if (!indexArr) {
+      plans[i] = { mode: 0, uniqueCount: count, localVerts: null, localIndices: null };
+      totalVerts += count;
+    } else if (start === 0 && count === indexArr.length) {
+      plans[i] = { mode: 1, uniqueCount: posCount, localVerts: null, localIndices: null };
+      totalVerts += posCount;
+    } else {
+      if (posCount > _remapStamp.length) {
+        const cap = Math.max(posCount, _remapStamp.length * 2);
+        _remapStamp = new Int32Array(cap);
+        _remapIdx = new Int32Array(cap);
+        _remapGen = 1;
+      }
+      _remapGen++;
+      if (_remapGen > 0x7fffffff) {
+        _remapStamp.fill(0);
+        _remapGen = 1;
+      }
+      const gen = _remapGen;
+      const localIndices = new Uint32Array(count);
+      const localVertsTmp = new Uint32Array(Math.min(posCount, count));
+      let uCnt = 0;
+      for (let k = 0; k < count; k++) {
+        const v = indexArr[start + k];
+        if (_remapStamp[v] !== gen) {
+          _remapStamp[v] = gen;
+          _remapIdx[v] = uCnt;
+          localVertsTmp[uCnt++] = v;
+        }
+        localIndices[k] = _remapIdx[v];
+      }
+      const localVerts = uCnt === localVertsTmp.length ? localVertsTmp : localVertsTmp.subarray(0, uCnt);
+      plans[i] = { mode: 2, uniqueCount: uCnt, localVerts, localIndices };
+      totalVerts += uCnt;
+    }
+  }
+  if (totalVerts <= 0 || totalIndices <= 0) return null;
 
   const outArrays = {};
   const itemSizes = {};
@@ -237,14 +285,26 @@ export function mergeEntriesDirect(entries, matSlab = null) {
     normalizedFlags[name] = srcAttr.normalized;
     outArrays[name] = new Float32Array(totalVerts * srcAttr.itemSize);
   }
+  const outIndices = totalVerts <= 65535 ? new Uint16Array(totalIndices) : new Uint32Array(totalIndices);
 
   let vertOffset = 0;
+  let idxOffset = 0;
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
     const { geom, start, count } = entry;
+    const plan = plans[i];
+    const { mode, uniqueCount, localVerts, localIndices } = plan;
     const me = matSlab || entry.me;
     const mo = matSlab ? entry.matOff : 0;
     const indexArr = geom.index ? geom.index.array : null;
+
+    if (mode === 0) {
+      for (let k = 0; k < count; k++) outIndices[idxOffset + k] = vertOffset + k;
+    } else if (mode === 1) {
+      for (let k = 0; k < count; k++) outIndices[idxOffset + k] = vertOffset + indexArr[k];
+    } else {
+      for (let k = 0; k < count; k++) outIndices[idxOffset + k] = vertOffset + localIndices[k];
+    }
 
     // 预提 4x4 矩阵元素与 3x3 法线逆转置矩阵（内联标量运算，零对象分配）
     const m0 = me[mo], m1 = me[mo + 1], m2 = me[mo + 2];
@@ -282,19 +342,19 @@ export function mergeEntriesDirect(entries, matSlab = null) {
 
     const srcPos = geom.attributes.position.array;
     const dstPos = outArrays.position;
-    if (indexArr) {
+    if (mode === 2) {
       let di = vertOffset * 3;
-      for (let k = 0; k < count; k++, di += 3) {
-        const si = indexArr[start + k] * 3;
+      for (let k = 0; k < uniqueCount; k++, di += 3) {
+        const si = localVerts[k] * 3;
         const x = srcPos[si], y = srcPos[si + 1], z = srcPos[si + 2];
         dstPos[di] = m0 * x + m4 * y + m8 * z + m12;
         dstPos[di + 1] = m1 * x + m5 * y + m9 * z + m13;
         dstPos[di + 2] = m2 * x + m6 * y + m10 * z + m14;
       }
     } else {
-      let si = start * 3;
+      let si = (mode === 0 ? start : 0) * 3;
       let di = vertOffset * 3;
-      for (let k = 0; k < count; k++, si += 3, di += 3) {
+      for (let k = 0; k < uniqueCount; k++, si += 3, di += 3) {
         const x = srcPos[si], y = srcPos[si + 1], z = srcPos[si + 2];
         dstPos[di] = m0 * x + m4 * y + m8 * z + m12;
         dstPos[di + 1] = m1 * x + m5 * y + m9 * z + m13;
@@ -305,10 +365,10 @@ export function mergeEntriesDirect(entries, matSlab = null) {
     if (hasNormal) {
       const srcNrm = geom.attributes.normal.array;
       const dstNrm = outArrays.normal;
-      if (indexArr) {
+      if (mode === 2) {
         let di = vertOffset * 3;
-        for (let k = 0; k < count; k++, di += 3) {
-          const si = indexArr[start + k] * 3;
+        for (let k = 0; k < uniqueCount; k++, di += 3) {
+          const si = localVerts[k] * 3;
           const x = srcNrm[si], y = srcNrm[si + 1], z = srcNrm[si + 2];
           const nx = n0 * x + n3 * y + n6 * z;
           const ny = n1 * x + n4 * y + n7 * z;
@@ -320,9 +380,9 @@ export function mergeEntriesDirect(entries, matSlab = null) {
           dstNrm[di + 2] = nz * invL;
         }
       } else {
-        let si = start * 3;
+        let si = (mode === 0 ? start : 0) * 3;
         let di = vertOffset * 3;
-        for (let k = 0; k < count; k++, si += 3, di += 3) {
+        for (let k = 0; k < uniqueCount; k++, si += 3, di += 3) {
           const x = srcNrm[si], y = srcNrm[si + 1], z = srcNrm[si + 2];
           const nx = n0 * x + n3 * y + n6 * z;
           const ny = n1 * x + n4 * y + n7 * z;
@@ -344,35 +404,37 @@ export function mergeEntriesDirect(entries, matSlab = null) {
       const srcArr = srcAttr.array;
       const dstArr = outArrays[name];
       const sz = itemSizes[name];
-      if (indexArr) {
+      if (mode === 2) {
         if (sz === 2) {
           let di = vertOffset * 2;
-          for (let k = 0; k < count; k++, di += 2) {
-            const si = indexArr[start + k] * 2;
+          for (let k = 0; k < uniqueCount; k++, di += 2) {
+            const si = localVerts[k] * 2;
             dstArr[di] = srcArr[si];
             dstArr[di + 1] = srcArr[si + 1];
           }
         } else if (sz === 3) {
           let di = vertOffset * 3;
-          for (let k = 0; k < count; k++, di += 3) {
-            const si = indexArr[start + k] * 3;
+          for (let k = 0; k < uniqueCount; k++, di += 3) {
+            const si = localVerts[k] * 3;
             dstArr[di] = srcArr[si];
             dstArr[di + 1] = srcArr[si + 1];
             dstArr[di + 2] = srcArr[si + 2];
           }
         } else {
           let di = vertOffset * sz;
-          for (let k = 0; k < count; k++, di += sz) {
-            const si = indexArr[start + k] * sz;
+          for (let k = 0; k < uniqueCount; k++, di += sz) {
+            const si = localVerts[k] * sz;
             for (let c = 0; c < sz; c++) dstArr[di + c] = srcArr[si + c];
           }
         }
       } else {
-        dstArr.set(srcArr.subarray(start * sz, (start + count) * sz), vertOffset * sz);
+        const srcBase = mode === 0 ? start : 0;
+        dstArr.set(srcArr.subarray(srcBase * sz, (srcBase + uniqueCount) * sz), vertOffset * sz);
       }
     }
 
-    vertOffset += count;
+    vertOffset += uniqueCount;
+    idxOffset += count;
   }
 
   const out = new THREE.BufferGeometry();
@@ -380,6 +442,7 @@ export function mergeEntriesDirect(entries, matSlab = null) {
     const name = attrNames[a];
     out.setAttribute(name, new THREE.BufferAttribute(outArrays[name], itemSizes[name], normalizedFlags[name]));
   }
+  out.setIndex(new THREE.BufferAttribute(outIndices, 1));
   return out;
 }
 
@@ -399,7 +462,115 @@ export function freezeStaticSubtree(rootObj, { freezeUpdate = false } = {}) {
   return rootObj;
 }
 
+/**
+ * 无损静态材质去重 + 缺失 UV 兜底：合批前将属性完全等价的静态标准/基础 NodeMaterial 合并为同一规范实例，
+ * 避免每个区县/建筑各自生成数百个相同材质，导致 consolidate() 拆出过量静态分块与重复 WGSL 管线编译。
+ */
+export function dedupeStaticMaterials(rootObj, excluded = null) {
+  if (!rootObj) return rootObj;
+  const canonicalMats = new Map();
+  const isPlainStaticNodeMat = m => (
+    m.isNodeMaterial
+    && (m.type === 'MeshStandardNodeMaterial' || m.type === 'MeshLambertNodeMaterial' || m.type === 'MeshBasicNodeMaterial')
+    && !m.localPositionNode
+    && !m.postDiffuseColorNode
+    && !m.positionNode
+    && !m.colorNode
+    && !m.opacityNode
+    && !m.emissiveNode
+    && !m.normalNode
+    && !m.roughnessNode
+    && !m.metalnessNode
+    && !m.fragmentNode
+    && !m.outputNode
+    && !m.backdropNode
+    && !m.alphaTestNode
+    && !m.vertexNode
+    && !m.envNode
+  );
+  const keyOfMat = m => {
+    if (!m || m.uniforms || m.userData?.noDedupe || m.userData?.dynamicMat) return null;
+    const plainNode = isPlainStaticNodeMat(m);
+    if (m.isNodeMaterial && !plainNode) return null;
+    if (!plainNode && m.type !== 'MeshStandardMaterial' && m.type !== 'MeshBasicMaterial' && m.type !== 'MeshLambertMaterial') return null;
+    if (m.userData?.isNightLamp || m.userData?.lanternGlow || m.name?.includes('lantern') || m.name?.includes('glow')) return null;
+    return [
+      m.type,
+      m.color ? m.color.getHex() : -1,
+      m.emissive ? m.emissive.getHex() : 0,
+      Math.round((m.emissiveIntensity ?? 1) * 100),
+      Math.round((m.roughness ?? 1) * 100),
+      Math.round((m.metalness ?? 0) * 100),
+      Math.round((m.opacity ?? 1) * 100),
+      m.transparent ? 1 : 0,
+      m.depthWrite ? 1 : 0,
+      m.depthTest === false ? 0 : 1,
+      m.vertexColors ? 1 : 0,
+      m.side,
+      Math.round((m.alphaTest ?? 0) * 100),
+      m.flatShading ? 1 : 0,
+      m.fog === false ? 0 : 1,
+      m.polygonOffset ? `${m.polygonOffsetFactor},${m.polygonOffsetUnits}` : '0',
+      m.map?.id ?? 0,
+      m.bumpMap?.id ?? 0,
+      Math.round((m.bumpScale ?? 0) * 1000),
+      m.normalMap?.id ?? 0,
+      m.normalScale ? `${Math.round(m.normalScale.x * 100)},${Math.round(m.normalScale.y * 100)}` : '0',
+      m.roughnessMap?.id ?? 0,
+      m.metalnessMap?.id ?? 0,
+      m.alphaMap?.id ?? 0,
+      m.aoMap?.id ?? 0,
+      m.emissiveMap?.id ?? 0,
+      m.blending,
+      m.userData?.noCastShadow ? 1 : 0,
+      m.userData?.isSongRoad ? 1 : 0,
+    ].join('|');
+  };
+  const ensureUv = (geom, mat) => {
+    if (!geom?.attributes?.position || geom.attributes.uv) return;
+    if (mat && (mat.map || mat.bumpMap || mat.normalMap || mat.roughnessMap || mat.metalnessMap || mat.alphaMap || mat.isNodeMaterial)) {
+      const pos = geom.attributes.position;
+      const uvArr = new Float32Array(pos.count * 2);
+      for (let i = 0; i < pos.count; i++) {
+        uvArr[i * 2] = (pos.getX(i) + pos.getZ(i)) * 0.25;
+        uvArr[i * 2 + 1] = pos.getY(i) * 0.25;
+      }
+      geom.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+    }
+  };
+  const walk = obj => {
+    if (obj !== rootObj && excluded?.has(obj)) return;
+    if (obj.isMesh || obj.isInstancedMesh) {
+      if (Array.isArray(obj.material)) {
+        for (let i = 0; i < obj.material.length; i++) {
+          const m = obj.material[i];
+          const k = keyOfMat(m);
+          if (k) {
+            let shared = canonicalMats.get(k);
+            if (!shared) { shared = m; canonicalMats.set(k, shared); }
+            else obj.material[i] = shared;
+          }
+          ensureUv(obj.geometry, obj.material[i]);
+        }
+      } else if (obj.material) {
+        const k = keyOfMat(obj.material);
+        if (k) {
+          let shared = canonicalMats.get(k);
+          if (!shared) { shared = obj.material; canonicalMats.set(k, shared); }
+          else obj.material = shared;
+        }
+        ensureUv(obj.geometry, obj.material);
+      }
+    }
+    const ch = obj.children;
+    for (let i = 0; i < ch.length; i++) walk(ch[i]);
+  };
+  walk(rootObj);
+  return rootObj;
+}
+
 export function consolidate(parent, excluded = new Set()) {
+  dedupeStaticMaterials(parent, excluded);
   parent.updateWorldMatrix(true, true);
   // 合并并剥离建筑子 Group 前必须先结算所有已挂接的台阶/月台世界矩阵，否则合批后子 Group 脱链导致楼梯高度落空！
   finalizeWalkableArchitectureSurfaces();
@@ -514,8 +685,7 @@ export function consolidate(parent, excluded = new Set()) {
   };
   pruneEmptyGroups(parent, 0);
 
-  // 按空间区块分组挂接静态合批块（将 2000+ 扁平子节点收拢为 ~25~35 个冻结区块容器，大幅降低 WebGPURenderer project() 与 updateMatrixWorld() 遍历开销！）
-  const CHUNK_SIZE = 840;
+  // 按空间区块分组挂接静态合批块（海量顶点的超重材质按 480m 紧致切片便于近景视锥与距离剔除，中小材质保持 840m 降低 Draw Call）
   const tileGroupMap = new Map();
   const getTileHost = (tileKey, useTileGroups) => {
     if (!useTileGroups) return parent;
@@ -539,6 +709,7 @@ export function consolidate(parent, excluded = new Set()) {
     for (let ei = 0; ei < entries.length; ei++) totalVerts += entries[ei].count;
     // 少量顶点材质（<3600 顶点）整合成单块 Draw Call，避免切碎为十余个几十面的碎块！
     const splitSpatial = entries.length >= 2 && totalVerts >= 3600;
+    const chunkSize = totalVerts >= 24000 ? 480 : 840;
     const tileMap = new Map();
     if (splitSpatial) {
       for (let ei = 0; ei < entries.length; ei++) {
@@ -557,7 +728,7 @@ export function consolidate(parent, excluded = new Set()) {
         const mo = e.matOff;
         const wx = matSlab[mo] * cx + matSlab[mo + 4] * cy + matSlab[mo + 8] * cz + matSlab[mo + 12];
         const wz = matSlab[mo + 2] * cx + matSlab[mo + 6] * cy + matSlab[mo + 10] * cz + matSlab[mo + 14];
-        const key = `${Math.floor(wx / CHUNK_SIZE)},${Math.floor(wz / CHUNK_SIZE)}`;
+        const key = `${chunkSize}:${Math.floor(wx / chunkSize)},${Math.floor(wz / chunkSize)}`;
         let list = tileMap.get(key);
         if (!list) { list = []; tileMap.set(key, list); }
         list.push(e);

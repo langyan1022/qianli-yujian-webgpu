@@ -130,6 +130,7 @@ export function createSongMountainSanctuaries({
   const km = getSongArchKitMaterials();
   const wallKitMats = getSongCityWallMaterials();
   const placedSites = [];
+  const placedFigures = [];
   const temples = [];
   const abbeys = [];
   const alpineVillages = [];
@@ -544,6 +545,7 @@ export function createSongMountainSanctuaries({
     guest.position.set(px, deckY + 0.16, pz);
     guest.rotation.y = yaw + 0.4;
     root.add(guest);
+    placedFigures.push(guest);
     return true;
   }
 
@@ -1591,6 +1593,7 @@ export function createSongMountainSanctuaries({
       monk.position.set(mwx, baseY + yMid + 0.12, mwz);
       monk.rotation.y = yaw + (m === 2 ? 0 : Math.PI) + (m - 1) * 0.25;
       root.add(monk);
+      placedFigures.push(monk);
     }
 
     // 大雄宝殿台基实心石墩 + 分片四壁精确 OBB 碰撞体 + 四周院墙防穿模碰撞体！
@@ -1912,6 +1915,7 @@ export function createSongMountainSanctuaries({
       taoist.position.set(twx, baseY + yMid + 0.12, twz);
       taoist.rotation.y = yaw + (t === 2 ? 0 : Math.PI) + (t - 1) * 0.3;
       root.add(taoist);
+      placedFigures.push(taoist);
     }
 
     // 三清宝殿 + 玉皇宝阁 + 四周院墙全套精确 OBB 防穿模碰撞体（两座大殿皆开放敞门自由步入且室内外 100% 不可穿墙！）
@@ -2040,6 +2044,7 @@ export function createSongMountainSanctuaries({
         villager.position.set(vilX, groundAt(vilX, vilZ) + 0.02, vilZ);
         villager.rotation.y = vSpec.yaw + 0.5;
         root.add(villager);
+        placedFigures.push(villager);
       }
 
       // 幽谷山村出山盘道：择村口低处无遮挡方向铺设青石砂砾盘山支线，直通山下平坝与主干路网
@@ -2174,11 +2179,13 @@ export function createSongMountainSanctuaries({
     scholar1.position.set(ox - cYaw * 1.1 + sYaw * 4.6, deckY + 0.30, oz + sYaw * 1.1 + cYaw * 4.6);
     scholar1.rotation.y = yaw + 0.08;
     root.add(scholar1);
+    placedFigures.push(scholar1);
 
     const guest2 = buildSongFigure({ role: oIdx % 2 === 0 ? 'taoist' : 'monk', carrying: false, hat: false, scale: 1.02, seed: 1180 + oIdx * 11 });
     guest2.position.set(ox + cYaw * 1.2 + sYaw * 4.4, deckY + 0.30, oz - sYaw * 1.2 + cYaw * 4.4);
     guest2.rotation.y = yaw - 0.18;
     root.add(guest2);
+    placedFigures.push(guest2);
 
     // 揽胜台背坡入口石阶方坪 + 登山游步道衔接山下路网
     const [backWx, backWz] = toOverlookWorld(0, -7.8);
@@ -2347,7 +2354,7 @@ export function createSongMountainSanctuaries({
     overlooks,
     mountainTrails,
     placedSites,
-    dynamicExclusions: [...(incenseSmokeSprite ? [incenseSmokeSprite] : []), ...incenseWisps.map(w => w.group), ...pilgrimWalkers.map(p => p.group)],
+    dynamicExclusions: [...(incenseSmokeSprite ? [incenseSmokeSprite] : []), ...incenseWisps.map(w => w.group), ...pilgrimWalkers.map(p => p.group), ...placedFigures],
     update,
   };
 }

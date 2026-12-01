@@ -65,27 +65,25 @@ function createCropGeometries() {
     rapeParts.push(paintGeo(basal, 0x2f632b, 0x58913c, 0.01, 0.16));
   }
   const stalkSpecs = [
-    [0, 0, 0.72, 1.08],
-    [0.15, 0.04, 0.64, 0.96],
-    [-0.14, 0.08, 0.60, 0.92],
-    [0.06, -0.15, 0.62, 0.94],
-    [-0.08, -0.13, 0.58, 0.90],
-    [0.12, 0.13, 0.55, 0.86],
+    [0, 0, 0.72, 1.12],
+    [0.14, 0.05, 0.64, 1.00],
+    [-0.14, 0.08, 0.60, 0.96],
+    [0.02, -0.14, 0.62, 0.98],
   ];
   for (let s = 0; s < stalkSpecs.length; s++) {
     const [sx, sz, h, sc] = stalkSpecs[s];
     const stem = new THREE.CylinderGeometry(0.014, 0.024, h, 3);
     stem.translate(sx * 0.72, h * 0.5, sz * 0.72);
     rapeParts.push(paintGeo(stem, 0x3f7431, 0x7ab041, 0, h));
-    // 每穗顶部 3 层错落十字四瓣金黄花朵（锐利花瓣片，0 多面体球！）
-    for (let tier = 0; tier < 3; tier++) {
-      const fy = h - 0.10 + tier * 0.072;
-      const fx = sx + Math.cos(s * 1.7 + tier * 2.1) * (0.045 - tier * 0.01) * sc;
-      const fz = sz + Math.sin(s * 1.7 + tier * 2.1) * (0.045 - tier * 0.01) * sc;
-      const pR = (0.056 - tier * 0.007) * sc;
+    // 每穗顶部 2 层错落十字四瓣金黄花朵（锐利花瓣片，大幅降减顶点并保留金色花海观感）
+    for (let tier = 0; tier < 2; tier++) {
+      const fy = h - 0.09 + tier * 0.085;
+      const fx = sx + Math.cos(s * 1.7 + tier * 2.1) * (0.042 - tier * 0.01) * sc;
+      const fz = sz + Math.sin(s * 1.7 + tier * 2.1) * (0.042 - tier * 0.01) * sc;
+      const pR = (0.068 - tier * 0.008) * sc;
       for (let p = 0; p < 4; p++) {
         const pa = (p / 4) * TAU + tier * 0.55 + s * 0.3;
-        const petal = createCrispPetalGeo(pR * 1.85, pR * 0.78, pR * 0.24);
+        const petal = createCrispPetalGeo(pR * 1.85, pR * 0.80, pR * 0.24);
         petal.rotateZ(0.18);
         petal.rotateY(pa);
         petal.translate(fx, fy, fz);
@@ -325,6 +323,7 @@ export function createSongFarmlandsAndSuburbs({
   const staticGroup = new THREE.Group();
   staticGroup.name = 'farmlands-and-suburbs-static';
   root.add(staticGroup);
+  const staticFigures = [];
 
   const fmMats = {
     loamSoil: new THREE.MeshStandardMaterial({ color: 0x5c4b36, roughness: 0.95 }),
@@ -1091,6 +1090,7 @@ export function createSongFarmlandsAndSuburbs({
         const farmer = buildSongFigure({ role: 'farmer', carrying: false, hat: true, scale: 0.98, seed: 6400 + seed });
         farmer.position.set(fx, groundAt(fx, fz), fz);
         root.add(farmer);
+        staticFigures.push(farmer);
       }
     } else if (resolvedType === 'wheat') {
       // 连畴麦浪塬：相邻不规则麦田具有微妙早晚熟色阶差异（金琥珀、浅熟黄、暖古铜金——「乱中有序」），平坦隅角点缀圆盘晒谷场！
@@ -1231,6 +1231,7 @@ export function createSongFarmlandsAndSuburbs({
       const picker = buildSongFigure({ role: 'villager', carrying: true, hat: true, scale: 0.96, seed: 6600 + seed });
       picker.position.set(pickerX, groundAt(pickerX, pickerZ) + 0.04, pickerZ);
       root.add(picker);
+      staticFigures.push(picker);
     } else if (resolvedType === 'vegetable') {
       // 彻底废除方块菜畦盒！改用顺应曲边田块自然蜿蜒的连续沃土高垄带 + 弯竹人字瓜豆棚 + 桔槔汲水井
       addCurvedPlotCarpet(evalPlot, 0x4b3b29, 0x5c4b36, 6, 0.032, seed);
@@ -1774,7 +1775,7 @@ export function createSongFarmlandsAndSuburbs({
     for (const w of walkers) {
       if (hasViewer) {
         const mx = (w.ax + w.bx) * 0.5 - vx, mz = (w.az + w.bz) * 0.5 - vz;
-        if (mx * mx + mz * mz > 720 * 720) continue;
+        if (mx * mx + mz * mz > 280 * 280) continue;
       }
       const cycle = w.len * 2;
       w.progress = (w.progress + dt * w.speed) % cycle;
@@ -1815,7 +1816,7 @@ export function createSongFarmlandsAndSuburbs({
       mulberry: mulberryInstances.length,
     },
     placedSites,
-    dynamicExclusions: [...walkers.map(w => w.group), ...cropMeshes],
+    dynamicExclusions: [...walkers.map(w => w.group), ...staticFigures, ...cropMeshes],
     update,
   };
 }

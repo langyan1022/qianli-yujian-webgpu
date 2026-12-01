@@ -39,12 +39,14 @@ export function createRendering(renderer, scene, camera, options = {}) {
   const sun = new THREE.DirectionalLight(0xffeacc, 1.56);
   sun.name = 'following-morning-sun';
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  const SHADOW_HALF = 140;
+  const SHADOW_RES = 2048;
+  sun.shadow.mapSize.set(SHADOW_RES, SHADOW_RES);
   sun.shadow.radius = 2.4;
-  sun.shadow.camera.left = -140;
-  sun.shadow.camera.right = 140;
-  sun.shadow.camera.top = 140;
-  sun.shadow.camera.bottom = -140;
+  sun.shadow.camera.left = -SHADOW_HALF;
+  sun.shadow.camera.right = SHADOW_HALF;
+  sun.shadow.camera.top = SHADOW_HALF;
+  sun.shadow.camera.bottom = -SHADOW_HALF;
   sun.shadow.camera.near = 20;
   sun.shadow.camera.far = 1250;
   sun.shadow.normalBias = 0.075;
@@ -78,7 +80,6 @@ export function createRendering(renderer, scene, camera, options = {}) {
   const upAxis = new THREE.Vector3(0, 1, 0);
   const lightRight = new THREE.Vector3().crossVectors(sunDirection, upAxis).normalize();
   const lightUp = new THREE.Vector3().crossVectors(lightRight, sunDirection).normalize();
-  const shadowTexel = 280 / 2048;
   let lastShadowX = Infinity;
   let lastShadowZ = Infinity;
   let shadowTick = 0;
@@ -147,18 +148,19 @@ export function createRendering(renderer, scene, camera, options = {}) {
     else if (Array.isArray(player?.position)) focus.fromArray(player.position);
     else focus.copy(camera.position);
 
+    const curShadowTexel = (SHADOW_HALF * 2) / Math.max(1, sun.shadow.mapSize.width || SHADOW_RES);
     const x = focus.dot(lightRight);
     const y = focus.dot(lightUp);
-    focus.addScaledVector(lightRight, Math.round(x / shadowTexel) * shadowTexel - x);
-    focus.addScaledVector(lightUp, Math.round(y / shadowTexel) * shadowTexel - y);
+    focus.addScaledVector(lightRight, Math.round(x / curShadowTexel) * curShadowTexel - x);
+    focus.addScaledVector(lightUp, Math.round(y / curShadowTexel) * curShadowTexel - y);
     shadowTick++;
     const movedSq = (focus.x - lastShadowX) ** 2 + (focus.z - lastShadowZ) ** 2;
     const fastBoost = (player?.speed ?? 0) > 34 || Boolean(player?.boosting);
-    // 瞬移 (>30m) 立即刷新阴影；疾飞破空每 6 帧错峰刷新（避开每 4 帧水镜通道防同帧共振！）；常规飞行每 4~8 帧，静止每 45 帧微刷！
+    // 瞬移 (>30m) 立即刷新阴影；疾飞破空每 6 帧错峰刷新；慢步走动 moveSq>=16/0.64 分档低频刷新（±140m 阴影范围足够容纳 4m 位移零裁切）
     const wantShadow = movedSq >= 900
-      || (fastBoost ? (movedSq >= 16 && (shadowTick % 6 === 1)) : (movedSq >= 3.2 && (shadowTick % 4 === 1)))
-      || (movedSq > 0.04 && (shadowTick % 8 === 1))
-      || (shadowTick % 45 === 1);
+      || (fastBoost ? (movedSq >= 36 && (shadowTick % 6 === 1)) : (movedSq >= 16 && (shadowTick % 6 === 1)))
+      || (movedSq > 0.64 && (shadowTick % 16 === 1))
+      || (shadowTick % 60 === 1);
     if (wantShadow) {
       lastShadowX = focus.x;
       lastShadowZ = focus.z;

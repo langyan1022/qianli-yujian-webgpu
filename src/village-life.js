@@ -9,6 +9,7 @@ import {
   createSongHumanPBRMaterial,
   createInstancedMorphDriver,
   createHumanNearSkinnedLODPool,
+  yieldMacro,
 } from './instanced-morph-pipeline.js';
 import { computeCitizenParametricDNA } from './song-character-parametric.js';
 import { precompileObjectAsync } from './tsl/webgpu-core.js';
@@ -60,21 +61,17 @@ function forestCrownGeometry(){
   // 北宋青绿山水「攒针车轮松叶簇」高大古松冠盖（0 圆球/扁饼！7 组横斜松枝叶台 × 多簇放射状五顶点松针扇，疏朗透光、见枝见叶）
   const positions=[],colors=[],indices=[];
   const hubs=[
-    [-.34,.60,.06,.24,0x1e4331,0x55875d],
-    [.33,.72,-.07,.25,0x224a36,0x5e9164],
-    [-.18,.84,.22,.22,0x1d402f,0x4f8058],
-    [.22,.94,.18,.21,0x26503a,0x66996a],
-    [-.22,1.03,-.17,.22,0x204633,0x588a60],
-    [.14,1.10,-.14,.19,0x254e39,0x639668],
-    [.01,1.19,-.02,.26,0x29553e,0x6ea271],
+    [-.32,.62,.06,.24,0x1e4331,0x55875d],
+    [.32,.74,-.07,.25,0x224a36,0x5e9164],
+    [-.18,.88,.18,.22,0x1d402f,0x4f8058],
+    [.20,.98,-.14,.21,0x26503a,0x66996a],
+    [.01,1.16,-.01,.26,0x29553e,0x6ea271],
   ];
   const subOffsets=[
     [0,.012,0,1.00],
-    [-.46,-.008,.22,.82],
-    [.48,-.006,.18,.80],
-    [-.24,-.012,-.44,.78],
-    [.30,-.010,-.40,.78],
-    [.04,.032,.08,.70],
+    [-.44,-.008,.22,.82],
+    [.45,-.006,.18,.80],
+    [.02,.018,-.38,.78],
   ];
   const cBase=new THREE.Color(),cMid=new THREE.Color(),cTip=new THREE.Color();
   hubs.forEach(([hx,hy,hz,spread,darkHex,brightHex],hIdx)=>{
@@ -83,8 +80,8 @@ function forestCrownGeometry(){
     cMid.copy(cBase).lerp(cTip,.56);
     subOffsets.forEach(([ox,oy,oz,sc],sIdx)=>{
       const cx=hx+ox*spread,cy=hy+oy,cz=hz+oz*spread;
-      const rFan=spread*.62*sc;
-      const fans=13;
+      const rFan=spread*.64*sc;
+      const fans=9;
       for(let f=0;f<fans;f++){
         const a=(f/fans)*TAU+hIdx*.91+sIdx*1.37+(f%2)*.08;
         const pitch=.18+(f%3)*.13+(sIdx===5?.18:0);
@@ -457,6 +454,7 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
         root.add(inst);
         // 近景真骨骼池改为首次进入 <=38m 近景时按需懒创建，零启动期 SkeletonUtils.clone 卡顿！
         buckets.push({id:spec.id,ts:spec.ts,hEntry,items,inst,driver,nearPool:null,nearCands:[],occupied:new Set()});
+        await yieldMacro();
       }
       if(buckets.length){
         actorMeshes.forEach(mesh=>{mesh.visible=false;});
@@ -497,7 +495,7 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
     const isFastVillageFlight=hasViewer&&((viewerPos.y??0)>24||estSpd>26);
     if(hasViewer){lastVillageVx=vx;lastVillageVz=vz;}
     let villageLazyPoolsThisFrame=0;
-    const VILLAGER_R2=260*260,SMOKE_R2=700*700;
+    const VILLAGER_R2=sculptedVillagerBuckets?(180*180):(145*145),SMOKE_R2=520*520;
     if(sculptedVillagerBuckets){
       vMorphTick++;
       const NEAR_R2=38*38;

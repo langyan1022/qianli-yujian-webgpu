@@ -585,10 +585,14 @@ export function createWoodlandStiltHomes({
       mesh(group, SHARED_DISC_10, mats.rock, [teaU + su, teaG + 0.15, teaV], [0.15, 0.30, 0.15]);
     }
 
+    const yardFolkColor = fenceStyle === 'bamboo' ? 0x567164 : 0x7d6e54;
     const yardFolk = buildSongFigure(mats, {
-      robeHex: fenceStyle === 'bamboo' ? 0x567164 : 0x7d6e54,
+      role: 'farmer',
+      robeColor: yardFolkColor,
+      robeHex: yardFolkColor,
       hat: true,
       scale: 0.94,
+      seed: seed + 19,
     });
     const folkU = traySide * 0.95, folkV = 3.55;
     yardFolk.position.set(folkU, localGroundY(folkU, folkV), folkV);
@@ -796,7 +800,14 @@ export function createWoodlandStiltHomes({
       }
       // 二层竹茶案与凭栏隐士
       box(group, [0.76, 0.34, 0.48], [0, loftY + 0.22, cabV], mats.darkWood);
-      const hermit = buildSongFigure(mats, { robeHex: 0x48646a, hat: false, scale: 0.88 });
+      const hermit = buildSongFigure(mats, {
+        role: 'hermit',
+        robeColor: 0x48646a,
+        robeHex: 0x48646a,
+        hat: false,
+        scale: 0.88,
+        seed: seed + 37,
+      });
       hermit.position.set(0.55, loftY + 0.05, cabV + loftD * 0.36);
       group.add(hermit);
 
@@ -840,7 +851,14 @@ export function createWoodlandStiltHomes({
     // 高脚前廊凭栏远眺或品茗的宋装山居主人 + 露台小木茶几
     const verandaTeaU = -stairU * 0.85;
     box(group, [0.72, 0.32, 0.46], [verandaTeaU, floorY + 0.18, 1.85], mats.darkWood);
-    const verandaHost = buildSongFigure(mats, { robeHex: 0x5c756e, hat: idx % 3 === 0, scale: 0.92 });
+    const verandaHost = buildSongFigure(mats, {
+      role: idx % 2 === 0 ? 'scholar' : 'hermit',
+      robeColor: 0x5c756e,
+      robeHex: 0x5c756e,
+      hat: idx % 3 === 0,
+      scale: 0.92,
+      seed: seed + 53,
+    });
     verandaHost.position.set(verandaTeaU + (stairU > 0 ? 0.52 : -0.52), floorY + 0.02, 2.05);
     verandaHost.rotation.y = 0.15;
     group.add(verandaHost);

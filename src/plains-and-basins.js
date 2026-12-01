@@ -25,16 +25,17 @@ function hash(a, b = 0) {
 // 1. 宋画潇湘修竹几何（细竿分节微拱 + 四层放射下垂披针竹叶簇，彻底取代飞碟圆盘竹）
 // ============================================================================
 let cachedBambooGeoms = null;
+let cachedShootGeo = null;
 export function getSongBambooGeometries() {
   if (cachedBambooGeoms) return cachedBambooGeoms;
 
-  // 单株修竹竿（高 1.0 单位，底径 0.011 -> 梢径 0.0045，带 5 处竹节环微鼓与自然梢部微弯）
+  // 单株修竹竿（高 1.0 单位，底径 0.011 -> 梢径 0.0045，带 4 处竹节环微鼓与自然梢部微弯）
   const stalkPts = [], stalkUvs = [], stalkIdx = [];
-  const segsY = 10, radial = 6;
+  const segsY = 7, radial = 5;
   for (let iy = 0; iy <= segsY; iy++) {
     const t = iy / segsY;
     const bendX = 0.085 * Math.pow(t, 2.15);
-    const nodeBump = (iy > 0 && iy < segsY && iy % 2 === 0) ? 1.24 : 1.0;
+    const nodeBump = (iy > 0 && iy < segsY && iy % 2 === 1) ? 1.22 : 1.0;
     const r = THREE.MathUtils.lerp(0.0115, 0.0042, t) * nodeBump;
     for (let ir = 0; ir < radial; ir++) {
       const a = (ir / radial) * TAU;
@@ -57,7 +58,7 @@ export function getSongBambooGeometries() {
   stalkGeometry.setIndex(stalkIdx);
   stalkGeometry.computeVertexNormals();
 
-  // 六层放射状「个字/介字」潇湘披针垂叶簇（比例考据：单叶 0.058~0.072 单位，乘以 4.5m 竹高即 26~32cm 修长竹叶，彻底告别巨型三角片！）
+  // 六层放射状「个字/介字」潇湘披针垂叶簇（3 截面精致拱垂叶片：减面 40% 同时完整保留竹影轮廓）
   const leafPts = [], leafColors = [], leafIdx = [];
   const cBase = new THREE.Color(0x285436);
   const cMid = new THREE.Color(0x3f7548);
@@ -69,11 +70,10 @@ export function getSongBambooGeometries() {
     const cy = Math.cos(yaw), sy = Math.sin(yaw);
     const dirX = Math.cos(pitch) * cy, dirY = Math.sin(pitch), dirZ = Math.cos(pitch) * sy;
     const sideX = -sy, sideZ = cy;
-    // 4 个纵向截面：细叶柄 -> 披针腹 -> 修长中段 -> 垂叶尖
+    // 3 个纵向截面（根柄 -> 宽腹 -> 垂尖），每叶 3 个紧凑三角面
     const stations = [
       [0.0, 0.16, 0.0, 0.0],
-      [0.30, 1.0, 0.018, 0.35],
-      [0.68, 0.58, -0.045, 0.72],
+      [0.42, 1.0, 0.010, 0.45],
       [1.0, 0.0, -0.14, 1.0],
     ];
     for (const [s, wFrac, droop, grad] of stations) {
@@ -98,8 +98,6 @@ export function getSongBambooGeometries() {
       base + 0, base + 2, base + 1,
       base + 1, base + 2, base + 3,
       base + 2, base + 4, base + 3,
-      base + 3, base + 4, base + 5,
-      base + 4, base + 6, base + 5,
     );
   };
 
@@ -148,10 +146,76 @@ export function getSongBambooGeometries() {
 }
 
 let sharedBambooLeafMat = null;
+let activeBambooCollector = null;
+const _bPos = new THREE.Vector3();
+const _bQuat = new THREE.Quaternion();
+const _bEuler = new THREE.Euler();
+const _bScale = new THREE.Vector3();
+const _bMat = new THREE.Matrix4();
+
+export function beginBambooCollector() {
+  activeBambooCollector = { tiles: new Map() };
+}
+
+export function flushBambooCollector(root, mats) {
+  const col = activeBambooCollector;
+  activeBambooCollector = null;
+  if (!col || col.tiles.size === 0 || !root) return;
+  const { stalkGeometry, foliageGeometry } = getSongBambooGeometries();
+  if (!sharedBambooLeafMat) sharedBambooLeafMat = createSimpleBambooWindTSLMaterial();
+  if (!cachedShootGeo) cachedShootGeo = new THREE.ConeGeometry(0.065, 0.42, 5);
+  const oldMat = mats.woodLight ?? mats.reed;
+  const youngMat = mats.reed;
+  const shootMat = mats.darkWood ?? mats.wood;
+
+  for (const [tileKey, b] of col.tiles.entries()) {
+    const pushInst = (name, geo, mat, matsFlat, castSh = false) => {
+      const cnt = matsFlat.length / 16;
+      if (cnt <= 0) return;
+      const im = new THREE.InstancedMesh(geo, mat, cnt);
+      im.name = `${name}-${tileKey}`;
+      im.instanceMatrix.array.set(matsFlat);
+      im.instanceMatrix.needsUpdate = true;
+      im.castShadow = castSh;
+      im.receiveShadow = true;
+      im.frustumCulled = true;
+      im.matrixAutoUpdate = false;
+      im.updateMatrix();
+      im.computeBoundingSphere();
+      root.add(im);
+    };
+    pushInst('bamboo-stalks-old', stalkGeometry, oldMat, b.oldStalks, false);
+    pushInst('bamboo-stalks-young', stalkGeometry, youngMat, b.youngStalks, false);
+    pushInst('bamboo-crowns', foliageGeometry, sharedBambooLeafMat, b.crowns, false);
+    pushInst('bamboo-shoots', cachedShootGeo, shootMat, b.shoots, false);
+  }
+  col.tiles.clear();
+}
+
 export function addSongBambooClump(parent, x, z, seedVal, mats, groundAt, detailScale = 1) {
   const { stalkGeometry, foliageGeometry } = getSongBambooGeometries();
   if (!sharedBambooLeafMat) {
     sharedBambooLeafMat = createSimpleBambooWindTSLMaterial();
+  }
+  if (!cachedShootGeo) {
+    cachedShootGeo = new THREE.ConeGeometry(0.065, 0.42, 5);
+  }
+  const canCollect = Boolean(activeBambooCollector);
+  let bucket = null;
+  let parentHasXform = false;
+  if (canCollect) {
+    if (parent && (parent.position.x !== 0 || parent.position.y !== 0 || parent.position.z !== 0 || parent.rotation.y !== 0 || parent.rotation.x !== 0 || parent.rotation.z !== 0 || parent.scale.x !== 1)) {
+      parentHasXform = true;
+      parent.updateWorldMatrix(true, false);
+    }
+    const tx = parentHasXform ? (x + parent.matrixWorld.elements[12]) : x;
+    const tz = parentHasXform ? (z + parent.matrixWorld.elements[14]) : z;
+    const tKey = `${Math.floor(tx / 840)},${Math.floor(tz / 840)}`;
+    bucket = activeBambooCollector.tiles.get(tKey);
+    if (!bucket) {
+      bucket = { oldStalks: [], youngStalks: [], crowns: [], shoots: [] };
+      activeBambooCollector.tiles.set(tKey, bucket);
+    }
   }
   const clumpMood = hash(seedVal, 19); // 整丛竹林气质偏差（老竹高耸丛 vs 新篁低翠丛）
   const count = Math.max(6, Math.round((8 + hash(seedVal, 1) * 6) * detailScale));
@@ -183,29 +247,44 @@ export function addSongBambooClump(parent, x, z, seedVal, mats, groundAt, detail
       stalkMat = mats.reed;
     }
     const outwardYaw = Math.atan2(pz - z, px - x) + (hash(seedVal, k * 11) - 0.5) * 0.68;
-
-    const stalk = new THREE.Mesh(stalkGeometry, stalkMat);
-    stalk.name = 'bamboo-stalk';
-    stalk.position.set(px, gy - 0.05, pz);
-    stalk.scale.set(height * diamMul, height, height * diamMul);
-    stalk.rotation.set(0, -outwardYaw, -lean);
-    stalk.castShadow = true;
-    stalk.receiveShadow = true;
-    parent.add(stalk);
-
-    const leaves = new THREE.Mesh(foliageGeometry, sharedBambooLeafMat);
-    leaves.name = 'bamboo-crown';
-    leaves.position.set(px, gy - 0.05, pz);
     const crownSpread = ageRoll < 0.24 ? 1.18 : (ageRoll >= 0.74 ? 0.85 : 1.02);
-    leaves.scale.set(height * crownSpread, height, height * crownSpread);
-    leaves.rotation.set(0, -outwardYaw, -lean);
-    leaves.castShadow = true;
-    leaves.receiveShadow = true;
-    parent.add(leaves);
+
+    if (bucket) {
+      _bEuler.set(0, -outwardYaw, -lean, 'XYZ');
+      _bQuat.setFromEuler(_bEuler);
+      _bPos.set(px, gy - 0.05, pz);
+      _bScale.set(height * diamMul, height, height * diamMul);
+      _bMat.compose(_bPos, _bQuat, _bScale);
+      if (parentHasXform) _bMat.premultiply(parent.matrixWorld);
+      const targetArr = ageRoll < 0.24 ? bucket.oldStalks : bucket.youngStalks;
+      for (let m = 0; m < 16; m++) targetArr.push(_bMat.elements[m]);
+
+      _bScale.set(height * crownSpread, height, height * crownSpread);
+      _bMat.compose(_bPos, _bQuat, _bScale);
+      if (parentHasXform) _bMat.premultiply(parent.matrixWorld);
+      for (let m = 0; m < 16; m++) bucket.crowns.push(_bMat.elements[m]);
+    } else {
+      const stalk = new THREE.Mesh(stalkGeometry, stalkMat);
+      stalk.name = 'bamboo-stalk';
+      stalk.position.set(px, gy - 0.05, pz);
+      stalk.scale.set(height * diamMul, height, height * diamMul);
+      stalk.rotation.set(0, -outwardYaw, -lean);
+      stalk.castShadow = true;
+      stalk.receiveShadow = true;
+      parent.add(stalk);
+
+      const leaves = new THREE.Mesh(foliageGeometry, sharedBambooLeafMat);
+      leaves.name = 'bamboo-crown';
+      leaves.position.set(px, gy - 0.05, pz);
+      leaves.scale.set(height * crownSpread, height, height * crownSpread);
+      leaves.rotation.set(0, -outwardYaw, -lean);
+      leaves.castShadow = true;
+      leaves.receiveShadow = true;
+      parent.add(leaves);
+    }
   }
   // 林缘点缀 2~3 株破土褐箨「春笋」新芽，增强老中青幼生态真实感
   const shootCount = 2 + (Math.round(seedVal) % 2);
-  const shootGeom = new THREE.ConeGeometry(0.065, 0.42, 6);
   for (let s = 0; s < shootCount; s++) {
     const sa = hash(seedVal, 61 + s * 7) * TAU;
     const sr = 0.85 + hash(seedVal, 73 + s * 5) * 1.35;
@@ -213,11 +292,21 @@ export function addSongBambooClump(parent, x, z, seedVal, mats, groundAt, detail
     const sg = groundAt(sx, sz);
     if (sg < 0.62) continue;
     const shScale = 0.65 + hash(seedVal, 89 + s * 3) * 0.75;
-    const shoot = new THREE.Mesh(shootGeom, mats.darkWood ?? mats.wood);
-    shoot.position.set(sx, sg + 0.16 * shScale, sz);
-    shoot.scale.set(shScale, shScale, shScale);
-    shoot.rotation.z = (hash(seedVal, 97 + s) - 0.5) * 0.18;
-    parent.add(shoot);
+    if (bucket) {
+      _bEuler.set(0, 0, (hash(seedVal, 97 + s) - 0.5) * 0.18, 'XYZ');
+      _bQuat.setFromEuler(_bEuler);
+      _bPos.set(sx, sg + 0.16 * shScale, sz);
+      _bScale.set(shScale, shScale, shScale);
+      _bMat.compose(_bPos, _bQuat, _bScale);
+      if (parentHasXform) _bMat.premultiply(parent.matrixWorld);
+      for (let m = 0; m < 16; m++) bucket.shoots.push(_bMat.elements[m]);
+    } else {
+      const shoot = new THREE.Mesh(cachedShootGeo, mats.darkWood ?? mats.wood);
+      shoot.position.set(sx, sg + 0.16 * shScale, sz);
+      shoot.scale.set(shScale, shScale, shScale);
+      shoot.rotation.z = (hash(seedVal, 97 + s) - 0.5) * 0.18;
+      parent.add(shoot);
+    }
   }
 }
 

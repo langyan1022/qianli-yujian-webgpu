@@ -100,7 +100,7 @@ export function createGreatRiverTSLMaterial({
   sunColorHex = 0xfff0c8,
   waterColorHex = 0x29685e,
   usePlanarReflection = true,
-  reflectionScale = 0.52,
+  reflectionScale = 0.36,
 } = {}) {
   const uTime = uniform(0.0);
   const uNight = uniform(0.0);
@@ -383,26 +383,28 @@ export function createGreatRiverTSLMaterial({
     const reflColor = analyticSkyRefl.toVar();
 
     if (reflection) {
-      const baseReflUv = screenUV.flipX();
-      const distAtten = float(0.14).add(float(0.86).div(float(1.0).add(distanceToEye.mul(0.012))));
-      const waveDistort = vec2(slope.x.mul(0.24), slope.y.mul(float(0.34).add(grazing.mul(0.42)))).mul(distAtten);
-      const smear = clamp(lostSigma.mul(float(0.22).add(grazing.mul(0.55))), 0.0006, 0.016);
+      If(distanceToEye.lessThan(1120.0), () => {
+        const baseReflUv = screenUV.flipX();
+        const distAtten = float(0.14).add(float(0.86).div(float(1.0).add(distanceToEye.mul(0.012))));
+        const waveDistort = vec2(slope.x.mul(0.24), slope.y.mul(float(0.34).add(grazing.mul(0.42)))).mul(distAtten);
+        const smear = clamp(lostSigma.mul(float(0.22).add(grazing.mul(0.55))), 0.0006, 0.016);
 
-      const uv0 = clamp(baseReflUv.add(waveDistort), vec2(0.002), vec2(0.998));
-      const uv1 = clamp(baseReflUv.add(waveDistort).add(vec2(0.0, smear)), vec2(0.002), vec2(0.998));
-      const uv2 = clamp(baseReflUv.add(waveDistort).sub(vec2(0.0, smear.mul(0.85))), vec2(0.002), vec2(0.998));
+        const uv0 = clamp(baseReflUv.add(waveDistort), vec2(0.002), vec2(0.998));
+        const uv1 = clamp(baseReflUv.add(waveDistort).add(vec2(0.0, smear)), vec2(0.002), vec2(0.998));
+        const uv2 = clamp(baseReflUv.add(waveDistort).sub(vec2(0.0, smear.mul(0.85))), vec2(0.002), vec2(0.998));
 
-      const r0Col = reflection.sample(uv0).rgb;
-      const r1Col = reflection.sample(uv1).rgb;
-      const r2Col = reflection.sample(uv2).rgb;
-      const mixedR = r0Col.mul(0.50).add(r1Col.mul(0.27)).add(r2Col.mul(0.23));
-      const reflLuma = dot(mixedR, vec3(0.2126, 0.7152, 0.0722));
-      const gradedR = mix(vec3(reflLuma), mixedR, 1.10).mul(0.94);
-      const waveletDash = float(0.92).add(clamp(fft1w.y.mul(keep1).add(fft2w.y.mul(keep2)).mul(14.0), -1.0, 1.0).mul(0.13));
-      const mirrorCol = gradedR.mul(mix(1.0, waveletDash, nearDetail.mul(0.65)));
-      // 近景(0~380m)呈现完整实时平面镜面山影船影，中远景(380~1480m)丝滑过渡至解析天光水色，彻底消除低分采样锯齿与远距色差断层！
-      const mirrorWeight = float(1.0).sub(smoothstep(380.0, 1480.0, distanceToEye));
-      reflColor.assign(mix(analyticSkyRefl, mirrorCol, mirrorWeight));
+        const r0Col = reflection.sample(uv0).rgb;
+        const r1Col = reflection.sample(uv1).rgb;
+        const r2Col = reflection.sample(uv2).rgb;
+        const mixedR = r0Col.mul(0.50).add(r1Col.mul(0.27)).add(r2Col.mul(0.23));
+        const reflLuma = dot(mixedR, vec3(0.2126, 0.7152, 0.0722));
+        const gradedR = mix(vec3(reflLuma), mixedR, 1.10).mul(0.94);
+        const waveletDash = float(0.92).add(clamp(fft1w.y.mul(keep1).add(fft2w.y.mul(keep2)).mul(14.0), -1.0, 1.0).mul(0.13));
+        const mirrorCol = gradedR.mul(mix(1.0, waveletDash, nearDetail.mul(0.65)));
+        // 近景(0~290m)呈现完整实时平面镜面山影船影，中远景(290~1080m)丝滑过渡至解析天光水色，远距跳过 3-tap 采样大幅减负！
+        const mirrorWeight = float(1.0).sub(smoothstep(290.0, 1080.0, distanceToEye));
+        reflColor.assign(mix(analyticSkyRefl, mirrorCol, mirrorWeight));
+      });
     }
 
     // 6) Grazing Fresnel curve

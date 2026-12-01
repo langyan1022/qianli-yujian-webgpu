@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { createSongGLTFLoader } from './gltf-loader-factory.js';
+import { createSongGLTFLoader, downscaleMaterialTextures } from './gltf-loader-factory.js';
 import {
   Fn,
   If,
@@ -2843,119 +2843,123 @@ export function createHero() {
             });
             const hasSkeleton = Object.keys(detectedBones).length > 0 || (gltf.animations && gltf.animations.length > 0);
 
-            for (const obj of meshesForUpgrade) {
-              // 434k 高模本体关闭投射阴影，改由下方 140 三角轻量化内嵌剪影代理投射人物实影（阴影三角面暴降 2700×！）
-              const geo = obj.geometry;
-              const triCount = geo?.index ? geo.index.count / 3 : (geo?.attributes?.position?.count || 0) / 3;
-              obj.castShadow = triCount < 12000;
-              obj.receiveShadow = true;
-              if (obj.isSkinnedMesh) obj.frustumCulled = false;
-              if (geo && !geo.attributes.normal) geo.computeVertexNormals();
-              if (geo && !geo.boundingBox) geo.computeBoundingBox();
-              const hasVC = Boolean(geo?.attributes?.color);
-              const bb = geo?.boundingBox;
-              const isZUpStatic = !hasSkeleton && bb && (bb.max.z - bb.min.z) > (bb.max.y - bb.min.y) * 1.6;
-              const localPosNode = isZUpStatic ? buildHeroArticulatedPosNode(bb.max.z, bb.max.z - bb.min.z) : null;
+            (async () => {
+              await downscaleMaterialTextures(rootModel, { mapMax: 1024, normMax: 512, ormMax: 512 });
 
-              const matsList = Array.isArray(obj.material) ? obj.material : [obj.material];
-              const upgraded = matsList.map(m => {
-                if (m?.map) {
-                  m.map.colorSpace = THREE.SRGBColorSpace;
-                  m.map.anisotropy = 8;
-                  m.map.needsUpdate = true;
-                }
-                const nodeMat = new SongStandardNodeMaterial({
-                  color: m?.color ? m.color.clone() : new THREE.Color(0xffffff),
-                  map: m?.map || null,
-                  normalMap: m?.normalMap || null,
-                  normalScale: m?.normalScale ? m.normalScale.clone() : new THREE.Vector2(1, 1),
-                  roughnessMap: m?.roughnessMap || null,
-                  metalnessMap: m?.metalnessMap || null,
-                  aoMap: m?.aoMap || null,
-                  vertexColors: hasVC && !m?.map,
-                  metalness: m?.metalnessMap ? (m.metalness ?? 1.0) : clamp(m?.metalness ?? 0.05, 0, 0.22),
-                  roughness: m?.roughnessMap ? (m.roughness ?? 1.0) : clamp(m?.roughness ?? 0.68, 0.46, 0.92),
-                  emissive: m?.map ? new THREE.Color(0xffffff) : (m?.emissive ? m.emissive.clone() : new THREE.Color(0x000000)),
-                  emissiveMap: m?.map || m?.emissiveMap || null,
-                  emissiveIntensity: m?.map ? 0.08 : (m?.emissiveIntensity ?? 0),
-                  side: THREE.FrontSide,
-                  localPositionNode: localPosNode,
+              for (const obj of meshesForUpgrade) {
+                // 434k 高模本体关闭投射阴影，改由下方 140 三角轻量化内嵌剪影代理投射人物实影（阴影三角面暴降 2700×！）
+                const geo = obj.geometry;
+                const triCount = geo?.index ? geo.index.count / 3 : (geo?.attributes?.position?.count || 0) / 3;
+                obj.castShadow = triCount < 12000;
+                obj.receiveShadow = true;
+                if (obj.isSkinnedMesh) obj.frustumCulled = false;
+                if (geo && !geo.attributes.normal) geo.computeVertexNormals();
+                if (geo && !geo.boundingBox) geo.computeBoundingBox();
+                const hasVC = Boolean(geo?.attributes?.color);
+                const bb = geo?.boundingBox;
+                const isZUpStatic = !hasSkeleton && bb && (bb.max.z - bb.min.z) > (bb.max.y - bb.min.y) * 1.6;
+                const localPosNode = isZUpStatic ? buildHeroArticulatedPosNode(bb.max.z, bb.max.z - bb.min.z) : null;
+
+                const matsList = Array.isArray(obj.material) ? obj.material : [obj.material];
+                const upgraded = matsList.map(m => {
+                  if (m?.map) {
+                    m.map.colorSpace = THREE.SRGBColorSpace;
+                    m.map.anisotropy = 8;
+                    m.map.needsUpdate = true;
+                  }
+                  const nodeMat = new SongStandardNodeMaterial({
+                    color: m?.color ? m.color.clone() : new THREE.Color(0xffffff),
+                    map: m?.map || null,
+                    normalMap: m?.normalMap || null,
+                    normalScale: m?.normalScale ? m.normalScale.clone() : new THREE.Vector2(1, 1),
+                    roughnessMap: m?.roughnessMap || null,
+                    metalnessMap: m?.metalnessMap || null,
+                    aoMap: m?.aoMap || null,
+                    vertexColors: hasVC && !m?.map,
+                    metalness: m?.metalnessMap ? (m.metalness ?? 1.0) : clamp(m?.metalness ?? 0.05, 0, 0.22),
+                    roughness: m?.roughnessMap ? (m.roughness ?? 1.0) : clamp(m?.roughness ?? 0.68, 0.46, 0.92),
+                    emissive: m?.map ? new THREE.Color(0xffffff) : (m?.emissive ? m.emissive.clone() : new THREE.Color(0x000000)),
+                    emissiveMap: m?.map || m?.emissiveMap || null,
+                    emissiveIntensity: m?.map ? 0.08 : (m?.emissiveIntensity ?? 0),
+                    side: THREE.FrontSide,
+                    localPositionNode: localPosNode,
+                  });
+                  nodeMat.needsUpdate = true;
+                  return nodeMat;
                 });
-                nodeMat.needsUpdate = true;
-                return nodeMat;
-              });
-              obj.material = Array.isArray(obj.material) ? upgraded : upgraded[0];
-            }
-
-            // 自动旋转朝向、归一化身高至 1.78m 并严丝合缝立于青霜仙剑剑脊之上 (y = 0.044)
-            inner.rotation.y = glbBaseYaw;
-            glbHolder.updateMatrixWorld(true);
-            const box = new THREE.Box3().setFromObject(inner);
-            const size = new THREE.Vector3();
-            const center = new THREE.Vector3();
-            box.getSize(size);
-            box.getCenter(center);
-            const targetHeight = 1.78;
-            const scale = size.y > 0.001 ? targetHeight / size.y : 1;
-            inner.scale.setScalar(scale);
-            inner.position.set(
-              -center.x * scale,
-              0.044 - box.min.y * scale,
-              -center.z * scale,
-            );
-            glbHolder.updateMatrixWorld(true);
-
-            // 140 三角轻量化隐形人物投影剪影代理（colorWrite=false/depthWrite=false 主画面 100% 不可见，仅在阴影通道投射实影，消除 434k 阴影开销！）
-            const shadowProxyMat = new THREE.MeshBasicMaterial({
-              color: 0x000000,
-              colorWrite: false,
-              depthWrite: false,
-            });
-            const shadowProxy = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 1.16, 4, 8), shadowProxyMat);
-            shadowProxy.name = 'hero-shadow-proxy';
-            shadowProxy.position.set(0, 0.92, 0.0);
-            shadowProxy.castShadow = true;
-            shadowProxy.receiveShadow = false;
-            glbHolder.add(shadowProxy);
-
-            // 若自带标准骨骼动画剪辑（Idle / Walk / Run / Jump / SwordFlight）则启用 AnimationMixer 五态平滑权重混合！
-            let mixer = null;
-            let glbActions = null;
-            if (gltf.animations && gltf.animations.length > 0) {
-              mixer = new THREE.AnimationMixer(rootModel);
-              const findClip = re => gltf.animations.find(a => re.test(a.name));
-              const named = {
-                Idle: findClip(/^idle$|stand|hover/i) || gltf.animations[0],
-                Walk: findClip(/^walk$/i) || null,
-                Run: findClip(/^run$|sprint/i) || null,
-                Jump: findClip(/^jump$|leap|air/i) || null,
-                SwordFlight: findClip(/sword|flight|fly/i) || null,
-              };
-              glbActions = {};
-              for (const [key, clip] of Object.entries(named)) {
-                if (!clip) continue;
-                const act = mixer.clipAction(clip);
-                act.enabled = true;
-                act.setLoop(THREE.LoopRepeat, Infinity);
-                act.setEffectiveWeight(key === 'Idle' ? 1.0 : 0.0);
-                act.play();
-                glbActions[key] = act;
+                obj.material = Array.isArray(obj.material) ? upgraded : upgraded[0];
               }
-            }
 
-            rider.add(glbHolder);
-            pelvisJoint.visible = false;
-            // 适配 3A 御剑仙姿：略微拓宽青霜仙剑剑身宽度，令双靴稳踏剑脊零悬空！
-            sword.scale.set(1.38, 1.05, 1.0);
-            player.userData.hero.glbHolder = glbHolder;
-            player.userData.hero.glbMixer = mixer;
-            player.userData.hero.glbActions = glbActions;
-            player.userData.hero.glbClipWeights = { Idle: 1, Walk: 0, Run: 0, Jump: 0, SwordFlight: 0 };
-            player.userData.hero.activeClipName = glbActions ? 'Idle' : null;
-            player.userData.hero.glbBones = Object.keys(detectedBones).length ? detectedBones : null;
-            player.userData.hero.glbLoaded = true;
-            player.userData.hero.glbHeadWorldY = 0.044 + targetHeight * 0.885;
-            resolve(true);
+              // 自动旋转朝向、归一化身高至 1.78m 并严丝合缝立于青霜仙剑剑脊之上 (y = 0.044)
+              inner.rotation.y = glbBaseYaw;
+              glbHolder.updateMatrixWorld(true);
+              const box = new THREE.Box3().setFromObject(inner);
+              const size = new THREE.Vector3();
+              const center = new THREE.Vector3();
+              box.getSize(size);
+              box.getCenter(center);
+              const targetHeight = 1.78;
+              const scale = size.y > 0.001 ? targetHeight / size.y : 1;
+              inner.scale.setScalar(scale);
+              inner.position.set(
+                -center.x * scale,
+                0.044 - box.min.y * scale,
+                -center.z * scale,
+              );
+              glbHolder.updateMatrixWorld(true);
+
+              // 140 三角轻量化隐形人物投影剪影代理（colorWrite=false/depthWrite=false 主画面 100% 不可见，仅在阴影通道投射实影，消除 434k 阴影开销！）
+              const shadowProxyMat = new THREE.MeshBasicMaterial({
+                color: 0x000000,
+                colorWrite: false,
+                depthWrite: false,
+              });
+              const shadowProxy = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 1.16, 4, 8), shadowProxyMat);
+              shadowProxy.name = 'hero-shadow-proxy';
+              shadowProxy.position.set(0, 0.92, 0.0);
+              shadowProxy.castShadow = true;
+              shadowProxy.receiveShadow = false;
+              glbHolder.add(shadowProxy);
+
+              // 若自带标准骨骼动画剪辑（Idle / Walk / Run / Jump / SwordFlight）则启用 AnimationMixer 五态平滑权重混合！
+              let mixer = null;
+              let glbActions = null;
+              if (gltf.animations && gltf.animations.length > 0) {
+                mixer = new THREE.AnimationMixer(rootModel);
+                const findClip = re => gltf.animations.find(a => re.test(a.name));
+                const named = {
+                  Idle: findClip(/^idle$|stand|hover/i) || gltf.animations[0],
+                  Walk: findClip(/^walk$/i) || null,
+                  Run: findClip(/^run$|sprint/i) || null,
+                  Jump: findClip(/^jump$|leap|air/i) || null,
+                  SwordFlight: findClip(/sword|flight|fly/i) || null,
+                };
+                glbActions = {};
+                for (const [key, clip] of Object.entries(named)) {
+                  if (!clip) continue;
+                  const act = mixer.clipAction(clip);
+                  act.enabled = true;
+                  act.setLoop(THREE.LoopRepeat, Infinity);
+                  act.setEffectiveWeight(key === 'Idle' ? 1.0 : 0.0);
+                  act.play();
+                  glbActions[key] = act;
+                }
+              }
+
+              rider.add(glbHolder);
+              pelvisJoint.visible = false;
+              // 适配 3A 御剑仙姿：略微拓宽青霜仙剑剑身宽度，令双靴稳踏剑脊零悬空！
+              sword.scale.set(1.38, 1.05, 1.0);
+              player.userData.hero.glbHolder = glbHolder;
+              player.userData.hero.glbMixer = mixer;
+              player.userData.hero.glbActions = glbActions;
+              player.userData.hero.glbClipWeights = { Idle: 1, Walk: 0, Run: 0, Jump: 0, SwordFlight: 0 };
+              player.userData.hero.activeClipName = glbActions ? 'Idle' : null;
+              player.userData.hero.glbBones = Object.keys(detectedBones).length ? detectedBones : null;
+              player.userData.hero.glbLoaded = true;
+              player.userData.hero.glbHeadWorldY = 0.044 + targetHeight * 0.885;
+              resolve(true);
+            })().catch(() => resolve(false));
           },
           undefined,
           () => {

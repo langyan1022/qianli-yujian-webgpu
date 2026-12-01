@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { createSongGLTFLoader } from './gltf-loader-factory.js';
+import { createSongGLTFLoader, downscaleMaterialTextures } from './gltf-loader-factory.js';
 import { SongStandardNodeMaterial } from './tsl/material-base.js';
 import { precompileObjectAsync } from './tsl/webgpu-core.js';
 import { waitForAsyncBootGate } from './instanced-morph-pipeline.js';
@@ -63,6 +63,27 @@ export const SONG_STATUE_MANIFEST = Object.freeze({
 const statueCache = new Map();
 const mountStats = { requested: 0, mounted: 0, failed: 0, byKey: {}, lastError: null };
 let statueLoadChain = Promise.resolve();
+const _culledStatues = [];
+const _tmpStatuePos = new THREE.Vector3();
+let _lastStatueVx = NaN;
+let _lastStatueVz = NaN;
+
+export function updateStatueVisibility(vx, vz, force = false) {
+  if (!Number.isFinite(vx) || !Number.isFinite(vz) || _culledStatues.length === 0) return;
+  if (!force && Number.isFinite(_lastStatueVx) && (vx - _lastStatueVx) ** 2 + (vz - _lastStatueVz) ** 2 < 256) {
+    return;
+  }
+  _lastStatueVx = vx;
+  _lastStatueVz = vz;
+  for (let i = 0; i < _culledStatues.length; i++) {
+    const s = _culledStatues[i];
+    if (!s.socket) continue;
+    const dx = s.wx - vx;
+    const dz = s.wz - vz;
+    const vis = (dx * dx + dz * dz) <= s.maxDistSq;
+    if (s.socket.visible !== vis) s.socket.visible = vis;
+  }
+}
 
 function yieldNextFrame() {
   if (typeof window === 'undefined') return Promise.resolve();
@@ -98,8 +119,11 @@ function upgradeStatueMaterial(srcMat) {
     srcMat.map.anisotropy = 4;
     srcMat.map.needsUpdate = true;
   }
+  const hasMap = Boolean(srcMat.map);
+  const hasNorm = Boolean(srcMat.normalMap);
   const hasRough = Boolean(srcMat.roughnessMap);
   const hasMetal = Boolean(srcMat.metalnessMap);
+  const hasAo = Boolean(srcMat.aoMap);
   const mat = new SongStandardNodeMaterial({
     color: srcMat.color ? srcMat.color.clone() : new THREE.Color(0xffffff),
     map: srcMat.map || null,
@@ -111,13 +135,53 @@ function upgradeStatueMaterial(srcMat) {
     metalness: hasMetal ? (srcMat.metalness ?? 1.0) : Math.min(0.45, srcMat.metalness ?? 0.12),
     roughness: hasRough ? (srcMat.roughness ?? 1.0) : Math.max(0.32, Math.min(0.85, srcMat.roughness ?? 0.56)),
     // 室内殿堂光线偏柔，给予微弱自发光漫反射托底（0.09），令神像面容金装在殿内烛火下层次通透不发黑！
-    emissive: srcMat.map ? new THREE.Color(0xffffff) : new THREE.Color(0x000000),
+    emissive: hasMap ? new THREE.Color(0xffffff) : new THREE.Color(0x000000),
     emissiveMap: srcMat.map || null,
-    emissiveIntensity: srcMat.map ? 0.09 : 0.0,
+    emissiveIntensity: hasMap ? 0.09 : 0.0,
     side: THREE.FrontSide,
   });
+  mat.customProgramCacheKey = () => `statue-pbr-${hasMap ? 1 : 0}${hasNorm ? 1 : 0}${hasRough ? 1 : 0}${hasMetal ? 1 : 0}${hasAo ? 1 : 0}`;
   mat.needsUpdate = true;
   return mat;
+}
+
+export function createStatueWarmupGroup(dummyTex, dummyNormTex) {
+  const g = new THREE.Group();
+  g.name = 'async-warmup-statues';
+  const makeIdxGeo = (idx32 = false) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0], 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2));
+    geo.setIndex(idx32 ? new THREE.Uint32BufferAttribute([0, 1, 2], 1) : [0, 1, 2]);
+    return geo;
+  };
+  const fullMat = upgradeStatueMaterial({
+    color: new THREE.Color(0xffffff),
+    map: dummyTex,
+    normalMap: dummyNormTex,
+    roughnessMap: dummyTex,
+    metalnessMap: dummyTex,
+  });
+  const m32 = new THREE.Mesh(makeIdxGeo(true), fullMat);
+  m32.castShadow = false;
+  m32.receiveShadow = true;
+  m32.frustumCulled = false;
+  const m16 = new THREE.Mesh(makeIdxGeo(false), fullMat);
+  m16.castShadow = false;
+  m16.receiveShadow = true;
+  m16.frustumCulled = false;
+  const liteMat = upgradeStatueMaterial({
+    color: new THREE.Color(0xffffff),
+    map: dummyTex,
+    normalMap: dummyNormTex,
+  });
+  const mLite = new THREE.Mesh(makeIdxGeo(false), liteMat);
+  mLite.castShadow = false;
+  mLite.receiveShadow = true;
+  mLite.frustumCulled = false;
+  g.add(m32, m16, mLite);
+  return g;
 }
 
 export function loadSongStatueAsset(key) {
@@ -181,7 +245,9 @@ export function loadSongStatueAsset(key) {
             template.add(root);
 
             await yieldNextFrame();
-            await precompileObjectAsync(template);
+            await downscaleMaterialTextures(root, { mapMax: 768, normMax: 512, ormMax: 256 });
+    await yieldNextFrame();
+    await precompileObjectAsync(template);
             await yieldNextFrame();
             resolve({
               key,
@@ -218,6 +284,8 @@ export function loadSongStatueAsset(key) {
  *   - fallbackGroup 全子树标记 noConsolidate + keepEmpty，确保占位程序化神像绝不被烘烤进合批块；
  *   - 异步挂载完毕后主动刷新 socket/inst 世界矩阵（无视外层 freezeStaticSubtree 冻结），并彻底移除占位组零多余 Draw Call！
  */
+let _statueMountQueue = Promise.resolve();
+
 export function mountSongSculptedStatue(parent, {
   key,
   pos = [0, 0, 0],
@@ -251,39 +319,57 @@ export function mountSongSculptedStatue(parent, {
   parent.add(socket);
 
   loadSongStatueAsset(key).then(asset => {
-    if (!asset) {
-      mountStats.failed++;
-      return;
-    }
-    let sc = targetHeight;
-    if (maxWidth && asset.dims.x > 0.05) {
-      sc = Math.min(sc, maxWidth / asset.dims.x);
-    }
-    if (maxDepth && asset.dims.z > 0.05) {
-      sc = Math.min(sc, maxDepth / asset.dims.z);
-    }
-    const inst = asset.template.clone(true);
-    inst.scale.setScalar(sc);
-    if (castShadow || !frustumCulled) {
+    _statueMountQueue = _statueMountQueue.then(async () => {
+      if (!asset) {
+        mountStats.failed++;
+        return;
+      }
+      await new Promise(r => setTimeout(r, 0));
+      let sc = targetHeight;
+      if (maxWidth && asset.dims.x > 0.05) {
+        sc = Math.min(sc, maxWidth / asset.dims.x);
+      }
+      if (maxDepth && asset.dims.z > 0.05) {
+        sc = Math.min(sc, maxDepth / asset.dims.z);
+      }
+      const inst = asset.template.clone(true);
+      inst.scale.setScalar(sc);
       inst.traverse(o => {
         if (!o.isMesh) return;
         if (castShadow) o.castShadow = true;
         if (!frustumCulled) o.frustumCulled = false;
+        o.matrixAutoUpdate = false;
+        o.matrixWorldAutoUpdate = false;
       });
-    }
-    inst.updateMatrix();
-    socket.add(inst);
-    // 兼容外层静态合批后的 freezeStaticSubtree：强制自顶向下结算 socket 与 inst 世界矩阵！
-    socket.updateMatrix();
-    socket.updateWorldMatrix(true, false);
-    THREE.Object3D.prototype.updateMatrixWorld.call(inst, true);
+      inst.updateMatrix();
+      inst.matrixAutoUpdate = false;
+      inst.matrixWorldAutoUpdate = false;
+      socket.add(inst);
+      // 兼容外层静态合批后的 freezeStaticSubtree：强制自顶向下结算 socket 与 inst 世界矩阵！
+      socket.updateMatrix();
+      socket.updateWorldMatrix(true, false);
+      THREE.Object3D.prototype.updateMatrixWorld.call(inst, true);
 
-    if (fallbackGroup) {
-      fallbackGroup.visible = false;
-      fallbackGroup.parent?.remove(fallbackGroup);
-    }
-    mountStats.mounted++;
-    mountStats.byKey[key] = (mountStats.byKey[key] || 0) + 1;
+      if (sc <= 12) {
+        socket.getWorldPosition(_tmpStatuePos);
+        const maxDist = 260;
+        const entry = { socket, wx: _tmpStatuePos.x, wz: _tmpStatuePos.z, maxDistSq: maxDist * maxDist };
+        _culledStatues.push(entry);
+        if (Number.isFinite(_lastStatueVx)) {
+          const dx = entry.wx - _lastStatueVx;
+          const dz = entry.wz - _lastStatueVz;
+          socket.visible = (dx * dx + dz * dz) <= entry.maxDistSq;
+        }
+      }
+
+      if (fallbackGroup) {
+        fallbackGroup.visible = false;
+        fallbackGroup.parent?.remove(fallbackGroup);
+        fallbackGroup.traverse(o => { if (o.isMesh) o.geometry?.dispose?.(); });
+      }
+      mountStats.mounted++;
+      mountStats.byKey[key] = (mountStats.byKey[key] || 0) + 1;
+    }).catch(() => {});
   });
 
   return socket;

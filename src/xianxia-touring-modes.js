@@ -1605,7 +1605,7 @@ export function createXianxiaTouringController({
       p.position[1] = sy;
       p.position[2] = cz;
       p.yaw = bestYaw;
-      p.pitch = 0;
+      p.pitch = THREE.MathUtils.clamp(Number.isFinite(p.pitch) ? p.pitch : 0, -0.85, 0.85);
       p.bank = 0;
       p.velocity = [Math.sin(bestYaw) * carriageSpeed, 0, -Math.cos(bestYaw) * carriageSpeed];
       p.speed = carriageSpeed;
@@ -1617,7 +1617,7 @@ export function createXianxiaTouringController({
       carriageAsset.root.rotation.set(0, -bestYaw, 0, 'YXZ');
 
       if (!silent) {
-        onToast('彩棚香车已备 · 坐乘游汴（W/S 策马进退 · A/D 驭缰 · Shift 疾驰 · 空格自动巡城 · V 切车内/车外视角 · C 下车）', 4.4);
+        onToast('彩棚香车已备 · 坐乘游汴（鼠标拖拽视角 · W/S 策马进退 · A/D 驭缰 · Shift 疾驰 · 空格自动巡城 · V 切视角 · C 下车）', 4.4);
       }
       emitMode();
       return true;
@@ -1689,7 +1689,7 @@ export function createXianxiaTouringController({
       p.position[2] = lz;
       p.velocity = [0, 0, 0];
       p.speed = 0;
-      p.pitch = 0;
+      p.pitch = THREE.MathUtils.clamp(Number.isFinite(p.pitch) ? p.pitch : 0, -0.85, 0.85);
       p.bank = 0;
       p.boosting = false;
       sim.forwardSpeed = 0;
@@ -1706,8 +1706,8 @@ export function createXianxiaTouringController({
       if (!silent) {
         onToast(
           waterWalking
-            ? `踏水凌波 · 轻功浮行水面（WASD 凌波飞渡 · Shift 疾渡 · B 召舟 · ${flightKeyHint} 御剑）`
-            : `收剑落地 · 徒步漫游（WASD 行走 · Shift 疾步 · 空格跳跃 · 步入江面自动踏水凌波）`,
+            ? `踏水凌波 · 轻功浮行水面（鼠标拖拽视角 · WASD 凌波飞渡 · Shift 疾渡 · B 召舟 · ${flightKeyHint} 御剑）`
+            : `收剑落地 · 徒步漫游（鼠标拖拽视角 · WASD 行走 · Shift 疾步 · 空格跳跃 · ${flightKeyHint} 御剑）`,
           3.6,
         );
       }
@@ -1768,7 +1768,7 @@ export function createXianxiaTouringController({
       p.position[1] = wy + 0.226;
       p.position[2] = bz;
       p.yaw = bestYaw;
-      p.pitch = 0;
+      p.pitch = THREE.MathUtils.clamp(Number.isFinite(p.pitch) ? p.pitch : 0, -0.85, 0.85);
       p.bank = 0;
       p.velocity = [Math.sin(bestYaw) * boatSpeed, 0, -Math.cos(bestYaw) * boatSpeed];
       p.speed = boatSpeed;
@@ -1782,7 +1782,7 @@ export function createXianxiaTouringController({
       }
 
       if (!silent) {
-        onToast('青篷仙舟已渡 · 泛舟游江（W/S 进退 · A/D 掌舵 · Shift 仙风催舟 · 空格随波自流 · B 收舟御剑）', 4.0);
+        onToast('青篷仙舟已渡 · 泛舟游江（鼠标拖拽视角 · W/S 进退 · A/D 掌舵 · Shift 仙风催舟 · 空格随波自流 · B 收舟御剑）', 4.0);
       }
       emitMode();
       return true;
@@ -1831,11 +1831,11 @@ export function createXianxiaTouringController({
       const turnRate = waterWalking ? 2.15 : 2.05;
       p.yaw += turn * turnRate * dt;
       p.yaw = Math.atan2(Math.sin(p.yaw), Math.cos(p.yaw));
-      p.pitch = THREE.MathUtils.clamp(
-        p.pitch + (pitchInput * 0.55 - p.pitch) * (1 - Math.exp(-5.5 * dt)),
-        -0.60,
-        0.58,
-      );
+      if (Math.abs(pitchInput) > 1e-4) {
+        p.pitch = THREE.MathUtils.clamp(p.pitch + pitchInput * 1.35 * dt, -0.85, 0.85);
+      } else {
+        p.pitch = THREE.MathUtils.clamp(p.pitch, -0.85, 0.85);
+      }
 
       const fx = Math.sin(p.yaw), fz = -Math.cos(p.yaw);
       const rx = Math.cos(p.yaw), rz = Math.sin(p.yaw);
@@ -2131,11 +2131,11 @@ export function createXianxiaTouringController({
       boatYawVel += (targetYawVel - boatYawVel) * (1 - Math.exp(-2.2 * dt));
       p.yaw += boatYawVel * dt;
       p.yaw = Math.atan2(Math.sin(p.yaw), Math.cos(p.yaw));
-      p.pitch = THREE.MathUtils.clamp(
-        p.pitch + (pitchInput * 0.35 - p.pitch) * (1 - Math.exp(-4.0 * dt)),
-        -0.38,
-        0.42,
-      );
+      if (Math.abs(pitchInput) > 1e-4) {
+        p.pitch = THREE.MathUtils.clamp(p.pitch + pitchInput * 1.15 * dt, -0.85, 0.85);
+      } else {
+        p.pitch = THREE.MathUtils.clamp(p.pitch, -0.85, 0.85);
+      }
 
       // 诗意摇橹慢航手感（常速 3.1 m/s ≈ 11 km/h 悠然画舫、顺风催橹 5.4 m/s、随波自流 2.2 m/s，长惯性水阻缓启缓停！）
       const boatScale = THREE.MathUtils.clamp(speedScale, 0.85, 1.15);
@@ -2184,7 +2184,7 @@ export function createXianxiaTouringController({
           boatSpeed *= 0.45;
           if (boatAutoCruise) p.yaw += 0.65 * dt;
           if (bankToastCooldown <= 0 && !boatAutoCruise) {
-            onToast('前方近岸或桥墩，请拨舵转向或按 F 登岸漫步', 2.2);
+            onToast(`前方近岸或桥墩，请拨舵转向或按 ${flightKeyHint} 登岸漫步`, 2.2);
             bankToastCooldown = 4.2;
           }
         }
@@ -2293,11 +2293,11 @@ export function createXianxiaTouringController({
       const steerRate = 1.62 * (0.78 + 0.22 * Math.min(1, Math.abs(carriageSpeed) / 7.5));
       p.yaw += turn * steerRate * dt;
       p.yaw = Math.atan2(Math.sin(p.yaw), Math.cos(p.yaw));
-      p.pitch = THREE.MathUtils.clamp(
-        p.pitch + (pitchInput * 0.42 - p.pitch) * (1 - Math.exp(-5.0 * dt)),
-        -0.36,
-        0.44,
-      );
+      if (Math.abs(pitchInput) > 1e-4) {
+        p.pitch = THREE.MathUtils.clamp(p.pitch + pitchInput * 1.15 * dt, -0.85, 0.85);
+      } else {
+        p.pitch = THREE.MathUtils.clamp(p.pitch, -0.85, 0.85);
+      }
 
       let targetSpeed = 0;
       if (forward > 0.05) {
@@ -2557,19 +2557,19 @@ export function createXianxiaTouringController({
   function getCameraParams(cameraMode) {
     if (mode === 'carriage') {
       // 车厢坐乘第一人称视角：端坐锦榻正中，透过雕花门额、金丝束带锦帷、执缰车夫与双股牛皮缰绳直视《五马图》骏马与东京街景！
-      if (cameraMode === 'first') return { eyeOffsetFwd: -0.22, eyeHeight: 1.66, fov: 66 };
+      if (cameraMode === 'first') return { eyeOffsetFwd: -0.22, eyeHeight: 1.66, dist: 7.8, height: 3.10, sideOff: 0, lookUp: 1.48, fov: 66 };
       if (cameraMode === 'side') return { dist: 4.8, height: 2.15, sideOff: 5.8, lookUp: 1.35, fov: 58 };
       if (cameraMode === 'aerial') return { dist: 14.0, height: 10.2, sideOff: 0, lookUp: 1.2, fov: 56 };
       return { dist: 7.8, height: 3.10, sideOff: 0, lookUp: 1.48, fov: 60 };
     }
     if (mode === 'boat') {
-      if (cameraMode === 'first') return { eyeOffsetFwd: 2.05, eyeHeight: 1.74, fov: 68 };
+      if (cameraMode === 'first') return { eyeOffsetFwd: 2.05, eyeHeight: 1.74, dist: 9.4, height: 3.55, sideOff: 0, lookUp: 1.35, fov: 68 };
       if (cameraMode === 'side') return { dist: 8.6, height: 3.0, sideOff: 7.4, lookUp: 1.2, fov: 60 };
       if (cameraMode === 'aerial') return { dist: 16.0, height: 11.5, sideOff: 0, lookUp: 1.0, fov: 56 };
       return { dist: 9.4, height: 3.55, sideOff: 0, lookUp: 1.35, fov: 62 };
     }
     if (mode === 'walk') {
-      if (cameraMode === 'first') return { eyeOffsetFwd: 0.24, eyeHeight: 1.72, fov: 66 };
+      if (cameraMode === 'first') return { eyeOffsetFwd: 0.24, eyeHeight: 1.72, dist: 5.2, height: 2.30, sideOff: 0, lookUp: 1.42, fov: 66 };
       if (cameraMode === 'side') return { dist: 5.2, height: 2.1, sideOff: 4.5, lookUp: 1.4, fov: 60 };
       if (cameraMode === 'aerial') return { dist: 11.5, height: 8.5, sideOff: 0, lookUp: 1.2, fov: 56 };
       return { dist: 5.2, height: 2.30, sideOff: 0, lookUp: 1.42, fov: 62 };
