@@ -914,6 +914,144 @@ function buildSculptedDaoistDeity(parent, craft, cx, floorY, tz, {
   addPart(parent, new THREE.TorusGeometry(0.42 * s, 0.032 * s, 6, 18), im.gold, [cx, headY + 0.04 * s, haloZ + 0.05 * s]);
 }
 
+function addTaijiBaguaFloorGeometries({
+  cx = 0,
+  y = 0,
+  cz = 0,
+  radius = 1.68,
+  height = 0.022,
+  rimMargin = 0.34,
+  rotY = Math.PI * 0.5,
+  yangHex = 0xf3ecda,
+  yinHex = 0x1d3442,
+  goldHex = 0xd8a83c,
+  rimHex = 0xcbb98d,
+  withOctagonRim = true,
+  withBagua = true,
+} = {}) {
+  const out = [];
+  const R = radius;
+  const r = R * 0.5;
+  const eyeR = R * 0.145;
+  const extrudeOpts = { depth: height, bevelEnabled: false, curveSegments: 24 };
+
+  // 1) 阳鱼（右侧半圆 + 上端凸圆首 + 阳中阴眼镂空孔）
+  const yangShape = new THREE.Shape();
+  yangShape.moveTo(0, R);
+  yangShape.absarc(0, 0, R, Math.PI * 0.5, -Math.PI * 0.5, true);
+  yangShape.absarc(0, -r, r, -Math.PI * 0.5, Math.PI * 0.5, false);
+  yangShape.absarc(0, r, r, -Math.PI * 0.5, Math.PI * 0.5, true);
+  const yangHole = new THREE.Path();
+  yangHole.absarc(0, r, eyeR, 0, Math.PI * 2, true);
+  yangShape.holes.push(yangHole);
+  const yangGeo = new THREE.ExtrudeGeometry(yangShape, extrudeOpts);
+  yangGeo.rotateX(-Math.PI * 0.5);
+  if (rotY) yangGeo.rotateY(rotY);
+  out.push({ geo: yangGeo, hex: yangHex, pos: [cx, y, cz] });
+
+  // 2) 阴鱼（左侧半圆 + 下端凸圆首 + 阴中阳眼镂空孔）
+  const yinShape = new THREE.Shape();
+  yinShape.moveTo(0, -R);
+  yinShape.absarc(0, 0, R, -Math.PI * 0.5, Math.PI * 0.5, true);
+  yinShape.absarc(0, r, r, Math.PI * 0.5, -Math.PI * 0.5, false);
+  yinShape.absarc(0, -r, r, Math.PI * 0.5, -Math.PI * 0.5, true);
+  const yinHole = new THREE.Path();
+  yinHole.absarc(0, -r, eyeR, 0, Math.PI * 2, true);
+  yinShape.holes.push(yinHole);
+  const yinGeo = new THREE.ExtrudeGeometry(yinShape, extrudeOpts);
+  yinGeo.rotateX(-Math.PI * 0.5);
+  if (rotY) yinGeo.rotateY(rotY);
+  out.push({ geo: yinGeo, hex: yinHex, pos: [cx, y, cz] });
+
+  // 3) 阴阳鱼眼（严格嵌入孔位并等高，零共面 Z-fighting）
+  const cosR = Math.cos(rotY);
+  const sinR = Math.sin(rotY);
+  const toWorldOffset = (sx, sy) => [sx * cosR - sy * sinR, -sx * sinR - sy * cosR];
+  const [yx, yz] = toWorldOffset(0, r);
+  const [nx, nz] = toWorldOffset(0, -r);
+  out.push({
+    geo: new THREE.CylinderGeometry(eyeR * 0.985, eyeR * 0.985, height, 18),
+    hex: yinHex,
+    pos: [cx + yx, y + height * 0.5, cz + yz],
+  });
+  out.push({
+    geo: new THREE.CylinderGeometry(eyeR * 0.985, eyeR * 0.985, height, 18),
+    hex: yangHex,
+    pos: [cx + nx, y + height * 0.5, cz + nz],
+  });
+
+  // 4) 环绕铜金圆框与八角玄石台座（微低于太极表面 6mm，稳托无穿插）
+  const ringShape = new THREE.Shape();
+  ringShape.absarc(0, 0, R + 0.045, 0, Math.PI * 2, false);
+  const ringHole = new THREE.Path();
+  ringHole.absarc(0, 0, R * 0.996, 0, Math.PI * 2, true);
+  ringShape.holes.push(ringHole);
+  const ringGeo = new THREE.ExtrudeGeometry(ringShape, { depth: height * 0.9, bevelEnabled: false, curveSegments: 32 });
+  ringGeo.rotateX(-Math.PI * 0.5);
+  out.push({ geo: ringGeo, hex: goldHex, pos: [cx, y, cz] });
+
+  if (withOctagonRim) {
+    const octH = 0.024;
+    const octR = R + rimMargin;
+    const octRim = new THREE.CylinderGeometry(octR, octR + 0.04, octH, 8);
+    octRim.rotateY(Math.PI / 8);
+    out.push({ geo: octRim, hex: rimHex, pos: [cx, y - octH * 0.5 + 0.002, cz] });
+  }
+
+  if (withBagua) {
+    // 传统八方三爻卦象浮雕（乾 7 -> 坤 0，绕太极外圈均布）
+    const barW = Math.max(0.24, R * 0.24);
+    const barD = Math.max(0.032, R * 0.025);
+    const barH = 0.010;
+    const gapW = barW * 0.16;
+    const halfSegW = (barW - gapW) * 0.5;
+    for (let k = 0; k < 8; k++) {
+      const ang = (k / 8) * Math.PI * 2;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      for (let line = 0; line < 3; line++) {
+        const distR = R + 0.085 + line * (barD * 1.9);
+        const broken = ((k >> line) & 1) === 1;
+        if (broken) {
+          for (const side of [-1, 1]) {
+            const offT = side * (halfSegW * 0.5 + gapW * 0.5);
+            const gSeg = new THREE.BoxGeometry(halfSegW, barH, barD);
+            gSeg.rotateY(ang);
+            out.push({
+              geo: gSeg,
+              hex: yinHex,
+              pos: [cx + Math.sin(ang) * distR + ca * offT, y + barH * 0.5 + 0.002, cz + Math.cos(ang) * distR - sa * offT],
+            });
+          }
+        } else {
+          const gSolid = new THREE.BoxGeometry(barW, barH, barD);
+          gSolid.rotateY(ang);
+          out.push({
+            geo: gSolid,
+            hex: yinHex,
+            pos: [cx + Math.sin(ang) * distR, y + barH * 0.5 + 0.002, cz + Math.cos(ang) * distR],
+          });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+export function createTaijiBaguaFloorMesh(opts = {}) {
+  const parts = addTaijiBaguaFloorGeometries(opts);
+  const geos = parts.map(p => prepareColoredGeo(p.geo, p.hex, p.pos, null, null));
+  const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
+  if (geos.length > 1) {
+    for (let i = 0; i < geos.length; i++) geos[i].dispose();
+  }
+  const im = getSongInteriorMaterials();
+  const mesh = new THREE.Mesh(merged, im.craft);
+  mesh.name = 'taiji-bagua-floor';
+  mesh.castShadow = false;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
 export function furnishDaoistSanqingHall(parent, {
   cx = 0,
   floorY = 1.6,
@@ -938,13 +1076,21 @@ export function furnishDaoistSanqingHall(parent, {
   // 1) 青石殿地 + 殿心汉白玉青碧太极八卦星阵地雕 + 玄青鎏金道毯 + 八卦藻井天花
   addPart(g, new THREE.BoxGeometry(width - 0.3, 0.06, depth - 0.3), im.bluestone, [cx, floorY + 0.02, cz]);
   const taijiZ = cz + depth * 0.19;
-  const taijiR = Math.min(2.15, depth * 0.20);
-  craft.cyl(taijiR + 0.24, taijiR + 0.24, 0.03, [cx, floorY + 0.055, taijiZ], 0xd8a83c, 8);
-  craft.cyl(taijiR, taijiR, 0.04, [cx, floorY + 0.062, taijiZ], 0xede6d2, 24);
-  craft.cyl(taijiR * 0.5, taijiR * 0.5, 0.048, [cx - taijiR * 0.32, floorY + 0.066, taijiZ], 0x203846, 16);
-  craft.cyl(taijiR * 0.5, taijiR * 0.5, 0.048, [cx + taijiR * 0.32, floorY + 0.066, taijiZ], 0xf3ecda, 16);
-  craft.cyl(taijiR * 0.16, taijiR * 0.16, 0.056, [cx - taijiR * 0.32, floorY + 0.070, taijiZ], 0xf3ecda, 10);
-  craft.cyl(taijiR * 0.16, taijiR * 0.16, 0.056, [cx + taijiR * 0.32, floorY + 0.070, taijiZ], 0x203846, 10);
+  const taijiR = Math.min(2.05, depth * 0.185);
+  const taijiParts = addTaijiBaguaFloorGeometries({
+    cx,
+    y: floorY + 0.054,
+    cz: taijiZ,
+    radius: taijiR,
+    height: 0.020,
+    rimMargin: 0.34,
+    rotY: Math.PI * 0.5,
+    withOctagonRim: true,
+    withBagua: true,
+  });
+  for (let ti = 0; ti < taijiParts.length; ti++) {
+    craft.custom(taijiParts[ti].geo, taijiParts[ti].pos, taijiParts[ti].hex);
+  }
   addCofferedCeiling(g, cx, floorY + height - 0.16, cz, width, depth, true);
 
   // 宏阔殿堂内朱漆金柱（防穿模！）

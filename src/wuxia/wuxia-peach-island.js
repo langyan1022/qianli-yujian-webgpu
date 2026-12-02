@@ -21,6 +21,7 @@ import {
   addBatteredBrickBlock,
 } from '../song-city-wall-kit.js';
 import { createOctagonalCurvedRoofGeometry } from '../song-pagoda.js';
+import { createTaijiBaguaFloorMesh } from '../song-interiors.js';
 import { buildSongFigure, buildAnimatedSongWalker } from '../song-creatures.js';
 import { buildSongGentryManor, buildRuralLandlordEstate, getSongCityLandmarkMaterials } from '../song-city-landmarks.js';
 import {
@@ -150,12 +151,21 @@ export function buildPeachBlossomIsland({
     stepMat: km.bluestone,
     railMat: wm.baguaJade,
   });
-  const innerTaiji = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 7.4, 0.16, 28), wm.yangLightStone);
-  innerTaiji.position.y = 0.66;
-  altar.add(innerTaiji);
-  const yinHalf = new THREE.Mesh(new THREE.CylinderGeometry(7.16, 7.16, 0.18, 18, 1, false, 0, Math.PI), wm.yinDarkStone);
-  yinHalf.position.y = 0.67;
-  altar.add(yinHalf);
+  const peachTaiji = createTaijiBaguaFloorMesh({
+    cx: 0,
+    y: 0.58,
+    cz: 0,
+    radius: 7.2,
+    height: 0.16,
+    rimMargin: 0,
+    rotY: Math.PI * 0.5,
+    yangHex: 0xeee9da,
+    yinHex: 0x223842,
+    goldHex: 0x5c8c78,
+    withOctagonRim: false,
+    withBagua: false,
+  });
+  altar.add(peachTaiji);
   for (let k = 0; k < 8; k++) {
     const a = (k / 8) * TAU;
     for (let bar = 0; bar < 3; bar++) {

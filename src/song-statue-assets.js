@@ -62,7 +62,21 @@ export const SONG_STATUE_MANIFEST = Object.freeze({
 
 const statueCache = new Map();
 const mountStats = { requested: 0, mounted: 0, failed: 0, byKey: {}, lastError: null };
-let statueLoadChain = Promise.resolve();
+let _precompileChain = Promise.resolve();
+let _activeLoads = 0;
+const _loadWaiters = [];
+function acquireLoadSlot() {
+  if (_activeLoads < 2) {
+    _activeLoads++;
+    return Promise.resolve();
+  }
+  return new Promise(res => _loadWaiters.push(res));
+}
+function releaseLoadSlot() {
+  const next = _loadWaiters.shift();
+  if (next) next();
+  else _activeLoads = Math.max(0, _activeLoads - 1);
+}
 const _culledStatues = [];
 const _tmpStatuePos = new THREE.Vector3();
 let _lastStatueVx = NaN;
@@ -190,89 +204,85 @@ export function loadSongStatueAsset(key) {
   if (!spec) return Promise.resolve(null);
   if (statueCache.has(key)) return statueCache.get(key);
 
-  // 逐帧串行队列 + 遵循主世界启动闸门：避免 10 尊高精 Draco+WebP PBR 雕像在开屏期抢占 createWorld 与 WebGPU precompile 队列！
-  const p = statueLoadChain.then(async () => {
+  const p = (async () => {
     await waitForAsyncBootGate();
-    await yieldNextFrame();
-    return new Promise(resolve => {
-      const loader = createSongGLTFLoader();
-      loader.load(
-        spec.url,
-        async gltf => {
-          try {
-            const root = gltf.scene || gltf.scenes?.[0];
-            if (!root) {
-              mountStats.lastError = `empty-gltf:${key}`;
-              resolve(null);
-              return;
-            }
-            root.updateMatrixWorld(true);
-            const box = new THREE.Box3().setFromObject(root);
-            const size = new THREE.Vector3();
-            const center = new THREE.Vector3();
-            box.getSize(size);
-            box.getCenter(center);
+    await acquireLoadSlot();
+    try {
+      await yieldNextFrame();
+      const rawAsset = await new Promise(resolve => {
+        const loader = createSongGLTFLoader();
+        loader.load(
+          spec.url,
+          gltf => resolve({ ok: true, gltf }),
+          undefined,
+          err => resolve({ ok: false, err }),
+        );
+      });
+      if (!rawAsset.ok) {
+        mountStats.lastError = `load:${key}:${rawAsset.err?.message || rawAsset.err}`;
+        return null;
+      }
+      const root = rawAsset.gltf.scene || rawAsset.gltf.scenes?.[0];
+      if (!root) {
+        mountStats.lastError = `empty-gltf:${key}`;
+        return null;
+      }
+      root.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(root);
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
 
-            const invH = size.y > 1e-4 ? (1.0 / size.y) : 1.0;
-            let meshCount = 0;
-            root.traverse(obj => {
-              if (!obj.isMesh || !obj.geometry) return;
-              if (!obj.geometry.attributes.normal) obj.geometry.computeVertexNormals();
-              obj.material = Array.isArray(obj.material)
-                ? obj.material.map(upgradeStatueMaterial)
-                : upgradeStatueMaterial(obj.material);
-              obj.castShadow = false;
-              obj.receiveShadow = true;
-              obj.userData.noConsolidate = true;
-              meshCount++;
-            });
+      const invH = size.y > 1e-4 ? (1.0 / size.y) : 1.0;
+      let meshCount = 0;
+      root.traverse(obj => {
+        if (!obj.isMesh || !obj.geometry) return;
+        if (!obj.geometry.attributes.normal) obj.geometry.computeVertexNormals();
+        obj.material = Array.isArray(obj.material)
+          ? obj.material.map(upgradeStatueMaterial)
+          : upgradeStatueMaterial(obj.material);
+        obj.castShadow = false;
+        obj.receiveShadow = true;
+        obj.userData.noConsolidate = true;
+        meshCount++;
+      });
+      if (!meshCount) {
+        mountStats.lastError = `no-mesh:${key}`;
+        return null;
+      }
 
-            if (!meshCount) {
-              mountStats.lastError = `no-mesh:${key}`;
-              resolve(null);
-              return;
-            }
-
-            const template = new THREE.Group();
-            template.name = `statue-template-${key}`;
-            root.scale.multiplyScalar(invH);
-            root.position.set(
-              -center.x * invH,
-              -box.min.y * invH,
-              -center.z * invH,
-            );
-            root.updateMatrix();
-            template.add(root);
-
-            await yieldNextFrame();
-            await downscaleMaterialTextures(root, { mapMax: 768, normMax: 512, ormMax: 256 });
-    await yieldNextFrame();
-    await precompileObjectAsync(template);
-            await yieldNextFrame();
-            resolve({
-              key,
-              template,
-              dims: {
-                x: size.x * invH,
-                y: 1.0,
-                z: size.z * invH,
-              },
-            });
-          } catch (err) {
-            mountStats.lastError = `parse:${key}:${err?.message || err}`;
-            resolve(null);
-          }
-        },
-        undefined,
-        err => {
-          mountStats.lastError = `load:${key}:${err?.message || err}`;
-          resolve(null);
-        },
+      const template = new THREE.Group();
+      template.name = `statue-template-${key}`;
+      root.scale.multiplyScalar(invH);
+      root.position.set(
+        -center.x * invH,
+        -box.min.y * invH,
+        -center.z * invH,
       );
-    });
-  });
+      root.updateMatrix();
+      template.add(root);
 
-  statueLoadChain = p.catch(() => {});
+      await downscaleMaterialTextures(root, { mapMax: 768, normMax: 512, ormMax: 256 });
+      await yieldNextFrame();
+      await (_precompileChain = _precompileChain.then(() => precompileObjectAsync(template)).catch(() => {}));
+      return {
+        key,
+        template,
+        dims: {
+          x: size.x * invH,
+          y: 1.0,
+          z: size.z * invH,
+        },
+      };
+    } catch (err) {
+      mountStats.lastError = `parse:${key}:${err?.message || err}`;
+      return null;
+    } finally {
+      releaseLoadSlot();
+    }
+  })();
+
   statueCache.set(key, p);
   return p;
 }
@@ -282,9 +292,27 @@ export function loadSongStatueAsset(key) {
  * 严防静态合批与空组裁剪吞噬：
  *   - socket 标记 keepEmpty + noConsolidate，避免 consolidate() / consolidateGroupByMaterial() 删除空挂点；
  *   - fallbackGroup 全子树标记 noConsolidate + keepEmpty，确保占位程序化神像绝不被烘烤进合批块；
- *   - 异步挂载完毕后主动刷新 socket/inst 世界矩阵（无视外层 freezeStaticSubtree 冻结），并彻底移除占位组零多余 Draw Call！
+ *   - 异步挂载完毕后先确保 matrixWorldAutoUpdate = true 计算完整世界矩阵，再冻结静态矩阵并卸载占位组！
  */
-let _statueMountQueue = Promise.resolve();
+const _pendingStatueMounts = [];
+let _statueFlushScheduled = false;
+function scheduleStatueMountTask(fn) {
+  _pendingStatueMounts.push(fn);
+  if (_statueFlushScheduled) return;
+  _statueFlushScheduled = true;
+  const drain = () => {
+    const batch = _pendingStatueMounts.splice(0, 4);
+    for (let i = 0; i < batch.length; i++) {
+      try { batch[i](); } catch { /* ignore */ }
+    }
+    if (_pendingStatueMounts.length > 0) {
+      setTimeout(drain, 0);
+    } else {
+      _statueFlushScheduled = false;
+    }
+  };
+  setTimeout(drain, 0);
+}
 
 export function mountSongSculptedStatue(parent, {
   key,
@@ -319,12 +347,11 @@ export function mountSongSculptedStatue(parent, {
   parent.add(socket);
 
   loadSongStatueAsset(key).then(asset => {
-    _statueMountQueue = _statueMountQueue.then(async () => {
+    scheduleStatueMountTask(() => {
       if (!asset) {
         mountStats.failed++;
         return;
       }
-      await new Promise(r => setTimeout(r, 0));
       let sc = targetHeight;
       if (maxWidth && asset.dims.x > 0.05) {
         sc = Math.min(sc, maxWidth / asset.dims.x);
@@ -334,25 +361,31 @@ export function mountSongSculptedStatue(parent, {
       }
       const inst = asset.template.clone(true);
       inst.scale.setScalar(sc);
+      // 关键修复：先保持 matrixAutoUpdate / matrixWorldAutoUpdate 为 true 算出完整世界矩阵，再冻结以防全部神像留在原点 (0,0,0)！
+      socket.matrixAutoUpdate = true;
+      socket.matrixWorldAutoUpdate = true;
       inst.traverse(o => {
+        o.matrixAutoUpdate = true;
+        o.matrixWorldAutoUpdate = true;
         if (!o.isMesh) return;
         if (castShadow) o.castShadow = true;
         if (!frustumCulled) o.frustumCulled = false;
+      });
+      socket.updateMatrix();
+      inst.updateMatrix();
+      socket.add(inst);
+      socket.updateWorldMatrix(true, true);
+
+      socket.matrixAutoUpdate = false;
+      socket.matrixWorldAutoUpdate = false;
+      inst.traverse(o => {
         o.matrixAutoUpdate = false;
         o.matrixWorldAutoUpdate = false;
       });
-      inst.updateMatrix();
-      inst.matrixAutoUpdate = false;
-      inst.matrixWorldAutoUpdate = false;
-      socket.add(inst);
-      // 兼容外层静态合批后的 freezeStaticSubtree：强制自顶向下结算 socket 与 inst 世界矩阵！
-      socket.updateMatrix();
-      socket.updateWorldMatrix(true, false);
-      THREE.Object3D.prototype.updateMatrixWorld.call(inst, true);
 
       if (sc <= 12) {
         socket.getWorldPosition(_tmpStatuePos);
-        const maxDist = 260;
+        const maxDist = 340;
         const entry = { socket, wx: _tmpStatuePos.x, wz: _tmpStatuePos.z, maxDistSq: maxDist * maxDist };
         _culledStatues.push(entry);
         if (Number.isFinite(_lastStatueVx)) {
@@ -369,7 +402,7 @@ export function mountSongSculptedStatue(parent, {
       }
       mountStats.mounted++;
       mountStats.byKey[key] = (mountStats.byKey[key] || 0) + 1;
-    }).catch(() => {});
+    });
   });
 
   return socket;

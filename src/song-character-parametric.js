@@ -1160,39 +1160,41 @@ export function applyPerformanceChoreography(cloneRoot, kit, perfMode, time, see
 
   if (perfMode === 'pipa') {
     // 怀抱曲项琵琶：左手托柱按品，右手轮指拂弦！
-    const strum = Math.sin(t * 6.4);
+    const strum = Math.sin(t * 4.9) * 0.75 + Math.sin(t * 2.15) * 0.35;
     const sway = Math.sin(t * 1.6);
-    rotateBoneCharAxis(chest, cloneRoot, 0, 1, 0, sway * 0.10);
-    rotateBoneCharAxis(head, cloneRoot, 0, 0, 1, 0.10 + sway * 0.08);
-    aimBoneCharDir(cloneRoot, uL, fL, 0.56, -0.16, 0.78, 0.95);
-    aimBoneCharDir(cloneRoot, fL, hL, -0.34, 0.72, 0.56, 0.95);
-    aimBoneCharDir(cloneRoot, uR, fR, -0.32, -0.55, 0.74, 0.95);
-    aimBoneCharDir(cloneRoot, fR, hR, 0.58, 0.34 + strum * 0.28, 0.68, 0.95);
+    rotateBoneCharAxis(chest, cloneRoot, 0, 1, 0, sway * 0.12);
+    rotateBoneCharAxis(head, cloneRoot, 0, 0, 1, 0.10 + sway * 0.09);
+    aimBoneCharDir(cloneRoot, uL, fL, 0.56 + sway * 0.06, -0.16 + sway * 0.08, 0.78, 0.95);
+    aimBoneCharDir(cloneRoot, fL, hL, -0.34, 0.72 + sway * 0.10, 0.56, 0.95);
+    aimBoneCharDir(cloneRoot, uR, fR, -0.32, -0.55 + Math.cos(t * 2.15) * 0.08, 0.74, 0.95);
+    aimBoneCharDir(cloneRoot, fR, hR, 0.58 + Math.cos(t * 3.1) * 0.14, 0.34 + strum * 0.30, 0.68, 0.95);
     return;
   }
 
   if (perfMode === 'flute') {
     // 翠玉横笛：双臂右举至腮唇畔，随律幽雅摇曳（全臂随笛声轻盈起伏！）
     const sway = Math.sin(t * 1.85);
-    const breath = Math.cos(t * 3.1) * 0.08;
-    rotateBoneCharAxis(chest, cloneRoot, 0, 0, 1, sway * 0.09);
-    rotateBoneCharAxis(chest, cloneRoot, 0, 1, 0, sway * 0.14);
-    rotateBoneCharAxis(head, cloneRoot, 0, 0, 1, 0.09 + sway * 0.10);
-    aimBoneCharDir(cloneRoot, uL, fL, 0.34, 0.06 + breath, 0.92, 0.95);
-    aimBoneCharDir(cloneRoot, fL, hL, -0.58, 0.68 + breath, 0.38, 0.95);
-    aimBoneCharDir(cloneRoot, uR, fR, -0.56, 0.14 + breath * 0.8, 0.78, 0.95);
-    aimBoneCharDir(cloneRoot, fR, hR, 0.24, 0.82 + breath, 0.42, 0.95);
+    const lilt = Math.cos(t * 2.35) * 0.16;
+    const breath = Math.cos(t * 3.1) * 0.10;
+    rotateBoneCharAxis(chest, cloneRoot, 0, 0, 1, sway * 0.11);
+    rotateBoneCharAxis(chest, cloneRoot, 0, 1, 0, sway * 0.16);
+    rotateBoneCharAxis(head, cloneRoot, 0, 0, 1, 0.09 + sway * 0.12);
+    aimBoneCharDir(cloneRoot, uL, fL, 0.34 + sway * 0.12, 0.06 + breath, 0.92, 0.95);
+    aimBoneCharDir(cloneRoot, fL, hL, -0.58 + sway * 0.14, 0.68 + breath + lilt * 0.5, 0.38, 0.95);
+    aimBoneCharDir(cloneRoot, uR, fR, -0.56 + sway * 0.14, 0.14 + breath * 0.8, 0.78 + lilt * 0.4, 0.95);
+    aimBoneCharDir(cloneRoot, fR, hR, 0.24 + sway * 0.20, 0.82 + breath, 0.42 + lilt, 0.95);
     return;
   }
 
   if (perfMode === 'drum' || perfMode === 'chime') {
     // 击建鼓 / 奏编钟：双槌交替扬落叩击，意气飞扬！
-    const beatL = Math.max(0, Math.sin(t * 4.4));
-    const beatR = Math.max(0, -Math.sin(t * 4.4));
+    const beatL = Math.max(0, Math.sin(t * 3.8));
+    const beatR = Math.max(0, -Math.sin(t * 3.8));
+    const recoilR = Math.sin(t * 1.9) * 0.22;
     const torsoRot = Math.sin(t * 2.2) * 0.12;
     rotateBoneCharAxis(spine, cloneRoot, 1, 0, 0, 0.10);
     rotateBoneCharAxis(chest, cloneRoot, 0, 1, 0, torsoRot);
-    rotateBoneCharAxis(head, cloneRoot, 1, 0, 0, 0.08 + Math.abs(Math.sin(t * 4.4)) * 0.06);
+    rotateBoneCharAxis(head, cloneRoot, 1, 0, 0, 0.08 + Math.abs(Math.sin(t * 3.8)) * 0.06);
     if (perfMode === 'drum') {
       aimBoneCharDir(cloneRoot, uL, fL, 0.28, -0.35 + beatL * 0.38, 0.86, 0.95);
       aimBoneCharDir(cloneRoot, fL, hL, -0.14, 0.10 + beatL * 0.56, 0.88, 0.95);
@@ -1201,7 +1203,7 @@ export function applyPerformanceChoreography(cloneRoot, kit, perfMode, time, see
       aimBoneCharDir(cloneRoot, fL, hL, -0.20, 0.18, 0.88, 0.9);
     }
     aimBoneCharDir(cloneRoot, uR, fR, -0.28, -0.25 + beatR * 0.46, 0.86, 0.95);
-    aimBoneCharDir(cloneRoot, fR, hR, 0.10 + Math.sin(t * 1.4) * 0.16, 0.15 + beatR * 0.62, 0.86, 0.95);
+    aimBoneCharDir(cloneRoot, fR, hR, 0.10 + Math.cos(t * 2.3) * 0.22, 0.15 + beatR * 0.62 + recoilR, 0.86, 0.95);
     return;
   }
 
