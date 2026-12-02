@@ -653,25 +653,83 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     }
   };
   groundAt.isInPaddy = (px, pz, margin = 1.25) => {
-    const key = `${Math.floor(px / PADDY_CELL)},${Math.floor(pz / PADDY_CELL)}`;
-    const list = paddyBuckets.get(key);
-    if (!list) return false;
-    const mSq = margin * margin;
-    for (let i = 0; i < list.length; i++) {
-      const p = list[i];
-      if (px < p.minX - margin || px > p.maxX + margin || pz < p.minZ - margin || pz > p.maxZ + margin) continue;
-      const [a, b, c, d] = p.q;
-      if (
-        pointInTri2D(px, pz, a[0], a[1], b[0], b[1], c[0], c[1]) ||
-        pointInTri2D(px, pz, a[0], a[1], c[0], c[1], d[0], d[1])
-      ) return true;
-      if (margin > 0) {
-        if (
-          distSqToSeg2D(px, pz, a[0], a[1], b[0], b[1]) <= mSq ||
-          distSqToSeg2D(px, pz, b[0], b[1], c[0], c[1]) <= mSq ||
-          distSqToSeg2D(px, pz, c[0], c[1], d[0], d[1]) <= mSq ||
-          distSqToSeg2D(px, pz, d[0], d[1], a[0], a[1]) <= mSq
-        ) return true;
+    if (!Number.isFinite(px) || !Number.isFinite(pz)) return false;
+    const m = Math.max(0, margin);
+    const mSq = m * m;
+    const cellReach = m <= 3 ? 0 : Math.ceil((m - 3) / PADDY_CELL);
+    const baseC = Math.floor(px / PADDY_CELL);
+    const baseR = Math.floor(pz / PADDY_CELL);
+    const seen = cellReach > 0 ? new Set() : null;
+    for (let r = baseR - cellReach; r <= baseR + cellReach; r++) {
+      for (let c = baseC - cellReach; c <= baseC + cellReach; c++) {
+        const list = paddyBuckets.get(`${c},${r}`);
+        if (!list) continue;
+        for (let i = 0; i < list.length; i++) {
+          const p = list[i];
+          if (seen) {
+            if (seen.has(p)) continue;
+            seen.add(p);
+          }
+          if (px < p.minX - m || px > p.maxX + m || pz < p.minZ - m || pz > p.maxZ + m) continue;
+          const [a, b, cPt, d] = p.q;
+          if (
+            pointInTri2D(px, pz, a[0], a[1], b[0], b[1], cPt[0], cPt[1]) ||
+            pointInTri2D(px, pz, a[0], a[1], cPt[0], cPt[1], d[0], d[1])
+          ) return true;
+          if (m > 0) {
+            if (
+              distSqToSeg2D(px, pz, a[0], a[1], b[0], b[1]) <= mSq ||
+              distSqToSeg2D(px, pz, b[0], b[1], cPt[0], cPt[1]) <= mSq ||
+              distSqToSeg2D(px, pz, cPt[0], cPt[1], d[0], d[1]) <= mSq ||
+              distSqToSeg2D(px, pz, d[0], d[1], a[0], a[1]) <= mSq
+            ) return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
+  groundAt.obbOverlapsPaddy = (cx, cz, hw, hd, yaw = 0, margin = 0.6) => {
+    if (!Number.isFinite(cx) || !Number.isFinite(cz) || paddyPlots.length === 0) return false;
+    const ca = Math.cos(yaw), sa = Math.sin(yaw);
+    const rotX = (u, v) => cx + u * ca + v * sa;
+    const rotZ = (u, v) => cz - u * sa + v * ca;
+    const probeOffsets = [
+      [0, 0],
+      [-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd],
+      [0, -hd], [0, hd], [-hw, 0], [hw, 0],
+    ];
+    for (let i = 0; i < probeOffsets.length; i++) {
+      const [u, v] = probeOffsets[i];
+      if (groundAt.isInPaddy(rotX(u, v), rotZ(u, v), margin)) return true;
+    }
+    const extX = Math.abs(hw * ca) + Math.abs(hd * sa) + margin;
+    const extZ = Math.abs(hw * sa) + Math.abs(hd * ca) + margin;
+    const c0 = Math.floor((cx - extX - 3) / PADDY_CELL);
+    const c1 = Math.floor((cx + extX + 3) / PADDY_CELL);
+    const r0 = Math.floor((cz - extZ - 3) / PADDY_CELL);
+    const r1 = Math.floor((cz + extZ + 3) / PADDY_CELL);
+    const seen = new Set();
+    const limU = hw + margin, limV = hd + margin;
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const list = paddyBuckets.get(`${c},${r}`);
+        if (!list) continue;
+        for (let i = 0; i < list.length; i++) {
+          const p = list[i];
+          if (seen.has(p)) continue;
+          seen.add(p);
+          if (p.maxX < cx - extX || p.minX > cx + extX || p.maxZ < cz - extZ || p.minZ > cz + extZ) continue;
+          const pts = p.q;
+          for (let k = 0; k <= 4; k++) {
+            const wx = k === 4 ? p.cx : pts[k][0];
+            const wz = k === 4 ? p.cz : pts[k][1];
+            const dx = wx - cx, dz = wz - cz;
+            const lu = dx * ca - dz * sa;
+            const lv = dx * sa + dz * ca;
+            if (Math.abs(lu) <= limU && Math.abs(lv) <= limV) return true;
+          }
+        }
       }
     }
     return false;
@@ -2261,7 +2319,8 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
 
   const foliageTime = uniform(0);
   const worldWindPosNode = makeWorldTreeWindPositionNode();
-  mats.foliage.positionNode = worldWindPosNode;
+  // 注意：mats.foliage 会经 consolidate 合批为世界坐标静态块，绝不可注入依赖本地 positionGeometry.y 的风摆节点，
+  // 否则村舍庭院矮灌木会在合批后随世界高程横向漂移穿墙；松冠仅通过 InstancedMesh 专用材质 pineCrownMaterial 轻摆。
   const pineCrownMaterial = standard(0xffffff, {
     vertexColors: true,
     roughness: .85,
@@ -3163,6 +3222,20 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       if (waterfall.material) waterfall.update(dt);
       else waterfall.update(dt, time);
     }
+    const scoopWheels = groundAt.scoopWaterwheels;
+    if (scoopWheels && scoopWheels.length > 0 && dt > 0) {
+      const hV = Boolean(state?.player?.position);
+      const vpx = viewerPosition.x, vpz = viewerPosition.z;
+      for (let i = 0; i < scoopWheels.length; i++) {
+        const w = scoopWheels[i];
+        if (!w?.spinner) continue;
+        if (hV) {
+          const dx = w.x - vpx, dz = w.z - vpz;
+          if (dx * dx + dz * dz > 950 * 950) continue;
+        }
+        w.spinner.rotation.x = (w.spinner.rotation.x + dt * w.speed) % TAU;
+      }
+    }
     const hasViewer = Boolean(state?.player?.position);
     const activeViewer = hasViewer ? viewerPosition : null;
     const smokeHour = state?.dayNight?.hour ?? 12.0;
@@ -3608,6 +3681,7 @@ export function createCityPreview(scene, cityKey = 'yunshuo') {
   groundAt.paddyPlots = [];
   groundAt.addPaddyPlot = () => {};
   groundAt.isInPaddy = () => false;
+  groundAt.obbOverlapsPaddy = () => false;
   groundAt.isInWaterfallStream = () => false;
 
   const paddyMaterial = createMirrorPaddyMaterial(fakeTimeUniform);

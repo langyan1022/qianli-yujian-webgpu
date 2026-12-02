@@ -133,6 +133,9 @@ export function house(parent, x, z, size, mats, colliders, groundAt, angle = 0, 
   if (!isFixedWatermill && !options.allowRoadOverlap && groundAt.collisionGuard?.obbOverlapsRoad(x, z, 2.55 * size, 2.05 * size, angle, 0.16)) {
     throw new Error('房屋地基严禁侵占道路');
   }
+  if (!options.allowPaddyOverlap && groundAt.obbOverlapsPaddy?.(x, z, 2.55 * size, 2.05 * size, angle, 0.75)) {
+    throw new Error('房屋地基严禁侵占稻田');
+  }
   // 10 种北宋城乡民居形制：其中 1/2/5/6/7/8 共 6 种为姿态各异的乡野茅草屋（占默认 60%，严禁配粉白墙与青灰石块台基！），0/3/4/9 为粉墙黛瓦及小楼瓦舍（占 40%）
   const variantHash = Math.abs(Math.sin(x * .093 + z * .071) * 43758.5453) % 1;
   const variant = variantSeed ?? Math.floor(variantHash * 10);

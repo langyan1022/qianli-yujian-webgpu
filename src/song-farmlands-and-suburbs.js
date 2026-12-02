@@ -559,9 +559,11 @@ export function createSongFarmlandsAndSuburbs({
         if (groundAt.collisionGuard.obbOverlapsRoad(hx, hz, 2.72 * hSize, 2.22 * hSize, yaw, 0.35)) continue;
         if (groundAt.collisionGuard.obbOverlapsObstacle(hx, hz, 2.55 * hSize, 2.05 * hSize, yaw, 0.25, 'buildingOnly')) continue;
       }
+      if (groundAt.obbOverlapsPaddy?.(hx, hz, 2.65 * hSize, 2.15 * hSize, yaw, 0.85)) continue;
       try {
+        const skipYard = ring % 2 !== 0 || Boolean(groundAt.obbOverlapsPaddy?.(hx, hz, 5.2 * hSize, 4.8 * hSize, yaw, 0.6));
         const rec = house(root, hx, hz, hSize, mats, colliders, groundAt, yaw, 1.15, variants[(vIdx + ring) % variants.length], {
-          skipCourtyard: ring % 2 !== 0,
+          skipCourtyard: skipYard,
           courtyardScale: 0.75,
         });
         buildings.push(rec);

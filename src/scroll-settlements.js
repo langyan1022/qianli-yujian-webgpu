@@ -119,7 +119,7 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
   const nearBuilding = (x, z, pad = 6) => occupied.some(item => Math.hypot(item.x - x, item.z - z) < item.r + pad);
   const nearRoad = (x, z, pad = 4) => roadSamples.some(point => Math.hypot(point[0] - x, point[2] - z) < pad);
   const nearFixed = (x, z, pad = 0) => FIXED_EXCLUSIONS.some(([fx, fz, radius]) => Math.hypot(fx - x, fz - z) < radius + pad);
-  const blocked = (x, z, pad = 0) => nearBuilding(x, z, pad) || nearRoad(x, z, 3) || nearFixed(x, z, pad) || nearWaterfallStream(x, z, Math.max(12, pad + 6)) || corridorDistance(x, z) < 36;
+  const blocked = (x, z, pad = 0) => nearBuilding(x, z, pad) || nearRoad(x, z, 3) || nearFixed(x, z, pad) || nearWaterfallStream(x, z, Math.max(12, pad + 6)) || corridorDistance(x, z) < 36 || Boolean(groundAt.isInPaddy?.(x, z, Math.max(4.5, pad + 3)));
 
   // 严格校验船体四周都在真实深水中，绝不搁浅在滩涂或岛岸上
   function isOpenWater(x, z, radius = 5.5, maxGround = -.24) {
@@ -252,8 +252,13 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
   function placeHouse(x, z, size, angle, variantSeed, options = {}) {
     if (groundAt.collisionGuard?.obbOverlapsRoad(x, z, 2.72 * size, 2.22 * size, angle, 0.28)) return null;
     if (groundAt.collisionGuard?.obbOverlapsObstacle(x, z, 2.55 * size, 2.05 * size, angle, 0.35)) return null;
+    if (groundAt.obbOverlapsPaddy?.(x, z, 2.65 * size, 2.15 * size, angle, 0.85)) return null;
+    const yardScale = options.courtyardScale ?? 1.0;
+    const resolvedOptions = !options.skipCourtyard && groundAt.obbOverlapsPaddy?.(x, z, 5.4 * size * yardScale, 5.0 * size * yardScale, angle, 0.5)
+      ? { ...options, skipCourtyard: true }
+      : options;
     try {
-      const record = house(root, x, z, size, mats, colliders, groundAt, angle, 1.35, variantSeed, options);
+      const record = house(root, x, z, size, mats, colliders, groundAt, angle, 1.35, variantSeed, resolvedOptions);
       buildings.push(record);
       occupied.push({ x, z, r: 3.9 + 2.7 * size });
       stats.houses++;

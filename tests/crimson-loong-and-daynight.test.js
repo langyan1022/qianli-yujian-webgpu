@@ -293,8 +293,9 @@ test('翠嶂潜龙渊深藏四面崇山峻岭之中：北南东西四向皆耸�
   assert.ok(eastPeak > 135, `龙谷东侧应有千仞山壁 (>135m)，实际 ${eastPeak.toFixed(1)}m`);
 });
 
-test('大面积水田普遍配备纵横水道沟渠、圆润覆草泥埂与江岸筒车/陂塘提水设施', () => {
-  const stats = world.landscape.groundAt.paddyBeltStats ?? [];
+test('大面积水田普遍配备纵横水道沟渠、圆润覆草泥埂与江岸筒车/陂塘提水设施，且无房屋压田、筒车可转动、引水槽不横穿水面、绿植灌木不风飘穿墙', () => {
+  const { groundAt, buildings } = world.landscape;
+  const stats = groundAt.paddyBeltStats ?? [];
   const paddyBeltCount = stats.length;
   const bundMeshCount = stats.filter(s => s.hasBunds).length;
   const multiPlotBelts = stats.filter(s => s.builtPlots >= 2);
@@ -308,6 +309,42 @@ test('大面积水田普遍配备纵横水道沟渠、圆润覆草泥埂与江�
     `大面积水田应普遍配备水道沟渠 (>=90%)，实际 ${canalMeshCount}/${multiPlotBelts.length}`,
   );
   assert.ok(scoopWheelCount >= 3, `临河水田带应架设竹筒水车自大河取水入渠 (>=3)，实际 ${scoopWheelCount}`);
+
+  // 1) 严格零房屋/庭院落入水田
+  let bldInPaddy = 0;
+  for (const b of buildings) {
+    const bx = b?.group?.position?.x;
+    const bz = b?.group?.position?.z;
+    if (!Number.isFinite(bx) || !Number.isFinite(bz)) continue;
+    const pts = [[bx, bz], ...(b.footprint || []), ...(b.courtyardFootprint || [])];
+    if (pts.some(([px, pz]) => groundAt.isInPaddy(px, pz, 0))) bldInPaddy++;
+  }
+  assert.equal(bldInPaddy, 0, `全卷严禁任何房屋或庭院角点落入水田，实际 ${bldInPaddy}`);
+
+  // 2) 江岸大筒车均装配独立旋转轮盘与 YXZ 斜向流槽，且随 world.update() 真实转动
+  const scoopWheels = groundAt.scoopWaterwheels ?? [];
+  assert.ok(scoopWheels.length >= 3, `scoopWaterwheels 应包含所有临河筒车 (>=3)，实际 ${scoopWheels.length}`);
+  const w0 = scoopWheels[0];
+  const prevRot = w0.spinner.rotation.x;
+  world.update(0.5, 1.0, { player: { position: [w0.x, 2, w0.z] } });
+  assert.notEqual(w0.spinner.rotation.x, prevRot, '临河大筒车应在 world.update() 中持续旋转');
+
+  scene.traverse(obj => {
+    if (obj.name !== 'river-irrigation-waterwheel') return;
+    let hasSpinner = false;
+    let chuteBad = false;
+    obj.traverse(ch => {
+      if (ch.name === 'river-scoop-wheel-spinner') hasSpinner = true;
+      if (ch.material?.name === 'waterwheel-flow-chute') {
+        if (ch.parent?.rotation?.order !== 'YXZ') chuteBad = true;
+      }
+    });
+    assert.ok(hasSpinner, '每座临河筒车均须具备独立可旋轮体 river-scoop-wheel-spinner');
+    assert.equal(chuteBad, false, '每条引水木枧流槽均须采用 YXZ 欧拉序并斜向下注接水石池');
+  });
+
+  // 3) 静态合批灌木（mats.foliage）绝不可绑定 positionNode 风摆，以免世界坐标合批后整株飘移穿墙
+  assert.equal(world.mats.foliage.positionNode ?? null, null, '静态公用 mats.foliage 禁止绑定世界风摆 positionNode');
 });
 
 test('夜晚灯光物理合理性：远山不泛金光白雾、主角暗处补光收敛、贴地暖光严格位于实体灯笼正下方干燥陆面', () => {

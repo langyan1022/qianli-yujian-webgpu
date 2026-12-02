@@ -415,10 +415,12 @@ export function createSongMarketTowns({
       const [hx, hz] = toWorld(hu, hv);
       const hAng = yaw + localAng;
       if (groundAt.collisionGuard?.obbOverlapsRoad(hx, hz, 2.72 * sz, 2.22 * sz, hAng, 0.25)) return;
+      if (groundAt.obbOverlapsPaddy?.(hx, hz, 2.65 * sz, 2.15 * sz, hAng, 0.85)) return;
       try {
+        const skipYard = (variant === 3 && yardScale < 0.6) || Boolean(groundAt.obbOverlapsPaddy?.(hx, hz, 5.2 * sz * Math.max(0.75, yardScale), 4.8 * sz * Math.max(0.75, yardScale), hAng, 0.5));
         const rec = house(townsRoot, hx, hz, sz, mats, colliders, groundAt, hAng, 1.1, variant, {
           courtyardScale: yardScale,
-          skipCourtyard: variant === 3 && yardScale < 0.6,
+          skipCourtyard: skipYard,
         });
         buildings.push(rec);
         builtCount++;
@@ -463,6 +465,7 @@ export function createSongMarketTowns({
       [9.8, 12.2, -Math.PI * 0.5, 2, 6.0, 5.0, false, 53],
     ]) {
       const [mx, mz] = toWorld(mu, mv);
+      if (groundAt.obbOverlapsPaddy?.(mx, mz, mw * 0.52, md * 0.52, yaw + mAng, 0.9)) continue;
       const built = buildSongMultiStoryShop({
         parent: staticGroup,
         x: mx,

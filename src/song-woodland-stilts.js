@@ -224,7 +224,7 @@ export function createWoodlandStiltHomes({
             const v = (r / 4 - 0.5) * 3.4;
             const [px, pz] = toWorld(cx, cz, cos, sin, size, u, v);
             const g = groundAt(px, pz);
-            if (g < 0.92 || hitsOccupied(px, pz, 2.8) || hitsRoad(px, pz, 3.8) || groundAt.isNearWaterfall?.(px, pz, 11.0)) {
+            if (g < 0.92 || hitsOccupied(px, pz, 2.8) || hitsRoad(px, pz, 3.8) || groundAt.isNearWaterfall?.(px, pz, 11.0) || groundAt.isInPaddy?.(px, pz, 1.8)) {
               padValid = false;
               break;
             }
@@ -251,7 +251,7 @@ export function createWoodlandStiltHomes({
         for (const [px, pz] of [...worldYardLoop, ...extraChecks]) {
           if (insideWalledCounty(px, pz) || nearPagoda(px, pz)) { yardValid = false; break; }
           const g = groundAt(px, pz);
-          if (g < 0.72 || hitsOccupied(px, pz, 1.6) || hitsRoad(px, pz, 2.8) || groundAt.isNearWaterfall?.(px, pz, 10.5)) {
+          if (g < 0.72 || hitsOccupied(px, pz, 1.6) || hitsRoad(px, pz, 2.8) || groundAt.isNearWaterfall?.(px, pz, 10.5) || groundAt.isInPaddy?.(px, pz, 1.5)) {
             yardValid = false;
             break;
           }

@@ -605,9 +605,21 @@ export function consolidate(parent, excluded = new Set()) {
     bucket.entries.push({ geom, matOff, start, count });
   };
 
+  const hasNoConsolidateMaterial = material => {
+    if (!material) return false;
+    if (Array.isArray(material)) return material.some(m => Boolean(m?.userData?.noConsolidate));
+    return Boolean(material.userData?.noConsolidate);
+  };
+
   const visit = object => {
     if (object !== parent) {
-      if (excluded.has(object) || object.userData?.sceneMergedLine || object.userData?.noConsolidate || object.userData?.keepEmpty) return;
+      if (
+        excluded.has(object) ||
+        object.userData?.sceneMergedLine ||
+        object.userData?.noConsolidate ||
+        object.userData?.keepEmpty ||
+        hasNoConsolidateMaterial(object.material)
+      ) return;
       if (object.isMesh && !object.isInstancedMesh) {
         const geom = object.geometry;
         if (geom && geom.attributes?.position) {

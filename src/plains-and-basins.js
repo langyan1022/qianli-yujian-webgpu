@@ -1768,15 +1768,16 @@ function appendFlowingDitchChannel(canalAcc, bundAcc, spinePts, {
 }) {
   if (!spinePts || spinePts.length < 2) return;
 
-  // 1) 将沟渠折线按 <= 1.85m 加密采样，避免长跨度折线切入凸起坡脊造成沟水断续
-  const densePts = [spinePts[0]];
+  // 1) 将沟渠折线按 <= 1.85m 加密采样，按连续干燥地面分段，严防沟渠悬空飞渡水湾/湖海或切入凸起坡脊
+  const fullDensePts = [spinePts[0]];
   for (let i = 1; i < spinePts.length; i++) {
     const a = spinePts[i - 1], b = spinePts[i];
     const segLen = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (segLen > 14) continue;
     const steps = Math.max(1, Math.ceil(segLen / 1.85));
     for (let s = 1; s <= steps; s++) {
       const t = s / steps;
-      densePts.push([
+      fullDensePts.push([
         THREE.MathUtils.lerp(a[0], b[0], t),
         THREE.MathUtils.lerp(a[1], b[1], t),
       ]);
@@ -1784,128 +1785,155 @@ function appendFlowingDitchChannel(canalAcc, bundAcc, spinePts, {
   }
 
   const hw = waterWidth * 0.5;
-  const baseVert = canalAcc.pos.length / 3;
+  const dryRuns = [];
+  let activeRun = [];
+  for (let i = 0; i < fullDensePts.length; i++) {
+    const [px, pz] = fullDensePts[i];
+    const prev = fullDensePts[Math.max(0, i - 1)];
+    const next = fullDensePts[Math.min(fullDensePts.length - 1, i + 1)];
+    const jump = i > 0 ? Math.hypot(px - fullDensePts[i - 1][0], pz - fullDensePts[i - 1][1]) : 0;
+    let tx = next[0] - prev[0], tz = next[1] - prev[1];
+    const tLen = Math.hypot(tx, tz) || 1;
+    tx /= tLen; tz /= tLen;
+    const nx = -tz, nz = tx;
+    const gMid = groundAt(px, pz);
+    const gSideMin = Math.min(
+      groundAt(px - nx * (hw + 0.45), pz - nz * (hw + 0.45)),
+      groundAt(px + nx * (hw + 0.45), pz + nz * (hw + 0.45)),
+    );
+    const dryOk = fixedWaterY !== null ? gMid >= 0.08 : (gMid >= 0.16 && gSideMin >= 0.02);
+    if (!dryOk || jump > 6.5) {
+      if (activeRun.length >= 2) dryRuns.push(activeRun);
+      activeRun = dryOk ? [[px, pz]] : [];
+    } else {
+      activeRun.push([px, pz]);
+    }
+  }
+  if (activeRun.length >= 2) dryRuns.push(activeRun);
+  if (dryRuns.length === 0) return;
+
   const cMeadow = new THREE.Color(0x4a6f3d);
   const cMossSlope = new THREE.Color(0x556c3b);
   const cWetMud = new THREE.Color(0x463f2a);
   const cLoamCrown = new THREE.Color(0x696541);
   const cGrassCrown = new THREE.Color(0x53733c);
   const cTmp = new THREE.Color();
-
-  const bundLeftBase = bundAcc.pos.length / 3;
   const ringCount = 5;
 
-  // 先逐站计算横截面包络高程并做三点平滑，使缓坡沟渠水面平顺连续不陷地
-  const rawWy = new Float64Array(densePts.length);
-  const normals = [];
-  for (let i = 0; i < densePts.length; i++) {
-    const [px, pz] = densePts[i];
-    const prev = densePts[Math.max(0, i - 1)];
-    const next = densePts[Math.min(densePts.length - 1, i + 1)];
-    let tx = next[0] - prev[0], tz = next[1] - prev[1];
-    const tLen = Math.hypot(tx, tz) || 1;
-    tx /= tLen; tz /= tLen;
-    const nx = -tz, nz = tx;
-    normals.push([nx, nz]);
+  const emitDryRun = densePts => {
+    const baseVert = canalAcc.pos.length / 3;
+    const bundLeftBase = bundAcc.pos.length / 3;
+    const rawWy = new Float64Array(densePts.length);
+    const normals = [];
+    for (let i = 0; i < densePts.length; i++) {
+      const [px, pz] = densePts[i];
+      const prev = densePts[Math.max(0, i - 1)];
+      const next = densePts[Math.min(densePts.length - 1, i + 1)];
+      let tx = next[0] - prev[0], tz = next[1] - prev[1];
+      const tLen = Math.hypot(tx, tz) || 1;
+      tx /= tLen; tz /= tLen;
+      const nx = -tz, nz = tx;
+      normals.push([nx, nz]);
 
-    const gMid = groundAt(px, pz);
-    const gL = groundAt(px - nx * (hw + 0.32), pz - nz * (hw + 0.32));
-    const gR = groundAt(px + nx * (hw + 0.32), pz + nz * (hw + 0.32));
-    const envG = Math.max(gMid, Math.min(gMid + 0.38, Math.max(gL, gR)));
-    rawWy[i] = fixedWaterY !== null
-      ? Math.max(envG + 0.05, fixedWaterY)
-      : Math.max(0.36, envG + 0.085);
-  }
-
-  const smoothWy = new Float64Array(densePts.length);
-  for (let i = 0; i < densePts.length; i++) {
-    const yPrev = rawWy[Math.max(0, i - 1)];
-    const yNext = rawWy[Math.min(densePts.length - 1, i + 1)];
-    smoothWy[i] = Math.max(rawWy[i], yPrev * 0.22 + rawWy[i] * 0.56 + yNext * 0.22);
-  }
-
-  for (let i = 0; i < densePts.length; i++) {
-    const [px, pz] = densePts[i];
-    const [nx, nz] = normals[i];
-    const wy = smoothWy[i];
-
-    // 4 顶点水面横截面（两岸湿泥浅滩 g=0 -> 沟心活水 g=1）
-    const offs = [-hw - 0.18, -hw * 0.55, hw * 0.55, hw + 0.18];
-    const depths = [0.0, 1.0, 1.0, 0.0];
-    for (let k = 0; k < 4; k++) {
-      canalAcc.pos.push(px + nx * offs[k], wy, pz + nz * offs[k]);
-      canalAcc.col.push(0.5, depths[k], 0.5);
+      const gMid = groundAt(px, pz);
+      const gL = groundAt(px - nx * (hw + 0.32), pz - nz * (hw + 0.32));
+      const gR = groundAt(px + nx * (hw + 0.32), pz + nz * (hw + 0.32));
+      const envG = Math.max(gMid, Math.min(gMid + 0.34, Math.max(gL, gR)));
+      rawWy[i] = fixedWaterY !== null
+        ? Math.max(envG + 0.05, fixedWaterY)
+        : Math.max(0.28, envG + 0.085);
     }
-    if (i > 0) {
-      const r0 = baseVert + (i - 1) * 4;
-      const r1 = baseVert + i * 4;
-      for (let k = 0; k < 3; k++) {
-        canalAcc.idx.push(r0 + k, r1 + k, r0 + k + 1);
-        canalAcc.idx.push(r0 + k + 1, r1 + k, r1 + k + 1);
+
+    const smoothWy = new Float64Array(densePts.length);
+    for (let i = 0; i < densePts.length; i++) {
+      const yPrev = rawWy[Math.max(0, i - 1)];
+      const yNext = rawWy[Math.min(densePts.length - 1, i + 1)];
+      smoothWy[i] = Math.max(rawWy[i], yPrev * 0.22 + rawWy[i] * 0.56 + yNext * 0.22);
+    }
+
+    for (let i = 0; i < densePts.length; i++) {
+      const [px, pz] = densePts[i];
+      const [nx, nz] = normals[i];
+      const wy = smoothWy[i];
+
+      const offs = [-hw - 0.18, -hw * 0.55, hw * 0.55, hw + 0.18];
+      const depths = [0.0, 1.0, 1.0, 0.0];
+      for (let k = 0; k < 4; k++) {
+        canalAcc.pos.push(px + nx * offs[k], wy, pz + nz * offs[k]);
+        canalAcc.col.push(0.5, depths[k], 0.5);
+      }
+      if (i > 0) {
+        const r0 = baseVert + (i - 1) * 4;
+        const r1 = baseVert + i * 4;
+        for (let k = 0; k < 3; k++) {
+          canalAcc.idx.push(r0 + k, r1 + k, r0 + k + 1);
+          canalAcc.idx.push(r0 + k + 1, r1 + k, r1 + k + 1);
+        }
+      }
+
+      const grassMix = clamp(0.45 + 0.45 * Math.sin(px * 0.27 - pz * 0.21 + seed), 0.15, 0.86);
+      const crownCol = cTmp.copy(cLoamCrown).lerp(cGrassCrown, grassMix).clone();
+      const lCx = px - nx * (hw + 0.36), lCz = pz - nz * (hw + 0.36);
+      const gOutL = groundAt(px - nx * (hw + 1.25), pz - nz * (hw + 1.25));
+      const lCrownY = wy + 0.11;
+      const lOuterToeY = clamp(Math.min(gOutL, lCrownY - 0.06) - 0.14, lCrownY - 1.35, lCrownY - 0.08);
+      const leftProf = [
+        [-0.92, lOuterToeY, cMeadow],
+        [-0.45, THREE.MathUtils.lerp(lCrownY, lOuterToeY, 0.46), cMossSlope],
+        [0.0, lCrownY, crownCol],
+        [0.22, wy + 0.02, cWetMud],
+        [0.34, wy - 0.12, cWetMud],
+      ];
+      for (let k = 0; k < ringCount; k++) {
+        const [off, py, c] = leftProf[k];
+        bundAcc.pos.push(lCx + nx * off, py, lCz + nz * off);
+        bundAcc.col.push(c.r, c.g, c.b);
+      }
+    }
+    for (let i = 1; i < densePts.length; i++) {
+      const r0 = bundLeftBase + (i - 1) * ringCount;
+      const r1 = bundLeftBase + i * ringCount;
+      for (let k = 0; k < ringCount - 1; k++) {
+        bundAcc.idx.push(r0 + k, r1 + k, r0 + k + 1);
+        bundAcc.idx.push(r0 + k + 1, r1 + k, r1 + k + 1);
       }
     }
 
-    // 逐站就地挤出左侧沟堤（严格绑定本站 wy，杜绝跨坡度全局均值拉出巨型尖刺三角片！）
-    const grassMix = clamp(0.45 + 0.45 * Math.sin(px * 0.27 - pz * 0.21 + seed), 0.15, 0.86);
-    const crownCol = cTmp.copy(cLoamCrown).lerp(cGrassCrown, grassMix).clone();
-    const lCx = px - nx * (hw + 0.36), lCz = pz - nz * (hw + 0.36);
-    const gOutL = groundAt(px - nx * (hw + 1.25), pz - nz * (hw + 1.25));
-    const lCrownY = wy + 0.11;
-    const lOuterToeY = clamp(Math.min(gOutL, lCrownY - 0.06) - 0.14, lCrownY - 1.35, lCrownY - 0.08);
-    const leftProf = [
-      [-0.92, lOuterToeY, cMeadow],
-      [-0.45, THREE.MathUtils.lerp(lCrownY, lOuterToeY, 0.46), cMossSlope],
-      [0.0, lCrownY, crownCol],
-      [0.22, wy + 0.02, cWetMud],
-      [0.34, wy - 0.12, cWetMud],
-    ];
-    for (let k = 0; k < ringCount; k++) {
-      const [off, py, c] = leftProf[k];
-      bundAcc.pos.push(lCx + nx * off, py, lCz + nz * off);
-      bundAcc.col.push(c.r, c.g, c.b);
+    const bundRightBase = bundAcc.pos.length / 3;
+    for (let i = 0; i < densePts.length; i++) {
+      const [px, pz] = densePts[i];
+      const [nx, nz] = normals[i];
+      const wy = smoothWy[i];
+      const grassMix = clamp(0.45 + 0.45 * Math.sin(px * 0.23 + pz * 0.19 + seed), 0.15, 0.86);
+      const crownCol = cTmp.copy(cLoamCrown).lerp(cGrassCrown, grassMix).clone();
+      const rCx = px + nx * (hw + 0.36), rCz = pz + nz * (hw + 0.36);
+      const gOutR = groundAt(px + nx * (hw + 1.25), pz + nz * (hw + 1.25));
+      const rCrownY = wy + 0.11;
+      const rOuterToeY = clamp(Math.min(gOutR, rCrownY - 0.06) - 0.14, rCrownY - 1.35, rCrownY - 0.08);
+      const rightProf = [
+        [-0.34, wy - 0.12, cWetMud],
+        [-0.22, wy + 0.02, cWetMud],
+        [0.0, rCrownY, crownCol],
+        [0.45, THREE.MathUtils.lerp(rCrownY, rOuterToeY, 0.46), cMossSlope],
+        [0.92, rOuterToeY, cMeadow],
+      ];
+      for (let k = 0; k < ringCount; k++) {
+        const [off, py, c] = rightProf[k];
+        bundAcc.pos.push(rCx + nx * off, py, rCz + nz * off);
+        bundAcc.col.push(c.r, c.g, c.b);
+      }
     }
-  }
-  for (let i = 1; i < densePts.length; i++) {
-    const r0 = bundLeftBase + (i - 1) * ringCount;
-    const r1 = bundLeftBase + i * ringCount;
-    for (let k = 0; k < ringCount - 1; k++) {
-      bundAcc.idx.push(r0 + k, r1 + k, r0 + k + 1);
-      bundAcc.idx.push(r0 + k + 1, r1 + k, r1 + k + 1);
+    for (let i = 1; i < densePts.length; i++) {
+      const r0 = bundRightBase + (i - 1) * ringCount;
+      const r1 = bundRightBase + i * ringCount;
+      for (let k = 0; k < ringCount - 1; k++) {
+        bundAcc.idx.push(r0 + k, r1 + k, r0 + k + 1);
+        bundAcc.idx.push(r0 + k + 1, r1 + k, r1 + k + 1);
+      }
     }
-  }
+  };
 
-  const bundRightBase = bundAcc.pos.length / 3;
-  for (let i = 0; i < densePts.length; i++) {
-    const [px, pz] = densePts[i];
-    const [nx, nz] = normals[i];
-    const wy = smoothWy[i];
-    const grassMix = clamp(0.45 + 0.45 * Math.sin(px * 0.23 + pz * 0.19 + seed), 0.15, 0.86);
-    const crownCol = cTmp.copy(cLoamCrown).lerp(cGrassCrown, grassMix).clone();
-    const rCx = px + nx * (hw + 0.36), rCz = pz + nz * (hw + 0.36);
-    const gOutR = groundAt(px + nx * (hw + 1.25), pz + nz * (hw + 1.25));
-    const rCrownY = wy + 0.11;
-    const rOuterToeY = clamp(Math.min(gOutR, rCrownY - 0.06) - 0.14, rCrownY - 1.35, rCrownY - 0.08);
-    const rightProf = [
-      [-0.34, wy - 0.12, cWetMud],
-      [-0.22, wy + 0.02, cWetMud],
-      [0.0, rCrownY, crownCol],
-      [0.45, THREE.MathUtils.lerp(rCrownY, rOuterToeY, 0.46), cMossSlope],
-      [0.92, rOuterToeY, cMeadow],
-    ];
-    for (let k = 0; k < ringCount; k++) {
-      const [off, py, c] = rightProf[k];
-      bundAcc.pos.push(rCx + nx * off, py, rCz + nz * off);
-      bundAcc.col.push(c.r, c.g, c.b);
-    }
-  }
-  for (let i = 1; i < densePts.length; i++) {
-    const r0 = bundRightBase + (i - 1) * ringCount;
-    const r1 = bundRightBase + i * ringCount;
-    for (let k = 0; k < ringCount - 1; k++) {
-      bundAcc.idx.push(r0 + k, r1 + k, r0 + k + 1);
-      bundAcc.idx.push(r0 + k + 1, r1 + k, r1 + k + 1);
-    }
-  }
+  for (const runPts of dryRuns) emitDryRun(runPts);
 }
 
 // 建造宋代《王祯农书》临江提水竹木大筒车 + 架空接水木枧槽 + 岸上接水石陂池
@@ -1925,13 +1953,13 @@ function buildRiverScoopWaterwheel(root, {
   const dirX = dx / span, dirZ = dz / span;
   const yaw = Math.atan2(dirX, dirZ); // +Z 指向岸上接水池
 
-  // 1) 河滩浅水条石木桩水车墩
-  const riverBedY = Math.min(-0.35, groundAt(wheelX, wheelZ));
-  const pierH = Math.max(0.95, 0.38 - (riverBedY - 0.35));
-  const pier = box(grp, [2.15, pierH, 3.8], [wheelX, 0.38 - pierH * 0.5, wheelZ], stoneMat);
-  pier.rotation.y = yaw;
+  // 1) 河床隐伏条石沉桩础脚（严格沉没水面 y <= -0.22m 之下，杜绝方盒子石台突出水面）+ 杉木排架双人字斜撑直插水底
+  const riverBedY = Math.min(-0.48, groundAt(wheelX, wheelZ));
+  const submergedFootTop = Math.min(-0.22, riverBedY + 0.24);
+  const footH = Math.max(0.55, submergedFootTop - (riverBedY - 0.40));
+  const footBaseY = riverBedY - 0.16;
 
-  // 2) 双排八字杉木支架 + 直径 4.2m 双轮十二辐斜筒提水大水车
+  // 2) 静态双排杉木水车架（直接入水底石桩） + 独立旋转 wheelSpinner（直径 4.1m 十二辐竹筒大水车）
   const wheelR = 2.05;
   const axleY = 2.02; // 轮底 y = -0.03m 真实浸入江水提水！
   const wheelRig = new THREE.Group();
@@ -1939,32 +1967,44 @@ function buildRiverScoopWaterwheel(root, {
   wheelRig.rotation.y = yaw;
   grp.add(wheelRig);
 
-  for (const lx of [-0.54, 0.54]) {
-    beam(wheelRig, [lx, 0.25, -1.15], [lx, axleY + 0.22, 0], 0.085, timberMat, 6);
-    beam(wheelRig, [lx, 0.25, 1.15], [lx, axleY + 0.22, 0], 0.085, timberMat, 6);
-    beam(wheelRig, [lx, 1.12, -0.68], [lx, 1.12, 0.68], 0.06, timberMat, 5);
+  for (const lx of [-0.56, 0.56]) {
+    for (const lz of [-1.22, 1.22]) {
+      const foot = box(wheelRig, [0.36, footH, 0.36], [lx, submergedFootTop - footH * 0.5, lz], stoneMat);
+      foot.castShadow = false;
+    }
+    beam(wheelRig, [lx, footBaseY, -1.22], [lx, axleY + 0.24, 0], 0.088, timberMat, 6);
+    beam(wheelRig, [lx, footBaseY, 1.22], [lx, axleY + 0.24, 0], 0.088, timberMat, 6);
+    beam(wheelRig, [lx, 0.92, -0.78], [lx, 0.92, 0.78], 0.062, timberMat, 5);
+    beam(wheelRig, [lx, -0.26, -1.06], [lx, -0.26, 1.06], 0.058, timberMat, 5);
   }
-  beam(wheelRig, [-0.78, axleY, 0], [0.78, axleY, 0], 0.095, timberMat, 8);
+  beam(wheelRig, [-0.80, axleY, 0], [0.80, axleY, 0], 0.095, timberMat, 8);
+
+  const wheelSpinner = new THREE.Group();
+  wheelSpinner.name = 'river-scoop-wheel-spinner';
+  wheelSpinner.position.set(0, axleY, 0);
+  wheelSpinner.rotation.x = hash(Math.round(wheelX), Math.round(wheelZ)) * TAU;
+  wheelSpinner.userData.noConsolidate = true;
+  wheelRig.add(wheelSpinner);
 
   for (const rimX of [-0.34, 0.34]) {
     const rim = new THREE.Mesh(new THREE.TorusGeometry(wheelR, 0.055, 6, 20), timberMat);
     rim.rotation.y = Math.PI * 0.5;
-    rim.position.set(rimX, axleY, 0);
-    wheelRig.add(rim);
+    rim.position.set(rimX, 0, 0);
+    wheelSpinner.add(rim);
   }
   const spokeCount = 12;
   for (let s = 0; s < spokeCount; s++) {
     const a = (s / spokeCount) * TAU;
-    const cy = axleY + Math.sin(a) * wheelR;
+    const cy = Math.sin(a) * wheelR;
     const cz = Math.cos(a) * wheelR;
     for (const rimX of [-0.34, 0.34]) {
-      beam(wheelRig, [rimX, axleY, 0], [rimX, cy, cz], 0.035, timberMat, 4);
+      beam(wheelSpinner, [rimX, 0, 0], [rimX, cy, cz], 0.035, timberMat, 4);
     }
     // 受水竹叶刮板 + 斜缚提水竹筒
-    const paddle = box(wheelRig, [0.66, 0.04, 0.32], [0, cy, cz], bambooMat);
+    const paddle = box(wheelSpinner, [0.66, 0.04, 0.32], [0, cy, cz], bambooMat);
     paddle.rotation.x = -a;
     const tube = beam(
-      wheelRig,
+      wheelSpinner,
       [-0.32, cy + Math.cos(a) * 0.14, cz - Math.sin(a) * 0.14],
       [0.32, cy - Math.cos(a) * 0.14, cz + Math.sin(a) * 0.14],
       0.052,
@@ -1973,6 +2013,12 @@ function buildRiverScoopWaterwheel(root, {
     );
     tube.castShadow = false;
   }
+  (groundAt.scoopWaterwheels ??= []).push({
+    spinner: wheelSpinner,
+    x: wheelX,
+    z: wheelZ,
+    speed: 0.66 + hash(Math.round(wheelZ), Math.round(wheelX)) * 0.28,
+  });
 
   // 3) 岸上条石接水陂池（升级原生 WebGPU TSL 同心涟漪活水面与沸腾落水飞沫！）
   const bankG = Math.max(0.45, groundAt(bankX, bankZ));
@@ -1984,32 +2030,36 @@ function buildRiverScoopWaterwheel(root, {
   const scoopCascadeMat = createWaterwheelStreamTSLMaterial({ mode: 'cascade', speed: 3.7, repeatAlong: 3.2 });
   const scoopSplashMat = createWaterwheelFoamRingTSLMaterial({ isRiverChurn: false });
   const poolPane = new THREE.Mesh(new THREE.PlaneGeometry(2.05, 2.05, 10, 10), scoopBasinMat);
+  poolPane.rotation.order = 'YXZ';
+  poolPane.rotation.y = yaw;
   poolPane.rotation.x = -Math.PI * 0.5;
-  poolPane.rotation.z = -yaw;
   poolPane.position.set(bankX, basinTopY + 0.03, bankZ);
   poolPane.castShadow = false;
   poolPane.receiveShadow = true;
+  poolPane.userData.noConsolidate = true;
   grp.add(poolPane);
 
   // 4) 高架木枧引水槽（自筒车顶部接水槽斜向引流注入岸上石陂池，槽内 TSL 顺坡奔流 + 槽口飞瀑 + 涟漪！）
-  const startX = wheelX + dirX * 0.85, startZ = wheelZ + dirZ * 0.85;
+  const startX = wheelX + dirX * 0.72, startZ = wheelZ + dirZ * 0.72;
   const startY = axleY + wheelR * 0.76;
   const endX = bankX - dirX * 0.65, endZ = bankZ - dirZ * 0.65;
   const endY = basinTopY + 0.34;
   beam(grp, [startX - dirZ * 0.24, startY, startZ + dirX * 0.24], [endX - dirZ * 0.24, endY, endZ + dirX * 0.24], 0.065, timberMat, 5);
   beam(grp, [startX + dirZ * 0.24, startY, startZ - dirX * 0.24], [endX + dirZ * 0.24, endY, endZ - dirX * 0.24], 0.065, timberMat, 5);
   beam(grp, [startX, startY - 0.05, startZ], [endX, endY - 0.05, endZ], 0.14, bambooMat, 5);
-  // 槽内流动水带（沿 start -> end 下坡流动）
+  // 槽内流动水带（使用 YXZ 欧拉序确保沿 yaw 航向精准下斜贴合枧槽内底，绝不水平横伸！）
   const troughHoriz = Math.hypot(endX - startX, endZ - startZ);
   const troughLen = Math.hypot(troughHoriz, startY - endY);
   const troughWaterGrp = new THREE.Group();
+  troughWaterGrp.rotation.order = 'YXZ';
   troughWaterGrp.position.set((startX + endX) * 0.5, (startY + endY) * 0.5 + 0.04, (startZ + endZ) * 0.5);
   troughWaterGrp.rotation.y = yaw;
   troughWaterGrp.rotation.x = Math.atan2(startY - endY, Math.max(0.4, troughHoriz));
-  const troughStream = new THREE.Mesh(new THREE.PlaneGeometry(0.38, troughLen, 4, 16), scoopChuteMat);
+  const troughStream = new THREE.Mesh(new THREE.PlaneGeometry(0.36, Math.max(0.5, troughLen - 0.08), 4, 16), scoopChuteMat);
   troughStream.rotation.x = -Math.PI * 0.5;
   troughStream.rotation.z = Math.PI; // 使 uv.y=0 对应 -Z(水车端)，uv.y=1 对应 +Z(岸池端)
   troughStream.castShadow = false;
+  troughStream.userData.noConsolidate = true;
   troughWaterGrp.add(troughStream);
   grp.add(troughWaterGrp);
   // 枧槽木排架支柱与槽口飞瀑落水柱
@@ -2025,10 +2075,12 @@ function buildRiverScoopWaterwheel(root, {
   const scoopDropH = Math.max(0.38, endY - basinTopY);
   const scoopSpout = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.18, scoopDropH, 10, 6, true), scoopCascadeMat);
   scoopSpout.position.set((endX + bankX) * 0.5, basinTopY + scoopDropH * 0.5, (endZ + bankZ) * 0.5);
+  scoopSpout.userData.noConsolidate = true;
   grp.add(scoopSpout);
   const scoopSplash = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), scoopSplashMat);
   scoopSplash.rotation.x = -Math.PI * 0.5;
   scoopSplash.position.set((endX + bankX) * 0.5, basinTopY + 0.05, (endZ + bankZ) * 0.5);
+  scoopSplash.userData.noConsolidate = true;
   grp.add(scoopSplash);
 }
 
@@ -2038,8 +2090,100 @@ export function buildPaddyMosaicBelt(root, {
   timeUniform = null,
   builders: { box, beam, roof, ribbon = null },
 }) {
+  // 空间索引现有房舍及庭院外围折角包络，精准阻止水田田格/水沟切入任何已建宅院与篱笆小院
+  const BLD_CELL = 32;
+  const bldBuckets = new Map();
+  const bldBoxes = [];
+  for (let i = 0; i < buildings.length; i++) {
+    const b = buildings[i];
+    const bx = b?.group?.position?.x, bz = b?.group?.position?.z;
+    if (!Number.isFinite(bx) || !Number.isFinite(bz)) continue;
+    const pts = [[bx, bz], ...(b.footprint || []), ...(b.courtyardFootprint || [])];
+    let minX = bx - 5.5, maxX = bx + 5.5, minZ = bz - 5.5, maxZ = bz + 5.5;
+    for (let k = 0; k < pts.length; k++) {
+      const px = pts[k][0], pz = pts[k][1];
+      if (px < minX) minX = px;
+      if (px > maxX) maxX = px;
+      if (pz < minZ) minZ = pz;
+      if (pz > maxZ) maxZ = pz;
+    }
+    const rec = { cx: bx, cz: bz, minX, maxX, minZ, maxZ, pts };
+    bldBoxes.push(rec);
+    const c0 = Math.floor((minX - 6) / BLD_CELL), c1 = Math.floor((maxX + 6) / BLD_CELL);
+    const r0 = Math.floor((minZ - 6) / BLD_CELL), r1 = Math.floor((maxZ + 6) / BLD_CELL);
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const key = `${c},${r}`;
+        let list = bldBuckets.get(key);
+        if (!list) { list = []; bldBuckets.set(key, list); }
+        list.push(rec);
+      }
+    }
+  }
+  const isPointNearBuilding = (px, pz, pad = 2.5) => {
+    const c0 = Math.floor((px - pad) / BLD_CELL), c1 = Math.floor((px + pad) / BLD_CELL);
+    const r0 = Math.floor((pz - pad) / BLD_CELL), r1 = Math.floor((pz + pad) / BLD_CELL);
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const list = bldBuckets.get(`${c},${r}`);
+        if (!list) continue;
+        for (let i = 0; i < list.length; i++) {
+          const b = list[i];
+          if (px >= b.minX - pad && px <= b.maxX + pad && pz >= b.minZ - pad && pz <= b.maxZ + pad) return true;
+        }
+      }
+    }
+    return false;
+  };
+  const ptInQuad2D = (px, pz, p0, p1, p2, p3) => {
+    const tri = (ax, az, bx, bz, cx0, cz0) => {
+      const s1 = (bx - ax) * (pz - az) - (bz - az) * (px - ax);
+      const s2 = (cx0 - bx) * (pz - bz) - (cz0 - bz) * (px - bx);
+      const s3 = (ax - cx0) * (pz - cz0) - (az - cz0) * (px - cx0);
+      return !((s1 < 0 || s2 < 0 || s3 < 0) && (s1 > 0 || s2 > 0 || s3 > 0));
+    };
+    return tri(p0[0], p0[1], p1[0], p1[1], p2[0], p2[1]) || tri(p0[0], p0[1], p2[0], p2[1], p3[0], p3[1]);
+  };
+  const quadOverlapsBuilding = (q0, q1, q2, q3, pad = 2.0) => {
+    const qMinX = Math.min(q0[0], q1[0], q2[0], q3[0]) - pad;
+    const qMaxX = Math.max(q0[0], q1[0], q2[0], q3[0]) + pad;
+    const qMinZ = Math.min(q0[1], q1[1], q2[1], q3[1]) - pad;
+    const qMaxZ = Math.max(q0[1], q1[1], q2[1], q3[1]) + pad;
+    const c0 = Math.floor(qMinX / BLD_CELL), c1 = Math.floor(qMaxX / BLD_CELL);
+    const r0 = Math.floor(qMinZ / BLD_CELL), r1 = Math.floor(qMaxZ / BLD_CELL);
+    const seen = new Set();
+    const probes = [
+      q0, q1, q2, q3,
+      [(q0[0] + q1[0] + q2[0] + q3[0]) * 0.25, (q0[1] + q1[1] + q2[1] + q3[1]) * 0.25],
+      [(q0[0] + q1[0]) * 0.5, (q0[1] + q1[1]) * 0.5],
+      [(q1[0] + q2[0]) * 0.5, (q1[1] + q2[1]) * 0.5],
+      [(q2[0] + q3[0]) * 0.5, (q2[1] + q3[1]) * 0.5],
+      [(q3[0] + q0[0]) * 0.5, (q3[1] + q0[1]) * 0.5],
+    ];
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const list = bldBuckets.get(`${c},${r}`);
+        if (!list) continue;
+        for (let i = 0; i < list.length; i++) {
+          const b = list[i];
+          if (seen.has(b)) continue;
+          seen.add(b);
+          if (b.maxX < qMinX || b.minX > qMaxX || b.maxZ < qMinZ || b.minZ > qMaxZ) continue;
+          for (let k = 0; k < probes.length; k++) {
+            const [qx, qz] = probes[k];
+            if (qx >= b.minX - pad && qx <= b.maxX + pad && qz >= b.minZ - pad && qz <= b.maxZ + pad) return true;
+          }
+          for (let k = 0; k < b.pts.length; k++) {
+            if (ptInQuad2D(b.pts[k][0], b.pts[k][1], q0, q1, q2, q3)) return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
+
   // 仅在田带核心正压房舍时跳过；边缘个别田格由下方逐格碰撞检测精准退让，从而允许百亩连片大田环村铺展！
-  if (buildings.some(b => Math.hypot(b.group.position.x - cx, b.group.position.z - cz) < 22)) {
+  if (isPointNearBuilding(cx, cz, 16)) {
     return 0;
   }
 
@@ -2065,41 +2209,51 @@ export function buildPaddyMosaicBelt(root, {
   const ca = Math.cos(resolvedAngle), sa = Math.sin(resolvedAngle);
   const toWorld = (lx, lz) => [cx + lx * ca - lz * sa, cz + lx * sa + lz * ca];
 
-  // 探测大河/支流/湖泊取水岸线（32 向扫描至 320m）：凡大面积水田一律（100%）配备完整主干渠、纵横支渠沟浍与江岸筒车/陂塘翻车水源！
+  // 探测大河/支流/湖泊取水岸线（32 向扫描至 320m，并在入水点 0.75m 精定位真实水陆交界）：紧贴干岸筑水车与石陂池
   const riverCandidates = [];
   for (let a = 0; a < 32; a++) {
     const ang = resolvedAngle + Math.PI * 0.5 + ((a % 2 === 0 ? 1 : -1) * Math.ceil(a / 2) / 32) * TAU;
     const dx = Math.cos(ang), dz = Math.sin(ang);
     let lastDryDist = -1;
-    for (let d = Math.min(rx, rz) * 0.42; d <= 420; d += 5) {
+    for (let d = Math.min(rx, rz) * 0.42; d <= 420; d += 3.5) {
       const px = cx + dx * d, pz = cz + dz * d;
       const g = groundAt(px, pz);
       if (g > 15.5) break;
-      if (buildings.some(b => Math.hypot(b.group.position.x - px, b.group.position.z - pz) < 9.5)) break;
+      if (isPointNearBuilding(px, pz, 5.5)) break;
       if (g >= 0.36) {
         lastDryDist = d;
-      } else if (g < -0.12 && lastDryDist > 0) {
-        let foundProbe = 0;
-        for (const probe of [5.5, 9.5, 14.0]) {
-          if (groundAt(px + dx * probe, pz + dz * probe) < -0.22) {
-            foundProbe = probe;
+      } else if (g < -0.10 && lastDryDist > 0) {
+        let shoreDist = lastDryDist;
+        for (let sd = lastDryDist; sd <= d; sd += 0.7) {
+          if (groundAt(cx + dx * sd, cz + dz * sd) < 0.0) {
+            shoreDist = sd;
             break;
           }
         }
-        if (foundProbe > 0) {
-          const nearWaterfall = groundAt.waterfallStreams?.some(ws =>
-            ws.points?.some(wp => Math.hypot(wp[0] - px, wp[2] - pz) < 12),
-          );
-          if (!nearWaterfall) {
-            const wStep = Math.max(1.8, foundProbe * 0.45);
-            riverCandidates.push({
-              dist: lastDryDist,
-              wheelX: px + dx * wStep,
-              wheelZ: pz + dz * wStep,
-              bankX: cx + dx * Math.max(12, lastDryDist - 1.8),
-              bankZ: cz + dz * Math.max(12, lastDryDist - 1.8),
-            });
-          }
+        const wheelD = shoreDist + 2.4;
+        const bankD = Math.max(8, shoreDist - 3.0);
+        const wheelX = cx + dx * wheelD, wheelZ = cz + dz * wheelD;
+        const bankX = cx + dx * bankD, bankZ = cz + dz * bankD;
+        const wg = groundAt(wheelX, wheelZ);
+        const bg = groundAt(bankX, bankZ);
+        const nearWaterfall = groundAt.waterfallStreams?.some(ws =>
+          ws.points?.some(wp => Math.hypot(wp[0] - wheelX, wp[2] - wheelZ) < 12),
+        );
+        if (
+          wg <= -0.14 &&
+          bg >= 0.42 &&
+          !nearWaterfall &&
+          !isPointNearBuilding(bankX, bankZ, 4.5) &&
+          !groundAt.isInPaddy?.(bankX, bankZ, 2.0) &&
+          !groundAt.collisionGuard?.pointNearRoad(bankX, bankZ, 2.4)
+        ) {
+          riverCandidates.push({
+            dist: bankD,
+            wheelX,
+            wheelZ,
+            bankX,
+            bankZ,
+          });
         }
         break;
       }
@@ -2300,7 +2454,7 @@ export function buildPaddyMosaicBelt(root, {
 
       const midX = (p00[0] + p10[0] + p11[0] + p01[0]) * 0.25;
       const midZ = (p00[1] + p10[1] + p11[1] + p01[1]) * 0.25;
-      if (buildings.some(b => Math.hypot(b.group.position.x - midX, b.group.position.z - midZ) < 13.5)) continue;
+      if (quadOverlapsBuilding(p00, p10, p11, p01, 2.0)) continue;
       if (groundAt.collisionGuard?.pointNearRoad(midX, midZ, 3.6)) continue;
 
       // 5×5 全包络地形采样，单丘水田高差严控 <= 0.68m，彻底杜绝山包刺穿水面或田埂变高墙！
@@ -2507,34 +2661,48 @@ export function buildPaddyMosaicBelt(root, {
       }
     }
 
-    const mainCanalPts = [];
+    const mainSegments = [];
+    let activeMainSeg = [];
     for (let c = 0; c < cols; c++) {
       const hasAdj = (activeCanalRow > 0 && builtCellFlags[activeCanalRow - 1][c]) || (activeCanalRow < rows && builtCellFlags[activeCanalRow][c]);
-      if (!hasAdj) continue;
+      if (!hasAdj) {
+        if (activeMainSeg.length >= 3) mainSegments.push(activeMainSeg);
+        activeMainSeg = [];
+        continue;
+      }
       const pa = grid[activeCanalRow][c], pb = grid[activeCanalRow][c + 1];
-      const steps = 3;
-      for (let s = (mainCanalPts.length === 0 ? 0 : 1); s <= steps; s++) {
+      const steps = 4;
+      for (let s = (activeMainSeg.length === 0 ? 0 : 1); s <= steps; s++) {
         const pt = evalSharedCurvedEdge(pa, pb, s / steps);
-        if (groundAt(pt[0], pt[1]) >= 0.75 && !groundAt.collisionGuard?.pointNearRoad(pt[0], pt[1], 2.2)) {
-          mainCanalPts.push(pt);
+        const pg = groundAt(pt[0], pt[1]);
+        const validPt = pg >= 0.75 && !groundAt.collisionGuard?.pointNearRoad(pt[0], pt[1], 2.2) && !isPointNearBuilding(pt[0], pt[1], 2.5);
+        if (!validPt) {
+          if (activeMainSeg.length >= 3) mainSegments.push(activeMainSeg);
+          activeMainSeg = [];
+        } else {
+          activeMainSeg.push(pt);
         }
       }
     }
+    if (activeMainSeg.length >= 3) mainSegments.push(activeMainSeg);
 
-    if (mainCanalPts.length >= 3) {
-      appendFlowingDitchChannel(canalAcc, bundAcc, mainCanalPts, {
+    let mainCanalPts = [];
+    for (const seg of mainSegments) {
+      if (seg.length > mainCanalPts.length) mainCanalPts = seg;
+      appendFlowingDitchChannel(canalAcc, bundAcc, seg, {
         waterWidth: 1.52,
         groundAt,
         seed: seed + 101,
       });
-      // 注册水渠免草带，防止野花长入水沟
-      for (let i = 1; i < mainCanalPts.length; i++) {
-        const a = mainCanalPts[i - 1], b = mainCanalPts[i];
+      for (let i = 1; i < seg.length; i++) {
+        const a = seg[i - 1], b = seg[i];
         const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1;
         const nx = (-dz / l) * 1.5, nz = (dx / l) * 1.5;
         groundAt.addPaddyPlot?.([a[0] - nx, a[1] - nz], [b[0] - nx, b[1] - nz], [b[0] + nx, b[1] + nz], [a[0] + nx, a[1] + nz]);
       }
+    }
 
+    if (mainCanalPts.length >= 3) {
       // 田间跨渠青石/杉木小平桥与木板分水闸门（涵口）
       for (const frac of [0.32, 0.70]) {
         const bi = clamp(Math.floor(mainCanalPts.length * frac), 1, mainCanalPts.length - 2);
@@ -2546,25 +2714,33 @@ export function buildPaddyMosaicBelt(root, {
       }
 
       // 2) 圩内多条横向分水支渠小水沟（与主灌渠十字/丁字交汇，并在交汇口设木板分水小闸门！）
-      const canalTargets = [
-        mainCanalPts[0],
-        mainCanalPts[mainCanalPts.length - 1],
-        mainCanalPts[Math.floor(mainCanalPts.length * 0.5)],
-      ];
+      const canalTargets = [];
+      for (const seg of mainSegments) {
+        canalTargets.push(seg[0], seg[seg.length - 1], seg[Math.floor(seg.length * 0.5)]);
+      }
       branchColIndices.forEach((bColIdx, bIdx) => {
-        const branchPts = [];
+        const branchSegments = [];
+        let activeBranchSeg = [];
         for (let r = 0; r < rows; r++) {
           const hasAdj = (bColIdx > 0 && builtCellFlags[r][bColIdx - 1]) || (bColIdx < cols && builtCellFlags[r][bColIdx]);
-          if (!hasAdj) continue;
+          if (!hasAdj) {
+            if (activeBranchSeg.length >= 3) branchSegments.push(activeBranchSeg);
+            activeBranchSeg = [];
+            continue;
+          }
           const pa = grid[r][bColIdx], pb = grid[r + 1][bColIdx];
-          for (let s = (branchPts.length === 0 ? 0 : 1); s <= 2; s++) {
-            const pt = evalSharedCurvedEdge(pa, pb, s / 2);
-            if (groundAt(pt[0], pt[1]) >= 0.75 && !groundAt.collisionGuard?.pointNearRoad(pt[0], pt[1], 2.0)) {
-              branchPts.push(pt);
+          for (let s = (activeBranchSeg.length === 0 ? 0 : 1); s <= 3; s++) {
+            const pt = evalSharedCurvedEdge(pa, pb, s / 3);
+            if (groundAt(pt[0], pt[1]) >= 0.75 && !groundAt.collisionGuard?.pointNearRoad(pt[0], pt[1], 2.0) && !isPointNearBuilding(pt[0], pt[1], 2.5)) {
+              activeBranchSeg.push(pt);
+            } else {
+              if (activeBranchSeg.length >= 3) branchSegments.push(activeBranchSeg);
+              activeBranchSeg = [];
             }
           }
         }
-        if (branchPts.length >= 3) {
+        if (activeBranchSeg.length >= 3) branchSegments.push(activeBranchSeg);
+        for (const branchPts of branchSegments) {
           canalTargets.push(branchPts[0], branchPts[branchPts.length - 1]);
           appendFlowingDitchChannel(canalAcc, bundAcc, branchPts, {
             waterWidth: 1.02,
@@ -2577,11 +2753,13 @@ export function buildPaddyMosaicBelt(root, {
             const nx = (-dz / l) * 1.1, nz = (dx / l) * 1.1;
             groundAt.addPaddyPlot?.([a[0] - nx, a[1] - nz], [b[0] - nx, b[1] - nz], [b[0] + nx, b[1] + nz], [a[0] + nx, a[1] + nz]);
           }
+        }
+        if (branchSegments.length > 0) {
           // 支渠分水木板小水闸
           const jPt = grid[activeCanalRow]?.[bColIdx];
           if (jPt && beam) {
             const jg = groundAt(jPt[0], jPt[1]);
-            if (jg >= 0.75) {
+            if (jg >= 0.75 && !isPointNearBuilding(jPt[0], jPt[1], 2.5)) {
               beam(root, [jPt[0] - 0.52, jg - 0.05, jPt[1]], [jPt[0] - 0.52, jg + 0.58, jPt[1]], 0.048, timberMat, 5);
               beam(root, [jPt[0] + 0.52, jg - 0.05, jPt[1]], [jPt[0] + 0.52, jg + 0.58, jPt[1]], 0.048, timberMat, 5);
               beam(root, [jPt[0] - 0.58, jg + 0.52, jPt[1]], [jPt[0] + 0.58, jg + 0.52, jPt[1]], 0.045, timberMat, 5);
@@ -2609,7 +2787,7 @@ export function buildPaddyMosaicBelt(root, {
           }
           if (intakeSpan > 320) continue;
 
-          const fSteps = clamp(Math.ceil(intakeSpan / 6.5), 4, 48);
+          const fSteps = clamp(Math.ceil(intakeSpan / 2.2), 6, 150);
           const fvx = targetHead[0] - cand.bankX, fvz = targetHead[1] - cand.bankZ;
           const flen = Math.hypot(fvx, fvz) || 1;
           const fnx = -fvz / flen, fnz = fvx / flen;
@@ -2627,8 +2805,8 @@ export function buildPaddyMosaicBelt(root, {
               const fx = THREE.MathUtils.lerp(cand.bankX, targetHead[0], t) + fnx * sway;
               const fz = THREE.MathUtils.lerp(cand.bankZ, targetHead[1], t) + fnz * sway;
               const fg = groundAt(fx, fz);
-              if (fg < 0.16 || fg > 16.0 || Math.abs(fg - prevG) > 2.55) { ok = false; break; }
-              if (buildings.some(b => Math.hypot(b.group.position.x - fx, b.group.position.z - fz) < 8.5)) { ok = false; break; }
+              if (fg < 0.28 || fg > 16.0 || Math.abs(fg - prevG) > 1.25) { ok = false; break; }
+              if (isPointNearBuilding(fx, fz, 4.5)) { ok = false; break; }
               prevG = fg;
               ptsTry.push([fx, fz]);
             }
@@ -2689,7 +2867,7 @@ export function buildPaddyMosaicBelt(root, {
         const pondX = pondBase[0] + (pdx / plen) * 4.6;
         const pondZ = pondBase[1] + (pdz / plen) * 4.6;
         const pondG = groundAt(pondX, pondZ);
-        if (pondG > 0.85 && !buildings.some(b => Math.hypot(b.group.position.x - pondX, b.group.position.z - pondZ) < 11.5)) {
+        if (pondG > 0.85 && !isPointNearBuilding(pondX, pondZ, 5.5)) {
           const pondR = 4.5;
           const pondPts = [];
           for (let k = 0; k <= 14; k++) {
@@ -2762,7 +2940,7 @@ export function buildPaddyMosaicBelt(root, {
   // 田头茅檐守田草寮 + 农家双谷草垛 + 潇湘修竹点缀
   const [hutX, hutZ] = toWorld(-rx - 4.2, spineBow - rz * 0.35);
   const hutG = groundAt(hutX, hutZ);
-  if (hutG > 1.05 && Math.abs(hutG - lastValidPlot.waterY) < 1.5) {
+  if (hutG > 1.05 && Math.abs(hutG - lastValidPlot.waterY) < 1.5 && !isPointNearBuilding(hutX, hutZ, 5.0)) {
     const hut = new THREE.Group();
     hut.position.set(hutX, hutG, hutZ);
     hut.rotation.y = resolvedAngle + (hash(seed, 61) - 0.5) * 0.3;

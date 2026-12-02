@@ -764,7 +764,7 @@ export function planMainWorldSongBuildings({
         const px = tx + Math.cos(ang) * ring;
         const pz = tz + Math.sin(ang) * ring;
         if (groundAt.isNearWaterfall?.(px, pz, 14)) continue;
-        if (groundAt.isInPaddy?.(px, pz)) continue;
+        if (groundAt.obbOverlapsPaddy ? groundAt.obbOverlapsPaddy(px, pz, hw, hd, yaw, 0.85) : groundAt.isInPaddy?.(px, pz, rad + 0.85)) continue;
         if (roadCorridorGuard?.isBlocked(px, pz, rad * 0.72)) continue;
         if (collisionGuard?.obbOverlapsRoad?.(px, pz, hw + 1.2, hd + 1.2, yaw, 0.5)) continue;
         if (overlapsExistingObstacle(px, pz, rad * 0.78)) continue;

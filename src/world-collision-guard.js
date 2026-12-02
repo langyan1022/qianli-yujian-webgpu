@@ -464,7 +464,7 @@ export function createWorldCollisionGuard({ roads = [] } = {}) {
     if (groundAt) {
       if (groundAt(x, z) < minGround) return false;
       if (groundAt.isInPavedZone?.(x, z, pavedMargin)) return false;
-      if (layerPriority >= WORLD_LAYER_PRIORITY.WOODLAND && groundAt.isInPaddyPlot?.(x, z, 1.2)) return false;
+      if (layerPriority >= WORLD_LAYER_PRIORITY.WOODLAND && groundAt.isInPaddy?.(x, z, 1.2)) return false;
     }
     const maxPrior = layerPriority - 1;
     if (halfW > 0.05 && halfD > 0.05) {

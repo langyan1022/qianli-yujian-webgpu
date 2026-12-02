@@ -729,7 +729,10 @@ export function buildSpaciousIrregularCourtyard({
       const [u, v] = polyClosed[vi];
       const [wx, wz] = toWorld(u, v);
       const wg = groundAt(wx, wz);
-      if (wg < 0.65 || groundAt.isNearWaterfall?.(wx, wz, 8.5)) { blocked = true; break; }
+      if (wg < 0.65 || groundAt.isNearWaterfall?.(wx, wz, 8.5) || (!options.allowPaddyOverlap && groundAt.isInPaddy?.(wx, wz, 1.25))) {
+        blocked = true;
+        break;
+      }
       samples.push(wg);
 
       if (guard) {
@@ -756,11 +759,11 @@ export function buildSpaciousIrregularCourtyard({
       }
       if (blocked) break;
 
-      // 同时检测相邻折点连线中点，杜绝院墙跨过道路而两端折点恰好落在路两侧
+      // 同时检测相邻折点连线中点，杜绝院墙跨过道路或切入近邻稻田而两端折点恰好落在外侧
       if (vi > 0 && vi !== leftPts.length) {
         const [pu, pv] = polyClosed[vi - 1];
         const [mx, mz] = toWorld((u + pu) * 0.5, (v + pv) * 0.5);
-        if (guard ? guard.pointNearRoad(mx, mz, 0.75) : false) {
+        if ((guard ? guard.pointNearRoad(mx, mz, 0.75) : false) || (!options.allowPaddyOverlap && groundAt.isInPaddy?.(mx, mz, 1.0))) {
           blocked = true;
           break;
         }
