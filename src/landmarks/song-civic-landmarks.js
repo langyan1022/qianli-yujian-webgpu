@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { furnishStreetWindow } from '../world/street-window.js';
 import { buildSongFigure, buildAnimatedSongWalker } from '../song-creatures.js';
 import {
   addSongGuardianLionPair,
@@ -84,13 +85,15 @@ export function buildSongMultiStoryShop({
 
   const wallMat = seed % 3 === 0 ? lm.whitePlaster : (mats.wall ?? lm.whitePlaster);
   const roofMat = stories >= 3 ? lm.celadonGlazeRoof : lm.greyTileRoof;
-  const awningMat = seed % 2 === 0 ? lm.indigoAwning : lm.ochreAwning;
 
   // 一层敞廊商铺（严格参照 SONG_METRICS.SHOP 人机尺度！）
   const h1 = SONG_METRICS.SHOP.groundFloorH;
+  const upperFloor = h1 + 0.34;
   const wallFrontZ = hd - 0.495;
   const wallBackZ = -hd + 0.055;
-  localBox(g, [width - 0.28, h1, depth - 0.55], [0, h1 * 0.5, -0.22], wallMat);
+  // Close the strip under the balcony. The pitched apron does not close
+  // the 34 cm gap between the shop wall and the upper storey.
+  localBox(g, [width - 0.28, upperFloor, depth - 0.55], [0, upperFloor * 0.5, -0.22], wallMat);
   localBox(g, [width - 0.22, 0.42, depth - 0.50], [0, 0.21, -0.22], lm.ashlarStone);
   const cols = Math.max(3, Math.round(width / 2.2) + 1);
   for (let i = 0; i < cols; i++) {
@@ -127,10 +130,7 @@ export function buildSongMultiStoryShop({
     frameMat: lm.cedarTimber,
     glowMat: lm.xuanPaperGlow,
   });
-  localBox(g, [width * 0.44, 0.86, 0.56], [-width * 0.20, 0.43, hd - 0.22], lm.lightCedar);
-  for (const jx of [-width * 0.30, -width * 0.12]) {
-    localCyl(g, 0.14, 0.18, 0.36, [jx, 1.04, hd - 0.22], lm.vermilionTimber, 8);
-  }
+  furnishStreetWindow(g,width,depth,h1,tradeIdx);
 
   // 一层背面（临港/枕河/背街面）配齐双扇木门 + 左右直棂花窗 + 后檐字号匾额，360° 绝无大白墙！
   addMullionedWindowOrDoor(g, {
@@ -157,16 +157,14 @@ export function buildSongMultiStoryShop({
   }
   localBox(g, [Math.min(1.95, width * 0.34), 0.42, 0.09], [0, h1 - 0.32, -hd - 0.04], plaqueMat);
 
-  // 一层前檐斜挑遮阳布篷 + 左柱悬挂立式白底墨字「冲天竖招」招牌！
-  const awn = localBox(g, [width + 0.2, 0.07, 1.32], [0, h1 - 0.32, hd + 0.58], awningMat);
-  awn.rotation.x = 0.25;
+  // 挑檐一侧的竖招。
   localBox(g, [0.40, 1.62, 0.08], [-hw + 0.10, 1.68, hd + 0.26], lm.cedarTimber);
   localBox(g, [0.32, 1.50, 0.10], [-hw + 0.10, 1.68, hd + 0.27], lm.plaqueVertical);
 
   // 一层腰檐瓦披 + 二层外挑「平坐美人靠」观景木回廊
   roof(g, width + 1.35, depth + 1.30, 0.68, [0, h1 + 0.04, 0], mats, roofMat, wallMat);
 
-  const y2 = h1 + 0.34;
+  const y2 = upperFloor;
   const h2 = 2.55;
   const balW = width + 0.68, balD = depth + 0.72;
   localBox(g, [balW, 0.14, balD], [0, y2, 0.08], lm.lightCedar);
@@ -306,27 +304,23 @@ export function buildSongMultiStoryShop({
       localCyl(g, 0.15, 0.13, 0.32, [sx, 3.12, hz + 0.15], lm.lanternGlow, 8);
     }
   }
-  if (hasBanner) {
-    if (stories >= 3 || seed % 2 === 0) {
-      // 立竿高挑迎风大招幌（酒/茶/绸/药）+ 葫芦望子
-      const sideSign = seed % 4 < 2 ? 1 : -1;
-      const bx = sideSign * (hw + 0.52), bz = hd + 0.92;
-      const poleH = stories >= 3 ? 6.5 : 5.5;
-      localCyl(g, 0.045, 0.065, poleH, [bx, poleH * 0.5 - 0.05, bz], lm.cedarTimber, 7);
-      localBox(g, [1.28, 0.06, 0.06], [bx + sideSign * 0.56, poleH - 0.25, bz], lm.cedarTimber);
-      localBox(g, [0.92, 1.88, 0.04], [bx + sideSign * 0.62, poleH - 1.24, bz], bannerMat);
-      if (tradeIdx === 0 || tradeIdx === 3) {
-        // 酒家或香药堂加悬金漆大葫芦幌
-        localCyl(g, 0.11, 0.15, 0.24, [bx + sideSign * 1.12, poleH - 0.52, bz], lm.goldPlaque, 8);
-        localCyl(g, 0.16, 0.12, 0.28, [bx + sideSign * 1.12, poleH - 0.76, bz], lm.goldPlaque, 8);
-      }
-    } else {
-      // 二层檐角斜挑横竿布幌（不占街面宽度，错落有致）
-      const sideSign = seed % 3 === 0 ? -1 : 1;
-      const ex = sideSign * (hw - 0.15);
-      const pole = localCyl(g, 0.038, 0.048, 2.05, [ex, y2 + 0.96, hd + 0.72], lm.cedarTimber, 6, [Math.PI * 0.38, 0, 0]);
-      void pole;
-      localBox(g, [0.78, 1.56, 0.04], [ex, y2 + 0.42, hd + 1.46], bannerMat, Math.PI * 0.5);
+  if(hasBanner){
+    // Hang the shop flag perpendicular to its own balcony. The old post
+    // stood beyond the property line, in the next shop's window.
+    const side=seed%4<2?1:-1;
+    const bx=side*(hw-.481),by=y2+1.873;
+    localCyl(g,.053,.062,2.143,[bx,by,hd+.876],lm.cedarTimber,9,[Math.PI/2,0,0]);
+    localCyl(g,.043,.043,1.121,[bx,by-.308,hd+.296],lm.cedarTimber,7,[Math.PI*.319,0,0]);
+    localCyl(g,.068,.068,.144,[bx,by,hd+1.917],lm.goldPlaque,8,[Math.PI/2,0,0]);
+    for(const z of [hd+.782,hd+1.564]){
+      localCyl(g,.018,.018,.178,[bx,by-.072,z],lm.goldPlaque,6);
+    }
+    localBox(g,[.922,1.483,.03],[bx,by-.887,hd+1.174],bannerMat,Math.PI/2);
+    localCyl(g,.022,.023,.971,[bx,by-1.636,hd+1.174],lm.cedarTimber,7,[Math.PI/2,0,0]);
+    if(tradeIdx===0||tradeIdx===3){
+      localCyl(g,.018,.018,.192,[bx,by-.131,hd+1.877],lm.cedarTimber,6);
+      localCyl(g,.066,.077,.164,[bx,by-.268,hd+1.877],lm.goldPlaque,8);
+      localCyl(g,.123,.093,.164,[bx,by-.431,hd+1.877],lm.goldPlaque,8);
     }
   }
 
@@ -352,7 +346,10 @@ export function buildSongMultiStoryShop({
     max: [x + Math.max(hw, hd) * 0.88, baseY + totalTopY, z + Math.max(hw, hd) * 0.88],
   });
 
-  return { group: g, x, z, baseY, stories, topY: baseY + totalTopY };
+  // Both plaster boxes overlap here, including on the recessed shop
+  // front. Exclude the plaque, flags, projecting eaves and third storey.
+  const solid = [x,z,hw-.22,hd-.57,cY,sY,baseY+.081,baseY+y2+h2-.13];
+  return { group: g, x, z, baseY, stories, topY: baseY + totalTopY, solid };
 }
 
 // ============================================================================
@@ -729,6 +726,13 @@ export function buildSongConfucianTemple({
     kind: 'confucian-temple',
     ref: g,
   });
+  // The detached screen is outside the enclosure, directly on the footway.
+  groundAt.collisionGuard?.registerObstacle({
+    x:x+Math.sin(yaw)*26.2*scale,z:z+Math.cos(yaw)*26.2*scale,
+    width:10.6*scale,depth:.76*scale,yaw,kind:'temple-screen',blocksRoad:false,
+    ref:{userData:{hasPhysicalWalls:true}},
+  });
+  pushLocalBoxCollider(colliders,x,z,baseG,yaw,scale,0,0,26.2,10.6,3.42,.76);
   // 开放棂星门、泮池庭院、丹墀踏道与可步入「大成宝殿」自由瞻仰；四壁与室内供案乐架已由 wenmiaoPrim / furnishConfucianDachengHall 自动注册 OBB！
   pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 0, -0.35, -6.8, 16.4, hallY + 0.18, 11.0);          // 丹墀台基石墩
   pushLocalBoxCollider(colliders, x, z, baseG, yaw, scale, 0, hallY + hallH - 0.15, -6.8, 14.8, 3.6, 9.4);    // 大成殿屋顶防飞穿

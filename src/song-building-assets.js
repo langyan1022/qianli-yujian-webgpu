@@ -1,18 +1,16 @@
 import * as THREE from 'three/webgpu';
-import { createSongGLTFLoader, downscaleMaterialTextures } from './gltf-loader-factory.js';
-import { SongStandardNodeMaterial } from './tsl/material-base.js';
-import { waitForAsyncBootGate, yieldMacro } from './instanced-morph-pipeline.js';
-import { precompileObjectAsync } from './tsl/webgpu-core.js';
+import { renderGroup, uniform } from 'three/tsl';
+import { structureMaterial } from './tsl/structure-node.js';
+import { structureGeometry } from './world/song-structures.js';
+import { bridgePlan, deckAt } from './world/landmark-bridges.js';
+import {fitLandmarkSites} from './world/landmark-site.js';
+import {mountLandmarkBoards} from './world/landmark-signs.js';
+import {createGardenTrees} from './world/courtyard-trees.js';
+import {surveySites} from './world/landmark-survey.js';
+import {jinxiLinks} from './world/jinxi-links.js';
 
-// ============================================================================
-// 北宋 15 类实雕建筑 GLB 资产库 + WebGPU 双档 LOD (LOD0 / LOD1) 距离紧凑实例化管线
-//  - 全部 15 栋模型经 Blender 5.2 焊缝减面（150万 -> 1.2万 LOD0 / ~2.8k LOD1）、
-//    +Z 正面朝向统一、minY=0 精准接地与 WebP PBR 压图；
-//  - 全城 / 主世界所有建筑仅共享 2 条 WGSL 渲染管线（song-bldg-lod0 / song-bldg-lod1）；
-//  - 近距自动切换 12k 面法线高清 LOD0，中远距无缝切换 2.8k 面纯底色 LOD1，远距动态紧凑剔除；
-//  - 高速御剑飞行（> 22 m/s）自动节流仅推 LOD1 紧凑缓冲，杜绝飞行掉帧卡顿；
-//  - Node 单元测试环境 100% 安全（同步返回确定性布局/碰撞与目录元数据，零网络请求）。
-// ============================================================================
+// The scroll and the capital share fifteen building plans. Keep the site
+// dimensions independent of eave projections and the buried masonry.
 
 export const SONG_BUILDING_CATALOG = Object.freeze([
   {
@@ -202,7 +200,7 @@ export const SONG_BUILDING_BY_ID = Object.freeze(
 );
 
 // ============================================================================
-// 宋代建筑参数化微调引擎（同人物 DNA 参数微雕！零额外 Draw Call，每栋实雕建筑各具比例/朝向/风化色调差异！）
+// Same seed for wall proportions, joinery and the market stalls.
 // ============================================================================
 const BUILDING_REGIONAL_TINTS = Object.freeze({
   imperial: [0xffffff, 0xfcf4e8, 0xf7eee0, 0xf4f0e8, 0xfff8ee],
@@ -221,7 +219,7 @@ export function computeBuildingParametricDNA(id, x, z, region = 'urban') {
   };
   const isBridge = id === 'song-covered-arch-bridge' || id === 'song-stone-arch-bridge';
   const isPagoda = id === 'song-seven-tier-pagoda';
-  // 开间面阔 (scaleXMul)、进深 (scaleZMul)、屋脊举折高度 (scaleYMul) 独立参数化微调，告别千屋一面复制粘贴感！
+  // Keep taper and scale coherent in the pagoda's octagonal plan.
   const wSpread = isBridge ? 0.03 : (isPagoda ? 0.04 : 0.11);
   const dSpread = isBridge ? 0.03 : (isPagoda ? 0.04 : 0.09);
   const hSpread = isBridge ? 0.04 : (isPagoda ? 0.07 : 0.09);
@@ -233,152 +231,31 @@ export function computeBuildingParametricDNA(id, x, z, region = 'urban') {
   return { scaleXMul, scaleYMul, scaleZMul, tintHex };
 }
 
-export function createSongBuildingPBRMaterial(srcMaterial, { isLod1 = false } = {}) {
-  const srcMap = srcMaterial?.map || null;
-  if (srcMap) {
-    srcMap.colorSpace = THREE.SRGBColorSpace;
-    srcMap.anisotropy = 4;
-    srcMap.needsUpdate = true;
+function bridgeSurfaces(placements){
+  const bridges=[];
+  for(const p of placements){
+    const plan=bridgePlan(p.id);
+    if(!plan)continue;
+    bridges.push({p,plan,cos:Math.cos(p.yaw),sin:Math.sin(p.yaw),
+      radius:Math.hypot(plan.half*p.scaleX,plan.width*p.scaleZ)});
   }
-  const normalMap = !isLod1 ? (srcMaterial?.normalMap || null) : null;
-  // 主动丢弃 roughnessMap（宋式砖瓦灰泥统一 0.86 哑光，省 15 张 GPU 贴图显存与采样开销！）
-  if (srcMaterial?.roughnessMap) {
-    srcMaterial.roughnessMap.dispose?.();
-    srcMaterial.roughnessMap = null;
-  }
-
-  const mat = new SongStandardNodeMaterial({
-    color: 0xffffff,
-    map: srcMap,
-    normalMap,
-    normalScale: normalMap ? new THREE.Vector2(0.60, 0.60) : undefined,
-    roughness: isLod1 ? 0.88 : 0.85,
-    metalness: 0.04,
-    // DoubleSide 杜绝任何单面薄瓦屋檐在低仰角或远处产生漏空穿透！
-    side: THREE.DoubleSide,
-  });
-  // 全部 15 栋宋代建筑仅共享 2 套 WGSL 管线（LOD0 含法线，LOD1 纯底色并共享 LOD0 BaseColor 零重复显存！）
-  mat.customProgramCacheKey = () => (isLod1 ? 'song-bldg-lod1-ds' : (normalMap ? 'song-bldg-lod0-nrm-ds' : 'song-bldg-lod0-ds'));
-  return mat;
-}
-
-export function createBuildingWarmupGroup(dummyTex, dummyNormTex) {
-  const g = new THREE.Group();
-  g.name = 'async-warmup-buildings';
-  const makeStub = (mat, castSh) => {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0], 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2));
-    geo.setIndex([0, 1, 2]);
-    const inst = new THREE.InstancedMesh(geo, mat, 1);
-    inst.setMatrixAt(0, new THREE.Matrix4());
-    inst.setColorAt(0, new THREE.Color(0xffffff));
-    inst.castShadow = castSh;
-    inst.receiveShadow = true;
-    inst.frustumCulled = false;
-    return inst;
+  return function bridgeYAt(x,z){
+    for(const {p,plan,cos,sin,radius} of bridges){
+      const dx=x-p.x,dz=z-p.z;
+      if(Math.abs(dx)>radius||Math.abs(dz)>radius)continue;
+      const u=(dx*cos-dz*sin)/p.scaleX;
+      if(Math.abs(u)>plan.half+1e-5||Math.abs(dx*sin+dz*cos)>plan.width*p.scaleZ)continue;
+      return p.y+p.scaleY*deckAt(plan,u);
+    }
+    return -Infinity;
   };
-  g.add(
-    makeStub(createSongBuildingPBRMaterial({ map: dummyTex, normalMap: dummyNormTex }, { isLod1: false }), true),
-    makeStub(createSongBuildingPBRMaterial({ map: dummyTex }, { isLod1: false }), true),
-    makeStub(createSongBuildingPBRMaterial({ map: dummyTex }, { isLod1: true }), false),
-  );
-  return g;
 }
 
-let cachedBuildingPackPromise = null;
-
-export function loadRealSongBuildingPack(manifestUrl = './assets/buildings/manifest.json') {
-  if (typeof window === 'undefined' || typeof fetch !== 'function') {
-    return Promise.resolve(null);
-  }
-  if (cachedBuildingPackPromise) return cachedBuildingPackPromise;
-
-  const gltfLoader = createSongGLTFLoader();
-  const loadOne = (url) => new Promise((resolve, reject) => {
-    gltfLoader.load(url, resolve, undefined, reject);
-  });
-  const extractMesh = (gltf) => {
-    let found = null;
-    gltf?.scene?.traverse(o => {
-      if (o.isMesh && o.geometry && !found) found = o;
-    });
-    return found;
-  };
-
-  cachedBuildingPackPromise = waitForAsyncBootGate()
-    .then(() => fetch(manifestUrl))
-    .then(res => (res.ok ? res.json() : null))
-    .then(async manifest => {
-      if (!manifest?.buildings) return null;
-      const entries = Object.entries(manifest.buildings);
-      const result = {};
-
-      // 逐栋错峰加载，批间降采样并让出绘制帧，彻底避免贴图解码竞争与帧率突刺！
-      const BATCH = 1;
-      for (let i = 0; i < entries.length; i += BATCH) {
-        const slice = entries.slice(i, i + BATCH);
-        await Promise.all(slice.map(async ([key, cfg]) => {
-          try {
-            const [gltf0, gltf1] = await Promise.all([
-              loadOne(cfg.url),
-              cfg.lod1Url ? loadOne(cfg.lod1Url).catch(() => null) : Promise.resolve(null),
-            ]);
-            const m0 = extractMesh(gltf0);
-            if (!m0) return;
-            const m1 = extractMesh(gltf1) || m0;
-            // LOD1 直接共享 LOD0 的 BaseColor 纹理对象（零重复显存占用！），并释放 LOD1 冗余贴图
-            if (m1 !== m0 && m1.material && m1.material !== m0.material) {
-              const disposables = [
-                m1.material.map,
-                m1.material.normalMap,
-                m1.material.roughnessMap,
-                m1.material.metalnessMap,
-                m1.material.aoMap,
-                m1.material.emissiveMap,
-              ];
-              for (const tex of disposables) {
-                if (tex && tex !== m0.material?.map) tex.dispose?.();
-              }
-            }
-            await downscaleMaterialTextures(m0.material, { mapMax: 768, normMax: 512, ormMax: 256 });
-            const mat0 = createSongBuildingPBRMaterial(m0.material, { isLod1: false });
-            const mat1 = createSongBuildingPBRMaterial(m0.material, { isLod1: true });
-            result[key] = {
-              id: key,
-              label: cfg.label || key,
-              category: cfg.category || 'building',
-              width: cfg.width ?? 12,
-              height: cfg.height ?? 8,
-              depth: cfg.depth ?? 10,
-              lod0Geometry: m0.geometry,
-              lod1Geometry: m1.geometry,
-              lod0Material: mat0,
-              lod1Material: mat1,
-            };
-          } catch (err) {
-            console.warn(`[song-building-assets] 加载 ${key} 失败:`, err?.message || err);
-          }
-        }));
-        await yieldMacro();
-      }
-      return Object.keys(result).length ? result : null;
-    })
-    .catch(err => {
-      console.warn('[song-building-assets] 建筑包清单加载失败:', err?.message || err);
-      return null;
-    });
-
-  return cachedBuildingPackPromise;
-}
-
-/**
- * WebGPU 双档 LOD (LOD0 近景高清 + LOD1 中远景轻量) 距离紧凑宋代建筑实例化控制器
- */
 export function createSongBuildingInstancer(parentGroup, placements = [], {
   namePrefix = 'song-sculpted-bldg',
-  manifestUrl = './assets/buildings/manifest.json',
+  light = null,
+  colliders = null,
+  groundAt = null,
   streetNearScale = 0.82,
   streetFarScale = 0.68,
   castShadowLod0 = true,
@@ -408,6 +285,8 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
       scaleY: baseSY * (useDNA ? dna.scaleYMul : 1.0),
       scaleZ: baseSZ * (useDNA ? dna.scaleZMul : 1.0),
       tintHex: p.tintHex ?? (useDNA ? dna.tintHex : 0xffffff),
+      shopFront: p.shopFront === true,
+      label:p.label,
       nearR: p.nearR ?? spec.nearR ?? 200,
       farR: p.farR ?? spec.farR ?? 780,
     };
@@ -426,7 +305,22 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
   if (parentGroup) parentGroup.add(root);
 
   const buckets = [];
-  let loaded = false;
+  const night = uniform(0).setGroup(renderGroup);
+  const detail = structureMaterial(night,true);
+  const distant = structureMaterial(night,false);
+  light?.light(detail,{shade:.17,spill:.83});
+  light?.light(distant,{shade:.17,spill:.83});
+  const floorAt = fitLandmarkSites(validPlacements,root,detail,colliders,groundAt);
+  mountLandmarkBoards(validPlacements,root,light);
+  const updateTrees=createGardenTrees(validPlacements,root);
+  const streetLights=[];
+  for(const p of validPlacements){
+    const c=Math.cos(p.yaw),s=Math.sin(p.yaw);
+    for(const [x,y,z,r] of structureGeometry(p,true).userData.site.lights){
+      streetLights.push([p.x+x*c*p.scaleX+z*s*p.scaleZ,p.y+y*p.scaleY,p.z+z*c*p.scaleZ-x*s*p.scaleX,
+        Math.min(1.225,r*p.scaleY*4.53),p.tintHex%3===0]);
+    }
+  }
   let lastCamX = Infinity;
   let lastCamZ = Infinity;
   let lastStreet = null;
@@ -436,7 +330,7 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
   let latestCam = initialCamPos ? new THREE.Vector3(initialCamPos.x, initialCamPos.y, initialCamPos.z) : null;
 
   const compactAll = (camPos, { isFastFlight = false, isStreetLevel = false, force = false } = {}) => {
-    if (!loaded || buckets.length === 0) return;
+    if (buckets.length === 0) return;
     const hasCam = Boolean(camPos && Number.isFinite(camPos.x) && Number.isFinite(camPos.z));
     const camX = hasCam ? camPos.x : 0;
     const camZ = hasCam ? camPos.z : 0;
@@ -450,6 +344,7 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
     ) {
       return;
     }
+    updateTrees(hasCam?camPos:null);
     lastCamX = camX;
     lastCamZ = camZ;
     lastStreet = isStreetLevel;
@@ -550,122 +445,108 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
     activeLod1Total = total1;
   };
 
-    // 浏览器端异步流式挂载（每 2 种建筑让出一帧，杜绝首次挂载编译卡顿！）
-  if (typeof window !== 'undefined' && validPlacements.length > 0) {
-    loadRealSongBuildingPack(manifestUrl).then(async pack => {
-      if (!pack) return;
-      const dummy = new THREE.Object3D();
-      const tmpTint = new THREE.Color();
-      const ids = Array.from(grouped.keys());
-      for (let idx = 0; idx < ids.length; idx++) {
-        const id = ids[idx];
-        const asset = pack[id];
-        const list = grouped.get(id);
-        if (!asset || !list || list.length === 0) continue;
+  const dummy = new THREE.Object3D();
+  const tmpTint = new THREE.Color();
+  for (const [id,list] of grouped) {
+    const spec = SONG_BUILDING_BY_ID[id];
+    const total = list.length;
+    const baseMatrices = new Float32Array(total * 16);
+    const baseColors = new Float32Array(total * 3);
+    const xs = new Float32Array(total);
+    const zs = new Float32Array(total);
+    const nearRs = new Float32Array(total);
+    const farRs = new Float32Array(total);
+    let maxNearR = 160;
+    let maxFarR = 680;
 
-        const total = list.length;
-        const baseMatrices = new Float32Array(total * 16);
-        const baseColors = new Float32Array(total * 3);
-        const xs = new Float32Array(total);
-        const zs = new Float32Array(total);
-        const nearRs = new Float32Array(total);
-        const farRs = new Float32Array(total);
-        let maxNearR = 160;
-        let maxFarR = 680;
+    for (let i = 0; i < total; i++) {
+      const r = list[i];
+      dummy.position.set(r.x, r.y, r.z);
+      dummy.rotation.set(0, r.yaw, 0);
+      dummy.scale.set(r.scaleX, r.scaleY, r.scaleZ);
+      dummy.updateMatrix();
+      baseMatrices.set(dummy.matrix.elements, i * 16);
+      tmpTint.setHex(r.tintHex ?? 0xffffff);
+      baseColors[i * 3] = tmpTint.r;
+      baseColors[i * 3 + 1] = tmpTint.g;
+      baseColors[i * 3 + 2] = tmpTint.b;
+      xs[i] = r.x;
+      zs[i] = r.z;
+      nearRs[i] = r.nearR;
+      farRs[i] = r.farR;
+      if (r.nearR > maxNearR) maxNearR = r.nearR;
+      if (r.farR > maxFarR) maxFarR = r.farR;
+    }
 
-        for (let i = 0; i < total; i++) {
-          const r = list[i];
-          dummy.position.set(r.x, r.y, r.z);
-          dummy.rotation.set(0, r.yaw, 0);
-          dummy.scale.set(r.scaleX, r.scaleY, r.scaleZ);
-          dummy.updateMatrix();
-          baseMatrices.set(dummy.matrix.elements, i * 16);
-          tmpTint.setHex(r.tintHex ?? 0xffffff);
-          baseColors[i * 3] = tmpTint.r;
-          baseColors[i * 3 + 1] = tmpTint.g;
-          baseColors[i * 3 + 2] = tmpTint.b;
-          xs[i] = r.x;
-          zs[i] = r.z;
-          nearRs[i] = r.nearR;
-          farRs[i] = r.farR;
-          if (r.nearR > maxNearR) maxNearR = r.nearR;
-          if (r.farR > maxFarR) maxFarR = r.farR;
-        }
+    const lod0Mesh = new THREE.InstancedMesh(structureGeometry(spec,true), detail, total);
+    lod0Mesh.name = `${namePrefix}-${id}-lod0`;
+    lod0Mesh.castShadow = castShadowLod0;
+    lod0Mesh.receiveShadow = true;
+    lod0Mesh.frustumCulled = true;
+    for (let i = 0; i < total; i++) {
+      tmpTint.setRGB(baseColors[i * 3], baseColors[i * 3 + 1], baseColors[i * 3 + 2]);
+      lod0Mesh.setColorAt(i, tmpTint);
+    }
+    if (lod0Mesh.instanceColor) lod0Mesh.instanceColor.needsUpdate = true;
+    lod0Mesh.count = 0;
+    lod0Mesh.visible = false;
+    lod0Mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 16, 0), maxNearR + 60);
 
-        const lod0Mesh = new THREE.InstancedMesh(asset.lod0Geometry, asset.lod0Material, total);
-        lod0Mesh.name = `${namePrefix}-${id}-lod0`;
-        lod0Mesh.castShadow = castShadowLod0;
-        lod0Mesh.receiveShadow = true;
-        lod0Mesh.frustumCulled = true;
-        for (let i = 0; i < total; i++) {
-          tmpTint.setRGB(baseColors[i * 3], baseColors[i * 3 + 1], baseColors[i * 3 + 2]);
-          lod0Mesh.setColorAt(i, tmpTint);
-        }
-        if (lod0Mesh.instanceColor) lod0Mesh.instanceColor.needsUpdate = true;
-        lod0Mesh.count = 0;
-        lod0Mesh.visible = false;
-        lod0Mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 16, 0), maxNearR + 60);
+    const lod1Mesh = new THREE.InstancedMesh(structureGeometry(spec,false), distant, total);
+    lod1Mesh.name = `${namePrefix}-${id}-lod1`;
+    lod1Mesh.castShadow = false;
+    lod1Mesh.receiveShadow = true;
+    lod1Mesh.frustumCulled = true;
+    for (let i = 0; i < total; i++) {
+      tmpTint.setRGB(baseColors[i * 3], baseColors[i * 3 + 1], baseColors[i * 3 + 2]);
+      lod1Mesh.setColorAt(i, tmpTint);
+    }
+    if (lod1Mesh.instanceColor) lod1Mesh.instanceColor.needsUpdate = true;
+    lod1Mesh.count = 0;
+    lod1Mesh.visible = false;
+    lod1Mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 16, 0), maxFarR + 80);
 
-        const lod1Mesh = new THREE.InstancedMesh(asset.lod1Geometry, asset.lod1Material, total);
-        lod1Mesh.name = `${namePrefix}-${id}-lod1`;
-        lod1Mesh.castShadow = false;
-        lod1Mesh.receiveShadow = true;
-        lod1Mesh.frustumCulled = true;
-        for (let i = 0; i < total; i++) {
-          tmpTint.setRGB(baseColors[i * 3], baseColors[i * 3 + 1], baseColors[i * 3 + 2]);
-          lod1Mesh.setColorAt(i, tmpTint);
-        }
-        if (lod1Mesh.instanceColor) lod1Mesh.instanceColor.needsUpdate = true;
-        lod1Mesh.count = 0;
-        lod1Mesh.visible = false;
-        lod1Mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 16, 0), maxFarR + 80);
-
-        // 离屏异步编译 WebGPU 管线后再挂入场景（确保首栋 LOD0/LOD1 零同步编译卡顿，后续同管线建筑 0ms 跳过！）
-        await precompileObjectAsync(lod0Mesh);
-        await precompileObjectAsync(lod1Mesh);
-        root.add(lod0Mesh, lod1Mesh);
-        buckets.push({
-          id,
-          lod0Mesh,
-          lod1Mesh,
-          baseMatrices,
-          baseColors,
-          xs,
-          zs,
-          nearRs,
-          farRs,
-          total,
-          maxNearR,
-          maxFarR,
-        });
-
-        await yieldMacro();
-      }
-
-      loaded = true;
-      compactAll(latestCam, {
-        isFastFlight: false,
-        isStreetLevel: latestCam ? latestCam.y < 24 : false,
-        force: true,
-      });
+    root.add(lod0Mesh, lod1Mesh);
+    buckets.push({
+      id,
+      lod0Mesh,
+      lod1Mesh,
+      baseMatrices,
+      baseColors,
+      xs,
+      zs,
+      nearRs,
+      farRs,
+      total,
+      maxNearR,
+      maxFarR,
     });
   }
+  compactAll(latestCam, {
+    isFastFlight: false,
+    isStreetLevel: latestCam ? latestCam.y < 24 : false,
+    force: true,
+  });
 
   return {
     root,
     placements: validPlacements,
+    streetLights,
+    floorAt,
+    bridgeYAt: bridgeSurfaces(validPlacements),
     distinctIds: Array.from(grouped.keys()),
     update(camPos, opts = {}) {
+      night.value = opts.night ?? night.value;
       if (camPos && Number.isFinite(camPos.x) && Number.isFinite(camPos.z)) {
         if (!latestCam) latestCam = new THREE.Vector3();
         latestCam.set(camPos.x, camPos.y ?? 20, camPos.z);
       }
-      if (!loaded) return;
       compactAll(camPos || latestCam, opts);
     },
     getStats() {
       return {
-        loaded,
+        loaded: true,
+        procedural: true,
         placedCount: validPlacements.length,
         distinctTypes: grouped.size,
         activeLod0: activeLod0Total,
@@ -676,20 +557,18 @@ export function createSongBuildingInstancer(parentGroup, placements = [], {
   };
 }
 
-// ============================================================================
-// 主世界《千里江山图》15 类宋代实雕建筑全域防穿模规划器
-//   严格逐点校验：干燥陆面 / 坡度限制 / 避让道路走廊 / 避让既有房屋墙垣瀑布稻田 /
-//   桥类实景跨溪（桥拱下为水面、桥头坐落干岸）/ 最低角下沉 0.14m 零悬空接地！
-// ============================================================================
+// Reserve clear plots before vegetation. Walkable floors and the buried
+// footings are fitted once the actual site proportions are known.
 export function planMainWorldSongBuildings({
   groundAt,
+  colliders = [],
   collisionGuard,
   roadCorridorGuard,
-  colliders,
-  buildings,
+  ferryGate=null,
 }) {
   const placements = [];
   const placedCircles = [];
+  const clearSite=surveySites(colliders,groundAt);
 
   const overlapsExistingObstacle = (x, z, r) => {
     for (let i = 0; i < placedCircles.length; i++) {
@@ -697,7 +576,7 @@ export function planMainWorldSongBuildings({
       const minD = r + c.r + 2.2;
       if ((x - c.x) ** 2 + (z - c.z) ** 2 < minD * minD) return true;
     }
-    const obs = collisionGuard?.obstacles;
+    const obs = collisionGuard?.nearbyObstacles?.(x,z,r+1.6) ?? collisionGuard?.obstacles;
     if (obs) {
       for (let i = 0; i < obs.length; i++) {
         const o = obs[i];
@@ -706,11 +585,13 @@ export function planMainWorldSongBuildings({
         const hd = o.halfD ?? (o.depth ? o.depth * 0.5 : 3.2);
         const dx = x - o.x;
         const dz = z - o.z;
+        const bound = hw + hd + r + 2;
+        if (Math.abs(dx) > bound || Math.abs(dz) > bound) continue;
         const maxR = Math.max(hw, hd) + r + 2.0;
         if (Math.abs(dx) > maxR && Math.abs(dz) > maxR) continue;
         // 精确旋转矩形距离（避免 160m 长城墙用外接大圆误封 80m 外的护城河！）
         const yawO = o.yaw || 0;
-        const cO = Math.cos(-yawO), sO = Math.sin(-yawO);
+        const cO = Math.cos(yawO), sO = Math.sin(yawO);
         const lx = dx * cO - dz * sO;
         const lz = dx * sO + dz * cO;
         const ox = Math.max(0, Math.abs(lx) - hw);
@@ -771,6 +652,8 @@ export function planMainWorldSongBuildings({
 
         const fp = sampleFootprintGround(px, pz, hw * 0.86, hd * 0.86, yaw);
         if (fp.minG < minElev || fp.maxG > maxElev || fp.delta > maxSlope) continue;
+        const dna=computeBuildingParametricDNA(id,px,pz);
+        if(!clearSite(spec,px,pz,yaw,scale,dna,fp))continue;
 
         // 临水水榭优先靠近水岸（前方 +Z 方向 12~22m 处有水面更佳！）
         let shoreBonus = 0;
@@ -804,17 +687,8 @@ export function planMainWorldSongBuildings({
     placements.push(rec);
     placedCircles.push({ x: best.x, z: best.z, r: rad * 0.84 });
 
-    // 注册碰撞体与地标清单（牌坊中间留门洞不挡通行，仅两侧立柱碰撞）
-    if (id !== 'song-celadon-archway') {
-      const ca = Math.abs(Math.cos(yaw)), sa = Math.abs(Math.sin(yaw));
-      const boxHW = (hw * ca + hd * sa) * 0.86;
-      const boxHD = (hw * sa + hd * ca) * 0.86;
-      colliders?.push({
-        type: 'box',
-        min: [best.x - boxHW, baseY - 0.5, best.z - boxHD],
-        max: [best.x + boxHW, baseY + spec.height * scale * 0.92, best.z + boxHD],
-      });
-    }
+    // Keep the envelope for vegetation and site spacing. The walking
+    // colliders are generated with the final dimensions in fitLandmarkSites.
     collisionGuard?.registerObstacle?.({
       x: best.x,
       z: best.z,
@@ -822,6 +696,7 @@ export function planMainWorldSongBuildings({
       depth: hd * 2,
       yaw,
       kind: `sculpted-${spec.category}`,
+      ref: {userData:{hasPhysicalWalls:true}},
     });
     return rec;
   };
@@ -856,7 +731,7 @@ export function planMainWorldSongBuildings({
 
         const score = ring * 0.25 + Math.abs(gL - gR) * 6.0 - 25.0;
         if (!best || score < best.score) {
-          best = { x: px, z: pz, y: Math.min(gL, gR) - (id === 'song-covered-arch-bridge' ? 1.55 : 0.42), score };
+          best = { x: px, z: pz, y: Math.min(gL, gR) - bridgePlan(id).landing * sY, score };
         }
       }
       if (best) break;
@@ -880,7 +755,7 @@ export function planMainWorldSongBuildings({
             const gL = groundAt(px - halfSpan * cT, pz + halfSpan * sT);
             const gR = groundAt(px + halfSpan * cT, pz - halfSpan * sT);
             if (gL >= 0.42 && gR >= 0.42 && Math.abs(gL - gR) <= 1.65) {
-              best = { x: px, z: pz, yaw: testYaw, y: Math.min(gL, gR) - (id === 'song-covered-arch-bridge' ? 1.55 : 0.42), score: ring };
+              best = { x: px, z: pz, yaw: testYaw, y: Math.min(gL, gR) - bridgePlan(id).landing * sY, score: ring };
               break;
             }
           }
@@ -913,18 +788,30 @@ export function planMainWorldSongBuildings({
       depth: spec.depth * sXZ,
       yaw: finalYaw,
       kind: `sculpted-${spec.category}`,
+      ref: {userData:{hasPhysicalWalls:true}},
+      blocksWalker: false,
     });
     return rec;
   };
 
   // ==========================================================================
-  // 全卷 15 类宋代实雕建筑布局（确保主世界每一大核心聚落、名胜、水岸与村墟皆精彩纷呈！）
+  if(ferryGate){
+    // Four independent feet straddle the landing. The centre is a passage.
+    const {x,y,z}=ferryGate;
+    const p={id:'song-celadon-archway',x,y,z,yaw:0,scale:1.05,disableDNA:true};
+    placements.push(p);
+    placedCircles.push({x,z,r:5.891});
+    for(const dx of [-4.821,-2.426,2.426,4.821])
+      collisionGuard?.registerObstacle?.({x:x+dx*p.scale,z,width:1.036,depth:1.809,
+        kind:'gate-foot',ref:{userData:{hasPhysicalWalls:true}}});
+  }
+  // 江岸、聚落和名胜的候选地点。
   // ==========================================================================
   const landPlans = [
     // ① 启程主江畔 & 清溪县城外郭郊野（玩家出生点与初入画卷必经之区！）
-    { id: 'song-celadon-archway',    tx: 178,   tz: 762,   yaw: 0.0,   scale: 1.05, maxSlope: 1.2 },
+    ...(!ferryGate?[{ id: 'song-celadon-archway',    tx: 178,   tz: 762,   yaw: 0.0,   scale: 1.05, maxSlope: 1.2 }]:[]),
     { id: 'song-two-story-shop',     tx: 295,   tz: 830,   yaw: -1.4,  scale: 0.96, maxSlope: 1.3 },
-    { id: 'song-two-story-shop',     tx: 45,    tz: 865,   yaw: 1.5,   scale: 0.95, maxSlope: 1.3 },
+    { id: 'song-two-story-shop',     tx: 45,    tz: 865,   yaw: 1.5,   scale: 0.95, maxSlope: 1.3, reorient: true },
     { id: 'song-opera-stage',        tx: 326,   tz: 905,   yaw: -1.55, scale: 1.0,  maxSlope: 1.3 },
     { id: 'song-inn-stable-yard',    tx: 345,   tz: 970,   yaw: -0.4,  scale: 0.94, maxSlope: 1.2 },
     { id: 'song-xieshan-hall',       tx: 38,    tz: 952,   yaw: 0.8,   scale: 1.0,  maxSlope: 1.4 },
@@ -946,10 +833,10 @@ export function planMainWorldSongBuildings({
     { id: 'song-two-story-shop',     tx: 4075,  tz: 1045,  yaw: 1.55,  scale: 0.98, maxSlope: 1.2 },
     { id: 'song-whitewall-courtyard',tx: 4640,  tz: 1120,  yaw: -1.4,  scale: 1.02, maxSlope: 1.2 },
     { id: 'song-whitewall-courtyard',tx: 4080,  tz: 1125,  yaw: 1.4,   scale: 1.02, maxSlope: 1.2 },
-    { id: 'song-courtyard-gate-wall',tx: 4355,  tz: 1245,  yaw: Math.PI, scale: 1.0, maxSlope: 1.2 },
+    { id: 'song-courtyard-gate-wall',tx: 4355,  tz: 1245,  yaw: Math.PI, scale: 1.0, maxSlope: 1.2, reorient: true },
     { id: 'song-corridor-hall',      tx: 4445,  tz: 1255,  yaw: Math.PI, scale: 0.95, maxSlope: 1.2 },
-    { id: 'song-waterside-pavilion', tx: 4235,  tz: 778,   yaw: Math.PI, scale: 1.02, preferShore: true, minElev: 0.65 },
-    { id: 'song-waterside-pavilion', tx: 4495,  tz: 778,   yaw: Math.PI, scale: 1.02, preferShore: true, minElev: 0.65 },
+    { id: 'song-waterside-pavilion', tx: 4235,  tz: 778,   yaw: Math.PI, scale: 1.02, preferShore: true, minElev: 0.65, reorient: true },
+    { id: 'song-waterside-pavilion', tx: 4495,  tz: 778,   yaw: Math.PI, scale: 1.02, preferShore: true, minElev: 0.65, reorient: true },
     { id: 'song-opera-stage',        tx: 4265,  tz: 1252,  yaw: Math.PI, scale: 1.0,  maxSlope: 1.2 },
     { id: 'song-seven-tier-pagoda',  tx: 4675,  tz: 870,   yaw: -0.4,  scale: 1.12, maxSlope: 2.0 },
     { id: 'song-inn-stable-yard',    tx: 4045,  tz: 880,   yaw: 1.2,   scale: 0.95, maxSlope: 1.2 },
@@ -985,7 +872,7 @@ export function planMainWorldSongBuildings({
 
     // ④ 云朔山城 (-2640, -1615) 及山阴朔方古镇（西塞船驿镇 / 叠翠梯田集 / 海门望潮镇）
     { id: 'song-double-eave-hall',   tx: -2640, tz: -1455, yaw: 0.0,   scale: 1.0,  maxSlope: 1.8, maxElev: 65 },
-    { id: 'song-xieshan-hall',       tx: -2795, tz: -1580, yaw: 1.55,  scale: 1.0,  maxSlope: 1.8, maxElev: 65 },
+    { id: 'song-xieshan-hall',       tx: -2795, tz: -1580, yaw: 1.55,  scale: 1.0,  maxSlope: 1.8, maxElev: 65, reorient: true },
     { id: 'song-seven-tier-pagoda',  tx: -2490, tz: -1525, yaw: -0.5,  scale: 1.08, maxSlope: 2.4, maxElev: 70 },
     { id: 'song-inn-stable-yard',    tx: -2785, tz: -1690, yaw: 0.8,   scale: 0.95, maxSlope: 1.5, maxElev: 65 },
     { id: 'song-corridor-hall',      tx: -1185, tz: -1595, yaw: 0.2,   scale: 0.94, maxSlope: 1.5 },
@@ -1018,24 +905,18 @@ export function planMainWorldSongBuildings({
     { id: 'song-opera-stage',        tx: 5420,  tz: 995,   yaw: -0.3,  scale: 0.98, maxSlope: 1.2 },
   ];
 
+  // The five narrowest plots lie between moats, city walls and cliffs.
+  // Try other fronts on the same bank when the initial approach is blocked.
   for (const cfg of landPlans) {
-    tryPlaceLand(cfg);
+    if(tryPlaceLand(cfg)||!cfg.reorient)continue;
+    for(const turn of [Math.PI,Math.PI*.5,-Math.PI*.5,0]){
+      const placed=tryPlaceLand({...cfg,yaw:cfg.yaw+turn,searchR:turn===0?132:81,step:3.81});
+      if(placed)break;
+    }
   }
+  for(const link of jinxiLinks)tryPlaceScenicBridge({...link,yaw:0});
 
-  // ⑦ 宋式青绿琉璃风雨廊桥 (b07) & 宋式青石单孔拱桥 (b10)：严跨清溪县城护城河/南溪与锦溪州城护城河直段（桥心临水、两头稳坐干岸！）
-  const bridgePlans = [
-    { id: 'song-covered-arch-bridge', tx: 59,     tz: 846,  yaw: 0.0,           scaleXZ: 1.92, scaleY: 1.32 },
-    { id: 'song-covered-arch-bridge', tx: 120,    tz: 787,  yaw: Math.PI * 0.5, scaleXZ: 1.84, scaleY: 1.30 },
-    { id: 'song-covered-arch-bridge', tx: 4111.5, tz: 924,  yaw: 0.0,           scaleXZ: 2.30, scaleY: 1.38 },
-    { id: 'song-stone-arch-bridge',   tx: 297,    tz: 932,  yaw: 0.0,           scaleXZ: 1.24, scaleY: 1.15 },
-    { id: 'song-stone-arch-bridge',   tx: 136,    tz: 1012, yaw: 0.0,           scaleXZ: 1.08, scaleY: 1.08 },
-    { id: 'song-stone-arch-bridge',   tx: 4608.5, tz: 924,  yaw: 0.0,           scaleXZ: 1.54, scaleY: 1.22 },
-  ];
-  for (const bp of bridgePlans) {
-    tryPlaceScenicBridge(bp);
-  }
-
-  // 兜底保证主世界 15 种模型全部 100% 现身（若某处地形陡峭未成功落座，则在清溪/锦溪宽阔冲积平原自动补齐）
+  // 原定场地受限时，再检查沿河的备用地块。
   const placedSet = new Set(placements.map(p => p.id));
   const fallbackHubs = [
     [350, 920], [20, 930], [4680, 1020], [4020, 1020], [620, 1090], [3260, 1060],

@@ -1,6 +1,9 @@
 import * as THREE from 'three/webgpu';
+import { skyField } from './tsl/weather-field.js';
 import { SONG_MOUNTAIN_LIGHT_UNIFORMS } from './song-shaders.js';
 import { createStarfieldSprite, createFireflySprite } from './tsl/vfx-world-node.js';
+import {launchRiverLights} from './world/river-lanterns.js';
+import {riverHeight,scrollDrifts} from './world/scroll-drifts.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -126,12 +129,12 @@ const KEYFRAMES = [
   },
   {
     h: 9.5, // 辰巳晴翠朝日（默认基准，严格对应《千里江山图》熟绢青绿天色）
-    skyHorizon: [0.68, 0.59, 0.39],
-    skyMid: [0.36, 0.52, 0.50],
-    skyZenith: [0.17, 0.34, 0.43],
+    skyHorizon: [.693,.558,.361],
+    skyMid: [.389,.531,.494],
+    skyZenith: [.179,.342,.438],
     sunGlow: [0.18, 0.12, 0.04],
     scatter: 0.13,
-    fogHex: 0xdcd3b6,
+    fogHex: 0xd9d4ba,
     fogNear: 420,
     fogFar: 3500,
     sunHex: 0xffeacc,
@@ -150,12 +153,12 @@ const KEYFRAMES = [
   },
   {
     h: 12.8, // 午未日丽中天
-    skyHorizon: [0.66, 0.65, 0.50],
-    skyMid: [0.33, 0.55, 0.56],
-    skyZenith: [0.14, 0.36, 0.49],
+    skyHorizon: [.707,.623,.461],
+    skyMid: [.362,.559,.548],
+    skyZenith: [.146,.359,.473],
     sunGlow: [0.15, 0.13, 0.06],
     scatter: 0.15,
-    fogHex: 0xdadbc6,
+    fogHex: 0xdad8c2,
     fogNear: 450,
     fogFar: 3650,
     sunHex: 0xfff3dc,
@@ -333,6 +336,7 @@ function createMoonAndGlowTextures() {
 export function createDayNightSystem({
   scene,
   renderer = null,
+  camera = null,
   rendering = null,
   world = null,
   weather = null,
@@ -538,6 +542,11 @@ export function createDayNightSystem({
     });
   }
   nightWorldGroup.add(skyLanternMesh);
+  const riverLights=world?.landscape?.groundAt?launchRiverLights(
+    nightWorldGroup,scrollDrifts(groundAt),
+    {surface:riverHeight(world.waterMeshes?.[0]),boats:world.boats},
+  ):null;
+  const eye=new THREE.Vector3();
 
   // 环绕镜头水岸草甸夜色流萤（280 点翠金微光）
   const FIREFLY_COUNT = 280;
@@ -818,7 +827,6 @@ export function createDayNightSystem({
   }
 
   let cachedCloudMesh = null;
-  let lastFogSyncHour = -999;
 
   function applyVisualState(sample, focusPos, { photoMode = false } = {}) {
     if (rendering?.skyUniforms) {
@@ -846,7 +854,7 @@ export function createDayNightSystem({
     const nightMistBlend = smoothstep(0.08, 0.88, sample.moonAlpha);
     SONG_MOUNTAIN_LIGHT_UNIFORMS.uNightFactor.value = nightMistBlend;
     SONG_MOUNTAIN_LIGHT_UNIFORMS.uMistColor.value
-      .setRGB(0.74, 0.72, 0.59)
+      .setRGB(.543,.712,.689)
       .lerp(tmpColorB.setRGB(0.032, 0.058, 0.102), nightMistBlend);
     SONG_MOUNTAIN_LIGHT_UNIFORMS.uSunDir.value.copy(sample.activeLightDir);
 
@@ -875,13 +883,11 @@ export function createDayNightSystem({
         scene.fog.near = Math.min(maxFar * 0.35, sample.fogNear * nearScale);
         scene.fog.far = Math.min(maxFar, sample.fogFar);
       }
-      if (rendering?.sun) rendering.sun.intensity = sample.sunIntensity;
-      if (rendering?.hemisphere) rendering.hemisphere.intensity = sample.hemiIntensity;
+      const dayLight = THREE.MathUtils.smoothstep(sample.sunIntensity, .35, 1.6);
+      if (rendering?.sun) rendering.sun.intensity = sample.sunIntensity * (1 + dayLight * .66);
+      if (rendering?.hemisphere) rendering.hemisphere.intensity = sample.hemiIntensity * (1 - dayLight * .14);
       if (renderer) renderer.toneMappingExposure = sample.exposure;
-      if (Math.abs(sample.hour - lastFogSyncHour) > 0.0015) {
-        lastFogSyncHour = sample.hour;
-        weather?.syncBaseFog?.();
-      }
+      weather?.syncBaseFog?.();
     }
 
     // 同步青绿远山与大江水面的远景雾色/天际色，确保晨昏晴夜水天一色无断层！
@@ -911,20 +917,23 @@ export function createDayNightSystem({
     const fz = Array.isArray(focusPos) ? focusPos[2] : (focusPos?.z ?? 0);
     celestialGroup.position.set(fx, 0, fz);
 
-    starPoints.visible = sample.starAlpha > 0.01;
+    const clearSky = 1 - Math.max(skyField.cloud.value*.97,skyField.rain.value,skyField.snow.value);
+    const starLight = sample.starAlpha*clearSky*clearSky;
+    const moonLight = sample.moonAlpha*clearSky;
+    starPoints.visible = starLight > .01;
     if (starPoints.visible) {
       starMat.uniforms.uTime.value = elapsed;
-      starMat.uniforms.uAlpha.value = sample.starAlpha;
+      starMat.uniforms.uAlpha.value = starLight;
     }
 
-    moonGroup.visible = sample.moonAlpha > 0.01;
+    moonGroup.visible = moonLight > 0.01;
     if (moonGroup.visible) {
       moonGroup.position.copy(sample.moonDir).multiplyScalar(3800);
-      moonDiscMat.opacity = clamp(sample.moonAlpha * 1.05, 0, 1);
-      moonHaloMat.opacity = clamp(sample.moonAlpha * 0.48, 0, 0.55);
+      moonDiscMat.opacity = clamp(moonLight * 1.05, 0, 1);
+      moonHaloMat.opacity = clamp(moonLight * 0.48, 0, 0.55);
     }
 
-    const lowSunGlow = clamp(1 - Math.abs(sample.sunDir.y - 0.16) / 0.24, 0, 1) * (1 - sample.moonAlpha);
+    const lowSunGlow = clamp(1 - Math.abs(sample.sunDir.y - 0.16) / 0.24, 0, 1) * (1 - sample.moonAlpha) * clearSky;
     sunCorona.visible = lowSunGlow > 0.02;
     if (sunCorona.visible) {
       sunCorona.position.copy(sample.sunDir).multiplyScalar(3900);
@@ -954,9 +963,11 @@ export function createDayNightSystem({
       poolMat.opacity = lf * 0.20;
     }
 
-    skyLanternMesh.visible = lf > 0.22;
+    riverLights?.update(elapsed,lf,camera?.position??eye.set(fx,fy,fz),
+      Math.max(skyField.rain.value,skyField.snow.value*.51));
+    skyLanternMesh.visible = lf*clearSky > 0.22;
     if (skyLanternMesh.visible) {
-      skyLanternMat.opacity = smoothstep(0.22, 0.65, lf) * 0.94;
+      skyLanternMat.opacity = smoothstep(0.22, 0.65, lf*clearSky) * 0.94;
       for (let i = 0; i < SKY_LANTERN_COUNT; i++) {
         const s = skyLanternSeeds[i];
         const cycle = (elapsed * s.speed + s.phase * 1.3) % s.riseSpan;
@@ -973,10 +984,10 @@ export function createDayNightSystem({
       skyLanternMesh.instanceMatrix.needsUpdate = true;
     }
 
-    fireflyPoints.visible = sample.starAlpha > 0.25 && fy < 88;
+    fireflyPoints.visible = starLight > 0.25 && fy < 88;
     if (fireflyPoints.visible) {
       fireflyMat.uniforms.uTime.value = elapsed;
-      fireflyMat.uniforms.uAlpha.value = smoothstep(0.25, 0.85, sample.starAlpha) * 0.88;
+      fireflyMat.uniforms.uAlpha.value = smoothstep(0.25, 0.85, starLight) * 0.88;
       fireflyMat.uniforms.uCenter.value.set(fx, fy, fz);
     }
   }
@@ -1055,6 +1066,7 @@ export function createDayNightSystem({
     moonGroup,
     lanternPoolMesh,
     skyLanternMesh,
+    riverLights,
     fireflyPoints,
     refreshSceneMaterials,
     getState,

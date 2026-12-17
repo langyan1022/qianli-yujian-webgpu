@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { plaqueGlyphs } from '../plaque.js';
 import { buildSongFigure, buildAnimatedSongWalker } from '../song-creatures.js';
 import {
   addSongGuardianLionPair,
@@ -1244,7 +1245,7 @@ export function createSongPlaqueTexture({ bgRgb = [28, 21, 18], borderRgb = [214
       ctx.strokeRect(5, 5, cw - 10, ch - 10);
       ctx.lineWidth = 2;
       ctx.strokeRect(12, 12, cw - 24, ch - 24);
-      const ordered = vertical ? glyphs : [...glyphs].reverse();
+      const ordered = plaqueGlyphs(glyphs, vertical);
       const fontSize = vertical ? Math.min(60, Math.floor((ch - 36) / n)) : Math.min(64, Math.floor(((cw - 36) / n) * 0.90));
       ctx.font = `700 ${fontSize}px "STKaiti", "KaiTi", "Songti SC", "Noto Serif SC", "SimSun", serif`;
       ctx.textAlign = 'center';
@@ -1294,7 +1295,7 @@ export function createSongPlaqueTexture({ bgRgb = [28, 21, 18], borderRgb = [214
       stampGlyph(data, w, h, GLYPH_12X12[gk], 10, gy, 28, gh, borderRgb);
     });
   } else {
-    const ordered = [...glyphs].reverse(); // 横匾自右向左！
+    const ordered = plaqueGlyphs(glyphs);
     const slotW = Math.floor((w - 24) / Math.max(1, n));
     ordered.forEach((gk, i) => {
       const gw = Math.min(32, slotW - 6);

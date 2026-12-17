@@ -11,6 +11,7 @@ import {
 } from '../src/song-treasure-ships.js';
 import { createWeatherSystem, WEATHER_MODE_ORDER } from '../src/weather-system.js';
 import { COUNTY_TOWN_SPEC } from '../src/song-county-town.js';
+import { ferryAt } from '../src/world/canal-runs.js';
 import { WATER_CITY_SPEC } from '../src/song-water-city.js';
 import { getSongCityWallMaterials } from '../src/song-city-wall-kit.js';
 import { CRIMSON_LOONG_SPEC, createCrimsonLoongValley } from '../src/crimson-loong-valley.js';
@@ -278,7 +279,7 @@ test('Standalone dynamic weather system controls clear, mist, localized rain cel
     waterfalls: sharedWorld.landscape.waterfalls,
   });
 
-  assert.equal(WEATHER_MODE_ORDER.length, 7);
+  assert.equal(WEATHER_MODE_ORDER.length, 9);
   weather.setWeather('clear', { immediate: true });
   weather.update(0.05, [178, 30, 886]);
   assert.equal(weather.getRainIntensityAt(178, 886), 0);
@@ -321,6 +322,13 @@ test('Progressive world loading reports 15+ monotonic stages up to 100% and expo
     prevPct = st.percent;
   }
   assert.equal(bootProgressStages.at(-1).percent, 100);
+  assert.equal(bootProgressStages[0].percent,0);
+  assert.equal(bootProgressStages.filter(s=>s.percent===100).length,1);
+  for(const stage of ['plains','settlements','water-city','northern-frontier','consolidate','district-batches']){
+    const steps=bootProgressStages.filter(s=>s.stage===stage);
+    assert.ok(steps.length>=3,`${stage} should report intermediate construction progress`);
+    assert.ok(steps.every((s,i)=>!i||s.percent>steps[i-1].percent),stage);
+  }
 });
 
 test('Every farmland plot clusters near an anchor village (zero isolated wilderness fields) in multi-plot patchworks', () => {
@@ -377,4 +385,66 @@ test('Zero NaN sanitized vertices, Song coursed brick wall textures + outer merl
   // 4) 原生 WebGPU 丹枫赤龙谷秘境模块验证（绝不污染 THREE.ShaderChunk）
   assert.equal(CRIMSON_LOONG_SPEC.id, 'crimson-loong-valley');
   assert.equal(typeof createCrimsonLoongValley, 'function');
+});
+
+test('the ferry network can be hidden in the reflection without hiding the landscape', () => {
+  const {transportSystem}=sharedWorld.landscape;
+  assert.notEqual(transportSystem.root,sharedWorld.root);
+  assert.equal(transportSystem.root.parent,sharedWorld.root);
+  assert.equal(transportSystem.staticGroup.parent,transportSystem.root);
+  assert.ok(sharedWorld.root.getObjectByName('qingxi-rainbow-bridge-deck'));
+  assert.ok(!transportSystem.root.getObjectByName('qingxi-rainbow-bridge-deck'));
+});
+
+test('both directions of the four ferry runs clear the canal bed and tied boats',()=>{
+  const {countyTown,groundAt}=sharedWorld.landscape;
+  const {berths,canalShuttles}=countyTown;
+  assert.equal(berths.length,5);
+  assert.equal(canalShuttles.length,4);
+  const position=new THREE.Vector3();
+  for(const run of canalShuttles){
+    for(let t=0;t<run.half*2;t+=.216){
+      const {yaw}=ferryAt(run,t,position);
+      const dx=Math.sin(yaw),dz=Math.cos(yaw);
+      for(let a=-3.48;a<2.87;a+=.414){
+        const x=position.x+a*dx,z=position.z+a*dz;
+        for(const side of [-.5,.5])assert.ok(groundAt(x+side*dz,z-side*dx)<-.152);
+        for(const {boat} of berths){
+          const sx=Math.sin(boat.rotation.y),sz=Math.cos(boat.rotation.y);
+          const vx=x-boat.position.x,vz=z-boat.position.z;
+          const l=THREE.MathUtils.clamp(vx*sx+vz*sz,-4.05*boat.scale.x,3.25*boat.scale.x);
+          const d=Math.hypot(vx-l*sx,vz-l*sz);
+          assert.ok(d>2.15,`Turn basin ${run.id} only has ${d}m between centrelines`);
+        }
+      }
+    }
+  }
+});
+
+test('Qingxi ferry hull and crew share the current transform after distance culling', () => {
+  const boat=sharedWorld.landscape.countyTown.canalShuttles[0].boat;
+  const hull=boat.children.find(o=>o.isMesh);
+  const crew=boat.getObjectByName('boat-crew');
+  const {x,z}=boat.position;
+  const player={position:[x,7,z],velocity:[0,0,0],yaw:0,pitch:0,speed:0};
+  let t=0;
+  const visit=offset=>{
+    player.position[0]=x+offset;
+    sharedWorld.update(.32,t+=.32,{player});
+    scene.updateMatrixWorld();
+  };
+  visit(1488);
+  assert.equal(boat.visible,false);
+  visit(805);
+  const before=boat.position.clone();
+  for(let i=0;i<4;i++){
+    visit(4);
+    assert.equal(boat.visible,true);
+    assert.equal(crew.visible,true);
+    for(const child of [hull,crew]){
+      const at=new THREE.Vector3().setFromMatrixPosition(child.matrixWorld);
+      assert.ok(at.distanceTo(boat.position)<1e-5,`${child.name||'hull'} is ${at.distanceTo(boat.position)}m from the ferry`);
+    }
+  }
+  assert.ok(boat.position.distanceTo(before)>.02);
 });

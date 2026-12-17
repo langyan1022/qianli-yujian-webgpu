@@ -61,6 +61,88 @@ test('传送阵仅在御剑飞入阵心时激发目的地选择，且暂留与�
   assert.equal(entered.length, 2);
 });
 
+test('远近入口共用青金阵盘，特写只拍一座，化虹后恢复沿途入口', () => {
+  const formations = createTeleportFormations({ scene: new THREE.Scene(), groundAt: () => 4 });
+  const ferry = formations.getFormationById('ferry');
+  const city = formations.getFormationById('qingxi');
+  const capital = formations.getFormationById('bianliang');
+  const seen = () => {
+    const faces = [];
+    formations.root.traverseVisible(o => {
+      if (o.name === 'jade-heaven-dial') faces.push(o);
+    });
+    return faces;
+  };
+
+  formations.update(.01, ferry.position, { playing: false });
+  assert.ok(seen().includes(capital.visuals.face));
+  assert.equal(ferry.visuals.face.geometry, capital.visuals.face.geometry);
+  for (const node of formations.nodes) {
+    const { portalWheel, face } = node.visuals;
+    const planes = [];
+    portalWheel.traverse(o => {
+      if (o.isMesh && o.geometry.type === 'PlaneGeometry') planes.push(o);
+    });
+    assert.equal(planes.length, 1, '阵心不得残留第二张太极盘');
+    assert.equal(planes[0], face);
+    assert.equal(face.material.forceSinglePass, true);
+    assert.ok(face.material.uniforms.uSpin?.isNode);
+  }
+  formations.triggerRitual(ferry.position, ferry, city, 4);
+  const assertFocus = gate => {
+    const faces = seen();
+    assert.equal(faces.length, 1);
+    assert.equal(faces[0], gate.visuals.face);
+    assert.ok(faces[0].getObjectByName('jade-dial-motes')?.visible);
+  };
+  assertFocus(ferry);
+  formations.update(1.7, ferry.position);
+  assertFocus(ferry);
+  formations.update(.4, city.position);
+  assertFocus(city);
+  formations.update(2, city.position);
+  assert.ok(seen().includes(capital.visuals.face));
+  assert.ok(seen().includes(ferry.visuals.face));
+
+  // An off-site departure has no local wheel and needs one temporary dial.
+  formations.triggerRitual([400, 200, 400], null, city, 4);
+  assert.equal(seen().length, 1);
+  formations.update(2.2, city.position);
+  assertFocus(city);
+  formations.cancelRitual();
+  formations.update(0, ferry.position);
+  assert.ok(seen().includes(capital.visuals.face));
+});
+
+test('落阵时逐渐让开镜头，停在阵心仍能按 G，飞出后可再次入阵', () => {
+  const entries = [];
+  const formations = createTeleportFormations({
+    scene: new THREE.Scene(), groundAt: () => 4, onEnterFormation: node => entries.push(node.id),
+  });
+  const from = formations.getFormationById('ferry'), to = formations.getFormationById('qingxi');
+  const { group, face } = to.visuals;
+  const [x,y,z] = to.arrivalPosition;
+  formations.triggerRitual(from.position, from, to, 4);
+  formations.update(2.1, [x,y+42,z]);
+  formations.markTeleported(to.id);
+  formations.update(1.7, to.arrivalPosition);
+  assert.ok(face.material.opacity > 0 && face.material.opacity < .8);
+  formations.update(.3, to.arrivalPosition);
+  assert.equal(group.visible, false);
+  const prompt = formations.update(3, to.arrivalPosition);
+  assert.equal(group.visible, false);
+  assert.equal(formations.root.getObjectByName('formation-guardian').visible, false);
+  assert.equal(prompt.id, to.id);
+  assert.equal(formations.getCurrentFormation(to.arrivalPosition), to);
+  assert.deepEqual(entries, []);
+  formations.update(.1, [x+16,y,z]);
+  assert.ok(group.visible && face.material.opacity > 0 && face.material.opacity < .8);
+  formations.update(.3, [x+30,y,z]);
+  formations.update(.3, to.arrivalPosition);
+  assert.equal(group.visible, true);
+  assert.deepEqual(entries, [to.id]);
+});
+
 test('乾坤化虹三段式传送过程：历经起阵聚灵、化虹跨图、破云显化三阶段且暂停时严格冻结', () => {
   const scene = new THREE.Scene();
   const entered = [];

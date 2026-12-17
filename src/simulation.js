@@ -1,4 +1,7 @@
 import { MAP, WORLD_BOUNDS, FLIGHT, LANDMARKS } from './config.js';
+import { lizhuLocation } from './world/lizhu-plan.js';
+import { deckOverlap, deckTop } from './world/trail-deck.js';
+import { eastSeaLocation } from './realm-links.js';
 
 const clamp = (value, lo, hi) => Math.max(lo, Math.min(hi, value));
 const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -13,7 +16,8 @@ export function insideCollider(point, collider, radius = 0) {
     const dz = point[2] - collider.cz;
     const lx = dx * collider.cos - dz * collider.sin;
     const lz = dx * collider.sin + dz * collider.cos;
-    return Math.abs(lx) < collider.hx + radius && Math.abs(lz) < collider.hz + radius;
+    return Math.abs(lx) < collider.hx + radius && Math.abs(lz) < collider.hz + radius
+      && (!collider.deck || deckOverlap(collider, lz, point[1], radius));
   }
   if (collider.type === 'trunkGrid') {
     const cell = collider.cell || 16;
@@ -117,6 +121,15 @@ export class Simulation {
           ];
           normBox = collider.isBridgeDeck ? { type: 'box', isBridgeDeck: true, min, max } : { type: 'box', min, max };
         }
+        // A hinged door can enter another cell after construction.
+        // Register the swept area once, then query its current oriented box.
+        if (collider.sweep && collider.type === 'obb') {
+          normBox = collider;
+          min = [collider.sweep[0], min[1], collider.sweep[1]];
+          max = [collider.sweep[2], max[1], collider.sweep[3]];
+        }
+        if (collider.deck) normBox.deck = collider.deck;
+        if (collider.tag) normBox.tag = collider.tag;
         const cell = this.boxCellSize;
         const gx0 = Math.floor((min[0] - 1.5) / cell);
         const gx1 = Math.floor((max[0] + 1.5) / cell);
@@ -230,14 +243,17 @@ export class Simulation {
     if (bucket) {
       for (let i = 0; i < bucket.length; i++) {
         const collider = bucket[i];
+        if (collider.tag === 'trestle-frame') continue;
         if (x < collider.min[0] || x > collider.max[0] || z < collider.min[2] || z > collider.max[2] || collider.min[1] > py + 1.2) continue;
+        let top = collider.max[1];
         if (collider.type === 'obb') {
           const dx = x - collider.cx, dz = z - collider.cz;
           const lx = dx * collider.cos - dz * collider.sin;
           const lz = dx * collider.sin + dz * collider.cos;
           if (Math.abs(lx) > collider.hx || Math.abs(lz) > collider.hz) continue;
+          if (collider.deck) top = deckTop(collider, lz);
         }
-        best = Math.max(best, collider.max[1]);
+        if (!collider.deck || top <= py + .56) best = Math.max(best, top);
       }
     }
     return best;
@@ -251,15 +267,18 @@ export class Simulation {
     if (bucket) {
       for (let i = 0; i < bucket.length; i++) {
         const collider = bucket[i];
+        if (collider.tag === 'trestle-frame') continue;
         if (x < collider.min[0] || x > collider.max[0] || z < collider.min[2] || z > collider.max[2]
-          || collider.min[1] > maxTop || collider.max[1] > maxTop) continue;
+          || collider.min[1] > maxTop) continue;
+        let top = collider.max[1];
         if (collider.type === 'obb') {
           const dx = x - collider.cx, dz = z - collider.cz;
           const lx = dx * collider.cos - dz * collider.sin;
           const lz = dx * collider.sin + dz * collider.cos;
           if (Math.abs(lx) > collider.hx || Math.abs(lz) > collider.hz) continue;
+          if (collider.deck) top = deckTop(collider, lz);
         }
-        best = Math.max(best, collider.max[1]);
+        if (top <= maxTop) best = Math.max(best, top);
       }
     }
     return best;
@@ -272,6 +291,9 @@ export class Simulation {
   }
 
   getLocation() {
+    const here = this.state.player.position;
+    const local = lizhuLocation(here) ?? eastSeaLocation(here);
+    if (local) return local;
     let nearest = null;
     let nearestDistance = Infinity;
     for (const landmark of LANDMARKS) {
@@ -303,7 +325,8 @@ export class Simulation {
               const dx = x - b.cx, dz = z - b.cz;
               const lx = dx * b.cos - dz * b.sin;
               const lz = dx * b.sin + dz * b.cos;
-              if (Math.abs(lx) < b.hx + radius && Math.abs(lz) < b.hz + radius) return true;
+              if (Math.abs(lx) < b.hx + radius && Math.abs(lz) < b.hz + radius
+                && (!b.deck || deckOverlap(b, lz, y, radius))) return true;
             } else {
               return true;
             }

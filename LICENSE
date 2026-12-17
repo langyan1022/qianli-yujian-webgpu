@@ -23,7 +23,7 @@ Copyright (c) 2026 千里江山 · 御剑行 (qianli-yujian-webgpu) Authors
    - License: **MIT License** (Copyright © 2010–2026 Three.js Authors)
 2. **赤龙秘境独立模块 (`public/crimson-loong-realm.html`)**
    - 改编自开源社区作品 **[ChetasLua/crimson-loong](https://github.com/ChetasLua/crimson-loong)**（《赤龍 Crimson Loong》纯 Three.js 程序化 3D 影像）。
-   - 其中内嵌 Three.js 核心遵循 **MIT License**；原仓库根目录未单独指定宽泛开源协议，原始代码与创意版权归原作者 **ChetasLua** 所有。本项目仅作**非商业学习、赏析与交互集成**之用；若您需要任何商业用途或独立再分发，请先联系原作者获取授权或移除该独立模块。
+   - 其与主世界共用的 Three.js 核心遵循 **MIT License**；原仓库根目录未单独指定宽泛开源协议，原始代码与创意版权归原作者 **ChetasLua** 所有。本项目仅作**非商业学习、赏析与交互集成**之用；若您需要任何商业用途或独立再分发，请先联系原作者获取授权或移除该独立模块。
 3. **3D 基础角色与北宋马车底模（特别鸣谢 腾讯混元 3D）**
    - 25 套北宋人物与 6 款北宋马车基础 3D 网格借助 **[腾讯混元 3D (Tencent Hunyuan 3D)](https://3d.hunyuan.tencent.com/)** 辅助生成，并经本项目 Blender 5.2 自动化重拓扑、骨骼蒙皮、宋制鞋履/甲胄补雕与 PBR 烘焙管线二次加工。使用该类资产须同时遵守腾讯混元 3D 平台服务协议与使用规范。
 4. **《千里江山图》全卷扫描参考图 (`public/assets/painting-*.jpg/webp`)**
@@ -32,3 +32,9 @@ Copyright (c) 2026 千里江山 · 御剑行 (qianli-yujian-webgpu) Authors
    - License: **SIL Open Font License 1.1**
 6. **写实动物 GLB 与基础解剖参考**
    - 动物 GLB (`public/assets/creatures/`) 源自 Three.js 官方示例开源资产（**MIT / CC0**）；人物头/手基础解剖参考源自 **MakeHuman (CC0)**。
+7. **开元小篆**
+   - 碑文与神针铭文采用 Kaiyuan Small Seal Font 的部分字形及组合字。Copyright (c) 2026 Kaiyuan Small Seal Font Contributors。详见[字形清单](public/assets/huaguo/seal/README.md)和 [SIL Open Font License 1.1](public/assets/huaguo/seal/OFL.txt)。
+8. **步行、奔跑与招手动捕**
+   - 动作数据来自 CMU Graphics Lab Motion Capture Database。采集编号、原始出处与致谢见[动捕来源](public/assets/motion/SOURCE.md)。
+9. **骊珠廊桥角色**
+   - 剑仙子由提供的「古装女 02」工程改制。仓库收录游戏模型和压缩贴图，保留原角色的权利归属。原工程、绑定原件和母版留在本地。详见[资产与绑定说明](source-assets/characters/lizhu/README.md)。

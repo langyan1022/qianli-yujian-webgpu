@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createWorld } from '../src/world.js';
 import { SCROLL, scrollToWorldX, scrollDepthToWorldZ, scrollBackdropMasses, scrollExtendedMasses, scrollPositionAt } from '../src/scroll-world.js';
+import {quayPoint,wharf,wharfHeight,tideStep} from '../src/world/fishing-plan.js';
 import { SCROLL_SITES } from '../src/scroll-sites.js';
 import { insideCollider, Simulation } from '../src/simulation.js';
 import { createCodex } from '../src/scroll-codex.js';
@@ -114,6 +115,41 @@ test('水村建在水面上，渔梁、水田与耕牛进入场景', () => {
   assert.ok(scroll.settlements.weirs >= 2, '缺少渔梁');
   assert.ok(scroll.settlements.fieldSets >= 1, '缺少水田');
   assert.ok(scroll.settlements.oxen >= 2, '缺少耕牛');
+});
+
+test('水村的岸头、长廊、各户堂屋和登船踏步连通，门道留出主角通行宽度',()=>{
+  const {sites}=world.fishingVillages;
+  assert.equal(sites.length,world.landscape.scroll.placedSites.filter(p=>p.kind==='water-village').length);
+  assert.ok(sites.length>=22&&sites.reduce((n,p)=>n+p.houses,0)>=65);
+  for(const p of sites){
+    const close=world.colliders.filter(b=>{
+      if(b.type==='obb')return Math.hypot(b.cx-p.x,b.cz-p.z)<p.half+b.hx+b.hz+20;
+      if(b.type!=='box')return false;
+      const d=p.half+23;
+      return b.min[0]<p.x+d&&b.max[0]>p.x-d&&b.min[2]<p.z+d&&b.max[2]>p.z-d;
+    });
+    function verify(u,v,y){
+      const {x,z}=quayPoint(p,u,v),floor=world.surfaceYAt(x,z);
+      const problem=()=>p.seed+' @ '+[u,v]+' height '+floor+' / '+y;
+      assert.ok(Math.abs(floor-y)<.006,problem());
+      for(const offset of [.605,1.264]){
+        const pt=[x,floor+offset,z];
+        const hit=close.find(b=>insideCollider(pt,b,.337));
+        assert.ok(!hit,problem()+' '+(hit?.tag||''));
+      }
+    }
+    assert.ok(world.landscape.groundAt(p.x,p.z)<-.2);
+    for(let v=0;v<=p.end;v+=.137)verify(0,v,wharfHeight(p,v));
+    const {x,z}=quayPoint(p,0,p.end+.284);
+    assert.ok(Math.abs(world.surfaceYAt(x,z)-p.endY)<.167);
+    for(let u=-p.half+.754;u<p.half-.753;u+=.207)verify(u,0,wharf.deck);
+    for(const r of p.rooms){
+      const bed=quayPoint(p,r.u,r.v);
+      assert.ok(world.landscape.groundAt(bed.x,bed.z)<-.2);
+      for(let v=0;v>r.v-1.25;v-=.144)verify(r.u,v,wharf.deck);
+    }
+    for(let v=0;v<4.91;v+=.071)verify(p.berth,v,tideStep(v));
+  }
 });
 
 test('画卷上的每处村庄位置都建成房屋，水磨与廊桥进入场景', () => {

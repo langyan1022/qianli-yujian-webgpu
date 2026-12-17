@@ -1,0 +1,86 @@
+{
+  "Bound": {
+    "ok": true,
+    "object": "OrchardMacaque",
+    "action": "Bound",
+    "frames": [
+      0,
+      30
+    ],
+    "loops": true,
+    "pops": [],
+    "hitches": []
+  },
+  "Watch": {
+    "ok": true,
+    "object": "OrchardMacaque",
+    "action": "Watch",
+    "frames": [
+      0,
+      208
+    ],
+    "loops": true,
+    "pops": [],
+    "hitches": []
+  },
+  "Perch": {
+    "ok": true,
+    "object": "OrchardMacaque",
+    "action": "Perch",
+    "frames": [
+      0,
+      224
+    ],
+    "loops": true,
+    "pops": [],
+    "hitches": []
+  },
+  "Eat": {
+    "ok": true,
+    "object": "OrchardMacaque",
+    "action": "Eat",
+    "frames": [
+      0,
+      192
+    ],
+    "loops": true,
+    "pops": [],
+    "hitches": []
+  },
+  "Offer": {
+    "ok": true,
+    "object": "OrchardMacaque",
+    "action": "Offer",
+    "frames": [
+      0,
+      212
+    ],
+    "loops": true,
+    "pops": [],
+    "hitches": []
+  },
+  "Pluck": {
+    "ok": true,
+    "object": "OrchardMacaque",
+    "action": "Pluck",
+    "frames": [
+      0,
+      168
+    ],
+    "loops": true,
+    "pops": [],
+    "hitches": []
+  },
+  "Leap": {
+    "ok": true,
+    "object": "OrchardMacaque",
+    "action": "Leap",
+    "frames": [
+      0,
+      48
+    ],
+    "loops": true,
+    "pops": [],
+    "hitches": []
+  }
+}

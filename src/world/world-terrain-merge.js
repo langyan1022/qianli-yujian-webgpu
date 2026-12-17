@@ -1,4 +1,8 @@
 import * as THREE from 'three/webgpu';
+import { streetPieces,streetProfiles } from './street-pieces.js';
+import { stationaryBranch } from './visible-matrices.js';
+import { ridgePalette } from './scroll-pigments.js';
+import { lizhuValley } from './lizhu-plan.js';
 import { uniform } from 'three/tsl';
 import { SongStandardNodeMaterial } from '../tsl/material-base.js';
 import { makeWorldTreeWindPositionNode, SONG_TERRAIN_TIME_UNIFORM } from '../tsl/terrain-foliage-node.js';
@@ -16,6 +20,8 @@ import { scrollBackdropMasses, scrollExtendedMasses, paleColorAttribute, worldTo
 import { SCROLL_SEGMENTS } from '../scroll-profile.js';
 import { WORLD_DISTRICTS, districtAt, districtSpan, districtSouthRidges, districtPeninsulas, districtEdgeMountains, ALLUVIAL_PLAINS, NORTHERN_BACKDROP_RIDGES } from '../world-plan.js';
 import { waterScaleAt, mountainSubPeaks, sampleSongMountain } from '../terrain-field.js';
+import {headwaterSlopes} from './headwater-slopes.js';
+import { bakeRidgeLight } from './rock-relief.js';
 import { applySongMountainShader, createMirrorPaddyMaterial, createSongRoadMaterial } from '../song-shaders.js';
 import { buildSongFigure, buildAnimatedSongWalker, buildSongWaterBuffalo, buildSongCormorant, buildSongPastoralScene } from '../song-creatures.js';
 import { createWaterfallCascade, createWaterfallSplash, buildRockyStreamBanks, createAlpineTarn } from '../waterfall.js';
@@ -45,7 +51,6 @@ import { createWorldCollisionGuard } from '../world-collision-guard.js';
 import { createRoadCorridorGuard } from '../road-corridor-guard.js';
 import { createSongLivingWorld } from '../song-living-world.js';
 import { createSongTransportSystem } from '../song-transport-system.js';
-import { planMainWorldSongBuildings, createSongBuildingInstancer } from '../song-building-assets.js';
 import {
   getSongArchTextures,
   getSongArchKitMaterials,
@@ -81,18 +86,20 @@ export const standard = (color, options = {}) => new SongStandardNodeMaterial({ 
 
 export function coastlineClosed(geometry) {
   const positions = geometry.attributes.position, index = geometry.index, edges = new Map();
+  // Numeric undirected edge IDs. Submerged edges never fail the closure check.
+  const stride = positions.count;
   for (let face = 0; face < index.count; face += 3) {
-    const ids = [index.getX(face), index.getX(face + 1), index.getX(face + 2)];
+    let a = index.getX(face + 2);
     for (let side = 0; side < 3; side++) {
-      const a = ids[side], b = ids[(side + 1) % 3], key = a < b ? `${a},${b}` : `${b},${a}`;
-      edges.set(key, (edges.get(key) || 0) + 1);
+      const b = index.getX(face + side);
+      if (positions.getY(a) >= -14.1 || positions.getY(b) >= -14.1) {
+        const key = a < b ? a * stride + b : b * stride + a;
+        edges.set(key, (edges.get(key) || 0) + 1);
+      }
+      a = b;
     }
   }
-  for (const [edge, count] of edges) {
-    if (count !== 1) continue;
-    const [a, b] = edge.split(',').map(Number);
-    if (positions.getY(a) >= -14.1 || positions.getY(b) >= -14.1) return false;
-  }
+  for (const count of edges.values()) if (count === 1) return false;
   return true;
 }
 
@@ -106,6 +113,8 @@ export function coastHeight(height) {
 
 export function coastGeometry(positions, colors, indices, uvs) {
   const output = positions.slice(), colorOutput = colors.slice(), uvOutput = uvs?.slice(), faces = [], cache = new Map();
+  const stride=positions.length/3;
+  const bands=[[.35,Infinity],[.2,.35],[.05,.2],[-.12,.05]];
   for (let i = 1; i < output.length; i += 3) output[i] = coastHeight(output[i]);
   const vertex = index => ({ index, p: positions.slice(index * 3, index * 3 + 3), c: colors.slice(index * 3, index * 3 + 3), uv: uvs?.slice(index * 2, index * 2 + 2) });
   function intersection(rawA, rawB, level) {
@@ -115,15 +124,15 @@ export function coastGeometry(positions, colors, indices, uvs) {
     } else if (b.rootA && (a === b.rootA || a === b.rootB)) {
       b = a === b.rootA ? b.rootB : b.rootA;
     } else if (a.rootA && b.rootA && a.edgeKey === b.edgeKey) {
-      a = a.rootA;
       b = a.rootB;
+      a = a.rootA;
     }
     if (a.p[1] > b.p[1]) [a, b] = [b, a];
     const t = (level - a.p[1]) / (b.p[1] - a.p[1]);
     if (t < 1e-10) return a;
     if (t > 1 - 1e-10) return b;
     const edgeKey = (a.index !== undefined && b.index !== undefined)
-      ? `${Math.min(a.index, b.index)}:${Math.max(a.index, b.index)}`
+      ? Math.min(a.index,b.index)*stride + Math.max(a.index,b.index)
       : null;
     return {
       rootA: a.index !== undefined ? a : a.rootA,
@@ -146,10 +155,14 @@ export function coastGeometry(positions, colors, indices, uvs) {
   }
   function indexOf(point) {
     if (point.index !== undefined) return point.index;
-    const key = point.edgeKey
-      ? `${point.edgeKey}@${point.level}`
+    // Each undirected edge has at most four cuts. Numeric IDs avoid
+    // allocating a string per triangle on the shoreline.
+    const level=point.level;
+    const key = point.edgeKey!=null
+      ? 4*point.edgeKey + (level===.35 ? 0 : level===.2 ? 1 : level===.05 ? 2 : 3)
       : point.p.map(value => value.toFixed(6)).join(',');
-    if (cache.has(key)) return cache.get(key);
+    const existing=cache.get(key);
+    if (existing!==undefined) return existing;
     const index = output.length / 3;
     output.push(point.p[0], coastHeight(point.p[1]), point.p[2]);
     colorOutput.push(...point.c);
@@ -161,9 +174,13 @@ export function coastGeometry(positions, colors, indices, uvs) {
     const a = indices[face], b = indices[face + 1], c = indices[face + 2];
     const lo = Math.min(positions[a * 3 + 1], positions[b * 3 + 1], positions[c * 3 + 1]), hi = Math.max(positions[a * 3 + 1], positions[b * 3 + 1], positions[c * 3 + 1]);
     if (hi <= -.12) continue;
-    if (lo >= .35) { faces.push(a, b, c); continue; }
+    const withinBand = (lo>.2 && hi<.35) || (lo>.05 && hi<.2) || (lo>-.12 && hi<.05);
+    if (lo>=.35 || (withinBand && a!==b && b!==c && a!==c)) {
+      faces.push(a,b,c);
+      continue;
+    }
     const triangle = [vertex(a), vertex(b), vertex(c)];
-    for (const [bottom, top] of [[.35, Infinity], [.2, .35], [.05, .2], [-.12, .05]]) {
+    for (const [bottom, top] of bands) {
       if (hi < bottom || lo > top) continue;
       let polygon = clip(triangle, bottom, true);
       if (Number.isFinite(top)) polygon = clip(polygon, top, false);
@@ -222,7 +239,7 @@ const _mergeNrmMat = new THREE.Matrix3();
 let _remapStamp = new Int32Array(65536);
 let _remapIdx = new Int32Array(65536);
 let _remapGen = 1;
-export function mergeEntriesDirect(entries, matSlab = null) {
+export function mergeEntriesDirect(entries, matSlab = null, trackPieces = false) {
   if (!entries.length) return null;
   const firstGeom = entries[0].geom;
   const attrNames = Object.keys(firstGeom.attributes);
@@ -285,8 +302,22 @@ export function mergeEntriesDirect(entries, matSlab = null) {
     normalizedFlags[name] = srcAttr.normalized;
     outArrays[name] = new Float32Array(totalVerts * srcAttr.itemSize);
   }
+  const tints = entries[0].tint && !outArrays.color ? new Float32Array(totalVerts * 3) : null;
   const outIndices = totalVerts <= 65535 ? new Uint16Array(totalIndices) : new Uint32Array(totalIndices);
 
+  // A district may be consolidated twice. The second pass combines
+  // already merged streets. Retain the original component boundaries,
+  // not a single near/far decision for an entire neighbourhood.
+  let ranges=0;
+  if(trackPieces&&totalIndices>=14400){
+    for(let i=0;i<entries.length;i++){
+      const previous=plans[i].mode===1&&streetPieces.get(entries[i].geom);
+      ranges+=previous?previous.length:2;
+    }
+  }
+  const ends=ranges>2?new Int32Array(ranges):null;
+  const profiles=[];
+  let cursor=0;
   let vertOffset = 0;
   let idxOffset = 0;
   for (let i = 0; i < entries.length; i++) {
@@ -433,20 +464,81 @@ export function mergeEntriesDirect(entries, matSlab = null) {
       }
     }
 
+    if (tints) {
+      const { r, g, b } = entry.tint;
+      for (let v = 3 * vertOffset, end = v + 3 * uniqueCount; v < end; v += 3) {
+        tints[v] = r;
+        tints[v + 1] = g;
+        tints[v + 2] = b;
+      }
+    }
+    // Only intact indexed pieces retain the source vertex numbering.
+    // Partial material groups have already been remapped above.
+    const shapes=trackPieces&&mode===1&&streetProfiles.get(geom);
+    if(shapes){
+      const scale=Math.sqrt(Math.max(m0*m0+m1*m1+m2*m2,m4*m4+m5*m5+m6*m6,m8*m8+m9*m9+m10*m10));
+      for(const shape of shapes){
+        profiles.push({start:idxOffset+shape.start,end:idxOffset+shape.end,
+          base:vertOffset+shape.base,reach:shape.reach*scale,indices:shape.indices,crestCount:shape.crestCount});
+      }
+    }
     vertOffset += uniqueCount;
     idxOffset += count;
+    if(ends){
+      const previous=mode===1&&streetPieces.get(geom);
+      if(previous){
+        const startXYZ=(vertOffset-uniqueCount)*3,startIndex=idxOffset-count;
+        for(let j=0;j<previous.length;j+=2){
+          const limit=previous[j+1];
+          ends[cursor++]=startXYZ+previous[j];
+          ends[cursor++]=limit<0?limit-startIndex:limit+startIndex;
+        }
+      }else{
+        ends[cursor++]=vertOffset*3;
+        ends[cursor++]=mode===2||mode===0&&count!==geom.attributes.position.count?-idxOffset:idxOffset;
+      }
+    }
   }
 
   const out = new THREE.BufferGeometry();
+  if (tints) out.setAttribute('color', new THREE.BufferAttribute(tints, 3));
   for (let a = 0; a < attrNames.length; a++) {
     const name = attrNames[a];
     out.setAttribute(name, new THREE.BufferAttribute(outArrays[name], itemSizes[name], normalizedFlags[name]));
   }
   out.setIndex(new THREE.BufferAttribute(outIndices, 1));
+  if(ends)streetPieces.set(out,ends);
+  if(profiles.length)streetProfiles.set(out,profiles);
   return out;
 }
 
 function noopUpdateMatrixWorld() {}
+
+const staticTiles=new WeakSet();
+const showing=child=>child.visible;
+
+// Only a bucket made entirely of distance-managed leaves can be closed.
+// Read the same visibility bits used by shadows and mirrors, so walking
+// back into a tile or arriving from a portal reopens it on that tick.
+export function staticTileSelection(entries){
+  const counts=new Map();
+  for(const {obj,maxVisDist} of entries){
+    const parent=obj.parent;
+    if(maxVisDist>0&&!obj.children.length&&staticTiles.has(parent)){
+      counts.set(parent,(counts.get(parent)||0)+1);
+    }
+  }
+  const tiles=[];
+  for(const [tile,n] of counts){
+    if(tile.visible&&tile.children.length===n)tiles.push(tile);
+  }
+  return ()=>{
+    for(let i=0;i<tiles.length;i++){
+      const tile=tiles[i];
+      tile.visible=tile.children.some(showing);
+    }
+  };
+}
 
 /**
  * 冻结纯静态子树的世界矩阵，彻底消除 Three.js `scene.updateMatrixWorld()` 每帧递归遍历数万静止节点与 `multiplyMatrices` 的 15~20ms CPU 开销！
@@ -454,12 +546,82 @@ function noopUpdateMatrixWorld() {}
 export function freezeStaticSubtree(rootObj, { freezeUpdate = false } = {}) {
   if (!rootObj) return rootObj;
   rootObj.updateWorldMatrix(true, true);
+  let stationary = freezeUpdate && rootObj.children.length > 0;
   rootObj.traverse(o => {
+    if (o.isMesh && (o.children.length || o.isSkinnedMesh || o.morphTargetInfluences)) stationary = false;
     o.matrixAutoUpdate = false;
     o.matrixWorldAutoUpdate = false;
     if (freezeUpdate) o.updateMatrixWorld = noopUpdateMatrixWorld;
   });
+  if (stationary) rootObj.updateMatrixWorld = stationaryBranch;
   return rootObj;
+}
+
+const isPlainStaticNodeMat = m => (
+  m.isNodeMaterial
+  && (m.type === 'MeshStandardNodeMaterial' || m.type === 'MeshLambertNodeMaterial' || m.type === 'MeshBasicNodeMaterial')
+  && !m.localPositionNode
+  && !m.postDiffuseColorNode
+  && !m.positionNode
+  && !m.colorNode
+  && !m.opacityNode
+  && !m.emissiveNode
+  && !m.normalNode
+  && !m.roughnessNode
+  && !m.metalnessNode
+  && !m.fragmentNode
+  && !m.outputNode
+  && !m.backdropNode
+  && !m.alphaTestNode
+  && !m.vertexNode
+  && !m.envNode
+);
+const keyOfMat = (m, ignoreColor = false) => {
+  if (!m || m.uniforms || m.userData?.noDedupe || m.userData?.dynamicMat) return null;
+  const plainNode = isPlainStaticNodeMat(m);
+  if (m.isNodeMaterial && !plainNode) return null;
+  if (!plainNode && m.type !== 'MeshStandardMaterial' && m.type !== 'MeshBasicMaterial' && m.type !== 'MeshLambertMaterial') return null;
+  if (m.userData?.isNightLamp || m.userData?.lanternGlow || m.name?.includes('lantern') || m.name?.includes('glow')) return null;
+  return [
+    m.type,
+    !ignoreColor && m.color ? m.color.getHex() : -1,
+    m.emissive ? m.emissive.getHex() : 0,
+    Math.round((m.emissiveIntensity ?? 1) * 100),
+    Math.round((m.roughness ?? 1) * 100),
+    Math.round((m.metalness ?? 0) * 100),
+    Math.round((m.opacity ?? 1) * 100),
+    m.transparent ? 1 : 0,
+    m.depthWrite ? 1 : 0,
+    m.depthTest === false ? 0 : 1,
+    m.vertexColors ? 1 : 0,
+    m.side,
+    Math.round((m.alphaTest ?? 0) * 100),
+    m.flatShading ? 1 : 0,
+    m.fog === false ? 0 : 1,
+    m.polygonOffset ? `${m.polygonOffsetFactor},${m.polygonOffsetUnits}` : '0',
+    m.map?.id ?? 0,
+    m.bumpMap?.id ?? 0,
+    Math.round((m.bumpScale ?? 0) * 1000),
+    m.normalMap?.id ?? 0,
+    m.normalScale ? `${Math.round(m.normalScale.x * 100)},${Math.round(m.normalScale.y * 100)}` : '0',
+    m.roughnessMap?.id ?? 0,
+    m.metalnessMap?.id ?? 0,
+    m.alphaMap?.id ?? 0,
+    m.aoMap?.id ?? 0,
+    m.emissiveMap?.id ?? 0,
+    m.blending,
+    m.userData?.noCastShadow ? 1 : 0,
+    m.userData?.isSongRoad ? 1 : 0,
+  ].join('|');
+};
+
+// Only fold plain, immutable, opaque swatches. Keep authored shader graphs,
+// textured finishes, lamps and per-vertex paints in their original batches.
+function tintGroup(m) {
+  if (!m.color || m.vertexColors || m.transparent || m.name || m.emissive?.getHex()
+      || Object.keys(m.userData).length || Object.values(m).some(v => v?.isTexture)) return null;
+  const key = keyOfMat(m, true);
+  return key && ['tint', key, m.roughness, m.metalness, m.envMapIntensity, m.toneMapped].join('|');
 }
 
 /**
@@ -469,63 +631,6 @@ export function freezeStaticSubtree(rootObj, { freezeUpdate = false } = {}) {
 export function dedupeStaticMaterials(rootObj, excluded = null) {
   if (!rootObj) return rootObj;
   const canonicalMats = new Map();
-  const isPlainStaticNodeMat = m => (
-    m.isNodeMaterial
-    && (m.type === 'MeshStandardNodeMaterial' || m.type === 'MeshLambertNodeMaterial' || m.type === 'MeshBasicNodeMaterial')
-    && !m.localPositionNode
-    && !m.postDiffuseColorNode
-    && !m.positionNode
-    && !m.colorNode
-    && !m.opacityNode
-    && !m.emissiveNode
-    && !m.normalNode
-    && !m.roughnessNode
-    && !m.metalnessNode
-    && !m.fragmentNode
-    && !m.outputNode
-    && !m.backdropNode
-    && !m.alphaTestNode
-    && !m.vertexNode
-    && !m.envNode
-  );
-  const keyOfMat = m => {
-    if (!m || m.uniforms || m.userData?.noDedupe || m.userData?.dynamicMat) return null;
-    const plainNode = isPlainStaticNodeMat(m);
-    if (m.isNodeMaterial && !plainNode) return null;
-    if (!plainNode && m.type !== 'MeshStandardMaterial' && m.type !== 'MeshBasicMaterial' && m.type !== 'MeshLambertMaterial') return null;
-    if (m.userData?.isNightLamp || m.userData?.lanternGlow || m.name?.includes('lantern') || m.name?.includes('glow')) return null;
-    return [
-      m.type,
-      m.color ? m.color.getHex() : -1,
-      m.emissive ? m.emissive.getHex() : 0,
-      Math.round((m.emissiveIntensity ?? 1) * 100),
-      Math.round((m.roughness ?? 1) * 100),
-      Math.round((m.metalness ?? 0) * 100),
-      Math.round((m.opacity ?? 1) * 100),
-      m.transparent ? 1 : 0,
-      m.depthWrite ? 1 : 0,
-      m.depthTest === false ? 0 : 1,
-      m.vertexColors ? 1 : 0,
-      m.side,
-      Math.round((m.alphaTest ?? 0) * 100),
-      m.flatShading ? 1 : 0,
-      m.fog === false ? 0 : 1,
-      m.polygonOffset ? `${m.polygonOffsetFactor},${m.polygonOffsetUnits}` : '0',
-      m.map?.id ?? 0,
-      m.bumpMap?.id ?? 0,
-      Math.round((m.bumpScale ?? 0) * 1000),
-      m.normalMap?.id ?? 0,
-      m.normalScale ? `${Math.round(m.normalScale.x * 100)},${Math.round(m.normalScale.y * 100)}` : '0',
-      m.roughnessMap?.id ?? 0,
-      m.metalnessMap?.id ?? 0,
-      m.alphaMap?.id ?? 0,
-      m.aoMap?.id ?? 0,
-      m.emissiveMap?.id ?? 0,
-      m.blending,
-      m.userData?.noCastShadow ? 1 : 0,
-      m.userData?.isSongRoad ? 1 : 0,
-    ].join('|');
-  };
   const ensureUv = (geom, mat) => {
     if (!geom?.attributes?.position || geom.attributes.uv) return;
     if (mat && (mat.map || mat.bumpMap || mat.normalMap || mat.roughnessMap || mat.metalnessMap || mat.alphaMap || mat.isNodeMaterial)) {
@@ -538,27 +643,29 @@ export function dedupeStaticMaterials(rootObj, excluded = null) {
       geom.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
     }
   };
+  // Materials are shared by thousands of roof tiles and columns. The cache
+  // is local to this pass so a later edit to a material is never lost.
+  const resolved = new Map();
+  function canonical(mat) {
+    if (!mat) return mat;
+    const previous = resolved.get(mat);
+    if (previous) return previous;
+    const key = keyOfMat(mat);
+    const result = key && canonicalMats.get(key) || mat;
+    if (key && result === mat) canonicalMats.set(key,mat);
+    resolved.set(mat,result);
+    return result;
+  }
   const walk = obj => {
     if (obj !== rootObj && excluded?.has(obj)) return;
     if (obj.isMesh || obj.isInstancedMesh) {
       if (Array.isArray(obj.material)) {
         for (let i = 0; i < obj.material.length; i++) {
-          const m = obj.material[i];
-          const k = keyOfMat(m);
-          if (k) {
-            let shared = canonicalMats.get(k);
-            if (!shared) { shared = m; canonicalMats.set(k, shared); }
-            else obj.material[i] = shared;
-          }
+          obj.material[i] = canonical(obj.material[i]);
           ensureUv(obj.geometry, obj.material[i]);
         }
       } else if (obj.material) {
-        const k = keyOfMat(obj.material);
-        if (k) {
-          let shared = canonicalMats.get(k);
-          if (!shared) { shared = obj.material; canonicalMats.set(k, shared); }
-          else obj.material = shared;
-        }
+        obj.material = canonical(obj.material);
         ensureUv(obj.geometry, obj.material);
       }
     }
@@ -569,11 +676,49 @@ export function dedupeStaticMaterials(rootObj, excluded = null) {
   return rootObj;
 }
 
-export function consolidate(parent, excluded = new Set()) {
-  dedupeStaticMaterials(parent, excluded);
+// Static batches have tightly packed float positions. Walk the typed array
+// directly instead of dispatching getX/Y/Z for every vertex in both passes.
+// Keep the exact box midpoint and farthest point used by BufferGeometry.
+function staticBounds(geo, sphere = false) {
+  const p = geo.attributes.position;
+  if (!p || p.itemSize !== 3 || p.normalized || !(p.array instanceof Float32Array)
+      || p.isInterleavedBufferAttribute || geo.morphAttributes.position?.length || !p.count) {
+    if (sphere) geo.computeBoundingSphere();
+    else geo.computeBoundingBox();
+    return;
+  }
+  const arr = p.array;
+  let x0=Infinity, y0=Infinity, z0=Infinity, x1=-Infinity, y1=-Infinity, z1=-Infinity;
+  for (let i=0; i<arr.length; i+=3) {
+    const x=arr[i], y=arr[i+1], z=arr[i+2];
+    x0=Math.min(x0,x); y0=Math.min(y0,y); z0=Math.min(z0,z);
+    x1=Math.max(x1,x); y1=Math.max(y1,y); z1=Math.max(z1,z);
+  }
+  if (!sphere) {
+    geo.boundingBox = new THREE.Box3(new THREE.Vector3(x0,y0,z0), new THREE.Vector3(x1,y1,z1));
+    return;
+  }
+  const cx=(x0+x1)*.5, cy=(y0+y1)*.5, cz=(z0+z1)*.5;
+  let r2=0;
+  for (let i=0; i<arr.length; i+=3) {
+    const x=arr[i]-cx, y=arr[i+1]-cy, z=arr[i+2]-cz;
+    r2=Math.max(r2,x*x+y*y+z*z);
+  }
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx,cy,cz), Math.sqrt(r2));
+}
+
+export function consolidate(parent, excluded, options) {
+  // Preview tools and synchronous scene builders use the exact same merge.
+  const work = consolidateSteps(parent, excluded, options);
+  while (!work.next().done) { /* consume all batches */ }
+}
+
+export function* consolidateSteps(parent, excluded = new Set(), { palette = false, deduped = false } = {}) {
+  if (!deduped) dedupeStaticMaterials(parent, excluded);
   parent.updateWorldMatrix(true, true);
   // 合并并剥离建筑子 Group 前必须先结算所有已挂接的台阶/月台世界矩阵，否则合批后子 Group 脱链导致楼梯高度落空！
   finalizeWalkableArchitectureSurfaces();
+  yield .08;
   const inverse = parent.matrixWorld.clone().invert();
   const groups = new Map();
   const originals = [];
@@ -594,15 +739,21 @@ export function consolidate(parent, excluded = new Set()) {
     return off;
   };
 
+  const tints = new Map();
   const pushEntry = (mat, geom, attrKey, matOff, start, count) => {
     if (!mat || count <= 0) return;
-    const key = mat.uuid + ':' + attrKey;
+    let tintKey;
+    if (palette && !geom.attributes.color) {
+      if (!tints.has(mat)) tints.set(mat, tintGroup(mat));
+      tintKey = tints.get(mat);
+    }
+    const key = (tintKey || mat.uuid) + ':' + attrKey;
     let bucket = groups.get(key);
     if (!bucket) {
       bucket = { material: mat, entries: [] };
       groups.set(key, bucket);
     }
-    bucket.entries.push({ geom, matOff, start, count });
+    bucket.entries.push({ geom, matOff, start, count, swatch: tintKey && mat });
   };
 
   const hasNoConsolidateMaterial = material => {
@@ -658,6 +809,7 @@ export function consolidate(parent, excluded = new Set()) {
     for (let i = 0; i < kids.length; i++) visit(kids[i]);
   };
   visit(parent);
+  yield .27;
   // 按父节点批量 O(N) 移除，彻底消除万级网格 removeFromParent() 的 O(N²) 数组搬移！
   if (originals.length > 0) {
     const byParent = new Map();
@@ -696,6 +848,7 @@ export function consolidate(parent, excluded = new Set()) {
     }
   };
   pruneEmptyGroups(parent, 0);
+  yield .35;
 
   // 按空间区块分组挂接静态合批块（海量顶点的超重材质按 480m 紧致切片便于近景视锥与距离剔除，中小材质保持 840m 降低 Draw Call）
   const tileGroupMap = new Map();
@@ -709,25 +862,33 @@ export function consolidate(parent, excluded = new Set()) {
       tg.matrixWorldAutoUpdate = false;
       tg.updateMatrix();
       tg.matrixWorld.copy(parent.matrixWorld);
-      tg.updateMatrixWorld = noopUpdateMatrixWorld;
+      tg.updateMatrixWorld = stationaryBranch;
+      staticTiles.add(tg);
       parent.add(tg);
       tileGroupMap.set(tileKey, tg);
     }
     return tg;
   };
 
+  let totalWork = 0, finished = 0, nextReport = .125;
+  for (const { entries } of groups.values()) {
+    for (const entry of entries) totalWork += entry.count;
+  }
   for (const { material, entries } of groups.values()) {
     let totalVerts = 0;
     for (let ei = 0; ei < entries.length; ei++) totalVerts += entries[ei].count;
-    // 少量顶点材质（<3600 顶点）整合成单块 Draw Call，避免切碎为十余个几十面的碎块！
-    const splitSpatial = entries.length >= 2 && totalVerts >= 3600;
+    // Even a few crates can occupy two harbours kilometres apart. A
+    // continent-sized sphere would keep every one in the main and depth passes.
+    const splitSpatial = entries.length >= 2;
+    let paint;
     const chunkSize = totalVerts >= 24000 ? 480 : 840;
     const tileMap = new Map();
     if (splitSpatial) {
+      let minX=Infinity,minZ=Infinity,maxX=-Infinity,maxZ=-Infinity;
       for (let ei = 0; ei < entries.length; ei++) {
         const e = entries[ei];
         const posAttr = e.geom.attributes.position;
-        if (!e.geom.boundingBox) e.geom.computeBoundingBox();
+        if (!e.geom.boundingBox) staticBounds(e.geom);
         const bb = e.geom.boundingBox;
         let cx = 0, cy = 0, cz = 0;
         if (bb) {
@@ -740,21 +901,40 @@ export function consolidate(parent, excluded = new Set()) {
         const mo = e.matOff;
         const wx = matSlab[mo] * cx + matSlab[mo + 4] * cy + matSlab[mo + 8] * cz + matSlab[mo + 12];
         const wz = matSlab[mo + 2] * cx + matSlab[mo + 6] * cy + matSlab[mo + 10] * cz + matSlab[mo + 14];
+        minX=Math.min(minX,wx);maxX=Math.max(maxX,wx);
+        minZ=Math.min(minZ,wz);maxZ=Math.max(maxZ,wz);
         const key = `${chunkSize}:${Math.floor(wx / chunkSize)},${Math.floor(wz / chunkSize)}`;
         let list = tileMap.get(key);
         if (!list) { list = []; tileMap.set(key, list); }
         list.push(e);
+      }
+      // A small local model straddles the axes of its own coordinate
+      // system. Keep a single batch for neighbouring posts and windows.
+      if(tileMap.size>1&&maxX-minX<48&&maxZ-minZ<48){
+        tileMap.clear();
+        tileMap.set('0',entries);
       }
     } else {
       tileMap.set('0', entries);
     }
     const useTileGroups = splitSpatial && tileMap.size >= 3;
     for (const [tileKey, tileEntries] of tileMap.entries()) {
-      const geometry = mergeEntriesDirect(tileEntries, matSlab);
+      const swatch = tileEntries[0].swatch;
+      let finish = swatch || material;
+      if (swatch && tileEntries.some(e => e.swatch !== swatch)) {
+        for (const entry of tileEntries) entry.tint = entry.swatch.color;
+        if (!paint) {
+          paint = material.clone();
+          paint.color.setScalar(1);
+          paint.vertexColors = true;
+        }
+        finish = paint;
+      }
+      const geometry = mergeEntriesDirect(tileEntries, matSlab, !finish.transparent);
       if (!geometry) throw new Error('景物几何合并失败');
-      geometry.computeBoundingSphere();
+      staticBounds(geometry, true);
       const host = getTileHost(tileKey, useTileGroups);
-      const merged = mesh(host, geometry, material);
+      const merged = mesh(host, geometry, finish);
       merged.name = 'long-scroll-static-chunk';
       merged.frustumCulled = true;
       merged.updateMatrix();
@@ -766,6 +946,14 @@ export function consolidate(parent, excluded = new Set()) {
         merged.castShadow = false;
         if (material.transparent) merged.receiveShadow = false;
       }
+    }
+    finished += totalVerts;
+    if (finished >= totalWork*nextReport && finished < totalWork) {
+      // Report the actual share of indices processed. A large batch can
+      // cross multiple thresholds and should still yield only once.
+      const fraction = finished / totalWork;
+      nextReport = fraction + .125;
+      yield .35 + fraction * .65;
     }
   }
 }
@@ -809,7 +997,12 @@ export function terrain(parent, {
   const divisions = detail ? 88 : 50, positions = [], colors = [], uvs = [], indices = [];
   const phase = massSeed(seedIndex + Math.round(x * .13), 7) * TAU;
   const components = peaks || mountainSubPeaks(seedIndex + Math.round(x * .07) + Math.round(z * .05), { pale, channel, mainPeak });
-  const sample = (u, v) => sampleSongMountain(u, v, { components, height, phase, rx, rz, worldX: x, worldZ: z, terraces });
+  const relief = !isPlain && !channel && !streamChannel && !alpineFalls;
+  // Keep authored channels intact during the first pass. Erode their exposed sides below.
+  const holdsSanctuary = s => Math.abs(s.x-x) < rx+72 && Math.abs(s.z-z) < rz+72;
+  const fractures = !pale && !terraces.length &&
+    !MOUNTAIN_TEMPLE_SPECS.some(holdsSanctuary) && !MOUNTAIN_ABBEY_SPECS.some(holdsSanctuary);
+  const sample = (u, v) => sampleSongMountain(u, v, { components, height, phase, rx, rz, worldX: x, worldZ: z, terraces, relief, fractures });
 
   const channelRows = new Map(), channelPoints = [];
   let tarnSpec = null;
@@ -882,13 +1075,7 @@ export function terrain(parent, {
     };
   }
 
-  const paletteColors = palette ?? {
-    warm: new THREE.Color(0xb69964),
-    green: new THREE.Color(0x6d935f),
-    jade: new THREE.Color(0x479678),
-    blue: new THREE.Color(0x287898),
-    deep: new THREE.Color(0x1b4e78),
-  };
+  const paletteColors=palette??ridgePalette();
 
   // 预地形整平压印（Cut-and-Fill Terraforming Stamps）：对落在山体包络内的非悬空山寺/道宫自动切削平缓台基，根除斜坡埋墙与 80° 陡阶
   const sanctuaryBenches = [];
@@ -912,6 +1099,10 @@ export function terrain(parent, {
     }
   }
 
+  const erode=tarnSpec&&headwaterSlopes({
+    x,z,rx,rz,height,phase,tarn:tarnSpec,terraces,
+    sanctuaries:[...MOUNTAIN_TEMPLE_SPECS,...MOUNTAIN_ABBEY_SPECS].filter(holdsSanctuary),
+  });
   for (let j = 0; j <= divisions; j++) {
     for (let i = 0; i <= divisions; i++) {
       const u = i / divisions * 2 - 1, v = j / divisions * 2 - 1, info = sample(u, v);
@@ -939,6 +1130,7 @@ export function terrain(parent, {
           }
         }
       }
+      if(erode)y=erode(u,v,y,channelRow);
       if (sanctuaryBenches.length > 0 && (!channelRow || Math.abs(u - channelRow.u) > 0.14)) {
         const wx = x + u * rx;
         const wz = z + v * rz;
@@ -961,7 +1153,8 @@ export function terrain(parent, {
         }
       }
       // 消除近水面极小概率水平三角面退化，确保岸坡严格连续入水
-      const rawY = y - .135 + (y < .45 ? (u * .00023 + v * .00019) : 0);
+      let rawY = y - .135 + (y < .45 ? (u * .00023 + v * .00019) : 0);
+      if(channel)rawY=lizhuValley(x+u*rx,z+v*rz,rawY);
 
       let color;
       if (isPlain) {
@@ -972,9 +1165,9 @@ export function terrain(parent, {
         const stratum = info.local + .055 * Math.sin(u * 14 + v * 7.5 + phase) + .02 * Math.sin(v * 26);
         color = paletteColors.warm.clone().lerp(paletteColors.green, THREE.MathUtils.smoothstep(stratum, .10, .38));
         color.lerp(paletteColors.jade, THREE.MathUtils.smoothstep(stratum, .30, .60) * .84);
-        color.lerp(paletteColors.blue, THREE.MathUtils.smoothstep(stratum, .54, .78) * .86);
-        const ridgeCrown = THREE.MathUtils.smoothstep(stratum, .68, .92) * (.55 + .45 * info.ridge);
-        color.lerp(paletteColors.deep, ridgeCrown * .62);
+        color.lerp(paletteColors.blue, THREE.MathUtils.smoothstep(stratum, .47, .739) * .967);
+        const ridgeCrown = THREE.MathUtils.smoothstep(stratum, .714, .924) * (.52 + .48 * info.ridge);
+        color.lerp(paletteColors.deep, ridgeCrown * .749);
         const sunShade = .96 + .04 * Math.sin(info.side * 6 + v * 3);
         color.multiplyScalar(sunShade);
       }
@@ -988,6 +1181,10 @@ export function terrain(parent, {
     indices.push(a, b, a + 1, b, b + 1, a + 1);
   }
   const geometry = coastGeometry(positions, colors, indices, uvs);
+  if (!isPlain) {
+    const exposure = bakeRidgeLight(geometry.attributes.position, divisions, rx, rz);
+    geometry.setAttribute('ridgeLight', new THREE.BufferAttribute(exposure, 1));
+  }
   const surfaceMesh = mesh(parent, geometry, isPlain ? mats.earth : mats.mountain);
   surfaceMesh.name = isPlain ? 'continuous-plain-coast' : 'continuous-mountain-coast';
 

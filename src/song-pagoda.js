@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { distantPagoda } from './world/rigid-batch.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SCENIC_RIVERSIDE_KNOLLS } from './plains-and-basins.js';
 import { buildSongFigure } from './song-creatures.js';
@@ -841,6 +842,7 @@ export function createSongPagodas({
       builders,
     });
     if (!built) continue;
+    built.updateSilhouette=distantPagoda(built.group,pagodaMats.windowWarm);
     instances.push(built);
     dynamicExclusions.push(built.group, built.terraceGroup);
     placedSites.push({ kind: 'pagoda', x: built.cx, z: built.cz, name: built.name });
@@ -873,6 +875,7 @@ export function createSongPagodas({
       }
       inst.morphBlend += (targetMorph - inst.morphBlend) * Math.min(1, dt * 2.4);
       const m = inst.morphBlend;
+      inst.updateSilhouette(horizDist,m>.002);
 
       if (m > 0.002) {
         if (inst.group.updateMatrixWorld === noopPagodaMatrix) {
@@ -894,6 +897,7 @@ export function createSongPagodas({
           tg.rotation.y = 0;
         }
         inst.finialGroup.position.y = inst.finialGroup.userData.baseY;
+        inst.finialGroup.rotation.y = 0;
         inst.group.updateMatrixWorld(true);
         inst.group.updateMatrixWorld = noopPagodaMatrix;
         if (inst.terraceGroup) {

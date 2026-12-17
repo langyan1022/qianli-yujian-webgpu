@@ -605,7 +605,9 @@ export class FlightEffects {
 
     // 悬停镇水同心涟漪 vs 低空疾掠惠更斯激波弧
     const isSkimming = horizontalSpeed >= 4.2;
-    const rippleInterval = isSkimming ? 0.10 : 0.36;
+    // Capillary waves already bend the reflected shoreline. Only add the
+    // small broken crest that catches the light, and let it die out quickly.
+    const rippleInterval=isSkimming?.106:.736+.096*Math.sin(this.clock*2.673);
     if (influence > 0.015 && this.rippleClock >= rippleInterval) {
       this.rippleClock = 0;
       const ripple = this.ripples[this.rippleHead];
@@ -624,14 +626,14 @@ export class FlightEffects {
       } else {
         const hoverX = p[0] + fwdX * 1.05;
         const hoverZ = p[2] + fwdZ * 1.05;
-        ripple.maxLife = 3.8;
-        ripple.life = ripple.maxLife;
-        ripple.mode = 0;
-        ripple.baseRadius = 0.34;
-        ripple.expandRate = 1.72;
-        ripple.stretch = 1.0;
-        ripple.strength = influence * 0.56;
-        ripple.heading = heading;
+        ripple.maxLife=2.42;
+        ripple.life=ripple.maxLife;
+        ripple.mode=0;
+        ripple.baseRadius=.206;
+        ripple.expandRate=1.486+.096*Math.sin(this.clock*2.731);
+        ripple.stretch=1.042+.012*Math.cos(this.clock*.524);
+        ripple.strength=influence*(.079+.026*smooth(0,4.2,horizontalSpeed));
+        ripple.heading=heading+.181*Math.sin(this.clock*1.141);
         ripple.position.set(hoverX, sampleRiverSurfaceY(hoverX, hoverZ, time) + 0.024, hoverZ);
       }
     }
@@ -665,7 +667,8 @@ export class FlightEffects {
     this.rippleMode.needsUpdate = true;
     this.rippleMesh.visible = activeRings > 0;
 
-    // 发射抛物线飞溅水珠与轻薄水雾 (以晶莹飞沫水珠为主，避免浓白雾遮蔽深碧分波水色)
+    // Wind ripples and the reflected image carry a hover. Reserve airborne
+    // droplets for moving spray, and let existing droplets settle on braking.
     if (sprayInfluence > 0.02 && horizontalSpeed > 3.0) {
       const rate = (24 + smooth(3, 95, horizontalSpeed) * 165) * sprayInfluence * (1 + boost * 0.35);
       this.mistSpawnCarry += rate * dt;
@@ -700,31 +703,6 @@ export class FlightEffects {
           const alpha = (0.11 + this.nextRand() * 0.10) * sprayInfluence;
           this.spawnMistParticle(sx, sy + 0.12, sz, vx, upDrift, vz, life, size, 0, alpha);
         }
-      }
-    } else if (influence > 0.08 && horizontalSpeed <= 3.0) {
-      // 低空悬停时，剑气镇水激起轻柔贴水灵雾向外徐徐散开
-      this.mistSpawnCarry += 14 * influence * dt;
-      while (this.mistSpawnCarry >= 1) {
-        this.mistSpawnCarry -= 1;
-        const ang = this.nextRand() * Math.PI * 2;
-        const rad = 0.35 + this.nextRand() * 1.1;
-        const cx = p[0] + fwdX * 1.0 + Math.cos(ang) * rad;
-        const cz = p[2] + fwdZ * 1.0 + Math.sin(ang) * rad;
-        if (this.groundAt(cx, cz) > -0.04) continue;
-        const cy = sampleRiverSurfaceY(cx, cz, time) + 0.08;
-        const outSpd = 0.85 + this.nextRand() * 1.15;
-        this.spawnMistParticle(
-          cx,
-          cy,
-          cz,
-          Math.cos(ang) * outSpd,
-          0.18 + this.nextRand() * 0.28,
-          Math.sin(ang) * outSpd,
-          0.95 + this.nextRand() * 0.55,
-          0.52 + this.nextRand() * 0.55,
-          0,
-          0.16 * influence,
-        );
       }
     }
 

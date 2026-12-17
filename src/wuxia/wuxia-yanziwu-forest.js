@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { plantBlossoms } from '../world/blossom-grove.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { worldToScrollX } from '../scroll-world.js';
 import {
@@ -266,30 +267,19 @@ export function buildYanziwuCanheManor({
   addSongBambooClump(staticGroup, mx - 20.5, mz + 14.2, 3627, mats, groundAt, 0.96);
 
   const yzPeachSpots = [
-    [mx - 22.0, mz + 6.5, 1.02, 0.4, wm.peachBlossomDeep],
-    [mx - 19.5, mz + 16.2, 0.92, 1.7, wm.peachBlossomSoft],
-    [mx + 22.2, mz + 4.8, 1.04, 2.5, wm.peachBlossomSoft],
-    [mx + 19.8, mz - 14.5, 0.90, 4.1, wm.peachBlossomPale],
-    [mx - 13.5, mz - 18.2, 0.96, 3.2, wm.peachBlossomDeep],
-    [mx + 13.5, mz - 18.0, 0.94, 5.0, wm.peachBlossomSoft],
-    [3561.5, 1097.5, 0.90, 1.2, wm.peachBlossomSoft],
-    [3541.5, 1113.0, 0.88, 3.8, wm.peachBlossomDeep],
-    [3688.5, 1122.5, 0.86, 2.1, wm.peachBlossomSoft],
+    [mx - 22.0, mz + 6.5, 1.02, 0.4, 1],
+    [mx - 19.5, mz + 16.2, 0.92, 1.7, 2],
+    [mx + 22.2, mz + 4.8, 1.04, 2.5, 2],
+    [mx + 19.8, mz - 14.5, 0.90, 4.1, 3],
+    [mx - 13.5, mz - 18.2, 0.96, 3.2, 1],
+    [mx + 13.5, mz - 18.0, 0.94, 5.0, 2],
+    [3561.5, 1097.5, 0.90, 1.2, 2],
+    [3541.5, 1113.0, 0.88, 3.8, 1],
+    [3688.5, 1122.5, 0.86, 2.1, 2],
   ];
-  for (const [px, pz, psc, pyaw, pMat] of yzPeachSpots) {
-    const py = Math.max(1.42, groundAt(px, pz));
-    const trk = new THREE.Mesh(wg.peachTrunkGeom, wm.peachBark);
-    trk.position.set(px, py, pz);
-    trk.rotation.y = pyaw;
-    trk.scale.setScalar(psc);
-    trk.castShadow = true;
-    yzGroup.add(trk);
-    const blm = new THREE.Mesh(wg.peachBlossomGeom, pMat);
-    blm.position.set(px, py, pz);
-    blm.rotation.y = pyaw;
-    blm.scale.setScalar(psc);
-    yzGroup.add(blm);
-  }
+  const transforms = yzPeachSpots.map(([x,z,s,angle]) =>
+    new THREE.Matrix4().makeRotationY(angle).scale(new THREE.Vector3(s,s,s)).setPosition(x,groundAt(x,z),z));
+  plantBlossoms(dynamicGroup,'prime',transforms,yzPeachSpots.map(p=>p[4]));
 
   // 参合庄演武前庭：25根高低错落「梅花桩阵」+ 慕容家传十八般兵器架 + 练功木人桩 + 锦衣公子对剑
   for (let px = -2; px <= 2; px++) {
@@ -1072,7 +1062,7 @@ export function buildMistyAncientForest({
       phase: deerList.length * 1.17,
     });
   }
-  const fallenLog = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.56, 7.8, 8), wm.peachBark);
+  const fallenLog = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.56, 7.8, 8), wm.palisadeWood);
   fallenLog.rotation.z = Math.PI * 0.48;
   fallenLog.rotation.y = 0.55;
   fallenLog.position.set(fx - 8.5, groundAt(fx - 8.5, fz - 9.5) + 0.35, fz - 9.5);

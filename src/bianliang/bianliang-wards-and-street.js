@@ -1,4 +1,31 @@
 import * as THREE from 'three/webgpu';
+import { finishBuild } from '../world/build-sections.js';
+import { createWardFinishes, wardJoineryMaterial, marketFinishes } from '../tsl/settlement-node.js';
+import { wardJoinery } from './ward-joinery.js';
+import { wardTrimGeometry, wardTrimMaterial } from './ward-trim.js';
+import { collectTrees, gardenFoliage, plantWards } from './ward-garden.js';
+import { moatGarden } from './quay-garden.js';
+import {gardenPlanting} from './garden-planting.js';
+import { buildEastVerge } from './east-verge.js';
+import {wornAprons} from './verge-earth.js';
+import { riverbankPlants } from '../world/riverbank-trees.js';
+import { wardRoofPlan, wardRoofs } from './ward-roofs.js';
+import { marketPlan,tabletopShadows,STAGE_ROOF } from './market-plan.js';
+import { marketKit } from './market-stage.js';
+import { marketCloth } from './market-cloth.js';
+import { stagePainting } from './market-painting.js';
+import { wardTiles } from '../tsl/ward-tiles.js';
+import { cornerCourts, COURT_X, COURT_Z, COURT_STEP, COURT_TREE } from './corner-courts.js';
+import { CELL_X, CELL_Z, surveyWard, wardLots } from './ward-lots.js';
+import {prefectureStreets} from './prefecture-streets.js';
+import { addWalkPlan, gardenWall, walkPlan } from './ward-floorplan.js';
+import { splitWaterfront, clearRiverCorners } from './waterside-lots.js';
+import { wellLife } from './well-life.js';
+import { furnishWards, householdPlan } from './ward-household.js';
+import { contactMaterial, wardContacts } from './ward-contact.js';
+import { getCurvedXuanshanRoofGeometries } from '../world/xuanshan-roof.js';
+import { buildEastMarketArt } from './east-market-art.js';
+import { createBuildingShadows } from './building-shadows.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { addOpenCarvedDoors, furnishFanlouWineHall } from '../song-interiors.js';
 import { computeYamenEnterableEntry } from '../song-interior-guide.js';
@@ -8,7 +35,6 @@ import {
   getCurvedXieshanRoofGeometries,
   addSongGuardianLionPair,
   addSongDrumStonePair,
-  buildAncientGnarledGinkgo,
   buildSongCurvedOctagonalPagoda,
   addDougongBracketRow,
   buildSongSteppedApproach,
@@ -52,22 +78,26 @@ import {
 import {
   getRealisticSurfaceTextures,
   createRealisticSongWaterMaterial,
-  buildRealisticSongTreeGroup,
   createImperialLotusDrifts,
 } from '../bianliang-realism-kit.js';
 import { getGlobalWindState } from '../wind-field.js';
 import { SONG_BUILDING_BY_ID, createSongBuildingInstancer } from '../song-building-assets.js';
+import { bridgePlan } from '../world/landmark-bridges.js';
+import {creekCrossings} from './creek-crossings.js';
 import {
   createSeededRng,
   consolidateGroupByMaterial,
   bakePrototypeParts,
-  createLightweightSongRoofGeo,
   createBianliangBuildPrimitives,
 } from './bianliang-static-merge.js';
 
 export function buildBianliangWardsAndStreet(ctx) {
+  return finishBuild(wardSteps(ctx));
+}
+
+export function* wardSteps(ctx) {
   const {
-    previewMode, rng, root, staticGroup, instancedGroup, dynamicGroup, groundAt, roadCorridorGuard, colliders, buildings, groundChecks, gateControllers, archTex, km, wallKitMats, songPalaceTile, songEmeraldGlaze, songPalaceWallBrick, songPalaceWallBrickDark, songPalaceTimber, songPalaceDougong, songPalaceWallWarm, songStonePave, songRoadFlagstone, songYuDaoStone, songRainbowTimber, songStrawAwning, songBannerCyan, songBannerRed, songBannerOchre, gateDoorCrimsonMat, gateIronStrapMat, gateBronzeStudMat, peonyCrimsonMat, peonyPinkMat, peonyGoldMat, gardenLoamMat, gardenShrubMat, ironPagodaGlaze, ironPagodaTrim, ironPagodaRoof, nightLanternRed, nightLanternGold, nightWindowGlow, mats, addBox, addCyl, addBeam, addMountedLantern, roofBuilder, addOrganicSongTree, pineBuilder, majorAvenuesX, majorAvenuesZ, ditchWaterMat, ditchBedMat,
+    previewMode, rng, root, staticGroup, instancedGroup, dynamicGroup, groundAt, roadCorridorGuard, colliders, buildings, groundChecks, gateControllers, archTex, km, wallKitMats, songPalaceTile, songEmeraldGlaze, songPalaceWallBrick, songPalaceWallBrickDark, songPalaceTimber, songPalaceDougong, songPalaceWallWarm, songStonePave, songRoadFlagstone, songYuDaoStone, songRainbowTimber, songStrawAwning, songBannerCyan, songBannerRed, songBannerOchre, gateDoorCrimsonMat, gateIronStrapMat, gateBronzeStudMat, peonyCrimsonMat, peonyPinkMat, peonyGoldMat, gardenLoamMat, gardenShrubMat, nightLanternRed, nightLanternGold, nightWindowGlow, mats, addBox, addCyl, addBeam, addMountedLantern, roofBuilder, addOrganicSongTree, pineBuilder, majorAvenuesX, majorAvenuesZ, ditchWaterMat, ditchBedMat,
     addFloweringBlossomTree, addGardenLanternPost,
     reservedLandmarks, reserveBox, buildSongCaiLouHuanMen,
   } = ctx;
@@ -77,25 +107,28 @@ export function buildBianliangWardsAndStreet(ctx) {
   //    绝非清一色灰瓦盒！带开放院落（水井/晾衣架/染坊晒布/菜畦/草垛/茶棚/彩旗/高大庭院古树）！
   // =========================================================================
   const mudWallMat = new THREE.MeshStandardMaterial({ color: 0xb59c76, roughness: 0.90, map: archTex.plasterMap, bumpMap: archTex.plasterBump, bumpScale: 0.024 });
-  const earthYardMat = new THREE.MeshStandardMaterial({ color: 0x9b8662, roughness: 0.96 });
-  const vegBedMat = new THREE.MeshStandardMaterial({ color: 0x3b6e3c, roughness: 0.88 });
-  const clothBlueMat = new THREE.MeshStandardMaterial({ color: 0x3a6484, roughness: 0.80, side: THREE.DoubleSide });
-  const clothPinkMat = new THREE.MeshStandardMaterial({ color: 0xd46e7c, roughness: 0.80, side: THREE.DoubleSide });
-
+  const finishes = createWardFinishes();
+  const earthYardMat=finishes.earth;
+  const light=ctx.settlementLight;
+  if(light)for(const [part,mat] of Object.entries(finishes)){
+    light.light(mat,{shade:['slab','earth'].includes(part)?.66:.18,spill:part==='oak'?1.94:1.16});
+  }
+  const houseShapes = [];
   const addMiniSongHouse = (parent, {
     x, z, w, d, stories = 1, tileMat = km.greyTile, wallMat = km.whitePlaster,
     rotY = 0, withLantern = false, withAwning = false, gable = false,
     thatch = false, shopFlagMat = null, awningMat = null,
   }) => {
     const hg = new THREE.Group();
+    hg.name="ward-house";
     hg.position.set(x, 0, z);
     hg.rotation.y = rotY;
     parent.add(hg);
     const h = stories === 3 ? 9.4 : (stories === 2 ? 6.2 : (thatch ? 2.75 : 3.4));
     const baseOff = thatch ? 0.18 : 0.36;
-    const useRoofMat = thatch ? songStrawAwning : tileMat;
     addBox(hg, [w + 0.44, thatch ? 0.24 : 0.40, d + 0.44], [0, thatch ? 0.12 : 0.20, 0], thatch ? earthYardMat : km.ashlarDark);
-    addBox(hg, [w, h, d], [0, baseOff + h * 0.5, 0], wallMat);
+    const skin = wallMat === km.marbleWarm ? finishes.mortar : wallMat;
+    addBox(hg, [w, h, d], [0, baseOff + h * 0.5, 0], skin);
     // 露明木构框架：四角立柱 + 檐下阑额普柏枋
     for (const sx of [-w * 0.49, w * 0.49]) for (const sz of [-d * 0.49, d * 0.49]) {
       addBox(hg, [0.24, h, 0.24], [sx, baseOff + h * 0.5, sz], km.cypressDark);
@@ -103,8 +136,8 @@ export function buildBianliangWardsAndStreet(ctx) {
     addBox(hg, [w + 0.30, 0.24, d + 0.30], [0, baseOff + h - 0.12, 0], km.cypressDark);
     // 实木大门与雕花暖光窗棂
     const doorH = Math.min(2.12, h * 0.72);
-    addBox(hg, [w * 0.36, doorH, d + 0.14], [0, baseOff + doorH * 0.5, 0], km.darkWalnut);
-    if (!thatch) {
+    addBox(hg, [Math.min(3.4,w*.357), doorH, d + 0.14], [0, baseOff + doorH * 0.5, 0], km.darkWalnut);
+    if (previewMode && !thatch) {
       addBox(hg, [w - 1.2, Math.min(1.52, h * 0.40), d + 0.11], [0, baseOff + 1.88, 0], nightWindowGlow, null, [2.4, 1.6]);
     }
     if (withAwning) {
@@ -117,70 +150,40 @@ export function buildBianliangWardsAndStreet(ctx) {
       addCyl(hg, 0.045, 0.055, 4.6, [w * 0.46, 3.6, d * 0.5 + 0.65], km.cypressDark, 5);
       addBox(hg, [0.05, 1.65, 0.78], [w * 0.46, 4.9, d * 0.5 + 1.05], shopFlagMat);
     }
-    if (stories >= 2) {
-      addBox(hg, [w - 1.2, 1.42, d + 0.11], [0, baseOff + h - 1.48, 0], nightWindowGlow, null, [2.4, 1.5]);
-      // 二层出挑平座木腰梁 + 精炼宋式美人靠木勾栏（仅 2 条贯通围栏，超轻面数！）
-      const balcY = 3.88;
-      addBox(hg, [w + 0.48, 0.34, d + 0.48], [0, balcY, 0], km.cedarWarm);
-      for (const sz of [-1, 1]) {
-        addBox(hg, [w + 0.44, 0.44, 0.09], [0, balcY + 0.38, sz * (d * 0.5 + 0.20)], km.cypressDark);
-      }
-      const midRoof = new THREE.Mesh(createLightweightSongRoofGeo(w + 1.65, d + 1.65, 1.15, gable), useRoofMat);
-      midRoof.position.y = 3.44;
-      hg.add(midRoof);
+    for(let floor=1;floor<stories;floor++) {
+      const level=3.093*(floor-1);
+      if(previewMode)addBox(hg,[w-1.2,1.363,d+.11],[0,5.082+level,0],nightWindowGlow,null,[2.4,1.5]);
+      addBox(hg,[w+.246,.208,d+.246],[0,3.93+level,0],km.cedarWarm);
     }
-    const roofBaseY = baseOff + h - 0.06;
-    const roofH = stories >= 3 ? 2.72 : (thatch ? 1.85 : 2.18);
-    const topRoof = new THREE.Mesh(createLightweightSongRoofGeo(w + 1.95, d + 1.95, roofH, gable || thatch), useRoofMat);
-    topRoof.position.y = roofBaseY;
-    hg.add(topRoof);
-    if (!thatch) {
-      const ridgeAlongX = w >= d;
-      const rLen = ridgeAlongX ? w * (gable ? 0.98 : 0.60) : d * (gable ? 0.98 : 0.60);
-      addBox(hg, [ridgeAlongX ? rLen : 0.30, 0.28, ridgeAlongX ? 0.30 : rLen], [0, roofBaseY + roofH + 0.08, 0], km.ridgeDark);
-      if (stories >= 2) {
-        // 临街重檐高楼正脊两端卷尾鸱吻
-        for (const sgn of [-1, 1]) {
-          const cx = ridgeAlongX ? sgn * (rLen * 0.48) : 0;
-          const cz = ridgeAlongX ? 0 : sgn * (rLen * 0.48);
-          addBox(hg, [0.24, 0.52, 0.24], [cx, roofBaseY + roofH + 0.32, cz], km.ridgeDark);
-        }
-      }
-    }
-    if (withLantern) {
-      for (const [lxOff, lMat] of [[-w * 0.28, nightLanternRed], [w * 0.28, nightLanternGold]]) {
-        addBox(hg, [0.08, 0.08, 0.42], [lxOff, 3.45, d * 0.5 + 0.20], km.cypressDark);
-        addCyl(hg, 0.25, 0.21, 0.52, [lxOff, 3.14, d * 0.5 + 0.38], lMat, 6);
-      }
-    }
+    const tileTint=tileMat===songPalaceTile?0x465b5e:0x545b5d;
+    houseShapes.push({x,z,w,d,rotY,stories,thatch,withLantern,withAwning,gable,tileTint,
+      eave:baseOff+h-.06,rise:stories>=3?2.72:thatch?1.85:2.18});
   };
 
-  // 庭院高大葱郁树木（scale 1.48~1.78，枝冠稳稳高出灰瓦屋顶，从空中望去满城绿意生机！）
-  const addMiniTree = (parent, x, z, scale = 1.0, gold = false, kind = null) =>
-    addOrganicSongTree(parent, x, 0.14, z, scale * 1.42, gold, kind);
-  const addWardFoundation = (g, mat = songStonePave) => addBox(g, [38.2, 2.2, 34.2], [0, -0.82, 0], mat);
-  const addYardWell = (g, x, z) => {
-    addCyl(g, 0.85, 0.95, 0.92, [x, 0.68, z], km.ashlarDark, 8);
-    addCyl(g, 0.62, 0.62, 0.14, [x, 1.12, z], ditchBedMat, 8);
-  };
-  const addLaundryRack = (g, x, z, len = 4.6, rotY = 0) => {
-    const rg = new THREE.Group();
-    rg.position.set(x, 0.25, z);
-    rg.rotation.y = rotY;
-    g.add(rg);
-    addCyl(rg, 0.05, 0.06, 2.3, [-len * 0.5, 1.15, 0], km.cypressDark, 5);
-    addCyl(rg, 0.05, 0.06, 2.3, [len * 0.5, 1.15, 0], km.cypressDark, 5);
-    addBox(rg, [len + 0.2, 0.08, 0.08], [0, 2.25, 0], km.cedarWarm);
-    addBox(rg, [1.1, 1.25, 0.05], [-len * 0.24, 1.60, 0.05], clothBlueMat);
-    addBox(rg, [1.0, 1.15, 0.05], [0.05, 1.65, 0.05], km.whitePlaster);
-    addBox(rg, [1.05, 1.20, 0.05], [len * 0.26, 1.62, 0.05], clothPinkMat);
-  };
-  const addYardTeaTable = (g, x, z) => {
-    addCyl(g, 0.72, 0.45, 0.76, [x, 0.62, z], km.marbleWarm, 8);
-    for (const [dx, dz] of [[-1.05, 0], [1.05, 0], [0, -1.05], [0, 1.05]]) {
-      addCyl(g, 0.28, 0.30, 0.48, [x + dx, 0.48, z + dz], km.marbleLight, 6);
+  // Prototype trees are instanced separately from the roof and masonry.
+  const addMiniTree = (parent,x,z,scale=1,gold=false,kind=null) =>
+    addOrganicSongTree(parent,x,.258,z,scale*1.31,gold,kind);
+  let trees=[],walkable=[];
+  function bakeWard(group) {
+    trees=collectTrees(group);
+    walkable=walkPlan(group,houseShapes,trees);
+    for(const h of houseShapes)if(h.thatch){
+      const {args,yaw}=wardRoofPlan(h,houseShapes);
+      const {tileGeom,trimGeom,gableGeom}=getCurvedXuanshanRoofGeometries(...args);
+      for(const [geo,surface] of [[tileGeom,finishes.thatch],[trimGeom,finishes.oak],[gableGeom,finishes.yellowMud]]){
+        const mesh=new THREE.Mesh(geo,surface);
+        mesh.position.set(h.x,h.eave,h.z);
+        mesh.rotation.y=yaw;
+        group.add(mesh);
+      }
     }
-  };
+    return bakePrototypeParts(group);
+  }
+  function addWardFoundation(g,mat=songStonePave){
+    const earth=mat===earthYardMat;
+    addBox(g,[38.76,.75,34.76],[0,-.235,0],earth?finishes.earth:finishes.slab);
+    addBox(g,[38.2,2.2,34.2],[0,-.82,0],earth?finishes.earth:finishes.slab);
+  }
 
   // ① 繁华商业街坊（临街彩棚铺面、招幌酒旗、街心市集摊伞、货筐酒坛与高大古槐！）
   const buildWardProtoCommercial = () => {
@@ -192,18 +195,9 @@ export function buildBianliangWardsAndStreet(ctx) {
     addMiniSongHouse(g, { x: -12.4, z: -11.4, w: 10.6, d: 6.8, stories: 2, tileMat: km.greyTile, wallMat: km.marbleWarm, gable: true, withAwning: true, shopFlagMat: songBannerRed });
     addMiniSongHouse(g, { x: 0.2, z: -11.4, w: 10.4, d: 6.8, stories: 3, tileMat: km.greyTile, wallMat: km.whitePlaster, withLantern: true, withAwning: true, shopFlagMat: songBannerOchre });
     addMiniSongHouse(g, { x: 12.4, z: -11.4, w: 10.4, d: 6.8, stories: 2, tileMat: songPalaceTile, wallMat: km.whitePlaster, gable: true, withLantern: true });
-    // 敞开中庭热闹商业茶肆小广场（四把彩布伞摊 + 石桌茶座 + 高大绿槐！）
-    for (const [sx, sz, uMat] of [[-8.5, 0.0, songBannerRed], [8.5, 0.0, songBannerCyan], [0.0, 2.0, songBannerOchre]]) {
-      addBox(g, [3.2, 0.8, 1.8], [sx, 0.65, sz], km.cedarWarm);
-      addCyl(g, 0.06, 0.07, 3.0, [sx, 1.7, sz], km.cypressDark, 5);
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(1.85, 0.65, 8), uMat);
-      cone.position.set(sx, 3.35, sz);
-      g.add(cone);
-    }
-    addYardTeaTable(g, -2.5, -2.5);
     addMiniTree(g, -14.2, -1.2, 1.15, true);
     addMiniTree(g, 14.2, -1.2, 1.18, false);
-    return bakePrototypeParts(g);
+    return bakeWard(g);
   };
 
   // ② 平民四合院生活院落（敞亮内院：水井 + 晾衣竹竿彩衣 + 翠绿菜畦 + 石桌石凳 + 高大桃槐古树！）
@@ -213,20 +207,16 @@ export function buildBianliangWardsAndStreet(ctx) {
     for (const cx of [-9.4, 9.4]) {
       addBox(g, [17.0, 2.5, 0.42], [cx, 1.25, -15.6], km.whitePlaster);
       addBox(g, [17.0, 2.5, 0.42], [cx, 1.25, 15.6], km.whitePlaster);
-      addBox(g, [0.42, 2.5, 31.2], [cx - 8.4, 1.25, 0], km.whitePlaster);
-      addBox(g, [0.42, 2.5, 31.2], [cx + 8.4, 1.25, 0], km.whitePlaster);
+      const side=Math.sign(cx);
+      addBox(g,[.42,2.5,31.2],[side,1.25,0],km.whitePlaster);
+      gardenWall(addBox,g,17.8*side,km.whitePlaster);
       addMiniSongHouse(g, { x: cx, z: -11.0, w: 12.6, d: 5.8, stories: 2, tileMat: km.greyTile, wallMat: km.whitePlaster });
       addMiniSongHouse(g, { x: cx - 5.6, z: -1.8, w: 3.8, d: 8.6, stories: 1, tileMat: km.greyTile, wallMat: km.marbleWarm, gable: true });
       addMiniSongHouse(g, { x: cx + 5.6, z: -1.8, w: 3.8, d: 8.6, stories: 1, tileMat: km.greyTile, wallMat: km.whitePlaster, gable: true });
       addMiniSongHouse(g, { x: cx, z: 12.0, w: 12.4, d: 4.8, stories: 1, tileMat: km.greyTile, wallMat: km.marbleWarm, withLantern: true, gable: true });
-      // 开放院子里的生动生活场景！
-      addYardWell(g, cx - 1.6, 3.8);
-      addLaundryRack(g, cx + 1.8, -3.5, 4.2, 0.2);
-      addBox(g, [3.6, 0.28, 4.2], [cx - 1.8, 0.40, -4.2], vegBedMat);
-      addYardTeaTable(g, cx + 1.6, 5.2);
       addMiniTree(g, cx + 2.8, 7.6, 1.15, cx > 0);
     }
-    return bakePrototypeParts(g);
+    return bakeWard(g);
   };
 
   // ③ 【官宦宅第区】（皇城东西两侧高官大宅：深青灰琉璃脊正殿 + 宏伟朱漆门楼 + 庭院荷池太湖石 + 参天古银杏！）
@@ -251,7 +241,7 @@ export function buildBianliangWardsAndStreet(ctx) {
     addMiniTree(g, 6.8, 4.8, 1.25, true);
     addMiniTree(g, -7.2, -3.5, 1.15, false);
     addMiniTree(g, 7.2, -3.5, 1.15, false);
-    return bakePrototypeParts(g);
+    return bakeWard(g);
   };
 
   // ④ 【富人园林豪宅区】（商贾大户私家园林：翠绿琉璃八角亭 + 雕栏华宅 + 牡丹花圃 + 碧波池 + 满庭桃柳！）
@@ -273,7 +263,7 @@ export function buildBianliangWardsAndStreet(ctx) {
     addMiniTree(g, 6.4, -4.6, 1.22, true);
     addMiniTree(g, -6.2, 9.6, 1.18, false);
     addMiniTree(g, 6.2, 9.6, 1.18, false, 'willow');
-    return bakePrototypeParts(g);
+    return bakeWard(g);
   };
 
   // ⑤ 【手工作坊与染坊院落】（非瓦房单调感！高架彩色晒布染坊 + 茅草工棚 + 堆木堆粮院子！）
@@ -283,33 +273,14 @@ export function buildBianliangWardsAndStreet(ctx) {
     addMiniSongHouse(g, { x: -11.5, z: -10.4, w: 11.0, d: 6.4, stories: 2, tileMat: km.greyTile, wallMat: km.marbleWarm, gable: true, withAwning: true });
     addMiniSongHouse(g, { x: 11.2, z: -10.4, w: 11.2, d: 6.4, stories: 1, thatch: true, wallMat: mudWallMat });
     addMiniSongHouse(g, { x: -12.0, z: 10.2, w: 10.4, d: 6.2, stories: 1, tileMat: km.greyTile, wallMat: km.whitePlaster, withAwning: true, gable: true });
-    // 中央开阔染坊高架垂挂青/红/金彩布！
-    const cMats = [songBannerCyan, songBannerRed, songBannerOchre, clothPinkMat];
-    for (let r = 0; r < 2; r++) {
-      const rz = -1.8 + r * 5.8;
-      for (const px of [-8.5, 0, 8.5]) addCyl(g, 0.11, 0.13, 6.4, [px, 3.4, rz], km.cypressDark, 5);
-      addBox(g, [17.4, 0.14, 0.14], [0, 6.4, rz], km.cedarWarm);
-      for (let ci = 0; ci < 5; ci++) {
-        addBox(g, [1.8, 4.6, 0.06], [-6.8 + ci * 3.4, 4.0, rz + 0.12], cMats[(r * 3 + ci) % cMats.length]);
-      }
-    }
-    // 木堆、草垛与石染缸
-    addBox(g, [5.4, 1.3, 3.2], [11.5, 0.9, 9.6], km.cedarWarm);
-    addCyl(g, 1.1, 1.7, 2.2, [12.0, 1.35, 3.4], songStrawAwning, 9);
-    addYardWell(g, 3.2, 10.6);
     addMiniTree(g, -13.5, 1.2, 1.15, false);
-    return bakePrototypeParts(g);
+    return bakeWard(g);
   };
 
   // ⑥ 【穷人贫民区与城郊茅草棚户院落】（低矮黄土坯茅草屋 + 竹篱笆院墙 + 稻草垛 + 菜畦 + 柴垛 + 晾衣绳 + 杂树！）
   const buildWardProtoPoorQuarter = () => {
     const g = new THREE.Group();
     addWardFoundation(g, earthYardMat);
-    // 简陋矮竹篱笆围出不规则农家/贫民小院
-    addBox(g, [34.0, 1.35, 0.24], [0, 0.92, -15.2], km.cedarWarm);
-    addBox(g, [18.0, 1.35, 0.24], [-8.0, 0.92, 15.2], km.cedarWarm);
-    addBox(g, [0.24, 1.35, 29.0], [-17.0, 0.92, 0], km.cedarWarm);
-    addBox(g, [0.24, 1.35, 22.0], [17.0, 0.92, -3.5], km.cedarWarm);
     // 七座错落低矮茅草土坯小屋 & 半瓦棚屋（绝非富贵瓦房！）
     addMiniSongHouse(g, { x: -10.8, z: -10.2, w: 8.4, d: 5.4, stories: 1, thatch: true, wallMat: mudWallMat });
     addMiniSongHouse(g, { x: 1.8, z: -10.5, w: 7.6, d: 5.2, stories: 1, thatch: true, wallMat: mudWallMat });
@@ -317,16 +288,9 @@ export function buildBianliangWardsAndStreet(ctx) {
     addMiniSongHouse(g, { x: -11.4, z: 2.2, w: 7.2, d: 5.8, stories: 1, thatch: true, wallMat: mudWallMat, rotY: Math.PI * 0.5 });
     addMiniSongHouse(g, { x: 10.6, z: 9.8, w: 8.2, d: 5.4, stories: 1, thatch: true, wallMat: mudWallMat });
     addMiniSongHouse(g, { x: -9.8, z: 10.8, w: 7.4, d: 5.0, stories: 1, thatch: true, wallMat: km.marbleWarm, withAwning: true });
-    // 贫民与城郊农家生活细节：菜地、稻草垛、晾衣竹竿、柴火堆、石水井！
-    addBox(g, [7.6, 0.24, 5.2], [2.4, 0.36, 0.8], vegBedMat);
-    addCyl(g, 0.95, 1.85, 2.55, [11.8, 1.48, 1.2], songStrawAwning, 9);
-    addCyl(g, 0.75, 1.45, 2.05, [14.0, 1.22, -1.8], songStrawAwning, 9);
-    addLaundryRack(g, -2.8, 3.2, 4.4, -0.35);
-    addYardWell(g, -1.8, 9.8);
-    addBox(g, [3.2, 1.0, 1.8], [3.5, 0.75, 10.6], km.cypressDark); // 柴垛
     addMiniTree(g, -3.5, -2.5, 1.18, false, 'willow');
     addMiniTree(g, 5.2, -4.2, 1.12, false);
-    return bakePrototypeParts(g);
+    return bakeWard(g);
   };
 
   // ⑦ 【市井茶肆小吃与瓦肆街心广场】（开放社交广场：戏曲说书小台 + 彩伞食摊 + 露天茶桌 + 遮荫古树！）
@@ -335,61 +299,57 @@ export function buildBianliangWardsAndStreet(ctx) {
     addWardFoundation(g);
     addMiniSongHouse(g, { x: -12.0, z: -11.2, w: 11.4, d: 6.4, stories: 2, tileMat: km.greyTile, wallMat: km.whitePlaster, withLantern: true, withAwning: true, shopFlagMat: songBannerRed });
     addMiniSongHouse(g, { x: 11.8, z: -11.2, w: 11.4, d: 6.4, stories: 2, tileMat: songPalaceTile, wallMat: km.marbleWarm, withLantern: true, withAwning: true, shopFlagMat: songBannerOchre });
-    // 街心说书百戏木构小戏台！
     addBox(g, [9.2, 1.25, 6.4], [0, 0.85, -10.8], km.ashlarDark);
-    for (const sx of [-4.1, 4.1]) for (const sz of [-2.8, 2.8]) addCyl(g, 0.14, 0.16, 4.2, [sx, 3.55, -10.8 + sz], songPalaceTimber, 6);
-    addBox(g, [8.2, 3.6, 0.14], [0, 3.25, -13.6], songBannerRed);
-    const stageRoof = new THREE.Mesh(createLightweightSongRoofGeo(10.6, 7.6, 2.1, false), songPalaceTile);
-    stageRoof.position.set(0, 5.55, -10.8);
-    g.add(stageRoof);
-    // 广场四座彩色伞棚摊位 + 露天看戏长凳与茶桌！
-    for (const [sx, sz, uMat] of [[-11.5, 4.5, songBannerRed], [11.5, 4.5, songBannerCyan], [-10.5, 11.2, songBannerOchre], [10.5, 11.2, songStrawAwning]]) {
-      addBox(g, [3.6, 0.82, 2.0], [sx, 0.65, sz], km.cedarWarm);
-      addCyl(g, 0.06, 0.07, 3.1, [sx, 1.75, sz], km.cypressDark, 5);
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(2.05, 0.72, 8), uMat);
-      cone.position.set(sx, 3.52, sz);
-      g.add(cone);
-    }
-    for (const bz of [-1.2, 2.4, 6.0]) {
-      addBox(g, [9.6, 0.56, 0.75], [0, 0.52, bz], km.cedarWarm);
-    }
-    addYardTeaTable(g, -4.5, 11.2);
-    addYardTeaTable(g, 4.5, 11.2);
     addMiniTree(g, -14.8, -2.2, 1.24, true);
     addMiniTree(g, 14.8, -2.2, 1.24, false);
-    return bakePrototypeParts(g);
+    return bakeWard(g);
   };
 
   const buildWardProtoPocket = () => {
     const g = new THREE.Group();
-    addBox(g, [18.2, 2.2, 18.2], [0, -0.82, 0], songStonePave);
+    addBox(g,[18.76,.75,18.76],[0,-.235,0],finishes.slab);
+    addBox(g, [18.2, 2.2, 18.2], [0, -0.82, 0], finishes.slab);
     addMiniSongHouse(g, { x: -4.2, z: -4.2, w: 7.6, d: 6.2, stories: 2, tileMat: km.greyTile, wallMat: km.whitePlaster, withLantern: true, gable: true });
     addMiniSongHouse(g, { x: 4.5, z: -4.0, w: 6.6, d: 6.0, stories: 1, thatch: true, wallMat: mudWallMat });
     addMiniSongHouse(g, { x: 3.6, z: 4.4, w: 8.4, d: 6.0, stories: 2, tileMat: songPalaceTile, wallMat: km.whitePlaster, withLantern: true, withAwning: true, shopFlagMat: songBannerRed });
-    addYardWell(g, -4.8, 4.8);
-    addMiniTree(g, -4.6, 4.6, 1.22, true);
-    return bakePrototypeParts(g);
+    addMiniTree(g, COURT_TREE.x, COURT_TREE.z, 1.05, true);
+    return bakeWard(g);
   };
 
   const buildProtoTree = kind => {
     const g = new THREE.Group();
     addOrganicSongTree(g, 0, 0, 0, kind === 'willow' ? 1.38 : 1.24, kind === 'ginkgo', kind);
-    return bakePrototypeParts(g);
+    return bakeWard(g);
   };
 
   // 索引表：0=commercial, 1=courtyards, 2=poorQuarter, 3=richEstate, 4=treeGreen, 5=treeGold, 6=treeWillow, 7=pocket, 8=officialMansion, 9=artisan, 10=marketPlaza
+  const replacement = new Map([
+    [km.whitePlaster, finishes.mortar], [songPalaceWallWarm, finishes.mortar],
+    [km.darkWalnut, finishes.oak], [km.ashlarDark, finishes.alleyStone],
+    [mudWallMat, finishes.yellowMud], [songStrawAwning, finishes.thatch],
+  ]);
+  function prototype(key, housesPerBlock, h, build) {
+    houseShapes.length = 0;
+    const parts = build();
+    if (housesPerBlock) for (const part of parts) {
+      if (replacement.has(part.mat)) part.mat = replacement.get(part.mat);
+    }
+    const props=householdPlan(key,walkable);
+    marketPlan(key,walkable);
+    return { key, housesPerBlock, h, props, parts, trees, houses:houseShapes.slice(),plan:walkable };
+  }
   const wardProtos = [
-    { key: 'commercial', housesPerBlock: 8, h: 11.0, parts: buildWardProtoCommercial() },
-    { key: 'courtyards', housesPerBlock: 8, h: 8.2, parts: buildWardProtoCourtyards() },
-    { key: 'poorQuarter', housesPerBlock: 7, h: 5.4, parts: buildWardProtoPoorQuarter() },
-    { key: 'richEstate', housesPerBlock: 5, h: 11.2, parts: buildWardProtoRichEstate() },
-    { key: 'treeGreen', housesPerBlock: 0, h: 9.0, parts: buildProtoTree('broadleaf') },
-    { key: 'treeGold', housesPerBlock: 0, h: 9.0, parts: buildProtoTree('ginkgo') },
-    { key: 'treeWillow', housesPerBlock: 0, h: 9.0, parts: buildProtoTree('willow') },
-    { key: 'pocket', housesPerBlock: 3, h: 8.2, parts: buildWardProtoPocket() },
-    { key: 'officialMansion', housesPerBlock: 5, h: 10.6, parts: buildWardProtoOfficialMansion() },
-    { key: 'artisan', housesPerBlock: 4, h: 8.4, parts: buildWardProtoArtisan() },
-    { key: 'marketPlaza', housesPerBlock: 4, h: 9.2, parts: buildWardProtoMarketPlaza() },
+    prototype('commercial', 8, 11.0, buildWardProtoCommercial),
+    prototype('courtyards', 8, 8.2, buildWardProtoCourtyards),
+    prototype('poorQuarter', 7, 5.4, buildWardProtoPoorQuarter),
+    prototype('richEstate', 5, 11.2, buildWardProtoRichEstate),
+    prototype('treeGreen', 0, 9.0, () => buildProtoTree('broadleaf')),
+    prototype('treeGold', 0, 9.0, () => buildProtoTree('ginkgo')),
+    prototype('treeWillow', 0, 9.0, () => buildProtoTree('willow')),
+    prototype('pocket', 3, 8.2, buildWardProtoPocket),
+    prototype('officialMansion', 5, 10.6, buildWardProtoOfficialMansion),
+    prototype('artisan', 4, 8.4, buildWardProtoArtisan),
+    prototype('marketPlaza', 4, 9.2, buildWardProtoMarketPlaza),
   ];
   const protoMatrices = wardProtos.map(() => []);
 
@@ -440,10 +400,12 @@ export function buildBianliangWardsAndStreet(ctx) {
   let wardBlockCount = 0;
   let urbanHouseCount = 0;
   let blockSeed = 3001;
-  const placedMainWards = [];
+  const lots=wardLots(),placedMainWards=lots.placed;
+  const canalHouses=[],cornerHouses=[];
+  const reservations=[];
 
   // =========================================================================
-  // 8B. 15 类 Blender 实雕宋代建筑精品地标与街坊融合布局（零侵道、零入水、零与程序化里坊叠模！）
+  // 层叠院落、街边店铺和独立地标共用 15 套营造图样。
   //     先通过 reserveBox() 预留精品单栋用地，再由双档 LOD InstancedMesh 异步流式接管。
   // =========================================================================
   const sculptedBuildingPlacements = [];
@@ -457,6 +419,7 @@ export function buildBianliangWardsAndStreet(ctx) {
     yaw = 0,
     scale = 1.0,
     scaleXZ = null,
+    scaleX = null,
     scaleY = null,
     allowWaterBridge = false,
     yOverride = null,
@@ -472,7 +435,7 @@ export function buildBianliangWardsAndStreet(ctx) {
     if (!spec) return false;
     const sXZ = scaleXZ ?? scale;
     const sY = scaleY ?? scale;
-    const hw = spec.width * 0.5 * sXZ;
+    const hw = spec.width * 0.5 * (scaleX??sXZ);
     const hd = spec.depth * 0.5 * sXZ;
     const ca = Math.abs(Math.cos(yaw)), sa = Math.abs(Math.sin(yaw));
     const extX = hw * ca + hd * sa;
@@ -494,7 +457,7 @@ export function buildBianliangWardsAndStreet(ctx) {
           }
         }
       }
-      // 严禁叠压已放置的其他实雕建筑（紧排临街商铺采用精确外接矩形间隙 >= 0.45m，营造真实贴墙宋代商街！）
+      // 临街店铺使用精确的外接矩形，让相邻屋檐之间留出间距。
       for (let i = 0; i < sculptedCircles.length; i++) {
         const c = sculptedCircles[i];
         if (tightRow || c.tightRow) {
@@ -506,8 +469,10 @@ export function buildBianliangWardsAndStreet(ctx) {
       }
     }
 
-    const gy = yOverride ?? (groundAt(x, z) - 0.08);
-    // 为独立落座的实雕殿宇/宅第/戏台/酒楼登记统一 GPU 实例化庭院地坪（零增加静态合批数，无缝融入汴京街市！）
+    const gy = allowWaterBridge
+      ? BIANLIANG_SPEC.cityGroundY+.031-bridgePlan(id).landing*sY
+      : yOverride ?? (groundAt(x, z) - 0.08);
+    // 庭院铺地与房屋分批绘制。
     if (withPad && !allowWaterBridge && id !== 'song-celadon-archway' && id !== 'song-waterside-pavilion') {
       const targetPads = (region === 'rural') ? sculptedEarthPads : sculptedStonePads;
       targetPads.push({ x, y: gy + 0.02, z, w: extX * 2 + (tightRow ? 1.4 : 2.8), d: extZ * 2 + (tightRow ? 1.4 : 2.8) });
@@ -515,11 +480,14 @@ export function buildBianliangWardsAndStreet(ctx) {
     sculptedBuildingPlacements.push({
       id,
       x,
-      y: gy,
+      y: gy + (id==='song-inn-stable-yard'||id.startsWith('song-thatch-')?.108:0),
+      shopFront: id==='song-two-story-shop'&&skipAutoGreenery&&Math.abs(z-612)===13,
       z,
       yaw,
       scaleXZ: sXZ,
       scaleY: sY,
+      scaleX: scaleX ?? sXZ,
+      disableDNA: allowWaterBridge,
       region,
       skipAutoGreenery,
       nearR: spec.nearR,
@@ -529,23 +497,16 @@ export function buildBianliangWardsAndStreet(ctx) {
     if (!skipReserve && !insideReserved && !allowWaterBridge) {
       reserveBox(x, z, extX + 2.0, extZ + 2.0);
     }
-    if (!allowWaterBridge && id !== 'song-celadon-archway') {
-      colliders.push({
-        type: 'box',
-        min: [x - extX * 0.88, gy - 0.4, z - extZ * 0.88],
-        max: [x + extX * 0.88, gy + spec.height * sY * 0.92, z + extZ * 0.88],
-      });
-    }
     if (!allowWaterBridge) {
       buildings.push({ x, z, width: extX * 2, depth: extZ * 2, kind: `bianliang-sculpted-${id}` });
     }
     return true;
   };
 
-  // ① 御街两侧、州桥商市、相国寺周边、瓦肆戏台、重檐大殿、七层古塔、临水曲廊水榭、城内小河实雕拱桥/廊桥及四郊农庄
+  // 沿御街、州桥、寺观、瓦肆、河道及四郊布置主要地标。
   const bianZAt = x => groundAt.bianRiverCenterZ(x);
   const curatedBianliangBuildings = [
-    // 御街及州桥近景临街二层酒楼茶肆 (b15) — 出生即见精致实雕宋代街市！
+    // 御街及州桥临街酒楼、茶肆
     { id: 'song-two-story-shop',     x: -64,  z: 590,  yaw: Math.PI * 0.5,  scale: 1.05, region: 'urban' },
     { id: 'song-two-story-shop',     x: 64,   z: 590,  yaw: -Math.PI * 0.5, scale: 1.05, region: 'urban' },
     { id: 'song-two-story-shop',     x: -64,  z: 650,  yaw: Math.PI * 0.5,  scale: 1.04, region: 'urban' },
@@ -590,7 +551,8 @@ export function buildBianliangWardsAndStreet(ctx) {
     // 宋式临水曲廊水榭 (b02) — 紧贴汴河、蔡河、金明池、琼林苑、铁塔湖驳岸临水观景！
     { id: 'song-waterside-pavilion', x: -120, z: bianZAt(-120) + 37, yaw: Math.PI, scale: 1.06, waterPad: 1.8, region: 'water' },
     { id: 'song-waterside-pavilion', x: 140,  z: bianZAt(140) + 37,  yaw: Math.PI, scale: 1.06, waterPad: 1.8, region: 'water' },
-    { id: 'song-waterside-pavilion', x: -240, z: bianZAt(-240) - 37, yaw: 0,       scale: 1.06, waterPad: 1.8, region: 'water' },
+    // This landing has a raised quay. Approach the tea table from the street side.
+    { id: 'song-waterside-pavilion', x: -240, z: bianZAt(-240) - 41.6, yaw: Math.PI, scale: 1.06, waterPad: 1.8, region: 'water' },
     { id: 'song-waterside-pavilion', x: 350,  z: bianZAt(350) - 37,  yaw: 0,       scale: 1.06, waterPad: 1.8, region: 'water' },
     { id: 'song-waterside-pavilion', x: 640,  z: bianZAt(640) - 37,  yaw: 0,       scale: 1.05, waterPad: 1.8, region: 'water' },
     { id: 'song-waterside-pavilion', x: -280, z: 822,  yaw: 0,       scale: 1.05, waterPad: 1.8, region: 'water' },
@@ -624,15 +586,7 @@ export function buildBianliangWardsAndStreet(ctx) {
     { id: 'song-thatch-homestead',   x: 345,  z: 1745, yaw: 0.18,           scale: 1.05, region: 'rural' },
     { id: 'song-thatch-homestead',   x: -345, z: 1745, yaw: -0.22,          scale: 1.05, region: 'rural' },
     { id: 'song-thatch-homestead',   x: -1755,z: -45,  yaw: 0.38,           scale: 1.05, region: 'rural' },
-    // 宋式青绿琉璃风雨廊桥 (b07) & 青石单孔拱桥 (b10) — 跨城内三条清韵水巷小河（宽 11.2m，桥头紧贴 y=2.6m 驳岸！）
-    { id: 'song-covered-arch-bridge', x: 530,  z: 62,   yaw: 0,              scaleXZ: 1.52, scaleY: 1.28, allowWaterBridge: true, yOverride: 0.35, region: 'water' },
-    { id: 'song-covered-arch-bridge', x: 530,  z: 278,  yaw: 0,              scaleXZ: 1.52, scaleY: 1.28, allowWaterBridge: true, yOverride: 0.35, region: 'water' },
-    { id: 'song-covered-arch-bridge', x: -560, z: 105,  yaw: 0,              scaleXZ: 1.52, scaleY: 1.28, allowWaterBridge: true, yOverride: 0.35, region: 'water' },
-    { id: 'song-covered-arch-bridge', x: 285,  z: 985,  yaw: Math.PI * 0.5,  scaleXZ: 1.52, scaleY: 1.28, allowWaterBridge: true, yOverride: 0.35, region: 'water' },
-    { id: 'song-stone-arch-bridge',   x: 530,  z: 350,  yaw: 0,              scaleXZ: 1.06, scaleY: 1.06, allowWaterBridge: true, yOverride: 1.25, region: 'water' },
-    { id: 'song-stone-arch-bridge',   x: -560, z: 292,  yaw: 0,              scaleXZ: 1.06, scaleY: 1.06, allowWaterBridge: true, yOverride: 1.25, region: 'water' },
-    { id: 'song-stone-arch-bridge',   x: -295, z: 985,  yaw: Math.PI * 0.5,  scaleXZ: 1.06, scaleY: 1.06, allowWaterBridge: true, yOverride: 1.25, region: 'water' },
-    { id: 'song-stone-arch-bridge',   x: -120, z: 985,  yaw: Math.PI * 0.5,  scaleXZ: 1.06, scaleY: 1.06, allowWaterBridge: true, yOverride: 1.25, region: 'water' },
+    ...creekCrossings,
   ];
 
   for (const cfg of curatedBianliangBuildings) {
@@ -640,6 +594,7 @@ export function buildBianliangWardsAndStreet(ctx) {
   }
 
   // =========================================================================
+  yield [0.18, '正在铺设州桥东市'];
   // 8B-2. 「州桥东市 · 宋韵繁华商业步行长街」(z=612, x∈[68..438]，长 370m + 北向临河茶肆水巷 x=248!)
   //       以用户精雕临街二层酒楼店铺 (b15) 为核心，穿插七间长廊绸缎茶楼 (b03)、四合院茶坊 (b14)、
   //       商旅驿站 (b06)、东西入口青碧琉璃三间牌坊 (b04)、东市古戏台广场 (b08) 与汴河水榭 (b02)，
@@ -666,7 +621,7 @@ export function buildBianliangWardsAndStreet(ctx) {
     // 东端戏台集市广场 (x=398, z=612)
     addBox(staticGroup, [46, 0.18, 44], [398, csY + 0.08, csZ], songStonePave, null, 4.6);
 
-    // 2) 34 栋紧排精雕宋代临街商铺、茶坊、牌坊、古戏台与临河水榭（精确外接框贴墙排布，尽显宋代坊市纵深韵律！）
+    // 2) 临街商铺、茶坊、牌坊、古戏台与临河水榭。
     const commercialStreetBuildings = [
       // 西端御街入口 & 东端马行街入口：青碧琉璃三间牌坊 (b04) 跨街矗立！
       { id: 'song-celadon-archway',    x: 80,  z: csZ,     yaw: Math.PI * 0.5,  scale: 1.14, region: 'urban', insideReserved: true, tightRow: true, skipAutoGreenery: true },
@@ -722,99 +677,44 @@ export function buildBianliangWardsAndStreet(ctx) {
       { id: 'song-two-story-shop',     x: 354, z: 625.0,   yaw: Math.PI, scale: 1.02, region: 'urban', insideReserved: true, tightRow: true, skipAutoGreenery: true },
       { id: 'song-two-story-shop',     x: 368, z: 625.0,   yaw: Math.PI, scale: 1.05, region: 'urban', insideReserved: true, tightRow: true, skipAutoGreenery: true },
     ];
+    const streetStart = sculptedBuildingPlacements.length;
     for (const cfg of commercialStreetBuildings) {
       tryReserveSculptedBuilding(cfg);
     }
 
-    // 3) 商业长街灵魂肌理：西口竹木彩楼欢门与桃李夹道 + 跨街红金彩灯长廊 + 全街二层店铺廊檐/挑台红金夜灯 + 沿街茶食布棚摊位 + 古井戏台广场！
-    //    全部复用现有静态共享材质，0 额外 Draw Call！
-    buildSongCaiLouHuanMen(92, csZ, { yaw: Math.PI * 0.5, scale: 0.92 });
+    // 3) 西口彩楼欢门、沿街灯绳与布棚、古井和戏台茶座。
+    buildSongCaiLouHuanMen(92, csZ, {label:'州橋東市', yaw: Math.PI * 0.5, scale: 0.92 });
     // 西口牌坊两侧绯桃杏花夹道迎客，衔接十里御街与繁华商肆！
     addFloweringBlossomTree(84, csZ - 11.5, 1.18, true);
     addFloweringBlossomTree(84, csZ + 11.5, 1.16, false);
     for (const [lx, lz] of [[73, csZ - 6.6], [73, csZ + 6.6], [236, csZ - 8.2], [260, csZ - 8.2], [380, csZ - 7.5], [418, csZ - 7.5], [438, csZ - 6.6], [438, csZ + 6.6]]) {
-      addGardenLanternPost(lx, lz, (lx + lz) % 2 === 0);
+      addGardenLanternPost(lx,lz,lx>200,Math.sign(lz-csZ)*Math.PI/2,csY+.12);
     }
-    // 沿街全线 26 处商铺门廊檐下 & 二层挑台红金宫灯（入夜整条精雕商街灯火辉煌，再无黑窗暗面！）
-    const shopLanternXs = [102, 116, 130, 144, 158, 176, 194, 208, 222, 276, 290, 304, 320, 338, 353, 367];
-    for (let si = 0; si < shopLanternXs.length; si++) {
-      const sx = shopLanternXs[si];
-      for (const side of [-1, 1]) {
-        const porchZ = csZ + side * 6.55;
-        for (const dxOff of [-3.4, 3.4]) {
-          addMountedLantern(staticGroup, {
-            x: sx + dxOff,
-            topY: csY + 3.42,
-            z: porchZ,
-            mat: ((si + (dxOff > 0 ? 1 : 0)) & 1) === 0 ? nightLanternGold : nightLanternRed,
-            radius: 0.21,
-            height: 0.42,
-            cordLen: 0.20,
-          });
-        }
-        // 二层屋檐居中悬一盏暖金楼灯，勾勒宋代酒楼二层立体光带！
-        addMountedLantern(staticGroup, {
-          x: sx,
-          topY: csY + 6.18,
-          z: csZ + side * 6.68,
-          mat: side > 0 ? nightLanternGold : nightLanternRed,
-          radius: 0.24,
-          height: 0.48,
-          cordLen: 0.22,
-        });
+    // Keep a few lantern strings at bends and entrances. Their tie points follow the same
+    // curve as the rope. The individual eave lights are attached to the shop frames.
+    const lampSpans = [104, 142, 186, 218, 280, 316, 356, 374];
+    for (const lx of lampSpans) {
+      const wire = v => [lx, csY + 5.95 + 0.78 * (v / 6.88) ** 2, csZ + v];
+      for (const s of [-1, 1]) {
+        addCyl(staticGroup, 0.062, 0.091, 6.64, [lx, csY + 3.44, csZ + s * 6.88], km.cypressDark, 6);
+      }
+      for (let j = -4; j < 4; j++) {
+        addBeam(staticGroup, wire(j * 1.72), wire((j + 1) * 1.72), 0.028, km.cypressDark, 5);
+      }
+      for (const j of [-2, 0, 2]) {
+        const [x, topY, z] = wire(j * 1.72);
+        addMountedLantern(staticGroup, { x, topY, z, mat: j ? nightLanternGold : nightLanternRed,
+          radius: 0.225, height: 0.47, cordLen: 0.23 });
       }
     }
-    // 15 道跨街悬垂红金彩灯长廊 (锚定两侧店铺二层檐柱 z = csZ ± 6.85m, y = 6.85m，自然垂弧无悬空！)
-    const lanternSpanXs = [104, 120, 136, 152, 168, 184, 200, 216, 280, 296, 312, 328, 344, 360, 374];
-    for (let li = 0; li < lanternSpanXs.length; li++) {
-      const lx = lanternSpanXs[li];
-      for (const side of [-1, 1]) {
-        addCyl(staticGroup, 0.055, 0.065, 6.9, [lx, csY + 3.45, csZ + side * 6.88], km.cypressDark, 5);
-      }
-      addBeam(staticGroup, [lx, csY + 6.85, csZ - 6.88], [lx, csY + 6.38, csZ], 0.032, km.cypressDark, 4);
-      addBeam(staticGroup, [lx, csY + 6.38, csZ], [lx, csY + 6.85, csZ + 6.88], 0.032, km.cypressDark, 4);
-      for (let k = -2; k <= 2; k++) {
-        const lz = csZ + k * 2.55;
-        const sag = (1 - (k * k) / 6.2) * 0.48;
-        const lMat = ((li + k) & 1) === 0 ? nightLanternRed : nightLanternGold;
-        addMountedLantern(staticGroup, { x: lx, topY: csY + 6.82 - sag, z: lz, mat: lMat, radius: 0.24, height: 0.46, cordLen: 0.20 });
-      }
-    }
-    // 北向临河水巷 3 道跨巷彩灯绳 (x = 248, z = 588, 572, 556)
-    for (let wi = 0; wi < 3; wi++) {
-      const wz = 586 - wi * 14;
-      addBeam(staticGroup, [242.5, csY + 6.4, wz], [253.5, csY + 6.4, wz], 0.03, km.cypressDark, 4);
+    for (const wz of [586, 572, 558]) {
+      for (const x of [242.5, 253.5]) addCyl(staticGroup, 0.065, 0.086, 6.3, [x, csY + 3.27, wz], km.cypressDark, 6);
+      addBeam(staticGroup, [242.5, csY + 6.4, wz], [253.5, csY + 6.4, wz], 0.03, km.cypressDark, 5);
       for (const ox of [-3.2, 0, 3.2]) {
-        addMountedLantern(staticGroup, { x: 248 + ox, topY: csY + 6.32 - (ox === 0 ? 0.26 : 0.08), z: wz, mat: ox === 0 ? nightLanternGold : nightLanternRed, radius: 0.23, height: 0.44, cordLen: 0.20 });
+        addMountedLantern(staticGroup, { x: 248 + ox, topY: csY + 6.4, z: wz, mat: ox === 0 ? nightLanternGold : nightLanternRed, radius: 0.23, height: 0.44, cordLen: ox === 0 ? 0.54 : 0.36 });
       }
     }
-
-    // 沿街精致宋代食肆/茶水/香药/绸缎小摊（严守 z = csZ ± 5.75m 门廊边沿，留出中央 8.6m 宽阔步行道绝不挡路！）
-    const streetAwningMats = [songBannerRed, songBannerCyan, songStrawAwning, songBannerOchre];
-    const streetStallSpecs = [
-      [109, -1], [123, 1], [137, -1], [151, 1], [165, -1], [187, 1], [201, -1], [215, 1],
-      [283, -1], [297, 1], [311, -1], [325, 1], [346, -1], [360, 1],
-    ];
-    for (let si = 0; si < streetStallSpecs.length; si++) {
-      const [sx, side] = streetStallSpecs[si];
-      const sz = csZ + side * 5.75;
-      const sg = new THREE.Group();
-      sg.position.set(sx, csY, sz);
-      sg.rotation.y = side > 0 ? Math.PI : 0;
-      staticGroup.add(sg);
-      const aMat = streetAwningMats[si % streetAwningMats.length];
-      // 轻巧四柱斜顶布棚 + 柜台 + 陶坛蒸笼 + 长凳 + 檐下暖灯
-      for (const pxOff of [-1.85, 1.85]) for (const pzOff of [-0.95, 0.95]) {
-        addCyl(sg, 0.06, 0.07, 2.55, [pxOff, 1.28, pzOff], km.cypressDark, 5);
-      }
-      addBox(sg, [4.2, 0.09, 2.55], [0, 2.66, 0.08], aMat, [0.22, 0, 0]);
-      addBox(sg, [3.2, 0.78, 0.68], [0, 0.42, 0.32], km.cedarWarm);
-      addBox(sg, [3.34, 0.08, 0.78], [0, 0.84, 0.32], km.darkWalnut);
-      addBox(sg, [1.5, 0.42, 0.36], [-0.8, 0.21, 1.05], km.cedarWarm);
-      addBox(sg, [1.5, 0.42, 0.36], [0.8, 0.21, 1.05], km.cedarWarm);
-      addMountedLantern(sg, { x: -1.4, topY: 2.38, z: 1.05, mat: si % 2 === 0 ? nightLanternGold : nightLanternRed, radius: 0.18, height: 0.36, cordLen: 0.16 });
-      addMountedLantern(sg, { x: 1.4, topY: 2.38, z: 1.05, mat: si % 2 === 0 ? nightLanternRed : nightLanternGold, radius: 0.18, height: 0.36, cordLen: 0.16 });
-    }
+    buildEastMarketArt(ctx, sculptedBuildingPlacements.slice(streetStart), csZ, csY + 0.12);
 
     // 中段十字广场古石井 + 绯桃杏花树 + 东端古戏台广场听戏木桌凳与古银杏！
     // 中段古石井 (248, 622) — 偏南侧让开十字步行主道
@@ -835,14 +735,14 @@ export function buildBianliangWardsAndStreet(ctx) {
         }
       }
     }
-    buildAncientGnarledGinkgo(staticGroup, 381, csY + 0.06, 597, 1.48, 83);
+    ctx.addOrganicSongTree(staticGroup,381,csY+.05,597,1.48,true);
     addFloweringBlossomTree(415, 597, 1.20, true);
     addFloweringBlossomTree(382, 626, 1.14, false);
     addFloweringBlossomTree(416, 626, 1.18, true);
   }
 
-  for (let gx = -1820; gx <= 1820; gx += 42.0) {
-    for (let gz = -1444; gz <= 1820; gz += 38.0) {
+  for (let gx = -1820; gx <= 1820; gx += CELL_X) {
+    for (let gz = -1444; gz <= 1820; gz += CELL_Z) {
       if (isWardBlocked(gx, gz)) continue;
       const idx = blockSeed++;
       const ax = Math.abs(gx), az = Math.abs(gz);
@@ -886,27 +786,40 @@ export function buildBianliangWardsAndStreet(ctx) {
           wz = gz + jz;
         }
       }
-      const yaw = (idx % 4) * (Math.PI * 0.5) + (isSuburb ? (rng() - 0.5) * 0.24 : 0);
-      const gy = groundAt(wx, wz);
-      const scX = 0.94 + rng() * 0.10;
-      const scZ = 0.94 + rng() * 0.10;
-      dummy.position.set(wx, gy, wz);
-      dummy.rotation.set(0, yaw, 0);
-      dummy.scale.set(scX, 0.93 + rng() * 0.18, scZ);
+      const rotation=(idx%4)*Math.PI*.5+(isSuburb?(rng()-.5)*.24:0);
+      // Reserve the original addresses so resizing the houses never
+      // rerolls all subsequent households, fruit trees and lamp colours.
+      reservations.push({x:wx,z:wz});
+      const plan=surveyWard(gx,gz,wx,wz,rotation,.94+rng()*.1,.94+rng()*.1);
+      wx=plan.x;
+      wz=plan.z;
+      const gy=groundAt(wx,wz);
+      const sy=.93+rng()*.18;
+      const split=splitWaterfront(groundAt,plan);
+      if(split){
+        for(const pt of split){
+          const n=canalHouses.length;
+          canalHouses.push({...pt,sy,id:35000+n,yaw:(idx+n)%4*Math.PI*.5});
+        }
+        continue;
+      }
+      const site=lots.add(plan,{id:idx,key:p.key,y:gy,sy,h:p.h,isPoor:isPoorZone});
+      dummy.position.set(wx,gy,wz);
+      dummy.rotation.set(0,site.yaw,0);
+      dummy.scale.set(site.scX,site.sy,site.scZ);
       dummy.updateMatrix();
       protoMatrices[pIdx].push(dummy.matrix.clone());
-
-      colliders.push({ type: 'box', min: [wx - 18.4, gy - 0.5, wz - 16.4], max: [wx + 18.4, gy + p.h, wz + 16.4] });
-      placedMainWards.push({ x: wx, z: wz, y: gy, yaw, h: p.h, scX, scZ, isPoor: isPoorZone });
+      addWalkPlan(site,p,colliders);
       wardBlockCount++;
       urbanHouseCount += p.housesPerBlock;
-      buildings.push({ x: wx, z: wz, width: 38, depth: 34, kind: `bianliang-ward-${p.key}` });
+      buildings.push({ x: wx, z: wz, width: site.hw*2, depth: site.hd*2, kind: `bianliang-ward-${p.key}` });
     }
   }
 
   const wardBuckets = new Map();
   const bucketKey = (bx, bz) => `${bx},${bz}`;
-  for (const w of placedMainWards) {
+  yield [0.32, '正在安置街边院落'];
+  for (const w of reservations) {
     const k = bucketKey(Math.floor(w.x / 60), Math.floor(w.z / 60));
     let arr = wardBuckets.get(k);
     if (!arr) { arr = []; wardBuckets.set(k, arr); }
@@ -959,13 +872,15 @@ export function buildBianliangWardsAndStreet(ctx) {
     return hitsExistingWard(x, z, 9.5, 9.5);
   };
 
-  for (let px = -1340; px <= 1340; px += 22.0) {
-    for (let pz = -1460; pz <= 1460; pz += 22.0) {
-      if (isPocketBlocked(px, pz)) continue;
-      const idx = blockSeed++;
+  const courts=cornerCourts(wardProtos[7].houses,colliders);
+  for (let col=COURT_X; col<=1340; col+=COURT_STEP) {
+    for (let row=COURT_Z; row<=1460; row+=COURT_STEP) {
+      if(isPocketBlocked(col,row))continue;
+      const idx=blockSeed++;
+      const [px,pz]=lots.fitCorner(col,row,idx%3?9.1:8.2);
       const gy = groundAt(px, pz);
       const yaw = (idx % 4) * (Math.PI * 0.5);
-      // 约 35% 合规街角小地块升级为 Blender 实雕宋代建筑（直接替代程序化 pocket 块，零重叠穿模！）
+      // 街角空地按分区安排宅院、小铺和农家院。
       if (idx % 3 === 0) {
         const ax = Math.abs(px), az = Math.abs(pz);
         const isInner = ax < 785 && az < 705;
@@ -998,12 +913,11 @@ export function buildBianliangWardsAndStreet(ctx) {
           pickRegion = 'urban';
         }
         const spec = SONG_BUILDING_BY_ID[pickId];
-        // 小地块街角实雕院落同样配统一 GPU 实例化青石/夯土庭院坪，完美衔接坊巷街道！
         (pickRegion === 'rural' ? sculptedEarthPads : sculptedStonePads).push({ x: px, y: gy - 0.04, z: pz, w: 16.2, d: 16.2 });
         sculptedBuildingPlacements.push({
           id: pickId,
           x: px,
-          y: gy - 0.06,
+          y: gy + (pickId.startsWith('song-thatch-')?.043:-.06),
           z: pz,
           yaw,
           scaleXZ: pickScale,
@@ -1012,24 +926,34 @@ export function buildBianliangWardsAndStreet(ctx) {
           nearR: spec.nearR,
           farR: spec.farR,
         });
-        colliders.push({ type: 'box', min: [px - 8.2, gy - 0.5, pz - 8.2], max: [px + 8.2, gy + spec.height * pickScale * 0.9, pz + 8.2] });
         wardBlockCount++;
         urbanHouseCount += wardProtos[7].housesPerBlock;
         buildings.push({ x: px, z: pz, width: 17, depth: 17, kind: `bianliang-sculpted-${pickId}` });
         continue;
       }
-      dummy.position.set(px, gy, pz);
-      dummy.rotation.set(0, yaw, 0);
-      dummy.scale.set(1.0, 0.94 + rng() * 0.14, 1.0);
-      dummy.updateMatrix();
-      protoMatrices[7].push(dummy.matrix.clone());
-      colliders.push({ type: 'box', min: [px - 8.6, gy - 0.5, pz - 8.6], max: [px + 8.6, gy + 7.2, pz + 8.6] });
-      wardBlockCount++;
-      urbanHouseCount += wardProtos[7].housesPerBlock;
-      buildings.push({ x: px, z: pz, width: 18, depth: 18, kind: 'bianliang-ward-pocket' });
+      cornerHouses.push({x:px,z:pz,yaw,sy:.94+rng()*.14,id:idx});
     }
   }
+  cornerHouses.push(...canalHouses);
+  clearRiverCorners(groundAt,roadCorridorGuard,placedMainWards,cornerHouses,
+    sculptedBuildingPlacements.filter(o=>o.scaleXZ<.91));
+  const added=prefectureStreets(cornerHouses,sculptedBuildingPlacements,buildings,groundAt);
+  wardBlockCount+=added;
+  urbanHouseCount+=added;
+  for(const {x,z,yaw,sy,id} of cornerHouses){
+    const gy=groundAt(x,z);
+    dummy.position.set(x,gy,z);
+    dummy.rotation.set(0,yaw,0);
+    dummy.scale.set(1,sy,1);
+    dummy.updateMatrix();
+    protoMatrices[7].push(dummy.matrix.clone());
+    courts.add(x,gy,z,yaw,sy,id);
+    wardBlockCount++;
+    urbanHouseCount+=wardProtos[7].housesPerBlock;
+    buildings.push({x,z,width:18.2,depth:18.2,kind:'bianliang-ward-pocket'});
+  }
 
+  yield [0.51, '正在栽植两岸杨柳'];
   // 安全植树辅助器（零水上树、零挡干道、零挡小河与瓮城！）
   const isNearMajorRoad = (x, z) => {
     if (Math.abs(x) < 35 && z >= 145) return true;
@@ -1055,8 +979,16 @@ export function buildBianliangWardsAndStreet(ctx) {
     // 全域路权走廊硬拦截：严禁任何古树/垂柳/银杏侵入御街、干道、宫墙东大街与大虹桥车马/行人通道！
     if (roadCorridorGuard.isBlocked(tx, tz, 1.35)) return false;
     if (!allowNearRoad && isNearMajorRoad(tx, tz)) return false;
-    dummy.position.set(tx, my - 0.14, tz);
-    dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+    dummy.rotation.set(0,rng()*Math.PI*2,0);
+    if(ctx.bankClearance){
+      const point=ctx.bankClearance.tree(tx,tz,(x,z)=>
+        groundAt.meshGroundAt(x,z)>2.05&&!groundAt.isWater(x,z,waterPad)&&
+        !groundAt.isInUrbanCreek(x,z,3)&&!roadCorridorGuard.isBlocked(x,z,1.35)&&
+        !isNearMajorRoad(x,z)&&!courts.at(x,z));
+      if(!point)return false;
+      [tx,tz]=point;
+    }
+    dummy.position.set(tx,groundAt.meshGroundAt(tx,tz)-.14,tz);
     dummy.scale.setScalar(scale);
     dummy.updateMatrix();
     protoMatrices[protoIdx].push(dummy.matrix.clone());
@@ -1180,80 +1112,10 @@ export function buildBianliangWardsAndStreet(ctx) {
   //     ① 宋式牡丹/杜鹃/桂花花丛灌木  ② 城垣/水岸/坊巷青草野花丛  ③ 庭院水畔翠竹丛
   // =========================================================================
   {
-    const pushVColorGeo = (arr, geo, hex, tx = 0, ty = 0, tz = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => {
-      const g = geo.index ? geo.toNonIndexed() : geo;
-      const m = new THREE.Matrix4().compose(
-        new THREE.Vector3(tx, ty, tz),
-        new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)),
-        new THREE.Vector3(sx, sy, sz),
-      );
-      g.applyMatrix4(m);
-      const count = g.attributes.position.count;
-      const col = new Float32Array(count * 3);
-      const c = new THREE.Color(hex);
-      for (let i = 0; i < count; i++) {
-        col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
-      }
-      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-      if (!g.attributes.normal) g.computeVertexNormals();
-      if (g.attributes.uv) g.deleteAttribute('uv');
-      arr.push(g);
-    };
-
-    // 1) 花卉灌木几何体（茂密深绿枝叶灌木丛 + 顶冠 7 朵盛放宋花花球，可由 instanceColor 微染不同花期色泽！）
-    const shrubParts = [];
-    pushVColorGeo(shrubParts, new THREE.DodecahedronGeometry(0.66, 0), 0x3b6a3c, 0, 0.42, 0, 0, 0, 0, 1.25, 0.78, 1.20);
-    pushVColorGeo(shrubParts, new THREE.DodecahedronGeometry(0.48, 0), 0x4b7d48, -0.45, 0.34, 0.28, 0, 0.5, 0, 1.1, 0.72, 1.05);
-    pushVColorGeo(shrubParts, new THREE.DodecahedronGeometry(0.46, 0), 0x457543, 0.44, 0.32, -0.24, 0, 1.1, 0, 1.05, 0.74, 1.1);
-    for (const [fx, fy, fz, fr] of [
-      [-0.36, 0.78, 0.18, 0.18], [0.34, 0.82, -0.14, 0.19], [0.02, 0.90, 0.22, 0.17],
-      [-0.14, 0.84, -0.32, 0.16], [0.46, 0.64, 0.26, 0.15], [-0.48, 0.62, -0.18, 0.15],
-    ]) {
-      pushVColorGeo(shrubParts, new THREE.IcosahedronGeometry(fr, 0), 0xf4d8dc, fx, fy, fz);
-    }
-    const flowerShrubGeo = mergeGeometries(shrubParts, false);
-    shrubParts.forEach(g => g.dispose());
-
-    // 2) 青草野花丛几何体（6 片斜扬青草叶簇 + 2 朵精致点缀野花，零透明贴图开销，WebGPU 极速绘制！）
-    const grassParts = [];
-    for (let bi = 0; bi < 7; bi++) {
-      const a = (bi / 7) * Math.PI * 2 + 0.15;
-      const tilt = 0.24 + (bi % 3) * 0.11;
-      const h = 0.52 + (bi % 3) * 0.18;
-      pushVColorGeo(
-        grassParts,
-        new THREE.ConeGeometry(0.11, h, 4),
-        bi % 2 === 0 ? 0x4a7a42 : 0x5c8b4e,
-        Math.cos(a) * 0.22, h * 0.46, Math.sin(a) * 0.22,
-        Math.sin(a) * tilt, a, -Math.cos(a) * tilt,
-      );
-    }
-    pushVColorGeo(grassParts, new THREE.OctahedronGeometry(0.085, 0), 0xf6de84, 0.18, 0.62, 0.12);
-    pushVColorGeo(grassParts, new THREE.OctahedronGeometry(0.075, 0), 0xf7e6ee, -0.16, 0.56, -0.14);
-    const grassTuftGeo = mergeGeometries(grassParts, false);
-    grassParts.forEach(g => g.dispose());
-
-    // 3) 庭院水畔翠竹丛几何体（5 竿亭亭青竹 + 轻盈斜飘竹叶冠！）
-    const bambooParts = [];
-    for (const [bx, bz, bh, leanX, leanZ] of [
-      [0, 0, 4.4, 0.05, 0.03], [-0.34, 0.22, 3.8, -0.09, 0.06],
-      [0.32, -0.18, 4.1, 0.08, -0.07], [-0.18, -0.32, 3.3, -0.06, -0.08], [0.22, 0.30, 3.5, 0.07, 0.09],
-    ]) {
-      pushVColorGeo(bambooParts, new THREE.CylinderGeometry(0.036, 0.052, bh, 5), 0x507d44, bx, bh * 0.5, bz, leanX, 0, leanZ);
-      pushVColorGeo(bambooParts, new THREE.DodecahedronGeometry(0.62, 0), 0x3f753c, bx + leanZ * 2.2, bh * 0.88, bz + leanX * 2.2, 0, bx * 4, 0, 1.35, 0.52, 1.15);
-      pushVColorGeo(bambooParts, new THREE.DodecahedronGeometry(0.46, 0), 0x538c49, bx + leanZ * 1.4, bh * 0.64, bz + leanX * 1.4, 0, bz * 5, 0, 1.20, 0.45, 1.10);
-    }
-    const bambooClumpGeo = mergeGeometries(bambooParts, false);
-    bambooParts.forEach(g => g.dispose());
-
-    const greeneryMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      roughness: 0.84,
-      metalness: 0.02,
-    });
-    greeneryMat.userData = { noCastShadow: true };
-
+    const flowerShrubGeo = riverbankPlants('shrub');
+    const grassTuftGeo = riverbankPlants('grass');
+    const bambooClumpGeo = riverbankPlants('bamboo');
+    const greeneryMat = gardenFoliage();
     const shrubMatrices = [], shrubColors = [];
     const grassMatrices = [], grassColors = [];
     const bambooMatrices = [], bambooColors = [];
@@ -1272,9 +1134,13 @@ export function buildBianliangWardsAndStreet(ctx) {
       dummy.position.set(x, gy - 0.06, z);
       dummy.rotation.set(0, rng() * Math.PI * 2, 0);
       dummy.scale.set(sc * (0.90 + rng() * 0.22), sc * (0.85 + rng() * 0.28), sc * (0.90 + rng() * 0.22));
+      const color=palette[Math.floor(rng()*palette.length)];
+      // Quayside vegetation must not sprout through a courtyard, or displace
+      // the random sequence that lays out the rest of the city.
+      if(courts.at(x,z)||ctx.bankClearance?.occupied(x,z,1.245))return;
       dummy.updateMatrix();
       mArr.push(dummy.matrix.clone());
-      cArr.push(palette[Math.floor(rng() * palette.length)]);
+      cArr.push(color);
     };
 
     // (a) 十里御街御廊花坛带 + 宣德门广场/相国寺/开封府/樊楼门前四季花卉灌木！
@@ -1310,30 +1176,30 @@ export function buildBianliangWardsAndStreet(ctx) {
         for (const side of [-1, 1]) {
           const tx = cx + side * (8.6 + rng() * 2.2), tz = z + (rng() - 0.5) * 5;
           if (isGreenerySafe(tx, tz, 1.4, 2.2)) {
-            pushGreenery(rng() < 0.45 ? shrubMatrices : grassMatrices, rng() < 0.45 ? shrubColors : grassColors, rng() < 0.45 ? SHRUB_TINTS : GRASS_TINTS, tx, tz, 1.0 + rng() * 0.4);
+            const flowering=rng()<.45;
+            // Keep the old number of draws. Transforms and tints must share
+            // a single choice of plant for the instance arrays to line up.
+            const size=.875+.20*(rng()+rng()+rng());
+            pushGreenery(flowering ? shrubMatrices : grassMatrices, flowering ? shrubColors : grassColors, flowering ? SHRUB_TINTS : GRASS_TINTS, tx, tz, size);
             if (rng() < 0.32) pushGreenery(bambooMatrices, bambooColors, BAMBOO_TINTS, tx + side * 1.2, tz, 0.90 + rng() * 0.30);
           }
         }
       }
     }
 
-    // (c) 全城坊巷院落转角花丛、翠竹与草簇（依附已放置的里坊与实雕四合院，自然融入街坊！）
+    // 坊巷院落转角的花丛、翠竹和草簇。
     for (let i = 0; i < placedMainWards.length; i += 2) {
       const w = placedMainWards[i];
-      const ang = (i * 2.39996) % (Math.PI * 2);
-      const rOff = 19.6 + rng() * 2.6;
-      const fx = w.x + Math.cos(ang) * rOff;
-      const fz = w.z + Math.sin(ang) * rOff;
-      if (isGreenerySafe(fx, fz, 1.6, 2.5)) {
-        if (i % 6 === 0) pushGreenery(bambooMatrices, bambooColors, BAMBOO_TINTS, fx, fz, 0.88 + rng() * 0.36);
-        else if (i % 4 === 0) pushGreenery(shrubMatrices, shrubColors, SHRUB_TINTS, fx, fz, 1.0 + rng() * 0.42);
-        else pushGreenery(grassMatrices, grassColors, GRASS_TINTS, fx, fz, 1.25 + rng() * 0.55);
-      }
-      // 另一角补一丛野草花灌，让坊巷边缘生机盎然
-      const gx2 = w.x - Math.cos(ang) * (19.2 + rng() * 2.4);
-      const gz2 = w.z - Math.sin(ang) * (19.2 + rng() * 2.4);
-      if (isGreenerySafe(gx2, gz2, 1.6, 2.5)) {
-        pushGreenery(grassMatrices, grassColors, GRASS_TINTS, gx2, gz2, 1.15 + rng() * 0.50);
+      // Tuck roots against the two outer corners of each rotated yard.
+      // A random radial offset could put a bamboo clump in the lane.
+      const c = Math.cos(w.yaw), s = Math.sin(w.yaw);
+      for (const sign of [-1, 1]) {
+        const u = (16.6 + .65 * rng()) * w.scX * sign, v = 15.72 * w.scZ;
+        const fx = w.x + u * c + v * s, fz = w.z - u * s + v * c;
+        if (!isGreenerySafe(fx, fz, .55, 1.45)) continue;
+        if (sign > 0 && i % 6 === 0) pushGreenery(bambooMatrices, bambooColors, BAMBOO_TINTS, fx, fz, .82 + rng() * .22);
+        else if (sign < 0 && i % 4 === 0) pushGreenery(shrubMatrices, shrubColors, SHRUB_TINTS, fx, fz, .63 + rng() * .24);
+        else pushGreenery(grassMatrices, grassColors, GRASS_TINTS, fx, fz, .87 + rng() * .41);
       }
     }
     for (let i = 0; i < sculptedBuildingPlacements.length; i++) {
@@ -1370,6 +1236,12 @@ export function buildBianliangWardsAndStreet(ctx) {
       }
     }
 
+    yield [0.67, '正在布置城郊园林'];
+    moatGarden(ctx,protoMatrices,[shrubMatrices,shrubColors],[grassMatrices,grassColors],[bambooMatrices,bambooColors]);
+    ctx.palaces.planting=gardenPlanting(ctx,protoMatrices,[shrubMatrices,shrubColors],
+      [grassMatrices,grassColors],[bambooMatrices,bambooColors]);
+    if(!previewMode)ctx.eastVerge=buildEastVerge(ctx,lots,[shrubMatrices,shrubColors],
+      [grassMatrices,grassColors],[bambooMatrices,bambooColors]);
     const mountGreeneryLayer = (name, geo, mList, cList) => {
       if (!geo || mList.length === 0) return;
       const inst = new THREE.InstancedMesh(geo, greeneryMat, mList.length);
@@ -1384,7 +1256,7 @@ export function buildBianliangWardsAndStreet(ctx) {
       if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
       inst.computeBoundingSphere();
       inst.frustumCulled = true;
-      inst.castShadow = false;
+      inst.castShadow = true;
       inst.receiveShadow = true;
       instancedGroup.add(inst);
     };
@@ -1392,7 +1264,7 @@ export function buildBianliangWardsAndStreet(ctx) {
     mountGreeneryLayer('bianliang-urban-grass-tufts', grassTuftGeo, grassMatrices, grassColors);
     mountGreeneryLayer('bianliang-urban-bamboo-clumps', bambooClumpGeo, bambooMatrices, bambooColors);
 
-    // 统一 GPU 实例化实雕建筑庭院地坪（2 个超轻 InstancedMesh 替代数百个静态 Box，零 staticGroup 合批膨胀！）
+    // 分别合并石铺、夯土庭院。
     const mountCourtyardPads = (name, pads, mat) => {
       if (!pads.length) return;
       const geo = new THREE.BoxGeometry(1, 0.22, 1);
@@ -1414,10 +1286,11 @@ export function buildBianliangWardsAndStreet(ctx) {
       instancedGroup.add(inst);
     };
     mountCourtyardPads('bianliang-sculpted-pads-stone', sculptedStonePads, songStonePave);
-    mountCourtyardPads('bianliang-sculpted-pads-earth', sculptedEarthPads, earthYardMat);
+    wornAprons(ctx,sculptedEarthPads);
   }
 
   // =========================================================================
+  yield [0.85, '正在整理远处屋舍'];
   // 8D. 远景百里汴京万户剪影 LOD（彻底解决 800m 外远处坊巷「凭空消失露空地」问题！
   //     仅 2 个超轻量 InstancedMesh，< 28k 三角面，650m~2850m 绵延渐融于水墨烟岚/汴京夜雾中！）
   // =========================================================================
@@ -1487,7 +1360,8 @@ export function buildBianliangWardsAndStreet(ctx) {
     farWallInst.count = 0;
     farWallInst.visible = false;
 
-    const farRoofInst = new THREE.InstancedMesh(farRoofGeo, farRoofMat, totalWards);
+    const farRoofInst = new THREE.InstancedMesh(farRoofGeo, farRoofMat, 0);
+    farRoofInst.instanceMatrix = farWallInst.instanceMatrix;
     farRoofInst.name = 'bianliang-ward-far-lod-roof';
     farRoofInst.frustumCulled = false;
     farRoofInst.castShadow = false;
@@ -1510,18 +1384,91 @@ export function buildBianliangWardsAndStreet(ctx) {
   const lotusDrifts = createImperialLotusDrifts({ parent: instancedGroup, groundAt });
   const songBuildingInstancer = createSongBuildingInstancer(instancedGroup, sculptedBuildingPlacements, {
     namePrefix: 'bianliang-sculpted-bldg',
-    castShadowLod0: false, // 与全城 wardProtos 一致（receiveShadow=true，省 250k+ 阴影通道三角面！）
-    streetNearScale: 0.48, // 街面 95~115m 内高清 8.5k LOD0，之外平滑切换 1.9k 极速 LOD1！
+    light,
+    colliders,
+    castShadowLod0: false,
+    streetNearScale: 0.48,
     streetFarScale: 0.56,
     initialCamPos: { x: 0, y: 48, z: 635 },
   });
 
-  // P0 GPU 视锥剔除：将 11 类里坊建筑与林木 InstancedMesh 按 2×2 空间象限 (NW/NE/SW/SE) 分区并计算包围球，
-  // 让镜头视野外的 65%~75% 民居、古树与庭院零开销跳过 GPU 顶点着色器！
-  let instancedDrawCalls = 0;
+  // Share wall transforms across each quadrant. Roofs have two separate
+  // instance lists because their silhouettes change at a shorter range.
+  const garden=plantWards(ctx,wardProtos,protoMatrices);
+  let instancedDrawCalls=garden.draws;
+  const trim = wardTrimMaterial();
+  light?.light(trim.material,{shade:.21,spill:1.04});
+  const windows=previewMode?null:wardJoineryMaterial(trim.night);
+  if(windows)light?.light(windows,{shade:.197,spill:.81});
+  const tiles=wardTiles();
+  const floorShade=previewMode?null:contactMaterial();
+  light?.light(tiles,{shade:.06,spill:.57});
+  const marketFabric=previewMode?null:marketCloth();
+  if(marketFabric)light?.light(marketFabric,{shade:.144,spill:1.427});
+  const marketWood=previewMode?null:marketFinishes();
+  if(marketWood)light?.light(marketWood,{shade:.123,spill:1.197});
+  if(!previewMode){
+    courts.life=wellLife(dynamicGroup,instancedGroup,courts,tiles);
+    instancedDrawCalls+=furnishWards(instancedGroup,wardProtos,protoMatrices,tiles,light,ctx.fodderRicks);
+  }
   for (let i = 0; i < wardProtos.length; i++) {
     const matsList = protoMatrices[i];
     if (matsList.length === 0) continue;
+    const proto=wardProtos[i];
+    if(proto.houses.length){
+      function fit(geo,tag,opts,material=tiles){
+        if(!geo)return;
+        const part=new THREE.InstancedMesh(geo,material,matsList.length);
+        part.name='bianliang-ward-inst-'+proto.key+'-'+tag;
+        part.receiveShadow=true;
+        Object.assign(part.userData,opts);
+        for (let k=0;k<matsList.length;k++)part.setMatrixAt(k,matsList[k]);
+        part.computeBoundingSphere();
+        instancedGroup.add(part);
+        instancedDrawCalls++;
+      }
+      const square=proto.key==='marketPlaza';
+      const skyline=square?[...proto.houses,STAGE_ROOF]:proto.houses;
+      const coarse=wardRoofs(skyline,false);
+      fit(coarse.roof,'roofs',previewMode?{}:{roofLevel:'far'});
+      if(!previewMode){
+        fit(wardContacts(proto.plan),'floor-contact',{detail:true,wardRange:[72,89]},floorShade);
+        const full=wardRoofs(skyline,true);
+        const booths=marketKit(proto.key);
+        if(booths){
+          fit(booths.body,'market-timber',{detail:true,wardRange:[116,137]},marketWood);
+          fit(booths.wares,'market-wares',{detail:true,wardRange:[43,56]},marketWood);
+          for(const shift of ['day','night']){
+            fit(booths[shift],'market-'+shift,{detail:true,wardRange:[43,56],shift},marketWood);
+          }
+          fit(wardContacts(tabletopShadows(proto.key)),'counter-shade',{detail:true,wardRange:[32,43]},floorShade);
+          fit(booths.silk,'market-silk',{detail:true,wardRange:[92,113]},marketFabric);
+          if(square){
+            const art=stagePainting();
+            if(art)fit(art.geometry,'stage-scroll',{detail:true,wardRange:[76,91]},art.mat);
+          }
+        }
+        fit(full.roof,'roofs-high',{roofLevel:'near'});
+        fit(full.eaves,'tile-ends',{detail:true,wardRange:[49,62]});
+        const wood=wardJoinery(proto.houses);
+        fit(wood.frame,'joinery',{detail:true,wardRange:[116,164]},windows);
+        fit(wood.fittings,'shutters',{detail:true,wardRange:[59,68]},windows);
+      }
+    }
+    if (proto.housesPerBlock && !previewMode) {
+      const sources=[];
+      const geo = wardTrimGeometry(proto.key, proto.houses, sources);
+      if(light)for(const m of matsList)light.add(m,sources);
+      if (geo) {
+        const details = new THREE.InstancedMesh(geo, trim.material, matsList.length);
+        for (let k = 0; k < matsList.length; k++) details.setMatrixAt(k, matsList[k]);
+        details.name = 'local-doorways-' + proto.key;
+        details.receiveShadow = true;
+        details.computeBoundingSphere();
+        instancedGroup.add(details);
+        instancedDrawCalls++;
+      }
+    }
     const splitQ = matsList.length >= 24;
     const quadLists = splitQ ? [[], [], [], []] : [matsList];
     if (splitQ) {
@@ -1534,10 +1481,12 @@ export function buildBianliangWardsAndStreet(ctx) {
     for (let qi = 0; qi < quadLists.length; qi++) {
       const qMats = quadLists[qi];
       if (qMats.length === 0) continue;
+      const transforms = new THREE.InstancedBufferAttribute(new Float32Array(qMats.length * 16), 16);
+      for (let k = 0; k < qMats.length; k++) qMats[k].toArray(transforms.array, k * 16);
       for (const part of wardProtos[i].parts) {
-        const inst = new THREE.InstancedMesh(part.geo, part.mat, qMats.length);
-        for (let k = 0; k < qMats.length; k++) inst.setMatrixAt(k, qMats[k]);
-        inst.instanceMatrix.needsUpdate = true;
+        const inst = new THREE.InstancedMesh(part.geo, part.mat, 0);
+        inst.instanceMatrix = transforms;
+        inst.count = qMats.length;
         inst.computeBoundingSphere();
         inst.computeBoundingBox();
         inst.frustumCulled = true;
@@ -1549,6 +1498,12 @@ export function buildBianliangWardsAndStreet(ctx) {
     }
   }
   return {
+    courts,
+    lots,
+    garden,
+    buildingShadows: previewMode ? null : createBuildingShadows(root, wardProtos, protoMatrices, songBuildingInstancer),
+    trim,
+    placedMainWards,
     wardBlockCount,
     urbanHouseCount,
     sculptedBuildingPlacements,

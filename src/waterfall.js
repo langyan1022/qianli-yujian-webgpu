@@ -189,7 +189,7 @@ function getCraggyWaterfallRockGeoms() {
   return cachedCraggyRockGeoms;
 }
 
-export function buildRockyStreamBanks(parent, points, mats, groundAt, { halfWidth = 1.8, seed = 0 } = {}) {
+export function buildRockyStreamBanks(parent, points, mats, groundAt, { halfWidth = 1.8, seed = 0, skipBanks = null } = {}) {
   if (!points || points.length < 3) return;
   if (!sharedWetCliffMat) {
     sharedWetCliffMat = new THREE.MeshStandardMaterial({
@@ -243,6 +243,7 @@ export function buildRockyStreamBanks(parent, points, mats, groundAt, { halfWidt
   for (let i = 0; i < points.length; i++) {
     const curr = points[i];
     const prev = points[Math.max(0, i - 1)], next = points[Math.min(points.length - 1, i + 1)];
+    if (skipBanks?.(curr[0], curr[2])) continue;
     const dx = next[0] - prev[0], dy = next[1] - prev[1], dz = next[2] - prev[2];
     const horizLen = Math.hypot(dx, dz) || 1;
     const sx = -dz / horizLen, sz = dx / horizLen;
@@ -294,7 +295,7 @@ export function buildRockyStreamBanks(parent, points, mats, groundAt, { halfWidt
 // ============================================================================
 // 3. 瀑底沸腾雪浪深潭 + 层层扩散冲击波涟漪 + 腾空飘渺水雾云团
 // ============================================================================
-export function createWaterfallSplash({ x, y, z, radius = 1.4, seed = 0 }) {
+export function createWaterfallSplash({ x, y, z, radius = 1.4, seed = 0, density = 1 }) {
   const group = new THREE.Group();
   group.name = 'plunge-pool-splash';
   group.position.set(x, y, z);
@@ -327,7 +328,9 @@ export function createWaterfallSplash({ x, y, z, radius = 1.4, seed = 0 }) {
     });
   }
   const mistPositions = new Float32Array(mistCount * 3);
+  const mistLife = new Float32Array(mistCount);
   const mistBuilt = createPlungeMistSprite({
+    life: mistLife,
     positions: mistPositions,
     textureMap: getMistPuffTexture(),
     worldSize: Math.max(4.4, radius * 3.4),
@@ -343,13 +346,14 @@ export function createWaterfallSplash({ x, y, z, radius = 1.4, seed = 0 }) {
       for (let index = 0; index < mist.length; index++) {
         const item = mist[index];
         const rise = (t * item.speed + item.phase / TAU) % 1;
-        const spread = 1 + rise * 0.95;
+        mistLife[index] = rise;
+        const spread = 1 + rise * 0.78;
         mistPositions[index * 3] = item.x * spread + Math.sin(t * 0.85 + item.phase) * item.drift;
         mistPositions[index * 3 + 1] = item.y + rise * (3.6 + radius * 1.45);
         mistPositions[index * 3 + 2] = item.z * spread + Math.cos(t * 0.68 + item.phase) * item.drift;
       }
-      mistBuilt.attributes.position.needsUpdate = true;
-      mistBuilt.material.uniforms.uOpacity.value = 0.48 + Math.sin(t * 1.4 + seed) * 0.08;
+      mistBuilt.attributes.position.needsUpdate = mistBuilt.attributes.rise.needsUpdate = true;
+      mistBuilt.material.uniforms.uOpacity.value = (0.358 + Math.sin(t * 1.4 + seed) * 0.059) * density;
     },
   };
 }

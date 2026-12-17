@@ -1,5 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { uniform } from 'three/tsl';
+import {roadsideBanks} from './roadside-banks.js';
+import {bedRoad} from './road-profile.js';
 import { SongStandardNodeMaterial } from '../tsl/material-base.js';
 import { makeWorldTreeWindPositionNode, SONG_TERRAIN_TIME_UNIFORM } from '../tsl/terrain-foliage-node.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -45,11 +47,11 @@ import { createWorldCollisionGuard } from '../world-collision-guard.js';
 import { createRoadCorridorGuard } from '../road-corridor-guard.js';
 import { createSongLivingWorld } from '../song-living-world.js';
 import { createSongTransportSystem } from '../song-transport-system.js';
-import { planMainWorldSongBuildings, createSongBuildingInstancer } from '../song-building-assets.js';
 import {
   getSongArchTextures,
   getSongArchKitMaterials,
   getCurvedXieshanRoofGeometries,
+  addDougongBracketRow,
   getCurvedXuanshanRoofGeometries,
   getCragRockGeometries,
   resetStairAuditLog,
@@ -78,6 +80,12 @@ import {
   TAU, V, standard, random, mesh, box, beam, consolidate, terrain,
 } from './world-terrain-merge.js';
 import { SONG_METRICS } from '../song-metrics.js';
+import { ruralHouse } from './rural-house.js';
+import { openPavilion } from './village-pavilion.js';
+import { clipsEaves, compactEaves, reserveEaves } from './rural-plan.js';
+import { isInsideUrbanCityZone } from './urban-zones.js';
+
+export const MILL_APPROACH = [[568, 180], [584, 180], [599, 174], [599, 171.6]];
 
 // 北宋《营造法式》高精度曲面屋顶构建器：
 // - 大型殿阁门楼（width >= 5.5 && depth >= 3.8）：九脊歇山反宇飞檐 + 鸱吻走兽 + 深退暗木雕花山花悬鱼（彻底告别平直大黄三角山墙！）
@@ -140,6 +148,18 @@ export function house(parent, x, z, size, mats, colliders, groundAt, angle = 0, 
   const variantHash = Math.abs(Math.sin(x * .093 + z * .071) * 43758.5453) % 1;
   const variant = variantSeed ?? Math.floor(variantHash * 10);
   const isThatchHouse = variant === 1 || variant === 2 || variant === 5 || variant === 6 || variant === 7 || variant === 8;
+  const rural=groundAt.buildingsRef && !isFixedWatermill && !options.fixedPlan &&
+    options.courtyardStyle !== 'urban' && !isInsideUrbanCityZone(x,z);
+  const eaves=rural && compactEaves(x,z,angle,size,isThatchHouse);
+  if (rural) {
+    const hall = ruralHouse({ parent,x,z,size,angle,variant,thatch:isThatchHouse,
+      groundAt,foundationLimit,options,mats,colliders,helpers:{ mesh,box,beam,roof,consolidate } });
+    if (hall) return hall;
+    if (clipsEaves(groundAt,eaves) || !options.fixedSite && groundAt.collisionGuard?.obbOverlapsObstacle(x,z,2.52*size,2.04*size,angle,.16,'all')) {
+      throw new Error('巷弄净空不足，住房不能占用邻宅或围院');
+    }
+    options = { ...options, checkYard: true };
+  }
   const timberMat = mats.timber ?? mats.wood;
   const frameMat = isThatchHouse ? timberMat : mats.darkWood;
   const mudMat = mats.mudWall ?? mats.sand;
@@ -148,7 +168,7 @@ export function house(parent, x, z, size, mats, colliders, groundAt, angle = 0, 
   // 茅草屋一律采用黄泥夯土矮垫基（绝不用青石条块高台基！），瓦舍士绅宅院方用青石台基
   const baseY = Math.max(...ground) + (isThatchHouse ? .09 : .16), bottom = Math.min(...ground) - .2;
   if (baseY - Math.min(...ground) > foundationLimit) throw new Error(`房屋地基高差超出限制 (${x}, ${z})`);
-  const foundation = box(parent, [4.6 * size, baseY - bottom, 3.6 * size], [x, (baseY + bottom) / 2, z], isThatchHouse ? mudMat : mats.rock);
+  const foundation = box(parent, [4.6 * size, baseY - bottom, 3.6 * size], [x, (baseY + bottom) / 2, z], isThatchHouse ? mudMat : options.streetFrame ? mats.stoneSlab??mats.rock : mats.rock);
   foundation.rotation.y = angle;
   const group = new THREE.Group();
   group.position.set(x, baseY, z);
@@ -162,8 +182,22 @@ export function house(parent, x, z, size, mats, colliders, groundAt, angle = 0, 
   const minLocalDoor = SONG_METRICS.MIN_DOOR_CLEAR_HEIGHT_M / Math.max(0.5, size) + 0.05;
   let metricWallH = Math.max(HM.standardThatchWallH, minLocalWall);
   let metricDoorH = Math.max(HM.doorH, minLocalDoor);
+  // Keep the window schedule in house coordinates. After the masonry and
+  // timbers are batched, panes can share a buffer or live in separate tiles.
+  const openings=[];
+  function pane([w,h,d],[x,y,z]){
+    const face=Math.sign(z);
+    openings.push({x,y,z:z+face*d*.5,face,w,h});
+    box(group,[w,h,d],[x,y,z],mats.window);
+  }
 
-  if (variant === 5) {
+  if (options.streetFrame) {
+    // Only the parcel is scaled in the lane kit. The instanced walls,
+    // counter and transom keep a common height across the street.
+    metricWallH=options.streetFrame.wallHeight/size;
+    metricDoorH=options.streetFrame.doorHeight/size;
+    resolvedWallMat=mats.wall;
+  } else if (variant === 5) {
     // 形制 5：带偏厦柴草棚的农家茅草屋（严格参照 SONG_METRICS.HOUSE 人机尺度！）
     const mainW = 3.16, mainH = Math.max(HM.shedWallH, minLocalWall), mainD = 3.10, mainX = -.52;
     const doorH5 = Math.max(HM.doorH, minLocalDoor);
@@ -180,7 +214,7 @@ export function house(parent, x, z, size, mats, colliders, groundAt, angle = 0, 
     for (const px of [mainX - mainW / 2 + .16, mainX + mainW / 2 - .16]) for (const pz of [-1.38, 1.38]) {
       beam(group, [px, .2, pz], [px, mainH + .16, pz], .078, timberMat, 6);
     }
-    box(group, [.72, .74, .05], [mainX + .88, 1.76, mainD / 2 + .04], mats.window);
+    pane([.72, .74, .05], [mainX + .88, 1.76, mainD / 2 + .04]);
     const shutter5 = box(group, [.76, .48, .04], [mainX + .88, 2.04, mainD / 2 + .20], mats.woodLight);
     shutter5.rotation.x = -.76;
     roof(group, 4.52, 4.62, 1.36, [mainX, mainH + .14, 0], mats, mats.thatch, mudMat);
@@ -211,7 +245,7 @@ export function house(parent, x, z, size, mats, colliders, groundAt, angle = 0, 
     box(group, [hallW, hallH, hallD], [0, hallH / 2 + .14, hallZ], wattleMat);
     box(group, [.92, doorH8, .07], [0, doorH8 * .5 + .13, hallZ + hallD / 2 + .03], timberMat);
     for (const wx of [-1.18, 1.18]) {
-      box(group, [.72, .74, .05], [wx, 1.78, hallZ + hallD / 2 + .04], mats.window);
+      pane([.72, .74, .05], [wx, 1.78, hallZ + hallD / 2 + .04]);
       const shutter8 = box(group, [.76, .48, .04], [wx, 2.06, hallZ + hallD / 2 + .20], mats.woodLight);
       shutter8.rotation.x = -.74;
     }
@@ -283,7 +317,7 @@ export function house(parent, x, z, size, mats, colliders, groundAt, angle = 0, 
 
     const windows = (variant === 1 || variant === 7) ? [-1.08] : variant === 3 ? [-1.32, 1.32] : variant === 4 ? [-.95, .95] : [-1.18, 1.18];
     for (const wx of windows) {
-      box(group, [.72, .68, .04], [wx, wallHeight - .78, 1.62], mats.window);
+      pane([.72, .68, .04], [wx, wallHeight - .78, 1.62]);
       box(group, [.78, .05, .06], [wx, wallHeight - .78, 1.65], frameMat);
       box(group, [.05, .72, .06], [wx, wallHeight - .78, 1.65], frameMat);
       if (isThatchHouse) {
@@ -292,7 +326,7 @@ export function house(parent, x, z, size, mats, colliders, groundAt, angle = 0, 
         shutter.rotation.x = -.78;
       } else {
         // 瓦房后墙（-Z）同步开设十字花格木窗
-        box(group, [.68, .64, .04], [wx, wallHeight - .78, -1.62], mats.window);
+        pane([.68, .64, .04], [wx, wallHeight - .78, -1.62]);
         box(group, [.74, .05, .06], [wx, wallHeight - .78, -1.65], frameMat);
         box(group, [.05, .68, .06], [wx, wallHeight - .78, -1.65], frameMat);
       }
@@ -343,7 +377,7 @@ export function house(parent, x, z, size, mats, colliders, groundAt, angle = 0, 
         beam(group, [rx, wallHeight + .08, 1.62], [rx, wallHeight + .70, 1.62], .035, mats.darkWood);
       }
       for (const ux of [-1.05, 0, 1.05]) {
-        box(group, [.72, .84, .05], [ux, wallHeight + 1.18, upperD / 2 + .03], mats.window);
+        pane([.72, .84, .05], [ux, wallHeight + 1.18, upperD / 2 + .03]);
         box(group, [.78, .05, .07], [ux, wallHeight + 1.18, upperD / 2 + .05], mats.darkWood);
       }
       roof(group, 5.75, 4.75, 1.40, [0, wallHeight + upperH, 0], mats);
@@ -382,7 +416,8 @@ export function house(parent, x, z, size, mats, colliders, groundAt, angle = 0, 
   }
 
   const xs = footprint.map(p => p[0]), zs = footprint.map(p => p[1]);
-  colliders.push({ type: 'box', min: [Math.min(...xs), bottom, Math.min(...zs)], max: [Math.max(...xs), baseY + (variant === 3 ? 6.2 : 4.55) * size, Math.max(...zs)] });
+  const h=options.streetFrame ? options.streetFrame.roofHeight+(variant===3?options.streetFrame.upper:0) : (variant===3?6.2:4.55)*size;
+  colliders.push({ type: 'box', min: [Math.min(...xs), bottom, Math.min(...zs)], max: [Math.max(...xs), baseY + h, Math.max(...zs)] });
   groundAt.collisionGuard?.registerObstacle({
     x,
     z,
@@ -393,22 +428,38 @@ export function house(parent, x, z, size, mats, colliders, groundAt, angle = 0, 
     ref: group,
   });
   consolidate(group);
+  if(eaves)reserveEaves(groundAt,eaves);
   return {
     group,
     foundation,
     footprint,
     courtyardFootprint,
     courtyardStyle: group.userData.courtyardStyle ?? null,
+    variant,
     isThatchHouse,
     wallMaterial: resolvedWallMat,
     baseY,
     bottom,
     maxFoundationRise: foundationLimit,
-    metrics: { category: 'residential', wallHeight: metricWallH, doorHeight: metricDoorH, scale: size },
+    metrics: { category: 'residential', wallHeight: metricWallH, doorHeight: metricDoorH, scale: size, openings },
   };
 }
 
-export function ribbon(parent, points, width, material) {
+export function terrainRibbons(groundAt){
+  const banks=roadsideBanks();
+  groundAt.roadTop=banks.sample;
+  function route(parent,points,width,material){
+    const bed=material?.userData?.roadKind==='flagstone'?banks.stone:banks.earth;
+    return ribbon(parent,points,width,material,groundAt,bed);
+  }
+  route.banks=banks;
+  return route;
+}
+
+export function ribbon(parent, points, width, material,ground,bed) {
+  if(material?.userData?.isSongRoad&&typeof ground==='function'){
+    return makeRibbon(parent,material,bedRoad(points,width,ground,bed));
+  }
   const positions = [], uvs = [], indices = [];
   let length = 0;
   for (let i = 0; i < points.length; i++) {
@@ -419,6 +470,10 @@ export function ribbon(parent, points, width, material) {
     uvs.push(0, length / 12, 1, length / 12);
     if (i) { const a = (i - 1) * 2; indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
   }
+  return makeRibbon(parent,material,{positions,uvs,indices});
+}
+
+function makeRibbon(parent,material,{positions,uvs,indices}){
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
@@ -448,7 +503,7 @@ export function shoreline(parent, surface, material) {
   return waves;
 }
 
-export function pavilion(parent, x, z, size, mats, colliders, groundAt) {
+export function pavilion(parent, x, z, size, mats, colliders, groundAt, {rest=false}={}) {
   // 多点四角与中点高程包络解算：台基顶面严格高于最高角坡面，深埋条石护脚直至最低角以下，杜绝坡地野草/梅花鹿穿出亭面！
   const hw = 4.6 * size;
   const hd = 4.1 * size;
@@ -471,10 +526,13 @@ export function pavilion(parent, x, z, size, mats, colliders, groundAt) {
   group.scale.setScalar(size);
   parent.add(group);
 
-  box(group, [9.15, plinthH, 8.15], [0, 0.55 - plinthH * 0.5, 0], mats.rock);
+  box(group, [9.15, plinthH, 8.15], [0, 0.55 - plinthH * 0.5, 0], rest?(mats.stoneSlab??mats.rock):mats.rock);
   box(group, [9.36, 0.14, 8.36], [0, 0.50, 0], mats.stoneSlab ?? mats.rock);
   // 前后（±Z）出入口青石踏跺，确保上下坡皆可自然登亭
-  for (const szSign of [-1, 1]) {
+  if(rest){
+    addDougongBracketRow(group,{width:7.85,depth:6.4,y:4.26,countX:6,countZ:5,scale:1.21,mat:mats.timber??mats.wood});
+    openPavilion(group,mats,colliders,groundAt,box,baseWorldY,-plinthBottomLocal);
+  } else for (const szSign of [-1, 1]) {
     const edgeG = groundAt(x, z + szSign * (hd + 1.1 * size));
     const drop = Math.max(0.28, (deckTopWorldY - edgeG) / size);
     const steps = Math.min(7, Math.max(2, Math.ceil(drop / 0.18)));
@@ -486,18 +544,18 @@ export function pavilion(parent, x, z, size, mats, colliders, groundAt) {
   }
 
   for (const px of [-3.7, 3.7]) for (const pz of [-3, 3]) {
-    beam(group, [px, .55, pz], [px, 5.2, pz], .17, mats.darkWood);
-    beam(group, [px, 3.7, pz], [px * .5, 4.9, pz], .12, mats.wood);
+    beam(group, [px, .55, pz], [px, 5.2, pz], .17, rest?(mats.timber??mats.wood):mats.darkWood,rest?15:7);
+    if(!rest)beam(group, [px, 3.7, pz], [px * .5, 4.9, pz], .12, mats.wood);
   }
   for (const pz of [-3, 3]) beam(group, [-3.7, 4.9, pz], [3.7, 4.9, pz], .15, mats.darkWood);
   roof(group, 10.8, 9.6, 2.5, [0, 4.7, 0], mats);
-  for (const px of [-3.7, 3.7]) {
+  if(!rest)for (const px of [-3.7, 3.7]) {
     box(group, [.4, .35, 5.6], [px, 1.05, 0], mats.wood);
     beam(group, [px, 1.8, -2.8], [px, 1.8, 2.8], .09, mats.darkWood);
   }
 
   groundAt.addPavedZone?.(x - 5.6 * size, x + 5.6 * size, z - 5.2 * size, z + 5.2 * size);
-  colliders.push({
+  if(!rest)colliders.push({
     type: 'box',
     min: [x - 4.6 * size, Math.min(minG - 0.5, baseWorldY), z - 4.1 * size],
     max: [x + 4.6 * size, deckTopWorldY, z + 4.1 * size],
@@ -506,7 +564,7 @@ export function pavilion(parent, x, z, size, mats, colliders, groundAt) {
     x,
     z,
     width: 9.8 * size,
-    depth: 9.2 * size,
+    depth: (rest?11.48:9.2) * size,
     yaw: 0,
     kind: 'pavilion',
     priority: 1,
@@ -711,291 +769,25 @@ export function distantBridge(parent, start, end, mats, colliders, groundAt) {
   return { group, entrances: [a, b], samples: points, span, bridgeStyle: 'baodai-multi-arch-pavilion' };
 }
 
-// 北宋郭熙/王希孟「攒针车轮松叶簇」几何（双层辐射松针扇羽 + 疏朗云片透空，彻底告别圆球/汉堡叶饼！）
-export const pineCrownGeometry = (() => {
-  const posArr = [], colArr = [], uvArr = [], idxArr = [];
-  const cBase = new THREE.Color(0x1d4130);
-  const cMid = new THREE.Color(0x316247);
-  const cTip = new THREE.Color(0x588b62);
-  const cSunTip = new THREE.Color(0x6b9d70);
-
-  const pushNeedleFan = (ox, oy, oz, yaw, pitch, len, width, bright = false) => {
-    const start = posArr.length / 3;
-    const cy = Math.cos(yaw), sy = Math.sin(yaw);
-    const cp = Math.cos(pitch), sp = Math.sin(pitch);
-    const dx = cp * cy, dy = sp, dz = cp * sy;
-    const sx = -sy, sz = cy;
-    const hw = width * 0.5;
-    // 五顶点车轮松针小扇（细蒂 -> 左右针翼 -> 中央三叉针尖，轻盈锐利、疏影透光）
-    posArr.push(
-      ox, oy, oz,
-      ox + dx * len * 0.62 - sx * hw, oy + dy * len * 0.62 + width * 0.14, oz + dz * len * 0.62 - sz * hw,
-      ox + dx * len * 0.96 - sx * hw * 0.34, oy + dy * len * 0.96 + width * 0.06, oz + dz * len * 0.96 - sz * hw * 0.34,
-      ox + dx * len * 1.06, oy + dy * len * 1.06 - len * 0.05, oz + dz * len * 1.06,
-      ox + dx * len * 0.64 + sx * hw, oy + dy * len * 0.64 + width * 0.14, oz + dz * len * 0.64 + sz * hw,
-    );
-    const tipC = bright ? cSunTip : cTip;
-    colArr.push(
-      cBase.r, cBase.g, cBase.b,
-      cMid.r, cMid.g, cMid.b,
-      tipC.r, tipC.g, tipC.b,
-      tipC.r, tipC.g, tipC.b,
-      cMid.r, cMid.g, cMid.b,
-    );
-    uvArr.push(0.5, 0, 0, 0.72, 0.3, 1, 0.55, 1, 1, 0.72);
-    idxArr.push(
-      start, start + 1, start + 2,
-      start, start + 2, start + 3,
-      start, start + 3, start + 4,
-    );
-  };
-
-  // 由 7 簇错落有致的小松针轮共同拼成一片横展透空的「宋画松针云台」
-  const subClusters = [
-    [0.0, 0.08, 0.0, 1.02, 0.1],
-    [-0.58, -0.02, 0.16, 0.88, 0.8],
-    [0.60, 0.01, -0.14, 0.88, 1.7],
-    [-0.26, -0.06, -0.46, 0.82, 2.5],
-    [0.30, -0.04, 0.44, 0.82, 3.4],
-    [-0.86, -0.11, -0.18, 0.72, 4.2],
-    [0.84, -0.09, 0.22, 0.72, 5.1],
-  ];
-
-  subClusters.forEach(([cx, cy, cz, sc, rot0], cIdx) => {
-    // 下层展开长松针轮（9 扇）
-    const lowerFans = 9;
-    for (let f = 0; f < lowerFans; f++) {
-      const yaw = rot0 + (f / lowerFans) * TAU;
-      const pitch = 0.12 + (f % 2) * 0.14;
-      const r0 = 0.06 * sc;
-      pushNeedleFan(
-        cx + Math.cos(yaw) * r0,
-        cy + (f % 2) * 0.03,
-        cz + Math.sin(yaw) * r0,
-        yaw,
-        pitch,
-        (0.58 + (f % 3) * 0.07) * sc,
-        0.34 * sc,
-        (f + cIdx) % 3 === 0,
-      );
-    }
-    // 上层仰起嫩翠短松针轮（6 扇，形成立体松针刺簇感）
-    const upperFans = 6;
-    for (let f = 0; f < upperFans; f++) {
-      const yaw = rot0 + 0.34 + (f / upperFans) * TAU;
-      const pitch = 0.42 + (f % 2) * 0.16;
-      pushNeedleFan(
-        cx,
-        cy + 0.10 * sc,
-        cz,
-        yaw,
-        pitch,
-        0.42 * sc,
-        0.28 * sc,
-        true,
-      );
-    }
-  });
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colArr, 3));
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2));
-  geometry.setIndex(idxArr);
-  geometry.computeVertexNormals();
-  const nrm = geometry.attributes.normal;
-  const v = new THREE.Vector3();
-  const up = new THREE.Vector3(0, 1, 0);
-  for (let i = 0; i < nrm.count; i++) {
-    v.fromBufferAttribute(nrm, i);
-    if (v.y < 0) v.negate();
-    v.lerp(up, 0.46).normalize();
-    nrm.setXYZ(i, v.x, v.y, v.z);
-  }
-  const nonIdx = geometry.toNonIndexed();
-  geometry.dispose();
-  return nonIdx;
-})();
-
-export function pine(parent, x, y, z, size, mats, branches) {
-  const group = new THREE.Group();
-  group.name = 'pine';
-  group.position.set(x, y, z);
-  // 严格保持恰好 2 次 random() 调用，确保全卷种子序列零偏移！
-  const randRot = random();
-  const randBend = random();
-  group.rotation.y = randRot * TAU;
-  parent.add(group);
-  const bend = (randBend - .5) * .9;
-
-  // 基于世界坐标哈希确定树龄与树姿五大形态（零额外 random 调用）：
-  // 0: 百年虬曲盘根迎客古松 (18%) | 1: 双干分叉连理大松 (22%) | 2: 挺拔修长乔松 (22%)
-  // 3: 临风斜逸悬崖松 (18%)       | 4: 清翠低矮幼株新松 (20%)
-  const hAge = Math.abs(Math.sin(x * 127.1 + z * 311.7) * 43758.5453) % 1;
-  const hShape = Math.abs(Math.sin(x * 269.5 + z * 183.3) * 29431.7123) % 1;
-
-  if (hAge < 0.20) {
-    // 【形态五：稚龄新松幼株】低矮紧簇、细干嫩冠（高约成树一半）
-    const saplingScale = size * (0.52 + hShape * 0.24);
-    group.scale.setScalar(saplingScale);
-    const p1 = [bend * .28, 1.15, .06];
-    const p2 = [bend * .42, 2.28, -.04];
-    beam(group, [0, -.06, 0], p1, .085, mats.wood, 5);
-    beam(group, [p1[0], p1[1] - .05, p1[2]], p2, .052, mats.wood, 5);
-    for (const [idx, [by, ba, br, sx, sy]] of [
-      [1.18, 0.4, 0.72, 0.72, 0.56],
-      [1.68, 2.6, 0.62, 0.66, 0.54],
-      [2.05, 4.7, 0.48, 0.58, 0.52],
-    ].entries()) {
-      const ex = p1[0] + Math.cos(ba) * br, ez = p1[2] + Math.sin(ba) * br;
-      beam(group, [p1[0] * 0.7, by - .10, p1[2] * 0.7], [ex, by + .18, ez], .032, mats.wood, 4);
-      const c = mesh(group, pineCrownGeometry, mats.foliage, [ex * 0.85, by + .22, ez * 0.85], [sx, sy, sx * 0.92]);
-      c.rotation.y = ba + idx;
-      branches.push(c);
-    }
-    const topC = mesh(group, pineCrownGeometry, mats.foliage, [p2[0], p2[1] + .08, p2[2]], [0.64, 0.58, 0.62]);
-    topC.rotation.y = bend;
-    branches.push(topC);
-    return;
-  }
-
-  if (hAge < 0.38) {
-    // 【形态一：百年虬龙盘根迎客古松】粗壮苍干 + 露根 + 横伸二米迎客长臂 + 宽阔平展层云冠
-    const patriarchScale = size * (1.18 + hShape * 0.34);
-    group.scale.setScalar(patriarchScale);
-    // 三道盘曲露根抓地
-    for (let r = 0; r < 3; r++) {
-      const ra = r * 2.09 + hShape * 3.0;
-      beam(group, [Math.cos(ra) * 0.46, -.10, Math.sin(ra) * 0.46], [Math.cos(ra) * 0.08, .28, Math.sin(ra) * 0.08], .072, mats.darkWood, 5);
-    }
-    const p1 = [bend * .65 + .18, 1.35, .14];
-    const p2 = [bend * 1.05 - .12, 2.55, -.10];
-    const p3 = [bend * .72 + .08, 3.65, .08];
-    beam(group, [0, -.10, 0], p1, .162, mats.darkWood, 7);
-    beam(group, [p1[0], p1[1] - .08, p1[2]], p2, .118, mats.darkWood, 6);
-    beam(group, [p2[0], p2[1] - .06, p2[2]], p3, .082, mats.darkWood, 6);
-    // 标志性低垂横探「迎客长臂」
-    const wArmMid = [p1[0] + 1.15, 1.62, p1[2] + 0.25];
-    const wArmEnd = [p1[0] + 2.08, 1.48, p1[2] + 0.42];
-    beam(group, [p1[0], 1.32, p1[2]], wArmMid, .076, mats.darkWood, 6);
-    beam(group, wArmMid, wArmEnd, .052, mats.darkWood, 5);
-    const wCrown1 = mesh(group, pineCrownGeometry, mats.foliage, [wArmMid[0] + 0.2, wArmMid[1] + .12, wArmMid[2]], [1.14, 0.56, 0.96]);
-    const wCrown2 = mesh(group, pineCrownGeometry, mats.foliage, [wArmEnd[0], wArmEnd[1] + .10, wArmEnd[2]], [1.05, 0.52, 0.90]);
-    branches.push(wCrown1, wCrown2);
-
-    for (const [i, [by, ba, br, sx, sy]] of [
-      [2.05, 2.75, 1.32, 1.12, 0.58],
-      [2.65, 4.45, 1.16, 1.04, 0.56],
-      [3.18, 1.55, 0.98, 0.96, 0.55],
-    ].entries()) {
-      const ex = p2[0] + Math.cos(ba) * br, ez = p2[2] + Math.sin(ba) * br;
-      beam(group, [p2[0], by - .12, p2[2]], [ex, by + .22, ez], .055 - i * .006, mats.darkWood, 5);
-      const c = mesh(group, pineCrownGeometry, mats.foliage, [ex * 0.92, by + .28, ez * 0.92], [sx, sy, sx * 0.88]);
-      c.rotation.y = ba + i;
-      branches.push(c);
-    }
-    const topC = mesh(group, pineCrownGeometry, mats.foliage, [p3[0], p3[1] + .12, p3[2]], [1.18, 0.58, 1.08]);
-    topC.rotation.y = hShape * TAU;
-    branches.push(topC);
-    return;
-  }
-
-  if (hAge < 0.60) {
-    // 【形态二：双干分叉连理松】自低处分出高低主副双干，树冠错落成双峰
-    const twinScale = size * (0.94 + hShape * 0.30);
-    group.scale.setScalar(twinScale);
-    const forkPt = [bend * .22, 0.92, 0.04];
-    beam(group, [0, -.08, 0], forkPt, .138, mats.darkWood, 6);
-    // 主高干 (左倾)
-    const a1 = [forkPt[0] - 0.38, 2.35, 0.16], a2 = [forkPt[0] - 0.62, 4.08, 0.08];
-    beam(group, forkPt, a1, .096, mats.darkWood, 6);
-    beam(group, a1, a2, .064, mats.darkWood, 5);
-    // 副斜干 (右探)
-    const b1 = [forkPt[0] + 0.56, 2.02, -0.18], b2 = [forkPt[0] + 1.02, 3.05, -0.26];
-    beam(group, forkPt, b1, .084, mats.darkWood, 5);
-    beam(group, b1, b2, .054, mats.darkWood, 5);
-
-    for (const [ox, oy, oz, ba, br, sx] of [
-      [a1[0], 2.30, a1[2], 2.5, 0.92, 0.88],
-      [a1[0] - 0.15, 3.25, a1[2], 4.2, 0.82, 0.82],
-      [b1[0], 2.05, b1[2], 0.3, 0.88, 0.84],
-      [b2[0], 2.75, b2[2], 5.4, 0.72, 0.76],
-    ]) {
-      const ex = ox + Math.cos(ba) * br, ez = oz + Math.sin(ba) * br;
-      beam(group, [ox, oy - .10, oz], [ex, oy + .22, ez], .040, mats.darkWood, 4);
-      const c = mesh(group, pineCrownGeometry, mats.foliage, [ex, oy + .26, ez], [sx, 0.58, sx * 0.88]);
-      c.rotation.y = ba;
-      branches.push(c);
-    }
-    const topA = mesh(group, pineCrownGeometry, mats.foliage, [a2[0], a2[1] + .10, a2[2]], [0.92, 0.60, 0.86]);
-    const topB = mesh(group, pineCrownGeometry, mats.foliage, [b2[0], b2[1] + .10, b2[2]], [0.80, 0.56, 0.76]);
-    branches.push(topA, topB);
-    return;
-  }
-
-  if (hAge < 0.82) {
-    // 【形态三：高耸劲直乔松】修长耸拔高干（高冠疏枝，形成高低天际线落差）
-    const tallScale = size * (1.02 + hShape * 0.32);
-    group.scale.setScalar(tallScale);
-    const p1 = [bend * .25, 1.95, .06];
-    const p2 = [bend * .42, 3.65, -.05];
-    const p3 = [bend * .28, 5.05, .04];
-    beam(group, [0, -.08, 0], p1, .112, mats.darkWood, 6);
-    beam(group, [p1[0], p1[1] - .06, p1[2]], p2, .082, mats.darkWood, 6);
-    beam(group, [p2[0], p2[1] - .05, p2[2]], p3, .054, mats.darkWood, 5);
-    for (const [i, [by, ba, br, sx]] of [
-      [2.85, 0.5, 0.92, 0.82],
-      [3.55, 2.7, 0.86, 0.80],
-      [4.15, 4.6, 0.76, 0.74],
-      [4.62, 1.6, 0.64, 0.68],
-    ].entries()) {
-      const tx = THREE.MathUtils.lerp(p1[0], p3[0], (by - 1.9) / 3.1);
-      const tz = THREE.MathUtils.lerp(p1[2], p3[2], (by - 1.9) / 3.1);
-      const ex = tx + Math.cos(ba) * br, ez = tz + Math.sin(ba) * br;
-      beam(group, [tx, by - .12, tz], [ex, by + .24, ez], .040 - i * .003, mats.darkWood, 4);
-      const c = mesh(group, pineCrownGeometry, mats.foliage, [ex * 0.90 + tx * 0.10, by + .28, ez * 0.90 + tz * 0.10], [sx, 0.58, sx * 0.88]);
-      c.rotation.y = ba + i;
-      branches.push(c);
-    }
-    const topCrown = mesh(group, pineCrownGeometry, mats.foliage, [p3[0], p3[1] + .10, p3[2]], [0.84, 0.62, 0.78]);
-    topCrown.rotation.y = bend;
-    branches.push(topCrown);
-    return;
-  }
-
-  // 【形态四：临风斜逸曲干松】S 形大弧度斜探曲干与偏冠松云
-  group.scale.setScalar(size * (0.86 + hShape * 0.34));
-  const leanSign = bend >= 0 ? 1 : -1;
-  const p1 = [leanSign * 0.58, 1.32, .14];
-  const p2 = [leanSign * 1.28, 2.52, -.08];
-  const p3 = [leanSign * 1.62, 3.58, .06];
-  beam(group, [0, -.08, 0], p1, .122, mats.darkWood, 6);
-  beam(group, [p1[0], p1[1] - .06, p1[2]], p2, .088, mats.darkWood, 6);
-  beam(group, [p2[0], p2[1] - .05, p2[2]], p3, .058, mats.darkWood, 5);
-
-  const boughSpecs = [
-    { y0: 1.55, a: leanSign > 0 ? 0.12 : 3.05, reach: 1.26, rise: 0.16, sx: 0.98, sy: 0.58, sz: 0.86 },
-    { y0: 2.08, a: 2.75, reach: 0.98, rise: 0.28, sx: 0.88, sy: 0.58, sz: 0.78 },
-    { y0: 2.58, a: leanSign > 0 ? 5.95 : 3.45, reach: 1.12, rise: 0.24, sx: 0.90, sy: 0.56, sz: 0.80 },
-    { y0: 3.06, a: 4.35, reach: 0.82, rise: 0.30, sx: 0.78, sy: 0.56, sz: 0.72 },
-  ];
-  for (let i = 0; i < boughSpecs.length; i++) {
-    const sp = boughSpecs[i];
-    const tFrac = (sp.y0 - 1.3) / 2.3;
-    const tx = THREE.MathUtils.lerp(p1[0], p3[0], THREE.MathUtils.clamp(tFrac, 0, 1));
-    const tz = THREE.MathUtils.lerp(p1[2], p3[2], THREE.MathUtils.clamp(tFrac, 0, 1));
-    const az = sp.a + bend * 0.35;
-    const ex = tx + Math.cos(az) * sp.reach;
-    const ey = sp.y0 + sp.rise;
-    const ez = tz + Math.sin(az) * sp.reach;
-    beam(group, [tx, sp.y0 - .14, tz], [ex, ey, ez], .046 - i * .004, mats.darkWood, 5);
-    const crown = mesh(group, pineCrownGeometry, mats.foliage, [ex * 0.90 + tx * 0.10, ey + .08, ez * 0.90 + tz * 0.10], [sp.sx, sp.sy, sp.sz]);
-    crown.rotation.y = az + i * .7;
-    branches.push(crown);
-  }
-  const topCrown = mesh(group, pineCrownGeometry, mats.foliage, [p3[0], p3[1] + .10, p3[2]], [0.92, 0.58, 0.84]);
-  topCrown.rotation.y = bend * 1.4;
-  branches.push(topCrown);
+// Preserve the scroll's seeded positions and two random draws per tree.
+// District poses are resolved once all parent groups have been positioned.
+export function pine(parent,x,y,z,size,mats,branches){
+  const age=Math.abs(Math.sin(x*127.1+z*311.7)*43758.5453)%1;
+  const shape=Math.abs(Math.sin(x*269.5+z*183.3)*29431.7123)%1;
+  const form=age<.2?0:age<.38?1:age<.6?2:age<.82?3:4;
+  const base=[.52,1.18,.94,1.02,.86][form];
+  const spread=[.24,.34,.30,.32,.34][form];
+  const scale=size*(base+shape*spread);
+  const anchor=new THREE.Object3D();
+  anchor.name='pine';
+  anchor.position.set(x,y,z);
+  const yaw=random()*TAU,bend=random()-.5;
+  anchor.rotation.y=yaw+(form===4&&bend<0?Math.PI:0);
+  anchor.scale.set(scale*(1+bend*.242),scale,scale*(1-bend*.219));
+  anchor.userData.pineForm=form;
+  anchor.userData.pineTone=new THREE.Color(.829+shape*.206,.838+age*.239,.772+shape*.296);
+  parent.add(anchor);
+  branches.push(anchor);
 }
 
 export function scrollScenes(root, mats, boatMaterials, groundAt, colliders, buildings, roads, boats, monasteryStreamPoints = []) {
@@ -1024,7 +816,7 @@ export function scrollScenes(root, mats, boatMaterials, groundAt, colliders, bui
     }
     const end = points.at(-1);
     samples.push([end[0], groundAt(...end) + .08, end[1]]);
-    const roadMesh = ribbon(root, samples, width, mats.dirtRoad ?? mats.sand);
+    const roadMesh = ribbon(root, samples, width, mats.dirtRoad ?? mats.sand,groundAt);
     roads.push({ mesh: roadMesh, samples, width });
     paths.push({ mesh: roadMesh, samples, width });
     groundAt.collisionGuard?.syncRoads();
@@ -1034,7 +826,7 @@ export function scrollScenes(root, mats, boatMaterials, groundAt, colliders, bui
   const mill = house(root, 599, 167.5, 1.5, mats, colliders, groundAt);
   mill.group.name = 'river-watermill';
   buildings.push(mill);
-  path([[568, 180], [584, 180], [599, 174], [599, 171.6]]);
+  path(MILL_APPROACH);
   const millPorch = box(root, [6.4, .22, 10.4], [599, mill.baseY - .11, 159.5], mats.woodLight);
   colliders.push({ type: 'box', min: [595.8, mill.baseY - .22, 154.3], max: [602.2, mill.baseY, 164.7] });
   for (const x of [596.2, 601.8]) for (const z of [154.7, 159, 164]) beam(root, [x, groundAt(x, z) - .25, z], [x, mill.baseY, z], .13, mats.darkWood);

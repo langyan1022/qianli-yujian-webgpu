@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { plantBlossoms, petalDrifts } from '../world/blossom-grove.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { worldToScrollX } from '../scroll-world.js';
 import {
@@ -814,15 +815,9 @@ export function buildPeachBlossomIsland({
     ], 1.9);
   }
 
-  // 4) 720m × 540m 全岛 2,800+ 株【老·壮·青·幼四代四形态】奇门桃花海！
-  //    形态一：千年卧龙盘根老桃 (ancientPeach, scale 1.32..2.18，偏斜扭曲)
-  //    形态二：双干分叉连理壮桃 (twinPeach, scale 0.92..1.58，双冠错落)
-  //    形态三：单干鹿角青盛绯桃 (peach, scale 0.68..1.35)
-  //    形态四：纤秀初绽新栽幼桃 (youngPeach, scale 0.36..0.74，林缘丛生)
-  const ancTrunks = [], ancCrimson = [], ancDeep = [], ancSoft = [], ancPale = [];
-  const twinTrunks = [], twinCrimson = [], twinDeep = [], twinSoft = [], twinPale = [];
-  const primeTrunks = [], primeCrimson = [], primeDeep = [], primeSoft = [], primePale = [];
-  const youngTrunks = [], youngDeep = [], youngSoft = [], youngPale = [];
+  // Four ages, with a separate forked leader on the twin-stem trees.
+  const habits = ['ancient','twin','prime','sapling'];
+  const stands = habits.map(()=>({transforms:[],tints:[]}));
   const driftMatrices = [];
 
   const tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), tmpS = new THREE.Vector3(), tmpP = new THREE.Vector3();
@@ -924,102 +919,45 @@ export function buildPeachBlossomIsland({
     const matCopy = tmpM.clone();
 
     const hueRoll = hash2(i, 43);
-    if (morph === 0) {
-      ancTrunks.push(matCopy);
-      if (hueRoll < 0.34) ancCrimson.push(matCopy);
-      else if (hueRoll < 0.68) ancDeep.push(matCopy);
-      else if (hueRoll < 0.88) ancSoft.push(matCopy);
-      else ancPale.push(matCopy);
-      if (driftMatrices.length < 380) {
-        const dSc = sc * (1.0 + hash2(i, 53) * 0.6);
-        tmpP.set(tx + (hash2(i, 59) - 0.5) * 1.1, gy + 0.02, tz + (hash2(i, 61) - 0.5) * 1.1);
-        tiltEuler.set(0, yaw * 0.7, 0);
-        tmpQ.setFromEuler(tiltEuler);
-        tmpS.set(dSc, 1.0, dSc);
-        tmpM.compose(tmpP, tmpQ, tmpS);
-        driftMatrices.push(tmpM.clone());
-      }
-    } else if (morph === 1) {
-      twinTrunks.push(matCopy);
-      if (hueRoll < 0.28) twinCrimson.push(matCopy);
-      else if (hueRoll < 0.60) twinDeep.push(matCopy);
-      else if (hueRoll < 0.86) twinSoft.push(matCopy);
-      else twinPale.push(matCopy);
-    } else if (morph === 2) {
-      primeTrunks.push(matCopy);
-      if (hueRoll < 0.22) primeCrimson.push(matCopy);
-      else if (hueRoll < 0.56) primeDeep.push(matCopy);
-      else if (hueRoll < 0.84) primeSoft.push(matCopy);
-      else primePale.push(matCopy);
-    } else {
-      youngTrunks.push(matCopy);
-      if (hueRoll < 0.35) youngDeep.push(matCopy);
-      else if (hueRoll < 0.78) youngSoft.push(matCopy);
-      else youngPale.push(matCopy);
+    const stand=stands[morph];
+    stand.transforms.push(matCopy);
+    stand.tints.push(hueRoll<.21&&morph!==3 ? 0 : hueRoll<.51 ? 1 : hueRoll<.83 ? 2 : 3);
+    if (morph===0 && driftMatrices.length<380) {
+      const dSc = .65 + hash2(i,53)*.64;
+      tmpP.set(tx+(hash2(i,59)-.5)*2.4,gy,tz+(hash2(i,61)-.5)*2.4);
+      tiltEuler.set(0, yaw*.7, 0);
+      tmpQ.setFromEuler(tiltEuler);
+      tmpS.set(dSc,1,dSc);
+      driftMatrices.push(tmpM.compose(tmpP,tmpQ,tmpS).clone());
     }
   }
 
-  const instMeshes = [];
-  const addInst = (geo, mat, list, cast = true, isTrunk = false) => {
-    if (!list.length) return;
-    const im = new THREE.InstancedMesh(geo, mat, list.length);
-    list.forEach((m, idx) => im.setMatrixAt(idx, m));
-    im.instanceMatrix.needsUpdate = true;
-    im.castShadow = cast;
-    im.receiveShadow = true;
-    if (isTrunk) im.userData.isTreeTrunkCollider = true;
-    dynamicGroup.add(im);
-    instMeshes.push(im);
-  };
-  addInst(wg.ancientPeachTrunkGeom, wm.peachBarkAncient, ancTrunks, true, true);
-  addInst(wg.ancientPeachBlossomGeom, wm.peachBlossomCrimson, ancCrimson);
-  addInst(wg.ancientPeachBlossomGeom, wm.peachBlossomDeep, ancDeep);
-  addInst(wg.ancientPeachBlossomGeom, wm.peachBlossomSoft, ancSoft);
-  addInst(wg.ancientPeachBlossomGeom, wm.peachBlossomPale, ancPale);
+  const instMeshes=stands.flatMap(({transforms,tints},i)=>
+    plantBlossoms(dynamicGroup,habits[i],transforms,tints,true));
+  const petals=petalDrifts(driftMatrices,groundAt);
+  instMeshes.push(petals);
+  dynamicGroup.add(petals);
+  const trees=stands.flatMap(s=>s.transforms);
+  const totalTrees=trees.length;
 
-  addInst(wg.twinPeachTrunkGeom, wm.peachBark, twinTrunks, true, true);
-  addInst(wg.twinPeachBlossomGeom, wm.peachBlossomCrimson, twinCrimson);
-  addInst(wg.twinPeachBlossomGeom, wm.peachBlossomDeep, twinDeep);
-  addInst(wg.twinPeachBlossomGeom, wm.peachBlossomSoft, twinSoft);
-  addInst(wg.twinPeachBlossomGeom, wm.peachBlossomPale, twinPale);
-
-  addInst(wg.peachTrunkGeom, wm.peachBark, primeTrunks, true, true);
-  addInst(wg.peachBlossomGeom, wm.peachBlossomCrimson, primeCrimson);
-  addInst(wg.peachBlossomGeom, wm.peachBlossomDeep, primeDeep);
-  addInst(wg.peachBlossomGeom, wm.peachBlossomSoft, primeSoft);
-  addInst(wg.peachBlossomGeom, wm.peachBlossomPale, primePale);
-
-  addInst(wg.youngPeachTrunkGeom, wm.peachBarkYoung, youngTrunks, true, true);
-  addInst(wg.youngPeachBlossomGeom, wm.peachBlossomDeep, youngDeep);
-  addInst(wg.youngPeachBlossomGeom, wm.peachBlossomSoft, youngSoft);
-  addInst(wg.youngPeachBlossomGeom, wm.peachBlossomPale, youngPale);
-
-  addInst(wg.petalDriftGeom, wm.petalDrift, driftMatrices, false);
-
-  const totalTrees = ancTrunks.length + twinTrunks.length + primeTrunks.length + youngTrunks.length;
-
-  // 5) 漫岛随海风翻飞旋舞的 960 枚真实三维弧面桃瓣薄片（InstancedMesh，100% 根除粉色正方块 THREE.Points！）
-  const petalCount = 960;
+  // Place the drifting petals under actual boughs. The wind advances their
+  // phase analytically, with a short fade at the ends of each fall.
+  const petalCount = Math.min(totalTrees,2450);
   const petalState = new Float32Array(petalCount * 5); // x, y, z, phase, scale
   const petalInst = new THREE.InstancedMesh(wg.singlePetalFlakeGeom, wm.petalFlakeMat, petalCount);
   petalInst.name = 'peach-island-3d-fluttering-petals';
   petalInst.frustumCulled = false;
+  petalInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   const pDummy = new THREE.Object3D();
   const pColor = new THREE.Color();
   const petalHexes = [0xffb7ce, 0xf68eae, 0xffdae6, 0xec6d94];
   for (let i = 0; i < petalCount; i++) {
-    const a = hash2(i, 31) * TAU;
-    const r = Math.sqrt(hash2(i, 37)) * 310;
-    const px = ix + Math.cos(a) * r;
-    const pz = iz + Math.sin(a) * r * 0.74;
-    const py = Math.max(1.5, groundAt(px, pz)) + 0.8 + hash2(i, 41) * 16.5;
-    const ph = hash2(i, 47) * TAU;
-    const sc = 0.75 + hash2(i, 53) * 0.65;
-    petalState[i * 5] = px;
-    petalState[i * 5 + 1] = py;
-    petalState[i * 5 + 2] = pz;
-    petalState[i * 5 + 3] = ph;
-    petalState[i * 5 + 4] = sc;
+    const m = trees[i*257%totalTrees].elements;
+    const a=hash2(i,31)*TAU, r=.6+hash2(i,37)*1.52;
+    const px=m[12]+Math.cos(a)*r*m[5], pz=m[14]+Math.sin(a)*r*m[5];
+    const py=groundAt(px,pz),ph=hash2(i,47)*TAU;
+    const sc=.18+hash2(i,53)*.24;
+    petalState.set([px,py,pz,ph,sc],i*5);
     pDummy.position.set(px, py, pz);
     pDummy.rotation.set(ph, ph * 1.3, ph * 0.7);
     pDummy.scale.setScalar(sc);
@@ -1037,11 +975,11 @@ export function buildPeachBlossomIsland({
     instMeshes,
     totalTrees,
     ageCounts: {
-      ancient: ancTrunks.length,
-      prime: twinTrunks.length + primeTrunks.length,
-      young: youngTrunks.length,
+      ancient: stands[0].transforms.length,
+      prime: stands[1].transforms.length+stands[2].transforms.length,
+      young: stands[3].transforms.length,
     },
-    update(dt, t) {
+    update(dt, t, viewer = null) {
       fluteMaster.rotation.y = Math.PI * 0.48 + Math.sin(t * 1.1) * 0.16;
       fluteMaster.rotation.z = Math.sin(t * 1.65) * 0.04;
       for (const sd of swordDisciples) {
@@ -1055,28 +993,29 @@ export function buildPeachBlossomIsland({
         sd.swordGrp.rotation.x = Math.sin(ang * 5) * 0.72;
         sd.swordGrp.rotation.z = Math.cos(ang * 4) * 0.58;
       }
+      const cx=viewer?.x??ix, cz=viewer?.z??iz;
+      let count=0;
       for (let i = 0; i < petalCount; i++) {
-        const base = i * 5;
-        const ph = petalState[base + 3];
-        const sc = petalState[base + 4];
-        petalState[base] += Math.sin(t * 0.85 + ph) * dt * 1.35;
-        petalState[base + 1] -= (0.68 + 0.24 * Math.cos(ph)) * dt;
-        petalState[base + 2] += Math.cos(t * 0.68 + ph) * dt * 0.95;
-        const minG = Math.max(0.8, groundAt(petalState[base], petalState[base + 2]) + 0.15);
-        if (petalState[base + 1] < minG) {
-          const na = (ph * 7.13 + t * 0.11) % TAU;
-          const nr = Math.sqrt((i + 0.5) / petalCount) * 295;
-          petalState[base] = ix + Math.cos(na) * nr;
-          petalState[base + 2] = iz + Math.sin(na) * nr * 0.74;
-          petalState[base + 1] = Math.max(2.0, groundAt(petalState[base], petalState[base + 2])) + 14.5 + (ph % 5.5);
-        }
-        pDummy.position.set(petalState[base], petalState[base + 1], petalState[base + 2]);
-        pDummy.rotation.set(t * 1.9 + ph, t * 1.35 + ph * 1.7, Math.sin(t * 2.4 + ph) * 0.85);
-        pDummy.scale.setScalar(sc);
+        const base=i*5, px=petalState[base], pz=petalState[base+2];
+        if ((cx-px)**2+(cz-pz)**2>56*56) continue;
+        const ph=petalState[base+3], sc=petalState[base+4];
+        const u=(ph+t*(.12+.042*ph/TAU))%1;
+        const fall=trees[i*257%totalTrees].elements[5]*3.62;
+        pDummy.position.set(px+Math.sin(t*1.79+ph)*.52+u*1.46,
+          petalState[base+1]+fall*(1-u)+.13*Math.cos(t*2+ph),
+          pz+.48*Math.cos(t*1.05+ph));
+        pDummy.rotation.set(t * 1.9 + ph, t * 1.35 + ph * 1.7, Math.sin(t * 2.4 + ph) * .85);
+        pDummy.scale.setScalar(sc*Math.min(1,u*15,(1-u)*12));
         pDummy.updateMatrix();
-        petalInst.setMatrixAt(i, pDummy.matrix);
+        petalInst.setMatrixAt(count++,pDummy.matrix);
       }
-      petalInst.instanceMatrix.needsUpdate = true;
+      petalInst.count=count;
+      petalInst.visible=count>0;
+      if(count) {
+        petalInst.instanceMatrix.clearUpdateRanges();
+        petalInst.instanceMatrix.addUpdateRange(0,count*16);
+        petalInst.instanceMatrix.needsUpdate=true;
+      }
     },
   };
 }

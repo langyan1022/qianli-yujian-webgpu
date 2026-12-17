@@ -153,7 +153,7 @@ function smoothMax(a, b, k = .095) {
 // - 山顶：矾头圆融主脊（避免尖刺与圆球秃顶，保证御剑落脚稳定）
 // - 山腰：折带/斧劈层理与山坳沟谷
 // - 山脚：凹曲坡积裙柔和入水或铺入平畴（彻底消除 60° 陡壁窝头山脚，且单调顺坡排水无死坑）
-export function sampleSongMountain(u, v, { components, height, phase = 0, rx = 180, rz = 140, worldX = 0, worldZ = 0, terraces = [] }) {
+export function sampleSongMountain(u, v, { components, height, phase = 0, rx = 180, rz = 140, worldX = 0, worldZ = 0, terraces = [], relief = true, fractures = true }) {
   const edgeU = 1 - Math.abs(u), edgeV = 1 - Math.abs(v);
   const edge = Math.min(edgeU, edgeV);
   if (edge <= 0) return { y: 0, local: 0, side: 0, ridge: 0 };
@@ -229,6 +229,31 @@ export function sampleSongMountain(u, v, { components, height, phase = 0, rx = 1
     (.58 + .42 * Math.sin(u * 9.4 - v * 8.2 + phase * 1.7));
 
   let y = height * fused * apronEnvelope + Math.max(0, toeHummock);
+
+  // 矾头与折带。让高处的山脊偏向一侧，沿岩脉削出有长短的沟壑。
+  // 只改变真实顶点，地面采样与碰撞共用。保留水线、渡口和下方台地整平。
+  if (relief && !preserveShore && height > 42 && y > 13) {
+    const crestMask = smoothstep(13, 46, y) * smoothstep(42, 86, height);
+    const along = u * 13 - v * 7 + phase + .86 * Math.sin(8 * v + phase);
+    const across = v * 17 + u * 5 - phase * 1.6 + .60 * Math.sin(along * .8);
+    const fold = Math.sin(along + .65 * Math.sin(across * .56));
+    const notch = Math.max(0, Math.cos(across + .6 * fold));
+    const flutes = Math.abs(Math.sin(along * 1.88 + across * .29 + .48 * Math.cos(across)));
+    const crown = smoothstep(.40, .86, bestLocal);
+    const lift = .058 * fold - .088 * notch ** 3 + .064 * (flutes - .48)
+      + crown * (.044 - .042 * Math.abs(Math.cos(across * 1.35)));
+    let fault = 0;
+    if (fractures) {
+      // Slabs tilt differently on each undeveloped massif.
+      const strike = along * 1.53 - across * .33 + .28 * Math.sin(across * 2.1);
+      const seam = Math.abs(Math.sin(strike + .35 * Math.sin(strike*1.9 + phase)));
+      const shelf = y / Math.min(height,190) * 31 + u * 6 - v * 3 + phase;
+      const bedding = Math.atan(3.6 * Math.sin(shelf + fold * .85));
+      const split = .044 * (seam - .48) - .065 * Math.max(0, 1 - seam*2.6) ** 2;
+      fault = split + .018 * bedding + .034 * crown * Math.sin(across*.52 + phase);
+    }
+    y += Math.min(height, 188, y * 2.1) * (lift + fault) * crestMask;
+  }
 
   // 自然半山平坡台地（供古寺、山居稳固落位，并与周围山坡平滑融合）
   if (terraces.length > 0 && y > .8) {

@@ -11,6 +11,7 @@ import {
   positionGeometry,
   positionLocal,
   positionWorld,
+  texture,
   normalWorldGeometry,
   normalViewGeometry,
   positionViewDirection,
@@ -36,7 +37,11 @@ import {
   normalize,
 } from 'three/tsl';
 import { GLOBAL_WIND_UNIFORMS } from '../wind-field.js';
+import { rockReliefTexture } from '../world/rock-relief.js';
+import { horizontalGradient, scan, surfaceNormal, surfaceRoughness } from './surface-maps.js';
 import { SongStandardNodeMaterial, tslHash21, tslNoise2, tslEuclidMod } from './material-base.js';
+import { reflectedSky, surfaceWake } from './field-reflection.js';
+import {visibleShoot} from './canopy-sight.js';
 
 // ============================================================================
 // Three.js r188dev Native TSL Shaders:
@@ -62,7 +67,7 @@ export const SONG_TERRAIN_TIME_UNIFORM = uniform(0.0);
  * Mutates a `SongStandardNodeMaterial` in-place, or upgrades a plain `MeshStandardMaterial`
  * into a `SongStandardNodeMaterial` and returns it.
  */
-export function applySongMountainTSL(material, { timeUniform = null, isEarth = false } = {}) {
+export function applySongMountainTSL(material, { timeUniform = null, isEarth = false, wellSkirt = false } = {}) {
   const target = material?.isSongStandardNodeMaterial
     ? material
     : new SongStandardNodeMaterial({
@@ -74,73 +79,71 @@ export function applySongMountainTSL(material, { timeUniform = null, isEarth = f
         side: material?.side ?? THREE.FrontSide,
       });
 
+  target.snowProfile = isEarth ? 'earth' : 'rock';
   const uSongTime = timeUniform?.isNode ? timeUniform : SONG_TERRAIN_TIME_UNIFORM;
   const uNightFactor = SONG_MOUNTAIN_LIGHT_UNIFORMS.uNightFactor;
   const uMistColor = SONG_MOUNTAIN_LIGHT_UNIFORMS.uMistColor;
   const uSunDir = SONG_MOUNTAIN_LIGHT_UNIFORMS.uSunDir;
   const uFogColor = SONG_MOUNTAIN_LIGHT_UNIFORMS.uFogColor;
-  const uFogNear = SONG_MOUNTAIN_LIGHT_UNIFORMS.uFogNear;
-  const uFogFar = SONG_MOUNTAIN_LIGHT_UNIFORMS.uFogFar;
 
+  const relief = rockReliefTexture();
+  // Reuse the rock texture's fourth channel. A bilinear fetch replaces four
+  // sine hashes at each octave. The mip chain filters high frequencies in flight.
+  const terrainNoise = p => {
+    const f = fract(p);
+    const weight = f.mul(f).mul(float(3).sub(f.mul(2)));
+    return texture(relief, floor(p).add(weight).add(.5).div(relief.image.width)).a;
+  };
   if (isEarth) {
+    // A few metres per patch preserve individual straw and grit by the
+    // traveller's feet. The mask is in world metres and crosses tile seams.
+    const soilUV = vec2(positionWorld.x, positionWorld.z.negate());
+    const grass = scan('grass_ground', soilUV.div(3.15));
+    const gravel = scan('grass_path_3', soilUV.div(2.1));
+    const grade = float(1).sub(normalWorldGeometry.y);
+    const field = terrainNoise(soilUV.mul(.15)).mul(.57)
+      .add(terrainNoise(soilUV.mul(.37).add(vec2(4, 8))).mul(.29))
+      .add(terrainNoise(soilUV.mul(2.7)).mul(.14));
+    const waterline = float(1).sub(smoothstep(.14, 1.12, positionWorld.y.add(field.mul(.42))));
+    const natural = max(waterline, smoothstep(.49, .725, field.add(grade.mul(.48))
+      .add(gravel.albedo.r.sub(.18).mul(.44))));
+    // Match the unmodified earth shader exactly at the edge of the apron.
+    const worn=wellSkirt?smoothstep(.16,.794,attribute('wear','float').add(field.sub(.5).mul(.45))):null;
+    const soilMix=wellSkirt?max(natural,worn):natural;
+    const groundXY = mix(grass.xy, gravel.xy, soilMix);
+    target.normalNode = surfaceNormal(horizontalGradient(groundXY).mul(1.66));
+    target.roughnessNode = surfaceRoughness(mix(grass.roughness, gravel.roughness, soilMix), waterline.mul(.68));
     target.postDiffuseColorNode = Fn(() => {
-      const nW = normalize(normalWorldGeometry);
       const wp = positionWorld;
       const h = wp.y;
-      const slope = float(1.0).sub(clamp(nW.y, 0.0, 1.0));
       const viewDist = length(cameraPosition.sub(wp));
-      const sunAspect = clamp(dot(nW, normalize(vec3(-0.66, 0.62, 0.43))), 0.0, 1.0);
-
-      const macro = tslNoise2(wp.xz.mul(0.011)).mul(0.62).add(tslNoise2(wp.xz.mul(0.038)).mul(0.38));
-      const silkSweep = vec2(
-        wp.x.mul(0.86).sub(wp.z.mul(0.51)),
-        wp.x.mul(0.51).add(wp.z.mul(0.86)),
-      );
-      const sweepStroke = tslNoise2(silkSweep.mul(vec2(0.09, 0.34))).mul(0.64)
-        .add(tslNoise2(silkSweep.mul(vec2(0.26, 0.82)).add(vec2(4.7, 4.7))).mul(0.36));
-      const mossGrain = tslNoise2(wp.xz.mul(0.42));
-      const tuftCloud = tslNoise2(wp.xz.mul(0.19).add(vec2(3.1, -8.4))).mul(0.62)
-        .add(tslNoise2(wp.xz.mul(0.52).sub(vec2(2.3, 2.3))).mul(0.38));
-
-      const wetSilt = vec3(0.30, 0.23, 0.12);
-      const ochreSand = vec3(0.44, 0.33, 0.16);
-      const deepSapGreen = vec3(0.068, 0.190, 0.086);
-      const malachiteMid = vec3(0.078, 0.242, 0.138);
-      const threeGreenSun = vec3(0.150, 0.278, 0.140);
-      const azuriteKnoll = vec3(0.048, 0.205, 0.158);
-
-      const shoreT = smoothstep(-0.05, 0.58, h);
-      const meadowT = smoothstep(0.45, 1.85, h);
-      const hillT = smoothstep(3.8, 15.0, h);
-
-      const sunlitBlend = clamp(macro.mul(0.52).add(sweepStroke.mul(0.28)).add(sunAspect.mul(0.36)).sub(0.18), 0.0, 1.0);
-      const g0 = mix(deepSapGreen, malachiteMid, smoothstep(0.10, 0.55, sunlitBlend));
-      const g1 = mix(g0, threeGreenSun, smoothstep(0.48, 0.88, sunlitBlend).mul(float(0.62).add(hillT.mul(0.38))));
-      const grassPigment = mix(g1, azuriteKnoll, hillT.mul(float(0.34).add(slope.mul(0.26)))).toVar();
-
-      // Far soft grass tufts & wild plumes
-      const farSoftness = smoothstep(18.0, 96.0, viewDist);
-      const tuftDapple = smoothstep(0.42, 0.82, tuftCloud)
-        .mul(smoothstep(0.75, 1.8, h))
-        .mul(float(1.0).sub(smoothstep(0.28, 0.52, slope)));
-      grassPigment.assign(mix(grassPigment, vec3(0.185, 0.305, 0.168), tuftDapple.mul(float(0.16).add(farSoftness.mul(0.18)))));
-      const plumeHint = smoothstep(0.74, 0.93, tuftCloud.mul(0.65).add(sweepStroke.mul(0.35))).mul(tuftDapple);
-      grassPigment.assign(mix(grassPigment, vec3(0.34, 0.33, 0.24), plumeHint.mul(float(0.10).add(farSoftness.mul(0.16)))));
+      const macro = terrainNoise(wp.xz.mul(.021)).mul(.66)
+        .add(terrainNoise(wp.xz.mul(.072)).mul(.34));
+      const tuftCloud = field;
+      const farSoftness = smoothstep(12, 74, viewDist);
+      // Trampled foreground shows soil and individual grass. Bring the
+      // malachite in gradually on high ground and distant wooded meadows.
+      const grassLight = grass.albedo.g.mul(7.39).add(.096);
+      const meadow = mix(vec3(.064,.091,.027), vec3(.194,.233,.081),
+        smoothstep(.21,.78,macro.mul(.59).add(field.mul(.41))));
+      const alpine = smoothstep(8.6,22,h).mul(.43).add(farSoftness.mul(.151));
+      const grassPigment = mix(meadow,vec3(.052,.168,.092),alpine)
+        .mul(grassLight).mul(.68).add(grass.albedo.mul(vec3(.891,1.031,.66))).toVar();
 
       // World flower sea washes synced with painted-meadows.js
-      const speciesField = tslNoise2(wp.xz.mul(0.017).add(vec2(11.3, -7.1)));
-      const patchDensity = tslNoise2(wp.xz.mul(0.031).add(vec2(-4.2, 15.8)));
+      const speciesField = terrainNoise(wp.xz.mul(0.017).add(vec2(11.3, -7.1)));
+      const patchDensity = terrainNoise(wp.xz.mul(0.031).add(vec2(-4.2, 15.8)));
       const seaA = float(1.0).sub(smoothstep(0.45, 1.08, length(wp.xz.sub(vec2(-112.0, 886.0)).div(vec2(158.0, 112.0)))));
       const seaB = float(1.0).sub(smoothstep(0.45, 1.08, length(wp.xz.sub(vec2(425.0, 945.0)).div(vec2(132.0, 96.0)))));
       const seaC = float(1.0).sub(smoothstep(0.45, 1.08, length(wp.xz.sub(vec2(2820.0, 945.0)).div(vec2(145.0, 102.0)))));
       const grandSeaMask = max(seaA, max(seaB, seaC));
 
-      const softBloomCluster = tslNoise2(wp.xz.mul(0.11).add(vec2(-9.4, 6.2))).mul(0.62).add(tuftCloud.mul(0.38));
+      const softBloomCluster = terrainNoise(wp.xz.mul(0.11).add(vec2(-9.4, 6.2))).mul(0.62).add(tuftCloud.mul(0.38));
       const flowerPresence = max(smoothstep(0.44, 0.76, patchDensity), grandSeaMask.mul(0.95));
       const flowerSpeck = smoothstep(float(0.46).sub(grandSeaMask.mul(0.22)), float(0.80).sub(grandSeaMask.mul(0.14)), softBloomCluster)
         .mul(flowerPresence)
         .mul(smoothstep(0.82, 2.3, h))
-        .mul(float(1.0).sub(smoothstep(0.28, 0.50, slope)));
+        .mul(float(1.0).sub(smoothstep(0.28, 0.50, grade)));
 
       const gambogeDab = vec3(0.50, 0.37, 0.12);
       const clamWhiteDab = vec3(0.47, 0.45, 0.36);
@@ -151,73 +154,72 @@ export function applySongMountainTSL(material, { timeUniform = null, isEarth = f
         gambogeDab,
         select(speciesField.lessThan(0.62), clamWhiteDab, select(speciesField.lessThan(0.86), indigoDab, rougeDab)),
       );
-      const washStrength = mix(0.22, 0.42, farSoftness).add(grandSeaMask.mul(0.34));
-      grassPigment.assign(mix(grassPigment, flowerTint, clamp(flowerSpeck.mul(washStrength), 0.0, 0.64)));
-
-      // Slope ochre
-      grassPigment.assign(mix(grassPigment, vec3(0.35, 0.25, 0.125), smoothstep(0.30, 0.60, slope).mul(0.44)));
-
-      const earthPigment = mix(mix(wetSilt, ochreSand, shoreT), grassPigment, meadowT)
-        .mul(float(0.90).add(sweepStroke.mul(0.14)).add(mossGrain.mul(0.06)));
-
-      // 远景平远青霭渐融（远洲与远岸低坡随距离柔和淡化对比，与江水烟波自然衔接，杜绝远岛生硬剪纸感）
-      const aerialDist = smoothstep(340.0, 1950.0, viewDist);
-      const riverShoreMist = exp(max(0.0, h).div(-7.5)).mul(0.32);
-      const aerialWash = clamp(aerialDist.mul(float(0.34).add(riverShoreMist)), 0.0, 0.56).mul(mix(1.0, 0.35, uNightFactor));
-      const earthHazeCol = mix(uMistColor, uFogColor, 0.52);
-      const shadedEarth = mix(diffuseColor.rgb, earthPigment, 0.84);
-      return mix(shadedEarth, earthHazeCol, aerialWash);
+      const washStrength = mix(.018, .19, farSoftness).add(grandSeaMask.mul(.195).mul(farSoftness));
+      grassPigment.assign(mix(grassPigment, flowerTint, flowerSpeck.mul(washStrength)));
+      const silt = gravel.albedo.mul(vec3(1.176,1.128,.984))
+        .mul(mix(.58, 1.38, smoothstep(.12, 1.16, h)));
+      const loam = mix(grassPigment, silt, soilMix)
+        .mul(mix(.68, 1.18, smoothstep(.02, .93, field)));
+      const haze = smoothstep(325, 1930, viewDist).mul(.41).mul(mix(1, .29, uNightFactor));
+      const footpath=wellSkirt?mix(loam,gravel.albedo.mul(vec3(1.154,1.026,.839)),worn.mul(.72)):loam;
+      return mix(footpath, mix(uMistColor, uFogColor, .52), haze);
     });
   } else {
-    // Five-tier Northern Song Blue-Green Mineral Mountain Pigments + 披麻皴 / 斧劈皴 + 金碧山脊 + 山腰烟岚
+    // Keep one continuous bedding coordinate across faces. The broad
+    // mineral wash survives the mip transition to distant ridges.
+    const wp = positionWorld;
+    const n = normalWorldGeometry;
+    const h = max(0, wp.y);
+    const viewDist = length(cameraPosition.sub(wp));
+    const terrainUV = wp.xz.add(h.mul(vec2(.39, -.18)));
+    const basin = terrainNoise(terrainUV.mul(.0067));
+    const spurs = terrainNoise(terrainUV.mul(.038));
+    const grain = terrainNoise(terrainUV.mul(.186));
+    const twist = spurs.sub(.5).mul(3.8).add(grain.sub(.5).mul(.55));
+    const bedding = wp.y.add(wp.x.mul(.085)).sub(wp.z.mul(.14)).add(twist);
+    const front = scan('marble_cliff_06', vec2(wp.x.add(twist), bedding).div(vec2(21, 36)));
+    const side = scan('marble_cliff_06', vec2(wp.z.sub(twist), bedding).div(vec2(24, 33)));
+    const escarpment = smoothstep(.28, .83, abs(n.x).div(max(.01, abs(n.x).add(abs(n.z)))));
+    const ledge = scan('aerial_rocks_02', vec2(wp.x,wp.z.negate()).add(vec2(twist,basin.mul(5))).div(33));
+    const rock = mix(front.albedo, side.albedo, escarpment);
+    const slope = float(1).sub(n.y);
+    const shelf = smoothstep(.16, .49, slope.add(spurs.sub(.5).mul(.37))
+      .add(grain.sub(.5).mul(.12)).add(rock.g.sub(.17).mul(.21)));
+    const coast = float(1).sub(smoothstep(.46, 3.25, wp.y.add(spurs.mul(1.5))));
+    const cliff = shelf.mul(float(1).sub(coast));
+    const reliefXY = mix(vec3(front.xy, 0), vec3(0, side.xy.y, side.xy.x), escarpment);
+    const far = smoothstep(62, 560, viewDist);
+    const delta = mix(horizontalGradient(ledge.xy).mul(.93), reliefXY.mul(1.07), cliff);
+    target.normalNode = surfaceNormal(delta.mul(mix(1,.36,far)));
+    target.roughnessNode = surfaceRoughness(mix(ledge.roughness,
+      mix(front.roughness, side.roughness, escarpment), cliff), coast.mul(.41));
+
     target.postDiffuseColorNode = Fn(() => {
-      const nW = normalize(normalWorldGeometry);
-      const wp = positionWorld;
-      const h = max(0.0, wp.y);
-      const slope = float(1.0).sub(clamp(nW.y, 0.0, 1.0));
-      const viewDist = length(cameraPosition.sub(wp));
-
-      const macroVar = tslNoise2(wp.xz.mul(0.0042));
-      const midVar = tslNoise2(wp.xz.mul(0.020).add(vec2(h.mul(0.008), h.mul(-0.006))));
-      const grain = tslNoise2(wp.xz.mul(0.16).add(vec2(h.mul(0.05), h.mul(0.05))));
-
-      const ridgeFlow = wp.x.mul(0.072).add(wp.z.mul(0.064)).add(midVar.mul(3.2)).sub(h.mul(0.014));
-      const pima = sin(ridgeFlow).mul(0.5).add(0.5);
-      const pimaFine = sin(wp.x.mul(0.19).sub(wp.z.mul(0.16)).add(midVar.mul(4.5)).sub(h.mul(0.022))).mul(0.5).add(0.5);
-      const fupiPhase = wp.x.mul(0.135).sub(wp.z.mul(0.115)).add(grain.mul(1.35)).add(h.mul(0.020));
-      const fupi = pow(sin(fupiPhase).mul(0.5).add(0.5), 4.5).mul(smoothstep(0.30, 0.62, slope));
-      const crevice = float(1.0).sub(smoothstep(0.03, 0.24, pima)).mul(0.34).add(float(1.0).sub(smoothstep(0.02, 0.22, pimaFine)).mul(0.22))
-        .mul(smoothstep(0.20, 0.50, slope)).add(fupi.mul(0.38));
-
-      const ochreFoot = vec3(0.465, 0.312, 0.126);
-      const sapGreen = vec3(0.128, 0.276, 0.102);
-      const malachite = vec3(0.052, 0.262, 0.152);
-      const azurite = vec3(0.022, 0.172, 0.288);
-      const deepAzurite = vec3(0.012, 0.074, 0.198);
-      const inkCrevice = vec3(0.014, 0.032, 0.030);
-
-      const footToGreen = smoothstep(1.2, float(22.0).add(macroVar.mul(14.0)), h);
-      const greenToJade = smoothstep(18.0, float(76.0).add(macroVar.mul(28.0)), h).mul(0.74).add(smoothstep(0.16, 0.42, slope).mul(0.36));
-      const jadeToBlue = smoothstep(56.0, float(142.0).add(macroVar.mul(22.0)), h).mul(0.64).add(smoothstep(0.28, 0.56, slope).mul(0.62));
-      const blueToCrown = smoothstep(122.0, 235.0, h).mul(0.74)
-        .add(smoothstep(0.44, 0.74, slope).mul(smoothstep(48.0, 130.0, h)).mul(0.52));
-
-      const sunAspect = clamp(nW.x.mul(-0.58).add(nW.z.mul(0.42)), -1.0, 1.0);
-      const p0 = mix(ochreFoot, sapGreen, clamp(footToGreen.sub(sunAspect.mul(0.12)), 0.0, 1.0));
-      const p1 = mix(p0, malachite, clamp(greenToJade, 0.0, 1.0));
-      const p2 = mix(p1, azurite, clamp(jadeToBlue.sub(sunAspect.mul(0.10)), 0.0, 1.0));
-      const pigment = mix(p2, deepAzurite, clamp(blueToCrown, 0.0, 1.0)).toVar();
-
-      const wetEdge = float(1.0).sub(smoothstep(-0.15, 2.2, wp.y));
-      pigment.assign(mix(pigment, vec3(0.24, 0.20, 0.115), wetEdge.mul(0.55)));
-      pigment.assign(mix(pigment, inkCrevice, clamp(crevice.mul(0.42), 0.0, 0.44)));
-      pigment.mulAssign(float(0.92).add(grain.mul(0.14)).add(pima.mul(0.06)));
-
-      const vLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-      const paleHint = smoothstep(0.36, 0.62, vLum).mul(smoothstep(450.0, 1400.0, viewDist));
-      pigment.assign(mix(pigment, vec3(0.17, 0.30, 0.29), paleHint.mul(0.55)));
-
-      return mix(pigment, pigment.mul(vec3(0.76).add(diffuseColor.rgb.mul(0.48))), 0.30);
+      const wash = basin.mul(.482).add(spurs.mul(.348)).add(grain.mul(.17));
+      // A summit's local height sets the hue. Gentle slopes retain turf and
+      // soil even if they belong to a short, blue-capped foothill.
+      const pigment = attribute('color','vec3');
+      const cap = smoothstep(.022,.201,pigment.b.sub(pigment.g.mul(.781))
+        .add(spurs.sub(.5).mul(.096)));
+      const shoulder = smoothstep(.094,.271,pigment.g.sub(pigment.r.mul(.48)));
+      const exposed = smoothstep(8,54,h.add(basin.sub(.5).mul(21)).add(spurs.mul(7)));
+      const shelfRock = mix(vec3(.214,.151,.092),vec3(.093,.227,.175),shoulder);
+      const strata = mix(shelfRock,vec3(.037,.14,.268),cap.mul(.28).add(cap.mul(exposed).mul(.72)));
+      const slate = mix(strata,pigment,exposed.mul(.318).add(.303));
+      const quartz = smoothstep(.296,.657,rock.g.add(grain.mul(.223)).add(basin.mul(.108)));
+      const stone = mix(slate,vec3(.327,.324,.266),quartz.mul(.396));
+      const lightness = smoothstep(.018,.386,rock.g);
+      const bedrock = stone.mul(mix(.633,1.486,lightness));
+      const grass = mix(vec3(.023,.087,.05),vec3(.166,.289,.119),smoothstep(.162,.873,wash));
+      const alpine = mix(grass,pigment,shoulder.mul(.206).add(cap.mul(.328)).mul(exposed));
+      const moss = mix(alpine,vec3(.202,.172,.102),smoothstep(.068,.154,ledge.albedo.b).mul(.242));
+      const gravel = mix(.711,1.311,smoothstep(.024,.218,ledge.albedo.g));
+      const bank = mix(moss,vec3(.286,.195,.093),coast).mul(gravel);
+      const rockCover = max(cliff,cap.mul(.61).mul(exposed));
+      const colour = mix(bank,bedrock,rockCover)
+        .mul(wash.mul(.654).add(.671)).mul(attribute('ridgeLight','float'));
+      const aerial = smoothstep(170,1240,viewDist).mul(exp(h.div(-57)).mul(.136).add(.049));
+      return mix(colour,vec3(.241,.387,.4),aerial);
     });
 
     // Sunlit Jinbi gold ridge accent + drifting mountain waist cloud & water-edge morning mist!
@@ -229,11 +231,11 @@ export function applySongMountainTSL(material, { timeUniform = null, isEarth = f
       const slope = float(1.0).sub(clamp(nW.y, 0.0, 1.0));
       const dayStrength = clamp(float(1.0).sub(uNightFactor), 0.0, 1.0);
       const goldMask = pow(sunFace, 2.4).mul(smoothstep(0.20, 0.48, slope)).mul(smoothstep(28.0, 130.0, wp.y)).mul(dayStrength);
-      const goldGlow = vec3(0.62, 0.44, 0.15).mul(goldMask).mul(0.16);
+      const goldGlow = vec3(.62, .44, .21).mul(goldMask).mul(.041);
 
       const drift = uSongTime.mul(0.012);
-      const cloudWave = tslNoise2(wp.xz.mul(0.0022).add(vec2(drift, drift.mul(-0.4)))).mul(0.65)
-        .add(tslNoise2(wp.xz.mul(0.0058).sub(vec2(drift.mul(0.7), 0.0))).mul(0.35));
+      const cloudWave = terrainNoise(wp.xz.mul(0.0022).add(vec2(drift, drift.mul(-0.4)))).mul(0.65)
+        .add(terrainNoise(wp.xz.mul(0.0058).sub(vec2(drift.mul(0.7), 0.0))).mul(0.35));
       const waistCenter = float(48.0).add(cloudWave.mul(36.0));
       const waistArg = wp.y.sub(waistCenter).div(26.0);
       const waistBand = exp(waistArg.mul(waistArg).negate());
@@ -246,13 +248,35 @@ export function applySongMountainTSL(material, { timeUniform = null, isEarth = f
         0.0,
         0.52,
       ).mul(mix(1.0, 0.24, uNightFactor));
-      const layeredMistTint = mix(uMistColor, uFogColor, smoothstep(700.0, 2200.0, viewDist).mul(0.55));
-
-      return goldGlow.add(layeredMistTint.mul(mistAmount.mul(0.68)));
+      const layeredMistTint = mix(uMistColor, uFogColor, smoothstep(817,2380,viewDist).mul(.727));
+      const skyFill = vec3(.014,.027,.037).mul(dayStrength).mul(float(1).sub(sunFace))
+        .mul(smoothstep(30,301,viewDist)).mul(.926);
+      return goldGlow.add(layeredMistTint.mul(mistAmount.mul(.633))).add(skyFill);
     })();
   }
 
   return target;
+}
+
+// The same joints continue across box/ribbon boundaries and large merged
+// batches. Darker patches lie between traffic-polished stones after rain.
+export function createCityFlagstoneMaterial() {
+  const mat = new SongStandardNodeMaterial({ snowProfile:'street', metalness: 0 });
+  mat.name = 'capital-worn-bluestone';
+  mat.sharedSurface = true;
+  const p = vec2(positionWorld.x, positionWorld.z.negate());
+  const joint = scan('cobblestone_floor_03', p.div(vec2(5.2, 2.65)));
+  const clay = tslNoise2(p.mul(vec2(.23, .36))).mul(.63)
+    .add(tslNoise2(p.mul(.82)).mul(.37));
+  const wear = smoothstep(.15, .88, clay);
+  const pools = smoothstep(.24, .62, clay.add(joint.roughness.mul(.1)).sub(joint.albedo.g.mul(.52)));
+  const water = GLOBAL_WIND_UNIFORMS.uRainIntensity.mul(pools.mul(.72).add(.28));
+  const stone = joint.albedo.mul(mix(vec3(.83, .98, 1.08), vec3(1.46, 1.48, 1.37), wear));
+  mat.colorNode = stone.mul(float(1).sub(water.mul(.47)));
+  mat.roughnessNode = surfaceRoughness(joint.roughness.sub(wear.mul(.23)), water);
+  mat.normalNode = surfaceNormal(horizontalGradient(joint.xy.mul(vec2(.62, .94)))
+    .mul(float(1).sub(water.mul(.26))));
+  return mat;
 }
 
 const SONG_ROAD_MAT_CACHE = new Map();
@@ -278,9 +302,16 @@ export function createSongRoadTSLMaterial(kind = 'dirt') {
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
+  mat.snowProfile = 'road';
   mat.userData.isSongRoad = true;
   mat.userData.roadKind = kind;
   mat.userData.noCastShadow = true;
+
+  const grain = scan(isFlagstone?'cobblestone_floor_03':'grass_path_3',
+    vec2(positionWorld.x,positionWorld.z.negate()).div(isFlagstone?3.4:isGravel?1.76:2.2));
+  const rain=GLOBAL_WIND_UNIFORMS.uRainIntensity;
+  mat.normalNode=surfaceNormal(horizontalGradient(grain.xy).mul(isFlagstone?.44:1.13));
+  mat.roughnessNode=surfaceRoughness(grain.roughness.sub(.06),rain.mul(.87));
 
   const roadRgba = Fn(() => {
     const u = clamp(uv().x, 0.0, 1.0);
@@ -331,40 +362,23 @@ export function createSongRoadTSLMaterial(kind = 'dirt') {
       return vec4(mix(stoneCol, mortarCol, jointMask.mul(0.82)), alpha);
     }
 
-    if (isGravel) {
-      const gravelCut = float(0.032).add(edgeWarp.mul(0.072));
-      const alpha = select(edgeDist.lessThan(gravelCut), float(0.0), float(1.0));
-      const coarsePebble = tslNoise2(wp.mul(6.8));
-      const fineGrit = tslHash21(floor(wp.mul(17.5)));
-      const midPatch = tslNoise2(wp.mul(0.65));
-
-      const matrixSand = mix(vec3(0.37, 0.31, 0.21), vec3(0.45, 0.39, 0.28), midPatch);
-      const c1 = mix(matrixSand, vec3(0.44, 0.46, 0.43), smoothstep(0.38, 0.68, coarsePebble).mul(0.68));
-      const c2 = mix(c1, vec3(0.54, 0.52, 0.45), smoothstep(0.76, 0.94, fineGrit).mul(0.52));
-      const c3 = mix(c2, vec3(0.24, 0.24, 0.22), float(1.0).sub(smoothstep(0.04, 0.20, fineGrit)).mul(0.44));
-
-      const rL = u.sub(0.34).div(0.095);
-      const rR = u.sub(0.66).div(0.095);
-      const rut = clamp(exp(rL.mul(rL).negate()).add(exp(rR.mul(rR).negate())), 0.0, 1.0);
-      const c4 = mix(c3, vec3(0.33, 0.28, 0.20), rut.mul(0.26));
-      const verge = float(1.0).sub(smoothstep(gravelCut, gravelCut.add(0.12), edgeDist));
-      return vec4(mix(c4, vec3(0.18, 0.26, 0.15), verge.mul(0.46)), alpha);
-    }
-
-    const dirtCut = float(0.048).add(edgeWarp.mul(0.105));
-    const alpha = select(edgeDist.lessThan(dirtCut), float(0.0), float(1.0));
-    const soilMacro = tslNoise2(wp.mul(0.48));
-    const soilMid = tslNoise2(wp.mul(2.6));
-    const grit = tslHash21(floor(wp.mul(14.0)));
-    const c1 = mix(vec3(0.32, 0.24, 0.14), vec3(0.44, 0.34, 0.20), soilMacro.mul(0.65).add(soilMid.mul(0.35)));
-    const ctArg = u.sub(0.5).div(0.28);
-    const c2 = mix(c1, vec3(0.49, 0.39, 0.24), exp(ctArg.mul(ctArg).negate()).mul(0.46));
-    const c3 = mix(c2, vec3(0.55, 0.49, 0.37), smoothstep(0.82, 0.97, grit).mul(0.28));
-    const verge = float(1.0).sub(smoothstep(dirtCut, dirtCut.add(0.16), edgeDist));
-    return vec4(mix(c3, vec3(0.17, 0.25, 0.14), verge.mul(0.54)), alpha);
+    // Grit, paired wheel ruts and a broken grassy shoulder. Sample the
+    // scan in metres so neighbouring road meshes meet without a UV jump.
+    const dirtCut = edgeWarp.mul(.14).add(grain.albedo.r.mul(.105)).sub(.029);
+    const alpha = smoothstep(dirtCut,dirtCut.add(.031),edgeDist);
+    const wear = smoothstep(dirtCut,dirtCut.add(.14),edgeDist);
+    const swerve=sin(metersAlong.mul(.66)).mul(.01).add(edgeWarp.sub(.5).mul(.04));
+    const offset=abs(u.sub(.5).add(swerve)).sub(.203);
+    const tracks=float(1).sub(smoothstep(.012,.069,abs(offset)));
+    const pigment = isGravel ? vec3(1.25,1.53,2.11) : vec3(1.31,1.28,1.18);
+    const tread=grain.albedo.mul(pigment).mul(mix(1,.67,tracks))
+      .mul(mix(.67,1.31,tslNoise2(wp.mul(.46))));
+    const verge = mix(vec3(.043,.081,.027),vec3(.176,.20,.06),edgeWarp);
+    return vec4(mix(verge,tread,wear),alpha);
   })();
 
-  mat.colorNode = roadRgba.rgb;
+  const base = isFlagstone ? roadRgba.rgb.mul(grain.albedo.g.mul(2.24).add(.36)) : roadRgba.rgb;
+  mat.colorNode = base.mul(float(1).sub(rain.mul(.41)));
   mat.opacityNode = roadRgba.a;
   SONG_ROAD_MAT_CACHE.set(kind, mat);
   return mat;
@@ -373,50 +387,62 @@ export function createSongRoadTSLMaterial(kind = 'dirt') {
 /**
  * Mirror Shallow Rice Paddy Material (TSL)
  */
-export function createMirrorPaddyTSLMaterial(timeUniform = null) {
-  if (!timeUniform && SHARED_MIRROR_PADDY_MAT) return SHARED_MIRROR_PADDY_MAT;
+export function createMirrorPaddyTSLMaterial(timeUniform = null, shoots = null) {
+  const canCache = !timeUniform && !shoots;
+  if (canCache && SHARED_MIRROR_PADDY_MAT) return SHARED_MIRROR_PADDY_MAT;
   const uTime = timeUniform?.isNode ? timeUniform : SONG_TERRAIN_TIME_UNIFORM;
   const mat = new SongStandardNodeMaterial({
-    color: 0xffffff,
-    vertexColors: true,
-    roughness: 0.11,
-    metalness: 0.06,
-    side: THREE.DoubleSide,
+    vertexColors: true, roughness: .226, metalness: 0, side: THREE.DoubleSide,
   });
-  mat.userData.noCastShadow = true;
+  mat.name=shoots?'paddy-planted':'paddy-sky';
+  mat.userData.noCastShadow=true;
+  const wp=positionWorld.xz;
+  const wind=GLOBAL_WIND_UNIFORMS.uWindStrength;
+  const uneven=tslNoise2(wp.mul(.873)).mul(2.26);
+  const breeze=sin(dot(wp,vec2(.513,.479)).sub(uTime.mul(1.91)).add(uneven));
+  const glint=sin(dot(wp,vec2(12.71,-6.23)).sub(uTime.mul(2.932)).add(breeze).add(uneven));
+  const cross=sin(dot(wp,vec2(6.27,17.22)).add(uTime.mul(2.7)).sub(sin(wp.y.mul(3.86))).sub(uneven));
+  const gust=clamp(wind.mul(.019).add(.013),.013,.039);
+  const contact=surfaceWake(uTime);
+  const waves=vec2(glint.mul(.873).add(cross.mul(.356)),cross.mul(.547).sub(glint.mul(.339)))
+    .mul(gust).mul(breeze.mul(.41).add(.733)).add(contact);
+  mat.normalNode=surfaceNormal(horizontalGradient(waves));
 
-  mat.postDiffuseColorNode = Fn(() => {
-    const wp = positionWorld.xz;
-    const breeze = sin(wp.x.mul(0.38).add(wp.y.mul(0.29)).sub(uTime.mul(1.25))).mul(0.5).add(0.5);
-    const rippleFine = sin(wp.x.mul(2.15).sub(wp.y.mul(1.52)).add(uTime.mul(1.75)).add(sin(wp.y.mul(0.55)).mul(1.2))).mul(0.5).add(0.5);
-    const cloudPatch = sin(wp.x.mul(0.048).sub(wp.y.mul(0.039))).mul(cos(wp.x.mul(0.029).add(wp.y.mul(0.062)))).mul(0.5).add(0.5);
-    const siltNoise = sin(wp.x.mul(0.75).sub(wp.y.mul(0.62))).mul(cos(wp.x.mul(0.41).add(wp.y.mul(0.88)))).mul(0.5).add(0.5);
-    const handWarp = sin(wp.x.mul(0.22).add(wp.y.mul(0.17))).mul(0.85).add(cos(wp.y.mul(0.31).sub(wp.x.mul(0.14))).mul(0.55));
-    const rowShadow = sin(wp.x.mul(0.92).add(wp.y.mul(0.24)).mul(3.8).add(handWarp)).mul(0.5).add(0.5);
-    const organicPatch = sin(wp.x.mul(0.65).add(sin(wp.y.mul(0.52)).mul(1.4))).mul(0.5).add(0.5);
-    const shootReflection = smoothstep(0.24, 0.84, rowShadow.mul(0.58).add(organicPatch.mul(0.42)));
-
-    const cropStage = clamp(diffuseColor.r, 0.0, 1.0);
-    const centerDepth = clamp(diffuseColor.g, 0.0, 1.0);
-    const plotTint = clamp(diffuseColor.b, 0.0, 1.0);
-    const plantedMask = smoothstep(0.20, 0.34, cropStage);
-
-    const submergedMud = mix(vec3(0.21, 0.20, 0.13), vec3(0.27, 0.26, 0.17), siltNoise.mul(0.65).add(plotTint.mul(0.35)));
-    const skyReflect = mix(vec3(0.25, 0.40, 0.41), vec3(0.42, 0.54, 0.52), breeze.mul(0.46).add(cloudPatch.mul(0.38)))
-      .add(vec3(0.045, 0.055, 0.050).mul(smoothstep(0.68, 0.96, rippleFine)));
-    const waterSky = mix(submergedMud, skyReflect, float(0.56).add(centerDepth.mul(0.22)));
-    const youngShoot = mix(vec3(0.18, 0.39, 0.17), vec3(0.29, 0.50, 0.21), breeze.mul(0.50).add(cloudPatch.mul(0.28)));
-    const lushCrop = mix(vec3(0.22, 0.45, 0.16), vec3(0.42, 0.54, 0.20), cloudPatch.mul(0.60).add(breeze.mul(0.22)));
-    const shootTone = mix(youngShoot, lushCrop, smoothstep(0.56, 0.94, cropStage));
-    const cover = plantedMask.mul(mix(0.26, 0.68, cropStage.sub(0.20).div(0.80))).mul(float(0.50).add(shootReflection.mul(0.50)));
-    const paddyCol = mix(waterSky, shootTone, clamp(cover, 0.04, 0.72));
-
-    const wetShoreMud = mix(vec3(0.25, 0.23, 0.15), vec3(0.29, 0.33, 0.19), siltNoise);
-    const shoreBlend = smoothstep(0.0, 0.26, centerDepth.add(siltNoise.mul(0.08)));
-    return mix(wetShoreMud, paddyCol, shoreBlend);
+  mat.postDiffuseColorNode=Fn(()=>{
+    const eye=cameraPosition.sub(positionWorld);
+    const stage=clamp(diffuseColor.r,0,1);
+    const depth=clamp(diffuseColor.g,0,1);
+    const tint=clamp(diffuseColor.b,0,1);
+    const wet=smoothstep(.018,.611,depth);
+    const cloud=tslNoise2(wp.mul(.087)).mul(.69).add(breeze.mul(.068));
+    const dirt=scan('brown_mud_03',wp.div(1.87));
+    const grain=clamp(dirt.albedo.mul(vec3(6.31,8.02,8.76)),.039,.498);
+    const bottom=mix(grain.mul(vec3(.619,.65,.461)),vec3(.052,.063,.033),wet.mul(.739));
+    const mud=bottom.mul(mix(.778,1.181,tint));
+    const cosTheta=clamp(abs(normalize(eye).y).add(waves.x),0,1);
+    // Shallow translucent silt gives some broad scattering even straight down.
+    // At grazing angles the pale horizon takes over, disturbed by capillaries.
+    const fresnel=pow(float(1).sub(cosTheta),4.8).mul(.978).add(.022);
+    const facing=mix(.042,.297,depth).add(fresnel.mul(.843));
+    const horizon=reflectedSky(eye,waves,fresnel,cloud);
+    const foam=clamp(contact.y.mul(1.66).add(contact.x.mul(.83)),-.185,.225);
+    const fill=mix(mud,horizon,clamp(facing,0,1)).add(foam.mul(vec3(.494,.627,.651)));
+    const tintGreen=mix(vec3(.043,.089,.039),vec3(.111,.119,.029),smoothstep(.821,.981,stage));
+    if(!shoots)return fill;
+    // Intersect the reflected sightline with the foot, middle and crown
+    // heights. A separate tap toward the key light darkens the alluvial bed.
+    const loc=attribute('shoots','vec3');
+    const ray=normalize(eye).xz.negate().div(max(cosTheta,.19));
+    const sample=offset=>texture(shoots,loc.xy.add(offset.mul(loc.z))).r;
+    const foot=sample(vec2(0));
+    const stem=sample(ray.mul(.116).add(waves));
+    const tip=sample(ray.mul(.321).add(waves.mul(2.51)));
+    const sun=SONG_MOUNTAIN_LIGHT_UNIFORMS.uSunDir;
+    const shade=sample(sun.xz.mul(.257).div(max(abs(sun.y),.37)));
+    const amount=clamp(foot.mul(.734).add(shade.mul(.33)).add(stem.mul(.518)).add(tip.mul(.278)),0,.938);
+    return mix(fill,tintGreen,amount).mul(float(1).sub(foot.mul(.54)));
   });
-
-  if (!timeUniform) SHARED_MIRROR_PADDY_MAT = mat;
+  if(canCache)SHARED_MIRROR_PADDY_MAT=mat;
   return mat;
 }
 
@@ -429,23 +455,35 @@ export function createIrrigationCanalTSLMaterial(timeUniform = null) {
   const mat = new SongStandardNodeMaterial({
     color: 0xffffff,
     vertexColors: true,
-    roughness: 0.30,
-    metalness: 0.03,
+    roughness: .236,
+    metalness: 0,
     side: THREE.DoubleSide,
   });
+  mat.name='paddy-current';
   mat.userData.noCastShadow = true;
-
-  mat.postDiffuseColorNode = Fn(() => {
-    const wp = positionWorld.xz;
-    const flow = uTime.mul(1.85);
-    const wave1 = sin(wp.x.mul(1.45).add(wp.y.mul(1.15)).sub(flow)).mul(0.5).add(0.5);
-    const wave2 = cos(wp.x.mul(2.6).sub(wp.y.mul(2.1)).add(flow.mul(1.3))).mul(0.5).add(0.5);
-    const bankMask = clamp(diffuseColor.g, 0.0, 1.0);
-    const deepStream = vec3(0.11, 0.25, 0.24);
-    const litStream = vec3(0.20, 0.37, 0.35).add(vec3(0.04, 0.06, 0.05).mul(smoothstep(0.65, 0.96, wave1.mul(0.6).add(wave2.mul(0.4)))));
-    const bankMud = vec3(0.24, 0.26, 0.16);
-    const streamCol = mix(deepStream, litStream, float(0.45).add(wave1.mul(0.45)));
-    return mix(bankMud, streamCol, smoothstep(0.0, 0.30, bankMask));
+  const wp=positionWorld.xz;
+  const reach=attribute('color','vec3');
+  const d=reach.r.mul(1024);
+  const wet=reach.g;
+  const current=d.mul(14.28).sub(uTime.mul(2.74));
+  const eddy=sin(d.mul(3.4).add(reach.b.mul(10.8)).sub(uTime.mul(1.65)));
+  const ripple=sin(current.add(eddy.mul(.89)).add(pow(abs(reach.b.sub(.5)),2).mul(12)));
+  const swell=sin(dot(wp,vec2(5.11,7.75)).add(uTime.mul(1.27)));
+  const runnel=sin(dot(wp,vec2(-9.62,17.64)).sub(uTime.mul(1.953)).add(swell));
+  const waves=vec2(ripple.add(runnel.mul(.51)),swell.mul(.61).sub(ripple.mul(.714))).mul(.023);
+  mat.normalNode=surfaceNormal(horizontalGradient(waves));
+  mat.postDiffuseColorNode=Fn(()=>{
+    const eye=normalize(cameraPosition.sub(positionWorld));
+    const view=clamp(abs(eye.y).add(waves.y),0,1);
+    const fresnel=pow(float(1).sub(view),4.68).mul(.969).add(.031);
+    const silt=scan('brown_mud_03',wp.mul(.674).add(waves.mul(.516)));
+    const sand=clamp(silt.albedo.mul(vec3(4.78,5.9,6.81)),.018,.253);
+    const water=mix(vec3(.073,.078,.047),vec3(.047,.099,.082),wet);
+    const bed=mix(sand,water,mix(.304,.778,wet));
+    const sky=mix(vec3(.248,.356,.393),vec3(.586,.546,.454),fresnel.add(swell.mul(.096)));
+    const dark=smoothstep(.151,.756,wet);
+    const reflection=clamp(fresnel.mul(.89).add(.133).add(ripple.mul(.025)),0,.911);
+    return mix(bed,sky,reflection.mul(mix(.28,1,dark))).mul(mix(.561,1,dark));
   });
 
   if (!timeUniform) SHARED_IRRIGATION_CANAL_MAT = mat;
@@ -457,68 +495,49 @@ export function createIrrigationCanalTSLMaterial(timeUniform = null) {
 // `positionLocal` with zero matrix inversion needed!
 // ============================================================================
 
-/**
- * Bianliang Alpha-Cutout Trees (broadleaf / willow / ginkgo) with un-flipped
- * spherical `normalViewGeometry` (zero dark backfaces!) + wind sway.
- */
-export function createBianliangFoliageTSLMaterial(map, alphaTest, roughness, swayFlex = 1.0) {
-  const mat = new THREE.MeshStandardNodeMaterial({
-    map,
-    alphaTest,
-    roughness,
-    metalness: 0.01,
-    side: THREE.DoubleSide,
+/** Riverbank atlas. Blueprints place the petiole 5% above each tile base. */
+export function createBianliangFoliageTSLMaterial(map, alphaTest=.315, roughness=.86, swayFlex=1) {
+  const mat = new SongStandardNodeMaterial({
+    snowProfile:'leaves',
+    map, alphaTest, roughness, vertexColors:true, side:THREE.DoubleSide,
   });
-  // Preserve fluffy spherical normals on BOTH front & back sides of foliage cards!
+  const culm = uv().x.lessThan(0);
+  mat.maskNode=visibleShoot;
+  if (map) mat.colorNode = select(culm, vec4(1), texture(map,uv()));
   mat.normalNode = normalViewGeometry;
-  // 树冠叶片逆光次表面透绿/透金辉光（模拟日光穿透宋画银杏、垂柳与春花的温润透叶质感，告别僵硬不透光绿纸板！）
-  mat.emissiveNode = Fn(() => {
-    const NdotV = clamp(dot(normalViewGeometry, positionViewDirection), 0.0, 1.0);
-    const rim = pow(float(1.0).sub(NdotV), 2.0);
-    const topSun = smoothstep(0.0, 1.0, positionGeometry.y.div(5.2));
-    return diffuseColor.rgb.mul(vec3(0.32, 0.30, 0.16)).mul(float(0.14).add(rim.mul(0.36))).mul(float(0.60).add(topSun.mul(0.45)));
-  })();
-
-  const uWindTime = GLOBAL_WIND_UNIFORMS.uWindTime;
-  const uWindStrength = GLOBAL_WIND_UNIFORMS.uWindStrength;
-  const uWindDir = GLOBAL_WIND_UNIFORMS.uWindDir;
-  const flex = float(swayFlex);
-
+  mat.alphaTestNode = mix(float(alphaTest), float(.112),
+    smoothstep(17,136,length(cameraPosition.sub(positionWorld))));
+  mat.emissiveNode = diffuseColor.rgb.mul(vec3(.042,.043,.026));
+  const { uWindDir, uWindTime, uWindStrength } = GLOBAL_WIND_UNIFORMS;
   mat.positionNode = Fn(() => {
-    const hBase = clamp(positionGeometry.y.sub(1.2).div(4.8), 0.0, 1.35);
-    const hFac = hBase.mul(hBase);
-    const wDir = normalize(uWindDir);
-    const wp = positionLocal;
-    const spatialPhase = dot(wp.xz, wDir).mul(0.045).add(wp.x.mul(0.018)).sub(wp.z.mul(0.022));
-    const gust = float(0.55).add(sin(uWindTime.mul(0.95).sub(spatialPhase)).mul(0.45));
-    const flutter = sin(uWindTime.mul(2.8).add(positionGeometry.x.mul(2.1)).add(positionGeometry.z.mul(1.9)).add(spatialPhase.mul(2.5)));
-    const lean = uWindStrength.mul(flex).mul(hFac).mul(float(0.48).add(gust.mul(0.52)));
-    const dx = wDir.x.mul(lean).add(flutter.mul(0.14).mul(uWindStrength).mul(flex).mul(hFac));
-    const dz = wDir.y.mul(lean).add(flutter.mul(0.11).mul(uWindStrength).mul(flex).mul(hFac));
-    const dy = abs(lean).mul(-0.18);
-    return positionLocal.add(vec3(dx, dy, dz));
+    const tip = max(0,fract(uv().y.mul(2)).sub(.05));
+    const willow = uv().x.lessThan(.5).and(uv().y.lessThan(.5));
+    const strength = select(willow, float(.328), float(.073)).mul(swayFlex);
+    const phase = dot(positionLocal.xz, uWindDir).mul(.446).add(positionGeometry.y.mul(.82));
+    const gust = sin(phase.sub(uWindTime.mul(1.32))).mul(.61).add(.56);
+    const flicker = sin(uWindTime.mul(3.51).add(phase.mul(2.17))).mul(.23);
+    const bend = tip.mul(tip).mul(strength).mul(uWindStrength).mul(gust.add(flicker));
+    return positionLocal.add(vec3(uWindDir.x.mul(bend), abs(bend).mul(-.12), uWindDir.y.mul(bend)));
   })();
-
   return mat;
 }
 
 /**
  * Bianliang Floating Lotus Pad / Blossom Bobbing Wind Material
  */
-export function createLotusBobTSLMaterial({ color = 0x3b7a48, roughness = 0.62, side = THREE.DoubleSide, bobScale = 1.0 } = {}) {
-  const mat = new THREE.MeshStandardNodeMaterial({ color, roughness, side });
-  const uWindTime = GLOBAL_WIND_UNIFORMS.uWindTime;
-  const uWindStrength = GLOBAL_WIND_UNIFORMS.uWindStrength;
-  const bScale = float(bobScale);
-
-  mat.positionNode = Fn(() => {
-    const lPh = positionLocal.x.mul(0.45).add(positionLocal.z.mul(0.38));
-    const wAmp = float(0.015).add(uWindStrength.mul(0.065)).mul(bScale);
-    const dy = sin(uWindTime.mul(1.9).add(lPh)).mul(wAmp)
-      .add(cos(uWindTime.mul(2.4).add(lPh)).mul(positionGeometry.x).mul(wAmp).mul(1.8));
-    return positionLocal.add(vec3(0.0, dy, 0.0));
+export function createLotusBobTSLMaterial({color=0xffffff,roughness=.62}={}){
+  const mat=new THREE.MeshStandardNodeMaterial({color,roughness,side:THREE.DoubleSide,vertexColors:true});
+  const {uWindTime,uWindStrength,uWindDir}=GLOBAL_WIND_UNIFORMS;
+  mat.positionNode=Fn(()=>{
+    const p=positionLocal;
+    const phase=p.x.mul(.56).add(p.z.mul(.72)).sub(uWindTime.mul(1.51));
+    const wind=clamp(uWindStrength,0,1);
+    const tip=clamp(positionGeometry.y.mul(1.95),0,1);
+    const drift=cos(phase.mul(.74)).mul(.043).mul(wind).mul(tip);
+    const lift=sin(phase).mul(wind.mul(.006).add(.003)).mul(
+      smoothstep(-.041,.015,positionGeometry.y));
+    return p.add(vec3(uWindDir.x.mul(drift),lift,uWindDir.y.mul(drift)));
   })();
-
   return mat;
 }
 
@@ -550,12 +569,14 @@ export function makeWorldTreeWindPositionNode() {
 export function createWoodlandWindTSLMaterial({ swayAmp = 0.085, roughness = 0.92, side = THREE.DoubleSide } = {}) {
   const key = `${swayAmp.toFixed(3)}|${roughness.toFixed(2)}|${side}`;
   if (WOODLAND_WIND_MAT_CACHE.has(key)) return WOODLAND_WIND_MAT_CACHE.get(key);
-  const mat = new THREE.MeshStandardNodeMaterial({
+  const mat = new SongStandardNodeMaterial({
+    snowProfile:'leaves',
     color: 0xffffff,
     vertexColors: true,
     roughness,
     side,
   });
+  mat.maskNode=visibleShoot;
   // 山林林冠日光次表面透叶微光
   mat.emissiveNode = Fn(() => {
     const NdotV = clamp(dot(normalViewGeometry, positionViewDirection), 0.0, 1.0);
@@ -591,6 +612,7 @@ export function createWoodlandWindTSLMaterial({ swayAmp = 0.085, roughness = 0.9
  */
 export function createPaintedMeadowTSLMaterial(playerWakeUniform, { softFocus = false } = {}) {
   const mat = new SongStandardNodeMaterial({
+    snowProfile:'leaves',
     color: 0xffffff,
     vertexColors: true,
     roughness: softFocus ? 0.95 : 0.88,
@@ -661,7 +683,8 @@ export function createCropWindTSLMaterial(timeUniform = null, { ampX = 0.075, am
   const canCache = !timeUniform;
   const key = canCache ? `${ampX.toFixed(3)}|${ampZ.toFixed(3)}|${minY.toFixed(2)}|${maxY.toFixed(2)}|${roughness.toFixed(2)}` : '';
   if (canCache && CROP_WIND_MAT_CACHE.has(key)) return CROP_WIND_MAT_CACHE.get(key);
-  const mat = new THREE.MeshStandardNodeMaterial({
+  const mat = new SongStandardNodeMaterial({
+    snowProfile:'leaves',
     color: 0xffffff,
     vertexColors: true,
     roughness,
@@ -686,12 +709,14 @@ export function createCropWindTSLMaterial(timeUniform = null, { ampX = 0.075, am
 
 export function createSimpleBambooWindTSLMaterial() {
   if (SIMPLE_BAMBOO_WIND_MAT) return SIMPLE_BAMBOO_WIND_MAT;
-  const mat = new THREE.MeshStandardNodeMaterial({
+  const mat = new SongStandardNodeMaterial({
+    snowProfile:'leaves',
     color: 0xffffff,
     vertexColors: true,
     roughness: 0.82,
     side: THREE.DoubleSide,
   });
+  mat.maskNode=visibleShoot;
   const uTime = GLOBAL_WIND_UNIFORMS.uWindTime;
   const uWindStr = GLOBAL_WIND_UNIFORMS.uWindStrength;
 
@@ -708,11 +733,13 @@ export function createSimpleBambooWindTSLMaterial() {
 
 export function createVillagePlantWindTSLMaterial() {
   if (VILLAGE_PLANT_WIND_MAT) return VILLAGE_PLANT_WIND_MAT;
-  const mat = new THREE.MeshStandardNodeMaterial({
+  const mat = new SongStandardNodeMaterial({
+    snowProfile:'leaves',
     vertexColors: true,
     roughness: 1.0,
     side: THREE.DoubleSide,
   });
+  mat.maskNode=visibleShoot;
   const uTime = GLOBAL_WIND_UNIFORMS.uWindTime;
   const uWindStr = GLOBAL_WIND_UNIFORMS.uWindStrength;
 
@@ -737,6 +764,7 @@ export function createVillagePlantWindTSLMaterial() {
 export function createWaterfrontFloraTSLMaterial() {
   if (WATERFRONT_FLORA_MAT) return WATERFRONT_FLORA_MAT;
   const mat = new SongStandardNodeMaterial({
+    snowProfile:'leaves',
     color: 0xffffff,
     vertexColors: true,
     roughness: 0.82,

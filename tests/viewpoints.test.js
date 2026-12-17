@@ -18,6 +18,16 @@ test('取景点标记随自由模式显隐，进入范围只触发一次', () =>
   assert.equal(bridge.found, true);
   viewpoints.update(.016, bridge.position, item => entered.push(item.id));
   assert.deepEqual(entered, ['bridge'], '同一取景点不应重复触发');
+  viewpoints.setVisible(true, false);
+  viewpoints.update(.016, bridge.position, item => entered.push(item.id));
+  assert.equal(viewpoints.group.visible, false);
+  assert.equal(bridge.found, true);
+  viewpoints.setVisible(true);
+  viewpoints.update(.016, bridge.position, item => entered.push(item.id));
+  assert.deepEqual(entered, ['bridge'], '收起再打开界面不重复奖励');
+  assert.equal(bridge.ring.visible, true);
+  viewpoints.update(.016, [bridge.position[0],bridge.position[1]+180,bridge.position[2]]);
+  assert.equal(bridge.ring.visible, false, '高空俯瞰时不绘制地面取景标记');
   viewpoints.setVisible(false);
   assert.equal(viewpoints.group.visible, false);
   assert.equal(bridge.found, false, '退出自由模式后应重置');

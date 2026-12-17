@@ -23,6 +23,23 @@ function topHeight(object,x,z){
   return hit.point.y;
 }
 
+test('翠微湖实体地形收在石岸内侧，桥外及湖心岛一周不露泥滩',()=>{
+  const {bank}=world.countyTown.cuiwei.survey;
+  const {groundAt}=landscape;
+  for(const p of bank){
+    for(const d of [.129,.44,.98,1.76]){
+      const x=p.x-p.nx*d,z=p.z-p.nz*d;
+      assert.ok(groundAt(x,z)<-.07,[x,z]);
+    }
+  }
+  for(let i=0;i<256;i++){
+    const t=i*Math.PI/128;
+    const x=104.2+7.391*Math.cos(t),z=931+8.984*Math.sin(t);
+    assert.ok(groundAt(x,z)<-.07,[x,z]);
+  }
+  assert.ok(world.countyTown.moat.verge.pockets>=12);
+});
+
 test('桥面通过两端引桥连续连接实际岸面和道路',()=>{
   const bridge=landscape.bridge;
   for(const entrance of bridge.entrances){

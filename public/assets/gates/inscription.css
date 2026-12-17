@@ -1,0 +1,188 @@
+@font-face {
+  font-family: RitualBrush;
+  src: url("./ritual-brush.woff2") format("woff2");
+  font-display: swap;
+}
+
+/* Reuse the location's second line at a gate. The seal and name make a
+   single generous hit target, even on touch screens with no key legend. */
+.teleport-prompt-btn:not([hidden]) + :is(.scroll-position, #bl-loc-sub) { display: none; }
+.teleport-prompt-btn:not([hidden]) {
+  display: flex; align-items: center; gap: .65em;
+  pointer-events: auto; cursor: pointer; border: 0;
+  padding: 0; min-height: 1.4em; white-space: nowrap;
+  background: transparent; color: #fff0bd;
+  font: 13px/1.4 "Microsoft YaHei", sans-serif; letter-spacing: .1em; text-shadow: inherit;
+}
+.teleport-prompt-btn::after {
+  content: ""; position: absolute; inset: -5px;
+}
+.teleport-prompt-btn:is(:hover,:focus-visible) {
+  color: white; text-decoration: underline; text-underline-offset: .3em;
+}
+.teleport-prompt-btn kbd {
+  font: 12px/1.15 system-ui, sans-serif; border: 1px solid #fffa;
+  padding: 0 .34em; border-radius: 3px; letter-spacing: normal;
+}
+body.touch-mode .teleport-prompt-btn kbd { display: none; }
+@media (pointer: coarse) { .teleport-prompt-btn kbd { display: none; } }
+
+.ritual-cloud-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 33;
+  overflow: hidden;
+  pointer-events: none;
+}
+.ritual-cloud-backdrop canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.ritual-cloud-backdrop:not(.is-volume) {
+  opacity: var(--cloud-alpha, 0);
+  background: #f2d4a0 url("/assets/gates/through-clouds.webp") center / cover no-repeat;
+}
+/* Soft sunlight even on a browser without a WebGPU compositor. */
+@media (prefers-reduced-motion: no-preference) {
+  /* Direct WebGL realm visits and late shader loads still have separate
+     low mist and sunlight. Keep the distant skyline locked to the camera. */
+  .ritual-cloud-backdrop:not(.is-volume)::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(ellipse 34% 22% at 12% 66%, #fff5da96, #f8d9ad5c 30%, transparent 73%),
+      radial-gradient(ellipse 28% 21% at 26% 77%, #f4dab361, #815c4830 47%, transparent 72%),
+      radial-gradient(ellipse 37% 18% at 78% 36%, #fff1ba80, #ffdf9647 41%, transparent 70%),
+      radial-gradient(ellipse 46% 25% at 91% 24%, #f8e1c650, #47637644 36%, transparent 69%);
+    transform-origin: 51% 43%;
+    animation: ritual-cloud-drift 2.8s ease-in-out infinite alternate;
+  }
+  @keyframes ritual-cloud-drift {
+    from { transform: scale(1.02); opacity: .48; }
+    48% { opacity: .98; }
+    to { transform: translate(-3%, 2%) scale(1.61); opacity: .58; }
+  }
+  .ritual-cloud-backdrop:not(.is-volume)::after {
+    content: "";
+    position: absolute;
+    inset: -55%;
+    transform: rotate(var(--cloud-sweep, 0deg));
+    background:
+      radial-gradient(ellipse 41% 4%, #fff9c688, #ffe3a329 47%, transparent 85%),
+      conic-gradient(from 34deg, transparent 0 12%, #ffd58270 14%, transparent 18% 35%, #ffe09a48 37%, transparent 39% 66%, #ffda8c45 70%, transparent 72%);
+    mask-image: radial-gradient(closest-side, #000, transparent);
+  }
+}
+
+/* A vertical place name on the outer margin keeps the flight path open. */
+.ritual-inscription {
+  position: fixed;
+  pointer-events: none;
+  z-index: 65;
+  right: calc(env(safe-area-inset-right, 0px) + clamp(26px, 7.6vw, 9em));
+  top: 49%;
+  transform: translateY(-50%);
+  display: grid;
+  grid-template-columns: .62em auto;
+  grid-template-rows: 1fr auto;
+  gap: .28em .22em;
+  justify-items: center;
+  isolation: isolate;
+  font: 400 clamp(29px, min(5.8vh, 4.1vw), 102px)/1 RitualBrush, Brush, BianBrush, KaiTi, STKaiti, serif;
+  color: #fff5d5;
+  opacity: 0;
+  will-change: opacity;
+}
+.ritual-inscription::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 50%;
+  right: -14vw;
+  width: max(42vw, 13em);
+  height: 108vh;
+  transform: translateY(-50%);
+  /* The first gradient draws stalled the compositor during takeoff.
+     This 160px tile keeps the feathering centred at 74% 50% at any aspect. */
+  background: url("./ink-wash.png") center / 100% 100% no-repeat;
+  pointer-events: none;
+}
+.ritual-dest-title, .ritual-seal {
+  box-sizing: border-box;
+  display: block;
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  white-space: nowrap;
+}
+.ritual-dest-title {
+  grid-area: 1 / 2 / 3 / 3;
+  font-weight: 400;
+  letter-spacing: .13em;
+  margin-bottom: -.13em;
+  text-shadow: 0 .025em .045em #1b190eb8, 0 0 .26em #0824299c;
+}
+.ritual-seal {
+  grid-area: 2 / 1;
+  color: #fff2ce;
+  font-size: .38em;
+  line-height: 1.35;
+  letter-spacing: .08em;
+  padding: .18em .015em .12em;
+  transform: rotate(-3deg);
+  border: 1px solid #e7ad75;
+  outline: 1px solid #8f3522;
+  background: #a03521;
+  border-radius: .06em .13em .08em .15em;
+  box-shadow: 0 .07em .28em #24130866;
+}
+.ritual-blade {
+  grid-area: 1 / 1;
+  align-self: stretch;
+  position: relative;
+  width: .62em;
+  margin-top: .10em;
+  color: #f9d995;
+  filter: drop-shadow(0 1px 2px #0b1f26);
+}
+.ritual-blade svg {
+  position: absolute;
+  width: 100%;
+  left: 0;
+  bottom: calc(100% - .92em);
+  stroke-width: 1.35;
+}
+.ritual-blade i {
+  position: absolute;
+  left: 50%;
+  top: .76em;
+  bottom: 0;
+  width: max(1px, .035em);
+  transform: translateX(-50%);
+  background: #f4d89870;
+}
+.ritual-blade i::before, .ritual-blade i::after {
+  content: "";
+  position: absolute;
+}
+.ritual-blade i::before {
+  inset: 0;
+  background: #ffe5a1;
+  box-shadow: 0 0 .12em #ffc863;
+  transform: scaleY(var(--ritual-travel));
+  transform-origin: top;
+}
+.ritual-blade i::after {
+  top: calc(var(--ritual-travel) * 100%);
+  left: 50%;
+  width: .15em;
+  height: .36em;
+  transform: translate(-50%,-50%);
+  clip-path: polygon(50% 0,64% 42%,100% 50%,64% 58%,50% 100%,36% 58%,0 50%,36% 42%);
+  background: #fffbd7;
+}
+@media (max-height: 440px) {
+  .ritual-inscription { font-size: clamp(22px, 7vh, 30px); right: calc(5vw + env(safe-area-inset-right, 0px)); }
+  .ritual-seal { font-size: .45em; }
+}

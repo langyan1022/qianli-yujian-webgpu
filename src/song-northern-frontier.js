@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { finishBuild } from './world/build-sections.js';
 import { worldToScrollX } from './scroll-world.js';
 import { buildSongFigure, buildAnimatedSongWalker, buildSongWaterBuffalo } from './song-creatures.js';
 import { loadRealSongCarriagePack, createSongCarriagePBRMaterial } from './instanced-morph-pipeline.js';
@@ -67,7 +68,11 @@ export const NORTHERN_TOWN_SPECS = Object.freeze([
   { id: 'haimen-tide-town', name: '海门望潮镇', cx: 8120, cz: -1585 },
 ]);
 
-export function createSongNorthernFrontier({
+export function createSongNorthernFrontier(options) {
+  return finishBuild(northSteps(options));
+}
+
+export function* northSteps({
   root: worldRoot,
   mats,
   boatMaterials,
@@ -220,6 +225,7 @@ export function createSongNorthernFrontier({
   function walkSurfaceYAt(wx, wz, { allowWater = false } = {}) {
     const rawG = groundAt(wx, wz);
     let bestY = allowWater ? rawG : Math.max(0.8, rawG);
+    bestY=Math.max(bestY,groundAt.roadTop?.(wx,wz)??-Infinity);
     if (rawG >= 1.2 && groundAt.isInPavedZone?.(wx, wz, 0.45)) {
       bestY = Math.max(bestY, rawG + 0.14);
     }
@@ -310,17 +316,21 @@ export function createSongNorthernFrontier({
         [0, yaw, 0],
       );
       if (i % 3 === 0) {
+        // Stop each run at the landing. A full slab centred on the last
+        // post would project 1.475 m into the crossing used by the carts.
+        const before=Math.min(1.475,t*dist+.34),after=Math.min(1.475,(1-t)*dist+.34);
+        const length=before+after,mid=(after-before)*.5;
         for (const side of [-1, 1]) {
           const rx = sx + nx * side * (width * 0.5 + 0.22);
           const rz = sz + nz * side * (width * 0.5 + 0.22);
-          addMesh(
-            staticGroup,
-            new THREE.BoxGeometry(0.36, 0.96, 2.95),
-            northMats.cliffAshlar,
-            [rx, sy + 0.34, rz],
-            [0, yaw, 0],
-          );
+          const mx=rx+Math.sin(yaw)*mid,mz=rz+nx*mid;
+          addMesh(staticGroup,new THREE.BoxGeometry(.36,.96,length),
+            northMats.cliffAshlar,[mx,sy+.34,mz],[0,yaw,0]);
           box(staticGroup, [0.46, 0.58, 0.46], [rx, sy + 0.92, rz], northMats.mountainStone);
+          groundAt.collisionGuard?.registerObstacle({x:mx,z:mz,width:.4,depth:length,yaw,
+            kind:'stair-rail',blocksRoad:false,ref:{userData:{hasPhysicalWalls:true}}});
+          colliders.push({type:'obb',tag:'stair-rail',cx:mx,cz:mz,hx:.23,hz:length*.5,cos:nx,sin:-nz,
+            minY:sy-.14,maxY:sy+1.21});
         }
       }
     }
@@ -340,19 +350,9 @@ export function createSongNorthernFrontier({
     const maxG = Math.max(gA, gB, gC, gD);
     const slopeDiff = maxG - minG;
     if (slopeDiff > 3.85) return false;
-    // 若位于山城缓坡过渡带，先筑实心青石垒坡高台基承托房屋四角，绝不悬空且彻底填实二台/三台坡沿空地！
-    if (slopeDiff > 1.15) {
-      const plinthH = slopeDiff + 1.35;
-      addBatteredBrickBlock(
-        staticGroup,
-        [7.4 * scale, plinthH, 6.4 * scale],
-        [x, maxG - plinthH * 0.5 + 0.08, z],
-        northMats.cliffAshlar,
-        { batterRatio: 0.90, uvTileMeters: 2.08 },
-      );
-      box(staticGroup, [7.2 * scale, 0.24, 6.2 * scale], [x, maxG + 0.08, z], northMats.slatePave);
-    }
-
+    // Both builders fit their own foundations to their final rotated
+    // footprints. A separate slab here survives a rejected lot and can
+    // cut through the next road or sit above the jittered entrance.
     const idx = seedCounter++;
     const hVar = Math.abs(Math.sin(x * 19.7 + z * 31.3 + idx * 7.1) * 43758.5453) % 1;
     const hVar2 = Math.abs(Math.sin(x * 41.3 - z * 17.9 + idx * 13.7) * 29431.7123) % 1;
@@ -1042,7 +1042,7 @@ export function createSongNorthernFrontier({
   }
 
   // 第一台：海门中央双四层「迎舶崇楼」+ 跨御街拱形天桥 + 四排密集 2F~3F 海贸市舶牙行、茶酒楼与货栈！
-  addPavedRoad([[cx - 92, -1478], [cx + 92, -1478]], 6.4);
+  addPavedRoad([[cx - 92, -1478], [cx + 92, -1478]], 8.7);
   addPavedRoad([[cx - 90, -1516], [cx + 90, -1516]], 5.6);
   addPavedRoad([[cx, -1448], [cx, -1542]], 6.6);
   {
@@ -1050,6 +1050,7 @@ export function createSongNorthernFrontier({
     const gE = groundAt(cx + 12.2, -1497);
     const baseHarborY = Math.max(gW, gE);
     const westHarborTower = buildSongGrandTower({
+      guard: groundAt.collisionGuard,
       parent: staticGroup,
       x: cx - 12.2,
       y: baseHarborY,
@@ -1066,6 +1067,7 @@ export function createSongNorthernFrontier({
       seed: 101,
     });
     const eastHarborTower = buildSongGrandTower({
+      guard: groundAt.collisionGuard,
       parent: staticGroup,
       x: cx + 12.2,
       y: baseHarborY,
@@ -1253,6 +1255,7 @@ export function createSongNorthernFrontier({
     }
   }
 
+  yield [0.18, '正在修造山城中段的街坊与酒楼'];
   // 2. 第一台与第二台交界：收分叠涩马面高崖石城台 + 雉堞压顶护栏 + 护坡山石 + 天街大石阶！
   for (let x = cx - 101; x <= cx + 99; x += 9.0) {
     if (Math.abs(x - cx) < 11.5) continue;
@@ -1311,7 +1314,7 @@ export function createSongNorthernFrontier({
     midStreet1.push([cx + xOff, -1586 + arch]);
     midStreet2.push([cx + xOff, -1622 + arch * 0.7]);
   }
-  addPavedRoad(midStreet1, 6.2);
+  addPavedRoad(midStreet1, 8.7);
   addPavedRoad(midStreet2, 5.6);
   addPavedRoad([[cx, -1564], [cx - 6, -1652]], 6.4);
 
@@ -1327,6 +1330,7 @@ export function createSongNorthernFrontier({
     const baseMidNorthY = Math.max(groundAt(cx - 16.0, -1630), groundAt(cx + 7.6, -1630));
 
     const towerSW = buildSongGrandTower({
+      guard: groundAt.collisionGuard,
       parent: staticGroup,
       x: cx - 14.2,
       y: baseMidSouthY,
@@ -1342,6 +1346,7 @@ export function createSongNorthernFrontier({
       seed: 201,
     });
     const towerSE = buildSongGrandTower({
+      guard: groundAt.collisionGuard,
       parent: staticGroup,
       x: cx + 10.2,
       y: baseMidSouthY,
@@ -1357,6 +1362,7 @@ export function createSongNorthernFrontier({
       seed: 202,
     });
     const towerNW = buildSongGrandTower({
+      guard: groundAt.collisionGuard,
       parent: staticGroup,
       x: cx - 16.0,
       y: baseMidNorthY,
@@ -1372,6 +1378,7 @@ export function createSongNorthernFrontier({
       seed: 203,
     });
     const towerNE = buildSongGrandTower({
+      guard: groundAt.collisionGuard,
       parent: staticGroup,
       x: cx + 7.6,
       y: baseMidNorthY,
@@ -1504,8 +1511,8 @@ export function createSongNorthernFrontier({
       const yaw = -xOff * 0.0014;
       const isInner = Math.abs(xOff) < 32;
       const candidates = [
-        [cx + xOff, -1577.2 + arch, Math.PI + yaw, 0.96, true, isInner && k % 2 === 0 ? 3 : 0],
-        [cx + xOff, -1593.0 + arch, yaw, 0.95, true, 0],
+        [cx + xOff, -1576.08 + arch, Math.PI + yaw, 0.96, true, isInner && k % 2 === 0 ? 3 : 0],
+        [cx + xOff, -1596.05 + arch, yaw, 0.95, true, 0],
         [cx + xOff, -1613.8 + arch * 0.7, Math.PI + yaw, 0.94, k % 3 !== 1, 0],
         [cx + xOff, -1630.4 + arch * 0.7, yaw, 0.93, k % 2 === 0, 0],
         [cx + xOff, -1644.8 + arch * 0.5, Math.PI + yaw, 0.92, false, 0],
@@ -1582,7 +1589,10 @@ export function createSongNorthernFrontier({
     const pg = groundAt(px, -1582);
     for (const sz of [-2.8, 2.8]) {
       addMesh(staticGroup, new THREE.BoxGeometry(0.46, 5.6, 0.46), northMats.cliffAshlar, [px, pg + 2.8, -1582 + sz]);
-      addMesh(staticGroup, new THREE.BoxGeometry(0.95, 0.75, 0.75), northMats.mountainStone, [px, pg + 0.38, -1582 + sz]);
+      const pz=-1582+sz;
+      addMesh(staticGroup, new THREE.BoxGeometry(0.95, 0.75, 0.75), northMats.mountainStone, [px, pg + 0.38, pz]);
+      colliders.push({type:'box',tag:'arch-base',min:[px-.475,pg,pz-.375],max:[px+.475,pg+.755,pz+.375]},
+        {type:'box',tag:'arch-post',min:[px-.23,pg,pz-.23],max:[px+.23,pg+5.6,pz+.23]});
     }
     box(staticGroup, [0.36, 0.48, 6.2], [px, pg + 4.55, -1582], northMats.vermilion);
     box(staticGroup, [0.42, 0.58, 2.1], [px, pg + 5.10, -1582], km.plaqueFrame);
@@ -1601,6 +1611,9 @@ export function createSongNorthernFrontier({
     const h = Math.max(5.5, yTop - yBot + 1.6);
     addBatteredBrickBlock(staticGroup, [9.35, h * 0.92, 4.05], [x, yBot + h * 0.46 - 0.78, rz + 0.18], northMats.cliffAshlar, { batterRatio: 0.84, uvTileMeters: 2.08 });
     box(staticGroup, [9.45, 0.36, 3.62], [x, yTop + 0.06, rz + 0.12], northMats.slatePave);
+    groundAt.collisionGuard?.registerObstacle({x,z:rz+.12,width:9.45,depth:3.62,yaw:0,
+      kind:'terrace-wall',blocksRoad:false,ref:{userData:{hasPhysicalWalls:true}}});
+    colliders.push({type:'box',tag:'terrace-wall',min:[x-4.725,yBot-.76,rz-1.69],max:[x+4.725,yTop+.24,rz+1.93]});
     if (bayIdx % 2 === 0) {
       addBatteredBrickBlock(staticGroup, [2.85, h * 0.90, 1.48], [x, yBot + h * 0.45 - 0.72, rz + 2.18], northMats.cliffAshlar, { batterRatio: 0.86, uvTileMeters: 2.08 });
       box(staticGroup, [3.05, 0.34, 1.58], [x, yTop + 0.05, rz + 2.18], northMats.slatePave);
@@ -1637,8 +1650,9 @@ export function createSongNorthernFrontier({
   buildSteppedStoneStairway(cx - 56, -1651, cx - 56, -1678, 4.2);
   buildSteppedStoneStairway(cx + 52, -1651, cx + 52, -1678, 4.2);
 
+  yield [0.34, '正在搭建高台上的谯楼与衙署'];
   // 5. 第三台（24.65m）：镇朔谯楼 + 对称晨钟暮鼓楼 + 知州大衙 + 云朔州学文庙 + 官宦书院街坊（零风筝斜线！）
-  addPavedRoad([[cx - 86, -1706], [cx + 86, -1706]], 6.0);
+  addPavedRoad([[cx - 86, -1706], [cx + 86, -1706]], 8.7);
   addPavedRoad([[cx - 84, -1754], [cx + 84, -1754]], 5.4);
   addPavedRoad([[cx - 6, -1680], [cx - 6, -1774]], 6.4);
 
@@ -1771,6 +1785,7 @@ export function createSongNorthernFrontier({
   {
     const gUpper = Math.max(groundAt(cx - 17.8, -1724), groundAt(cx + 5.8, -1724));
     const upperWestTower = buildSongGrandTower({
+      guard: groundAt.collisionGuard,
       parent: staticGroup,
       x: cx - 17.8,
       y: gUpper,
@@ -1787,6 +1802,7 @@ export function createSongNorthernFrontier({
       seed: 301,
     });
     const upperEastTower = buildSongGrandTower({
+      guard: groundAt.collisionGuard,
       parent: staticGroup,
       x: cx + 5.8,
       y: gUpper,
@@ -2289,6 +2305,7 @@ export function createSongNorthernFrontier({
   });
   patrols.push(yunshuoPatrol);
 
+  yield [0.49, '正在搭建飞瀑前的虹桥'];
   // 7. 东翼「飞云入海深涧」大瀑布 + 深涧扁舟 + 42.8m「望海孤峰」+ 宋式贯木拱「飞云虹桥」！
   {
     const wfX = -2504;
@@ -2541,6 +2558,7 @@ export function createSongNorthernFrontier({
   });
 
   // ============================================================================
+  yield [0.59, '正在修造西塞船驿与梯田集'];
   // 二、三座地域风貌鲜明的北境特色市镇（彻底告别雷同布局！）
   // ============================================================================
 
@@ -2552,8 +2570,8 @@ export function createSongNorthernFrontier({
     addPavedRoad([[tx - 48, tz], [tx + 54, tz]], 5.6);
     addPavedRoad([[tx, tz - 34], [tx, tz + 36]], 4.8);
     for (const xOff of [-46, -38, -30, -22, -13, 13, 22, 30, 38, 46]) {
-      if (placeNorthernBuilding(tx + xOff, tz - 8.2, 0, 0.94, true)) count++;
-      if (placeNorthernBuilding(tx + xOff, tz + 8.2, Math.PI, 0.94, true)) count++;
+      if (placeNorthernBuilding(tx + xOff, tz - 9.96, 0, 0.94, true)) count++;
+      if (placeNorthernBuilding(tx + xOff, tz + 9.96, Math.PI, 0.94, true)) count++;
     }
     // 西塞烽堠戍楼
     const bg = groundAt(tx - 54, tz);
@@ -2858,7 +2876,18 @@ export function createSongNorthernFrontier({
       }
       const streamRibbon = ribbon(staticGroup, streamPts, 2.65, millWaterMat, 0, 1);
       streamRibbon.name = 'diecui-millstream-water';
+      const startBank=staticGroup.children.length;
       buildRockyStreamBanks(staticGroup, streamPts, mats, groundAt, { halfWidth: 1.55, seed: 1141 });
+      // Reserve the stream's exposed rocks before placing groups of visitors.
+      for(const rock of staticGroup.children.slice(startBank)){
+        const bounds=new THREE.Box3().setFromObject(rock);
+        const size=bounds.getSize(new THREE.Vector3()),p=bounds.getCenter(new THREE.Vector3());
+        if(size.y<.56||bounds.max.y<groundAt(p.x,p.z)+.23)continue;
+        groundAt.collisionGuard?.registerObstacle({x:p.x,z:p.z,width:size.x,depth:size.z,yaw:0,
+          kind:'stream-rock',blocksRoad:false,ref:{userData:{hasPhysicalWalls:true}}});
+        colliders.push({type:'box',tag:'stream-rock',
+          min:[p.x-size.x*.39,bounds.min.y,p.z-size.z*.39],max:[p.x+size.x*.39,bounds.max.y,p.z+size.z*.39]});
+      }
 
       // 2) 多榀双柱斜撑木排架渡槽（z: -1646 -> -1622，每 4.0m 一榀扎实落地的木排架，零悬空横梁！）
       const gNorth = groundAt(wx, -1624);
@@ -2967,16 +2996,17 @@ export function createSongNorthernFrontier({
     placedSites.push({ kind: 'town', scrollX: Math.round(worldToScrollX(tx)), x: tx, z: tz, houses: count });
   }
 
+  yield [0.72, '正在布置海门望潮镇'];
   // 3) 「海门望潮镇」 (8120, -1585)：10.45m 临海高崖镇街 + 重檐歇山望潮海神阁 + 贴地入海青石渔埠、双木栈桥、晒鱼网架与泊舟！（彻底清除悬空蓝白盐板！）
   {
     const tx = 8120, tz = -1585;
     let count = 0;
     addWardStonePaving(tx - 48, tx + 48, tz - 18, tz + 18, 11.0);
-    addPavedRoad([[tx - 50, tz], [tx + 50, tz]], 5.4);
+    addPavedRoad([[tx - 50, tz], [tx + 50, tz]], 8.7);
     addPavedRoad([[tx, tz - 28], [tx, tz + 23.0]], 4.8);
     for (const xOff of [-44, -36, -28, -20, -12, 12, 20, 28, 36, 44]) {
-      if (placeNorthernBuilding(tx + xOff, tz - 7.8, 0, 0.94, true)) count++;
-      if (placeNorthernBuilding(tx + xOff, tz + 7.8, Math.PI, 0.94, true)) count++;
+      if (placeNorthernBuilding(tx + xOff, tz - 9.98, 0, 0.94, true)) count++;
+      if (placeNorthernBuilding(tx + xOff, tz + 9.98, Math.PI, 0.94, true)) count++;
     }
 
     // 崖端重檐九脊歇山「望潮海神阁」（配青石踏道、朱漆檐柱、直棂槅扇与匾额，绝无黄三角山墙！）
@@ -3153,6 +3183,7 @@ export function createSongNorthernFrontier({
     placedSites.push({ kind: 'town', scrollX: Math.round(worldToScrollX(tx)), x: tx, z: tz, houses: count });
   }
 
+  yield [0.82, '正在整理山城的楼阁与栈道'];
   consolidate(staticGroup);
 
   let frontierTime = 0;

@@ -14,6 +14,7 @@ import {
   validateBuildingMetrics,
 } from '../src/song-metrics.js';
 import { sampleWalkableArchitectureY } from '../src/walkable-surfaces.js';
+import {landmarkSupport} from './helpers/landmark-support.js';
 
 // ============================================================================
 // 玩家体验级「世界不变量红线门禁」(World Experience Invariants Gate)
@@ -342,7 +343,8 @@ test('红线 9：全城真 3D 网格级防穿模审计（零半身陷台、零�
   assert.ok(yardY >= 3.75 && yardY <= 3.90, `金明池校场下层石台高度异常: ${yardY.toFixed(2)}m`);
   assert.ok(stageY >= 5.45 && stageY <= 5.60, `金明池点将台高度异常: ${stageY.toFixed(2)}m`);
 
-  // 2) 全量扫描 7,600+ 汴梁人物、甲士、动物与车马的真实 3D 网格穿透
+  // 2) 全量扫描汴梁人物、甲士、动物与车马的真实 3D 网格穿透
+  let gardenRocks = 0;
   const m4 = new THREE.Matrix4();
   const pos = new THREE.Vector3();
   const quat = new THREE.Quaternion();
@@ -358,6 +360,26 @@ test('红线 9：全城真 3D 网格级防穿模审计（零半身陷台、零�
     if (!obj.visible || !obj.isInstancedMesh) return;
     const nm = obj.name || '';
     if (/ward-inst|song-building|sculpted-building|bridge|house|shop|hall|gate|wall|lantern|banner|bird|crane|smoke|pack|egret|mallard|koi|turtle|fish|gull|pigeon|cattail|reed|lotus/i.test(nm)) return;
+    // Scholar's rocks have a centre pivot. Check actual mesh / terrain
+    // contact independently of actors, whose origin is at their feet.
+    if (nm === 'garden-rock-scholar') {
+      const vertices = obj.geometry.attributes.position;
+      for (let i = 0; i < obj.count; i++) {
+        obj.getMatrixAt(i, m4);
+        m4.premultiply(obj.matrixWorld);
+        let low = Infinity, high = -Infinity;
+        for (let j = 0; j < vertices.count; j++) {
+          pos.fromBufferAttribute(vertices, j).applyMatrix4(m4);
+          const dy = pos.y - bw.groundAt.meshGroundAt(pos.x, pos.z);
+          low = Math.min(low, dy);
+          high = Math.max(high, dy);
+          if (low <= 0 && high > .1) break;
+        }
+        assert.ok(low <= .02 && high > .1, `太湖石 ${i} 未正常入土 [${low}, ${high}]`);
+        gardenRocks++;
+      }
+      return;
+    }
     const isActor = /crowd|soldier|guard|citizen|scholar|merchant|lady|porter|hawker|child|official|attendant|fauna-|carriage/i.test(nm);
     if (!isActor) return;
     const isVehicle = /carriage/i.test(nm);
@@ -376,7 +398,7 @@ test('红线 9：全城真 3D 网格级防穿模审计（零半身陷台、零�
         wallCount++;
         if (badSamples.length < 5) badSamples.push(`WALL:${nm}@(${pos.x.toFixed(1)},${pos.y.toFixed(2)},${pos.z.toFixed(1)})`);
       }
-      const supportY = Math.max(bw.surfaceYAt(pos.x, pos.z), grounder.findHighestSolidBelow(pos.x, pos.y, pos.z));
+      const supportY = Math.max(bw.surfaceYAt(pos.x, pos.z, pos.y), grounder.findHighestSolidBelow(pos.x, pos.y, pos.z));
       if (pos.y > supportY + 0.55) {
         floatCount++;
         if (badSamples.length < 5) badSamples.push(`FLOAT:${nm}@(${pos.x.toFixed(1)},${pos.y.toFixed(2)},${pos.z.toFixed(1)})>${supportY.toFixed(2)}`);
@@ -384,6 +406,7 @@ test('红线 9：全城真 3D 网格级防穿模审计（零半身陷台、零�
     }
   });
 
+  assert.ok(gardenRocks > 0, '应核对园林太湖石底面');
   assert.ok(checked >= 5000, `应扫描至少 5000 名汴梁角色/动物，实际仅扫描 ${checked}`);
   assert.equal(sunkCount, 0, `汴梁全城零陷台红线失败 (${sunkCount}): ${badSamples.join('; ')}`);
   assert.equal(wallCount, 0, `汴梁全城零嵌墙红线失败 (${wallCount}): ${badSamples.join('; ')}`);
@@ -406,6 +429,7 @@ test('红线 9：全城真 3D 网格级防穿模审计（零半身陷台、零�
 
   // 4) 全城河边/湖边/繁台山丘主角防钻地与防浮空门禁 + 零落水/零钻坡行人门禁
   const mg = bw.groundAt.meshGroundAt;
+  const underFoot=landmarkSupport(bw.songBuildingInstancer,bs);
   let heroBurrow = 0, heroFloat = 0, actBurrow = 0, actInVisWater = 0;
   const bhSamples = [];
   for (let x = -2000; x <= 2000; x += 24) {
@@ -417,7 +441,13 @@ test('红线 9：全城真 3D 网格级防穿模审计（零半身陷台、零�
       const solidAtBank = grounder.sampleSolidFloorY(x, z, Math.max(meshY, heroY), { maxClimbUp: 3.4, maxDropDown: 3.5 });
       const solidBelow = grounder.findHighestSolidBelow(x, heroY, z);
       const visBurrowFloor = Math.max(meshY, (solidAtBank !== null && solidAtBank < 3.48) ? solidAtBank : -99);
-      const visSupportFloor = Math.max(meshY, archY, solidBelow, 0);
+      let visSupportFloor = Math.max(meshY, archY, solidBelow, 0);
+      if(!prof.isWalkWater&&heroY>visSupportFloor+.55){
+        // The static solid index has no instanced buildings. Only credit
+        // support if a visible architectural triangle is actually underfoot.
+        const surface=underFoot(x,heroY,z);
+        if(Math.abs(heroY-surface)<.081)visSupportFloor=Math.max(visSupportFloor,surface);
+      }
       if (heroY < visBurrowFloor - 0.35 && visBurrowFloor < 20) {
         heroBurrow++;
         if (bhSamples.length < 5) bhSamples.push(`BURROW@(${x},${z}):hero=${heroY.toFixed(2)}<vis=${visBurrowFloor.toFixed(2)}`);
@@ -434,6 +464,7 @@ test('红线 9：全城真 3D 网格级防穿模审计（零半身陷台、零�
   bs.traverse(obj => {
     if (!obj.visible || !obj.isInstancedMesh) return;
     const nm = obj.name || '';
+    if (nm === 'garden-rock-scholar') return;
     if (!/crowd|soldier|guard|citizen|scholar|merchant|lady|porter|hawker|child|official|attendant|fauna-/i.test(nm)) return;
     if (/bird|crane|egret|mallard|koi|turtle|fish|gull|pigeon/i.test(nm)) return;
     for (let i = 0; i < (obj.count ?? 0); i++) {
@@ -448,6 +479,10 @@ test('红线 9：全城真 3D 网格级防穿模审计（零半身陷台、零�
         if (bhSamples.length < 5) bhSamples.push(`ACT_BURROW:${nm}@(${pos.x.toFixed(1)},${pos.y.toFixed(2)},${pos.z.toFixed(1)})<mesh=${meshY.toFixed(2)}`);
       }
       if (meshY < 0.05 && (solidY === null || solidY < 0.2) && pos.y < 3.5) {
+        // Bridges and boathouses above a submerged riverbed aren't part of
+        // the terrain. Require an actual triangle within 4 cm of the feet.
+        const deck = underFoot(pos.x, pos.y, pos.z);
+        if (deck > .2 && Math.abs(deck - pos.y) < .04) continue;
         actInVisWater++;
         if (bhSamples.length < 5) bhSamples.push(`ACT_WATER:${nm}@(${pos.x.toFixed(1)},${pos.y.toFixed(2)},${pos.z.toFixed(1)})`);
       }

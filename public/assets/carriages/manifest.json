@@ -1,90 +1,151 @@
 {
-  "version": 1,
-  "description": "Blender 5.2 6-Style Sculpted Northern Song Dynasty Carriages (Axle-Aligned +Z Forward, PBR WebP Atlas, Q1 Selective Canopy Tinting, TSL GPU Wheel-Roll Metadata)",
+  "version": 2,
+  "description": "千里江山 · 木作车马。局部 +Z 为车前。_WHEEL 标记完整转动部件。",
   "carriages": {
     "carriage-wood-cabin": {
       "url": "./assets/carriages/carriage-wood-cabin.glb",
       "label": "北宋木构卷棚厢车",
       "role": "merchant",
-      "tris": 8599,
-      "sizeKB": 743.1,
+      "tris": 18552,
+      "sizeKB": 1119.4,
       "hasTintZone": true,
       "wheelCenterY": 0.6214,
       "wheelCenterZ": 0.029,
       "wheelRadius": 0.6214,
-      "wheelMinX": 0.9029,
-      "horseOffsetZ": 1.85,
-      "shaftFrontZ": 2.35
+      "wheelMinX": 0.814,
+      "horseOffsetZ": 2.19,
+      "shaftFrontZ": 2.35,
+      "distanceRanges": [
+        [
+          0,
+          15558
+        ],
+        [
+          15558,
+          5313
+        ]
+      ]
     },
     "carriage-noble-pavilion": {
       "url": "./assets/carriages/carriage-noble-pavilion.glb",
       "label": "北宋青漆鎏金锦盖敞轩车",
       "role": "noble",
-      "tris": 9199,
-      "sizeKB": 729.4,
+      "tris": 25676,
+      "sizeKB": 1419.9,
       "hasTintZone": true,
       "wheelCenterY": 0.6555,
       "wheelCenterZ": -0.0174,
       "wheelRadius": 0.6555,
-      "wheelMinX": 0.9398,
-      "horseOffsetZ": 1.85,
-      "shaftFrontZ": 2.35
+      "wheelMinX": 0.842,
+      "horseOffsetZ": 2.19,
+      "shaftFrontZ": 2.35,
+      "distanceRanges": [
+        [
+          20871,
+          21471
+        ],
+        [
+          42342,
+          7302
+        ]
+      ]
     },
     "carriage-lacquer-noble": {
       "url": "./assets/carriages/carriage-lacquer-noble.glb",
       "label": "北宋黑漆鎏金紫帷油壁车",
       "role": "noble",
-      "tris": 9200,
-      "sizeKB": 790.8,
+      "tris": 20520,
+      "sizeKB": 1260.7,
       "hasTintZone": true,
       "wheelCenterY": 0.6423,
-      "wheelCenterZ": -0.4164,
+      "wheelCenterZ": -0.238,
       "wheelRadius": 0.6423,
-      "wheelMinX": 0.857,
-      "horseOffsetZ": 1.85,
-      "shaftFrontZ": 2.35
+      "wheelMinX": 0.798,
+      "horseOffsetZ": 2.19,
+      "shaftFrontZ": 2.35,
+      "distanceRanges": [
+        [
+          49644,
+          17202
+        ],
+        [
+          66846,
+          5880
+        ]
+      ]
     },
     "carriage-vermilion-canopy": {
       "url": "./assets/carriages/carriage-vermilion-canopy.glb",
       "label": "北宋朱漆攒尖亭顶敞车",
       "role": "official",
-      "tris": 8800,
-      "sizeKB": 788.2,
+      "tris": 25676,
+      "sizeKB": 1419.9,
       "hasTintZone": true,
       "wheelCenterY": 0.7,
-      "wheelCenterZ": -0.336,
+      "wheelCenterZ": -0.28,
       "wheelRadius": 0.7,
-      "wheelMinX": 0.9215,
-      "horseOffsetZ": 1.85,
-      "shaftFrontZ": 2.35
+      "wheelMinX": 0.822,
+      "horseOffsetZ": 2.19,
+      "shaftFrontZ": 2.35,
+      "distanceRanges": [
+        [
+          72726,
+          21492
+        ],
+        [
+          94218,
+          7332
+        ]
+      ]
     },
     "carriage-freight-cart": {
       "url": "./assets/carriages/carriage-freight-cart.glb",
       "label": "北宋双轮木栏商运大车",
       "role": "freight",
-      "tris": 8197,
-      "sizeKB": 565.9,
+      "tris": 15256,
+      "sizeKB": 822.4,
       "hasTintZone": false,
       "wheelCenterY": 0.6562,
       "wheelCenterZ": -0.3665,
       "wheelRadius": 0.6562,
-      "wheelMinX": 0.8839,
-      "horseOffsetZ": 1.85,
-      "shaftFrontZ": 2.35
+      "wheelMinX": 0.811,
+      "horseOffsetZ": 2.19,
+      "shaftFrontZ": 2.35,
+      "distanceRanges": [
+        [
+          101550,
+          12810
+        ],
+        [
+          114360,
+          4461
+        ]
+      ]
     },
     "carriage-folk-covered": {
       "url": "./assets/carriages/carriage-folk-covered.glb",
       "label": "北宋市井简朴卷棚双轮车",
       "role": "folk",
-      "tris": 8400,
-      "sizeKB": 581.9,
+      "tris": 17044,
+      "sizeKB": 917.6,
       "hasTintZone": true,
       "wheelCenterY": 0.5474,
-      "wheelCenterZ": 0.4175,
+      "wheelCenterZ": 0.055,
       "wheelRadius": 0.5474,
-      "wheelMinX": 0.7346,
-      "horseOffsetZ": 1.85,
-      "shaftFrontZ": 2.35
+      "wheelMinX": 0.712,
+      "horseOffsetZ": 2.19,
+      "shaftFrontZ": 2.35,
+      "distanceRanges": [
+        [
+          118821,
+          14316
+        ],
+        [
+          133137,
+          4878
+        ]
+      ]
     }
-  }
+  },
+  "distanceUrl": "./assets/carriages/distance.bin"
 }

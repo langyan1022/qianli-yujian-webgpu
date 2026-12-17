@@ -4,7 +4,11 @@ import { getSongArchKitMaterials, getSongArchTextures } from './song-architectur
 import { buildParametricSongFigure } from './song-human-parametric.js';
 import { registerSkinnedShowcaseActor } from './instanced-morph-pipeline.js';
 import { pushAlignedOrObbCollider } from './song-metrics.js';
+import {lotusNimbus} from './lotus-nimbus.js';
 import { mountSongSculptedStatue } from './song-statue-assets.js';
+import {lingguanIcon} from './hall-guardian.js';
+import {ritualTable,shrineScreens} from './world/hall-offerings.js';
+import {chimeStand} from './world/chime-stand.js';
 
 function makeInteriorColliderHelper(colliders, transform) {
   if (!colliders || !transform) return () => {};
@@ -42,6 +46,36 @@ function mountInteriorFigure(parent, pos, rotY, parametricOpts, skinnedOpts) {
   return fig;
 }
 
+function warmSilk() {
+  const W = 96, H = 32, rgba = new Uint8Array(W * H * 4);
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+    const v = (j + .5) / H;
+    const rib = Math.sin((i + .5) * Math.PI / 16);
+    const glow = Math.sin(v * Math.PI) * (.47 + .53 * rib * rib);
+    const shade = j % 3 ? 1 : .91;
+    const k = (j * W + i) * 4;
+    rgba[k] = shade * (157 + glow * 96);
+    rgba[k + 1] = shade * (43 + glow * 132);
+    rgba[k + 2] = shade * (15 + glow * 55);
+    rgba[k + 3] = 255;
+  }
+  const map = new THREE.DataTexture(rgba, W, H);
+  map.generateMipmaps = true;
+  map.magFilter = THREE.LinearFilter;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.needsUpdate = true;
+  return new THREE.MeshStandardMaterial({
+    map, roughness: .83, emissiveMap: map, emissive: 0xffc982, emissiveIntensity: 1.48,
+  });
+}
+
+function addCandleFlame(g, craft, x, baseY, z, s = 1) {
+  const shape = [[0, 0], [.018, .006], [.026, .027], [.023, .045], [.012, .072], [0, .119]];
+  const flame = new THREE.LatheGeometry(shape.map(([r, h]) => new THREE.Vector2(r * s, h * s)), 8);
+  craft.cyl(.005 * s, .006 * s, .031 * s, [x, baseY + .012 * s, z], 0x483021, 5);
+  addPart(g, flame, getSongInteriorMaterials().flame, [x, baseY + .016 * s, z], [0, 0, -.082]);
+}
+
 export function getSongInteriorMaterials() {
   if (sharedInteriorMats) return sharedInteriorMats;
   const km = getSongArchKitMaterials();
@@ -65,7 +99,8 @@ export function getSongInteriorMaterials() {
       bumpScale: 0.012,
       side: THREE.DoubleSide,
     }),
-    // 直接复用建筑库已有暖光红纱宫灯与雕花宣纸格扇材质（0 新增合批桶！）
+    silk: warmSilk(),
+    flame: new THREE.MeshStandardMaterial({color:0xffda72,emissive:0xffb442,emissiveIntensity:1.881}),
     warmGlow: km.lanternSilkRed,
     doorPaper: km.xuanPaperGlow,
   };
@@ -133,6 +168,13 @@ function createCraftCollector(parent, name = 'interior-craft-batch') {
       g.scale(radii[0], radii[1], radii[2]);
       geos.push(prepareColoredGeo(g, hex, pos, rot, shadeFn));
     },
+    coloured(raw){
+      const g=raw.index?raw.toNonIndexed():raw;
+      g.deleteAttribute('finishId');
+      const {position:p,uv}=g.attributes;
+      for(let i=0;i<p.count;i++)uv.setXY(i,(p.getX(i)+p.getZ(i))*.63,p.getY(i)*.55);
+      geos.push(g);
+    },
     custom(rawGeo, pos, hex, rot = null, shadeFn = null) {
       geos.push(prepareColoredGeo(rawGeo, hex, pos, rot, shadeFn));
     },
@@ -166,14 +208,31 @@ function addPart(parent, geo, mat, pos, rot = null, castShadow = false) {
 
 /** 宋式室内雕花暖光宫灯（含吊链、六角木框、暖光灯芯与流苏坠） */
 function addInteriorPalaceLantern(parent, craft, x, ceilY, z, scale = 1.0) {
-  const im = getSongInteriorMaterials();
-  const drop = 0.56 * scale;
-  addPart(parent, new THREE.CylinderGeometry(0.018 * scale, 0.018 * scale, drop, 6), im.gold, [x, ceilY - drop * 0.5, z]);
-  const ly = ceilY - drop - 0.30 * scale;
-  addPart(parent, new THREE.CylinderGeometry(0.28 * scale, 0.24 * scale, 0.09 * scale, 6), im.vermilion, [x, ly + 0.28 * scale, z]);
-  addPart(parent, new THREE.CylinderGeometry(0.22 * scale, 0.22 * scale, 0.46 * scale, 6), im.warmGlow, [x, ly, z]);
-  addPart(parent, new THREE.CylinderGeometry(0.24 * scale, 0.28 * scale, 0.09 * scale, 6), im.vermilion, [x, ly - 0.28 * scale, z]);
-  craft.cyl(0.025 * scale, 0.055 * scale, 0.28 * scale, [x, ly - 0.46 * scale, z], 0xb82820, 6);
+  const s = scale, y = ceilY - .86 * s;
+  const lacquer = 0x72261b, brass = 0xc1934b, frame = 0x472419;
+  function ring(top, bottom, h, offset, dye) {
+    craft.cyl(top*s, bottom*s, h*s, [x, y + offset*s, z], dye, 6);
+  }
+  ring(.014, .014, .473, .631, brass);
+  ring(.056, .062, .066, .398, lacquer);
+  ring(.075, .269, .081, .334, frame);
+  addPart(parent, new THREE.CylinderGeometry(.221*s, .221*s, .466*s, 6), getSongInteriorMaterials().silk, [x,y,z]);
+  for (const sign of [-1,1]) {
+    ring(.261, .261, .068, .261*sign, lacquer);
+    ring(.266, .266, .017, .271*sign, brass);
+    ring(.229, .229, .014, .195*sign, frame);
+  }
+  for (let i = 0; i < 6; i++) {
+    const a = i * Math.PI / 3;
+    const u = x + .221*s*Math.sin(a), v = z + .221*s*Math.cos(a);
+    craft.box([.024*s, .47*s, .027*s], [u,y,v], frame, [0,a,0]);
+    craft.cyl(.017*s, .017*s, .069*s, [u,y,v], brass, 6);
+  }
+  ring(.243, .067, .077, -.33, frame);
+  ring(.061, .043, .053, -.39, brass);
+  ring(.018, .018, .125, -.475, lacquer);
+  ring(.041, .038, .064, -.517, brass);
+  ring(.026, .054, .183, -.635, 0xb42619);
 }
 
 /** 宋式室内井口彩画藻井天花与朱漆梁枋 */
@@ -798,7 +857,7 @@ export function furnishTempleBuddhaHall(parent, {
   for (const sx of [-candleOff, candleOff]) {
     addPart(g, new THREE.CylinderGeometry(0.06, 0.14, 0.36, 10), im.gold, [cx + sx, floorY + 1.12, altarZ]);
     craft.cyl(0.052, 0.052, 0.42, [cx + sx, floorY + 1.48, altarZ], 0xc8241e, 8);
-    addPart(g, new THREE.SphereGeometry(0.052, 8, 8), im.warmGlow, [cx + sx, floorY + 1.74, altarZ]);
+    addCandleFlame(g, craft, cx + sx, floorY + 1.69, altarZ);
     const vx = sx * 1.36;
     craft.sphere([0.13, 0.18, 0.13], [cx + vx, floorY + 1.12, altarZ - 0.05], 0x79aba0, 10);
     craft.cyl(0.065, 0.085, 0.18, [cx + vx, floorY + 1.32, altarZ - 0.05], 0x79aba0, 10);
@@ -1160,7 +1219,7 @@ export function furnishDaoistSanqingHall(parent, {
     if (si === 0) continue;
     const sx = cx + (si / 3) * starSpan;
     addPart(g, new THREE.CylinderGeometry(0.045, 0.09, 0.24, 8), im.gold, [sx, floorY + 1.06, altarZ + 0.14]);
-    addPart(g, new THREE.SphereGeometry(0.045, 8, 6), im.warmGlow, [sx, floorY + 1.24, altarZ + 0.14]);
+    addCandleFlame(g, craft, sx, floorY + 1.18, altarZ + 0.14, .913);
   }
   // 竹制灵签筒与《道德经》经匣
   craft.cyl(0.085, 0.075, 0.32, [cx - 0.85, floorY + 1.10, altarZ - 0.12], 0x8b6236, 10);
@@ -1231,31 +1290,97 @@ export function furnishTianwangOrLingguanHall(parent, {
   addPart(g, new THREE.BoxGeometry(width - 0.3, 0.06, depth - 0.3), im.bluestone, [cx, floorY + 0.02, cz]);
   addCofferedCeiling(g, cx, floorY + height - 0.16, cz, width, depth, false);
 
-  // 中央精雕神龛（留出宽阔左右穿堂走道供玩家由南门直穿入中院！）
-  const isDao = mode === 'daoist';
-  const shrineW = Math.min(3.4, width * 0.22);
-  addPart(g, new THREE.BoxGeometry(shrineW, 0.72, 1.85), im.marble, [cx, floorY + 0.36, cz]);
-  craft.box([shrineW - 0.22, 2.35, 0.16], [cx, floorY + 1.88, cz], isDao ? 0x224c54 : 0x8b241c); // 背屏隔断
-  addPart(g, new THREE.BoxGeometry(shrineW + 0.18, 0.16, 0.42), im.gold, [cx, floorY + 3.08, cz]);
-  // 南向主尊（大肚笑佛弥勒 / 护法王灵官）
-  craft.sphere([0.46, 0.48, 0.40], [cx, floorY + 1.24, cz + 0.42], isDao ? 0x8a281c : 0xd8a83c, 12);
-  addPart(g, new THREE.SphereGeometry(0.22, 10, 8), im.gold, [cx, floorY + 1.82, cz + 0.44]);
-  addPart(g, new THREE.TorusGeometry(0.45, 0.04, 6, 16), im.gold, [cx, floorY + 1.62, cz + 0.16]);
-  // 北向护法（韦陀天将 / 青铜八卦丹鼎）
-  craft.cyl(0.26, 0.34, 1.28, [cx, floorY + 1.36, cz - 0.44], isDao ? 0x43665d : 0xcfa03c, 10);
-  addPart(g, new THREE.SphereGeometry(0.17, 10, 8), im.gold, [cx, floorY + 2.12, cz - 0.44]);
-  pushCol(cx, floorY, cz, shrineW + 0.25, 3.2, 2.05);
-
-  // 东西两厢护法神台（四大天王 / 四大元帅，紧贴东西侧壁！）
-  const sideX = width * 0.5 - 1.35;
-  const sideZs = depth >= 11 ? [-2.6, 2.6] : [0];
-  for (const sx of [-sideX, sideX]) {
-    for (const sz of sideZs) {
-      addPart(g, new THREE.BoxGeometry(1.55, 0.65, 2.2), im.marble, [cx + sx, floorY + 0.325, cz + sz]);
-      craft.cyl(0.32, 0.44, 1.55, [cx + sx, floorY + 1.42, cz + sz], isDao ? 0x265460 : 0x7a2a24, 10);
-      addPart(g, new THREE.SphereGeometry(0.22, 10, 8), im.gold, [cx + sx, floorY + 2.38, cz + sz]);
-      pushCol(cx + sx, floorY, cz + sz, 1.75, 2.8, 2.35);
+  // 贯通殿的神台避开左右香道。中间背屏两面可看，靠墙护法朝向堂心。
+  const isDao=mode==='daoist';
+  const shrineW=Math.min(3.4,width*.22);
+  function pedestal(x,z,w,d,h){
+    for(const [bot,top,s,c] of [[0,.19,0,0x777266],[.19,.264,.071,0xb6a584],
+      [.264,.32,.096,0x664222],[.32,.78,.169,0x663121],[.78,.872,.112,0xa87b42],[.872,1,0,0xb2a186]]){
+      craft.box([w-s,(top-bot)*h,d-s],[x,floorY+h*(bot+top)*.5,z],c);
     }
+    for(const k of [-1,1])for(let j=-2;j<=2;j++){
+      const u=x+j*w*.168,v=z+k*(d*.5-.077);
+      craft.box([w*.141,h*.364,.043],[u,floorY+.562*h,v],0x244440);
+      craft.sphere([.051,.076,.019],[u,floorY+.562*h,v+k*.031],0xb78b47,8);
+    }
+  }
+  const base=.673;
+  // The seated figure includes a projecting censer and a separate rear
+  // attendant. Fit both on the stone, retaining the two processional aisles.
+  const shrineD=isDao?1.955:3.338;
+  pedestal(cx,cz,shrineW,shrineD,base);
+  const tone=isDao?0x22504b:0x772d23;
+  const boardZ=cz-(isDao?.253:.806);
+  craft.box([shrineW-.221,2.914,.148],[cx,floorY+2.114,boardZ],tone);
+  for(const k of [-1,1]){
+    const w=shrineW*.5-.182;
+    craft.cyl(.088,.097,2.968,[cx+w*k,floorY+2.147,boardZ],0x752717,12);
+    craft.box([shrineW,.14,.402],[cx,floorY+2.131+k*1.397,boardZ],0x57291e);
+    for(const j of [-1,1]){
+      craft.box([.051,2.754,.039],[cx+k*(w-.151),floorY+2.142,boardZ+j*.075],0xb58749);
+      craft.box([shrineW-.492,.051,.033],[cx,floorY+2.105+k*1.274,boardZ+j*.081],0xc3954c);
+    }
+  }
+  for(let j=-5;j<=5;j++){
+    const x=cx+j*shrineW/11.34;
+    craft.box([.186,.11,.419],[x,floorY+3.631,boardZ],0x79432a);
+    craft.box([.085,.158,.482],[x,floorY+3.694,boardZ],tone);
+    craft.sphere([.044,.048,.021],[x,floorY+3.717,boardZ+.252],0xc68838,8);
+  }
+  craft.box([shrineW+.162,.092,.595],[cx,floorY+3.796,boardZ],0x41231a);
+  craft.box([shrineW+.201,.066,.617],[cx,floorY+3.855,boardZ],0xaa7930);
+
+  if(isDao){
+    const figure=lingguanIcon();
+    figure.position.set(cx,floorY+base,cz+.318);
+    g.add(figure);
+    const emblem=createTaijiBaguaFloorMesh({radius:.73,rimMargin:.301,height:.044});
+    emblem.position.set(cx,floorY+2.127,boardZ-.109);
+    emblem.rotation.x=-Math.PI*.5;
+    g.add(emblem);
+  }else{
+    lotusNimbus(cx,floorY+2.753,boardZ+.095,.714,craft.custom);
+    mountSongSculptedStatue(g,{
+      key:'shakyamuni-solo',pos:[cx,floorY+base,cz+.476],
+      targetHeight:2.583,maxWidth:shrineW-.404,maxDepth:2.232,
+    });
+    // The rear of the threshold altar faces the inner courtyard.
+    mountSongSculptedStatue(g,{
+      key:'hall-attendant',pos:[cx,floorY+base,cz-1.211],rotY:Math.PI,
+      targetHeight:2.661,maxWidth:shrineW-.4,maxDepth:.682,
+    });
+  }
+  for(const k of [-1,1]){
+    const x=cx+k*shrineW*.338;
+    for(const [a,b,y,h] of [[.09,.164,.085,.17],[.042,.052,.399,.531],[.184,.056,.694,.093],[.074,.155,.751,.043]]){
+      craft.cyl(a,b,h,[x,floorY+base+y,cz+.55],0xb18945,12);
+    }
+    craft.cyl(.061,.064,.272,[x,floorY+base+.901,cz+.55],0xa93924,10);
+    addCandleFlame(g,craft,x,floorY+base+1.037,cz+.55,1.195);
+  }
+  // The candle pair shares one warm light in the existing nearest-light
+  // pool. Place it in front of the carved face, clear of the rear screen.
+  const votive=new THREE.PointLight(0xffd290,4.316,5.184,1.81);
+  votive.position.set(cx-.751,floorY+2.447,cz+1.708);
+  g.add(votive);
+
+  if(!isDao){
+    const rearLamp=new THREE.PointLight(0xffc487,3.428,4.296,1.847);
+    rearLamp.position.set(cx+.758,floorY+2.627,cz-2.629);
+    g.add(rearLamp);
+  }
+  pushCol(cx,floorY,cz,shrineW+.162,3.894,shrineD+.086);
+  const sideX=width*.5-1.35;
+  const sideZs=depth>=11?[-2.6,2.6]:[0];
+  for(const s of [-1,1])for(const dz of sideZs){
+    const x=cx+s*sideX,z=cz+dz;
+    pedestal(x,z,1.634,2.274,.495);
+    const heightOfGuard=Math.min(2.858,height-.966);
+    mountSongSculptedStatue(g,{
+      key:'hall-attendant',pos:[x,floorY+.495,z],
+      rotY:-s*(1.294+.092*dz),targetHeight:heightOfGuard,maxWidth:1.984,maxDepth:1.465,
+    });
+    pushCol(x,floorY,z,1.682,heightOfGuard+.482,2.312);
   }
 
   for (const lx of [-width * 0.26, width * 0.26]) {
@@ -1369,6 +1494,7 @@ export function furnishConfucianDachengHall(parent, {
   width = 13.8,
   depth = 8.4,
   height = 4.85,
+  paved = false,
   plaqueMat = null,
   withPointLight = true,
   colliders = null,
@@ -1381,8 +1507,8 @@ export function furnishConfucianDachengHall(parent, {
   parent.add(g);
   const craft = createCraftCollector(g, 'confucian-dacheng-craft');
 
-  // 1) 青石宝砖殿地 + 礼乐绛红织金长毯 + 彩绘井口藻井天花 + 四角内金柱
-  addPart(g, new THREE.BoxGeometry(width - 0.3, 0.06, depth - 0.3), im.bluestone, [cx, floorY + 0.02, cz]);
+  // The capital's terrace is paved continuously through the doorway.
+  if(!paved)addPart(g, new THREE.BoxGeometry(width - 0.3, 0.06, depth - 0.3), im.bluestone, [cx, floorY + 0.02, cz]);
   const carpetW = Math.min(3.8, Math.max(2.6, width * 0.22));
   craft.box([carpetW, 0.03, depth - 1.2], [cx, floorY + 0.055, cz + 0.45], 0x86231c);
   craft.box([carpetW + 0.24, 0.025, depth - 1.0], [cx, floorY + 0.05, cz + 0.45], 0xd6a63e);
@@ -1398,6 +1524,7 @@ export function furnishConfucianDachengHall(parent, {
   // 中央至圣高台（比四配略高 0.16m，突显至圣先师尊位）
   addPart(g, new THREE.BoxGeometry(2.35, 0.16, daisD * 0.92), im.marble, [cx, floorY + daisH + 0.08, sageZ]);
   pushCol(cx, floorY, sageZ, daisW + 0.2, 3.8, daisD + 0.2);
+  shrineScreens(craft,cx,floorY+.051,cz-depth*.5+.187,daisW+.573,height);
 
   // 程序化占位五圣（仅作 Node 单测与 200ms 资产下载期回退，3D PBR 神像挂载后即自动卸载！）
   const sageFallback = new THREE.Group();
@@ -1474,56 +1601,18 @@ export function furnishConfucianDachengHall(parent, {
     addPart(g, new THREE.BoxGeometry(2.76, 0.52, 0.16), plaqueMat, [cx, pqY, sageZ + 1.17], [0.16, 0, 0]);
   }
 
-  // 3) 祭孔朱漆鎏金长供案（青铜三足大礼鼎 + 双红烛 + 青铜礼爵 + 竹简经典 + 拜垫！）
-  const altarZ = cz + depth * 0.09;
-  const altarW = Math.min(6.4, Math.max(4.4, width * 0.42));
-  addPart(g, new THREE.BoxGeometry(altarW, 0.92, 0.94), im.vermilion, [cx, floorY + 0.46, altarZ]);
-  craft.box([altarW - 0.42, 0.66, 0.06], [cx, floorY + 0.47, altarZ + 0.49], 0xcfa03e); // 杏黄织金桌围
-  craft.box([altarW - 0.92, 0.44, 0.07], [cx, floorY + 0.49, altarZ + 0.51], 0x8a241c); // 礼乐云雷绣心
-  pushCol(cx, floorY, altarZ, altarW + 0.2, 1.45, 1.12);
-  // 中央青铜方鼎香炉与清香
-  craft.box([0.48, 0.36, 0.38], [cx, floorY + 1.12, altarZ], 0x4b6358);
-  addPart(g, new THREE.BoxGeometry(0.54, 0.05, 0.44), im.gold, [cx, floorY + 1.32, altarZ]);
-  for (const ix of [-0.06, 0, 0.06]) {
-    craft.cyl(0.008, 0.008, 0.32, [cx + ix, floorY + 1.48, altarZ], 0x7c5a32, 5);
-    addPart(g, new THREE.SphereGeometry(0.018, 6, 6), im.warmGlow, [cx + ix, floorY + 1.65, altarZ]);
-  }
-  const candleOff = Math.min(2.15, altarW * 0.34);
-  for (const sx of [-candleOff, candleOff]) {
-    addPart(g, new THREE.CylinderGeometry(0.06, 0.13, 0.34, 10), im.gold, [cx + sx, floorY + 1.09, altarZ]);
-    craft.cyl(0.05, 0.05, 0.38, [cx + sx, floorY + 1.43, altarZ], 0xc8241e, 8);
-    addPart(g, new THREE.SphereGeometry(0.048, 8, 8), im.warmGlow, [cx + sx, floorY + 1.66, altarZ]);
-    // 青铜礼爵酒樽与经匣
-    craft.cyl(0.08, 0.055, 0.22, [cx + sx * 0.52, floorY + 1.04, altarZ + 0.08], 0x526b60, 8);
-  }
-  // 祭拜蒲团
-  const cushionZ = altarZ + 1.38;
-  for (const px of [-1.25, 0, 1.25]) {
-    craft.cyl(0.40, 0.44, 0.12, [cx + px, floorY + 0.10, cushionZ], 0xc49c54, 14);
-    craft.cyl(0.32, 0.32, 0.04, [cx + px, floorY + 0.17, cushionZ], 0x8e241c, 14);
-  }
+  const scale=colliderTransform?.scale??1;
+  ritualTable(craft,{cx,floorY,cz,width,depth,scale,pushCol,
+    flame:(x,y,z,s)=>addCandleFlame(g,craft,x,y,z,s)});
 
-  // 4) 宋代大晟雅乐：西设青铜「编钟架」、东设青玉「编磬架」（正统祭孔礼乐标志陈设！）+ 4 盏暖光宫灯
-  const musicX = Math.min(width * 0.41, 5.45);
-  const musicZ = cz + depth * 0.12;
-  for (const side of [-1, 1]) {
-    const mx = cx + side * musicX;
-    craft.box([0.24, 2.05, 1.75], [mx, floorY + 1.025, musicZ], 0x5d231a); // 朱漆雕木乐架
-    craft.box([0.36, 0.18, 1.95], [mx, floorY + 2.06, musicZ], 0xd4a43e); // 鎏金架顶
-    craft.box([0.48, 0.16, 1.98], [mx, floorY + 0.08, musicZ], 0x3b2416); // 架座
-    for (let bi = -2; bi <= 2; bi++) {
-      const bz = musicZ + bi * 0.30;
-      if (side < 0) {
-        // 西侧青铜编钟（上下两层）
-        craft.cyl(0.06, 0.095, 0.32, [mx, floorY + 1.56, bz], 0x546e60, 8);
-        craft.cyl(0.075, 0.115, 0.38, [mx, floorY + 0.92, bz], 0x4b6456, 8);
-      } else {
-        // 东侧青玉编磬
-        craft.box([0.04, 0.22, 0.22], [mx, floorY + 1.54, bz], 0x7da49a, [0.35, 0, 0]);
-        craft.box([0.04, 0.26, 0.24], [mx, floorY + 0.94, bz], 0x6c948a, [0.35, 0, 0]);
-      }
-    }
-    pushCol(mx, floorY, musicZ, 0.65, 2.2, 2.05);
+  const musicX=Math.min(width*.41,5.45),musicZ=cz+depth*.12;
+  for(const side of [-1,1]){
+    const mx=cx+side*musicX;
+    const size=Math.min(.968,1.254/scale);
+    const {geometry}=chimeStand(side<0,{double:scale>=1.2});
+    geometry.scale(size,size,size).rotateY(-side*Math.PI*.5).translate(mx,floorY+.054,musicZ);
+    craft.coloured(geometry);
+    pushCol(mx,floorY,musicZ,.709*size,2.174*size,2.387*size);
   }
 
   for (const lx of [-width * 0.24, width * 0.24]) {
@@ -1533,548 +1622,21 @@ export function furnishConfucianDachengHall(parent, {
   }
   craft.flush();
 
-  // 殿侧肃立侍礼儒生
-  mountInteriorFigure(
+  // The attendant stays human-sized inside a scaled temple hall.
+  const attendant=mountInteriorFigure(
     g,
     [cx - Math.min(3.35, width * 0.24), floorY + 0.05, cz + depth * 0.16],
     0.65,
     { role: 'scholar', height: 1.74, face: { preset: 'scholar_young' }, seed: 781 },
     { archetype: 'song-scholar', role: 'scholar', robeColor: 0x3c5f68, tintStrength: 0.85, height: 1.74, pose: 'idle', seed: 781, dnaOverrides: { beardStyle: 0, propType: 'none' } },
   );
+  attendant.scale.multiplyScalar(1/scale);
+  pushCol(attendant.position.x,floorY,attendant.position.z,.537/scale,1.766/scale,.452/scale);
 
   if (withPointLight) {
     const pt = new THREE.PointLight(0xffd68c, 26.0, 32.0, 1.35);
     pt.position.set(cx, floorY + height - 0.92, cz + 0.35);
     g.add(pt);
-  }
-  return g;
-}
-
-// ============================================================================
-// 8. 汴梁 · 大宋教坊司「宣徽梨園正殿」博物馆级皇家演乐正堂室内精装修
-//    - 程序化绢本金碧工笔《霓裳牡丹瑞鹤图》七扇曲折大屏风 + 《大宋雅乐图》丝绸立轴壁画（彻底告别几何圆球假屏风与大白墙！）
-//    - 朱漆雕花飞罩隔断（一殿三区：中厅御览正堂 + 西厢丝竹藏谱雅室 + 东厢赏乐御宴茶阁）
-//    - 镂空木架大晟青铜编钟/青玉编磬、双座朱漆建鼓、博古乐器曲谱架、六席御宴琴案、十二盏暖光宫灯
-//    - 8 名 Blender 5.2 3A 精雕真骨骼活态人物（教坊使、霓裳领舞、弹筝/琵琶乐伎、赏乐文士、宣徽侍女）！
-// ============================================================================
-let cachedJiaofangArtMats = null;
-function getJiaofangArtMaterials() {
-  if (cachedJiaofangArtMats) return cachedJiaofangArtMats;
-  const makeCanvasMat = (w, h, drawFn, fallbackHex) => {
-    if (typeof document === 'undefined') {
-      return new THREE.MeshStandardMaterial({ color: fallbackHex, roughness: 0.62, metalness: 0.08 });
-    }
-    const c = document.createElement('canvas');
-    c.width = w;
-    c.height = h;
-    const ctx = c.getContext('2d');
-    if (ctx) drawFn(ctx, w, h);
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
-    tex.needsUpdate = true;
-    return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.56, metalness: 0.12 });
-  };
-
-  // ① 七扇大屏风绢本金碧青绿工笔《霓裳牡丹瑞鹤图》
-  const screenMat = makeCanvasMat(1024, 512, (ctx, w, h) => {
-    const bg = ctx.createLinearGradient(0, 0, 0, h);
-    bg.addColorStop(0, '#c9a66b');
-    bg.addColorStop(0.35, '#dfc48b');
-    bg.addColorStop(0.75, '#ceb178');
-    bg.addColorStop(1, '#9d7f4f');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, w, h);
-    // 柔和绢丝经纬底纹
-    ctx.strokeStyle = 'rgba(120,86,40,0.08)';
-    for (let x = 0; x < w; x += 6) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
-    for (let y = 0; y < h; y += 6) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
-    // 青绿叠嶂远山（宋画《千里江山》金碧青绿设色）
-    const drawPeak = (cx, baseY, rx, ry, col1, col2) => {
-      const g = ctx.createLinearGradient(cx, baseY - ry, cx, baseY);
-      g.addColorStop(0, col1);
-      g.addColorStop(1, col2);
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.moveTo(cx - rx, baseY);
-      ctx.quadraticCurveTo(cx - rx * 0.45, baseY - ry * 0.88, cx, baseY - ry);
-      ctx.quadraticCurveTo(cx + rx * 0.45, baseY - ry * 0.85, cx + rx, baseY);
-      ctx.closePath();
-      ctx.fill();
-    };
-    drawPeak(190, 415, 220, 210, '#2a5f58', '#6b8e78');
-    drawPeak(460, 420, 250, 265, '#1f4f56', '#4d7c70');
-    drawPeak(740, 415, 240, 225, '#2b6156', '#698a74');
-    drawPeak(910, 425, 190, 175, '#366959', '#7b9478');
-    // 金线瑞云缭绕山腰
-    ctx.fillStyle = 'rgba(248,236,204,0.52)';
-    ctx.strokeStyle = 'rgba(198,154,68,0.65)';
-    ctx.lineWidth = 2;
-    for (const [cx, cy, r] of [[150, 250, 46], [340, 200, 56], [620, 215, 52], [840, 245, 44], [500, 315, 64]]) {
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, r * 1.9, r * 0.44, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    }
-    // 碧水金波与前景盛放工笔牡丹丛
-    const wg = ctx.createLinearGradient(0, 395, 0, h);
-    wg.addColorStop(0, '#5a8880');
-    wg.addColorStop(1, '#365855');
-    ctx.fillStyle = wg;
-    ctx.fillRect(0, 395, w, h - 395);
-    const drawPeony = (px, py, rad, outerCol, innerCol) => {
-      // 翠绿叶簇
-      ctx.fillStyle = '#2d5c3b';
-      for (let k = 0; k < 5; k++) {
-        const a = (k / 5) * Math.PI * 2 + 0.3;
-        ctx.beginPath();
-        ctx.ellipse(px + Math.cos(a) * rad * 1.15, py + Math.sin(a) * rad * 0.95, rad * 0.65, rad * 0.28, a, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      // 重瓣牡丹
-      for (let ring = 0; ring < 3; ring++) {
-        const petals = 8 - ring * 2;
-        const rr = rad * (1.0 - ring * 0.26);
-        ctx.fillStyle = ring === 0 ? outerCol : (ring === 1 ? innerCol : '#f6d268');
-        for (let p = 0; p < petals; p++) {
-          const a = (p / petals) * Math.PI * 2 + ring * 0.4;
-          ctx.beginPath();
-          ctx.arc(px + Math.cos(a) * rr * 0.46, py + Math.sin(a) * rr * 0.42, rr * 0.44, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-    };
-    drawPeony(150, 418, 44, '#a62432', '#dc6a7a');
-    drawPeony(265, 442, 34, '#c44b5e', '#f2b0b8');
-    drawPeony(512, 428, 50, '#9d202e', '#e27482');
-    drawPeony(760, 440, 36, '#c44b5e', '#f4b8c0');
-    drawPeony(880, 418, 44, '#a62432', '#dc6a7a');
-    // 天际飞翔丹顶瑞鹤（致敬宋徽宗《瑞鹤图》！）
-    const drawCrane = (cx, cy, s) => {
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.scale(s, s);
-      ctx.fillStyle = '#faf5e8';
-      ctx.beginPath();
-      ctx.moveTo(-42, -8); ctx.quadraticCurveTo(-14, -28, 0, -4); ctx.quadraticCurveTo(16, -26, 44, -10);
-      ctx.quadraticCurveTo(18, 4, 0, 8); ctx.quadraticCurveTo(-18, 4, -42, -8);
-      ctx.fill();
-      ctx.fillStyle = '#1f2326';
-      ctx.fillRect(-40, -10, 12, 5);
-      ctx.fillRect(28, -12, 12, 5);
-      ctx.fillStyle = '#c82824';
-      ctx.beginPath(); ctx.arc(16, -10, 3.2, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
-    };
-    drawCrane(310, 120, 0.95);
-    drawCrane(515, 92, 1.15);
-    drawCrane(700, 132, 0.92);
-    // 屏风回纹鎏金镶边与七扇竖向框线
-    ctx.strokeStyle = '#7c4d1e';
-    ctx.lineWidth = 10;
-    ctx.strokeRect(8, 8, w - 16, h - 16);
-    ctx.strokeStyle = '#d8a642';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(20, 20, w - 40, h - 40);
-    for (let i = 1; i < 7; i++) {
-      const px = (i / 7) * w;
-      ctx.strokeStyle = 'rgba(72,38,16,0.65)';
-      ctx.lineWidth = 4;
-      ctx.beginPath(); ctx.moveTo(px, 16); ctx.lineTo(px, h - 16); ctx.stroke();
-    }
-  }, 0xc8a464);
-
-  // ② 殿壁宋画立轴丝绸挂画（水墨青绿花鸟/雅乐诗意图 + 绫裱边框 + 宣徽院朱印）
-  const scrollMat = makeCanvasMat(512, 768, (ctx, w, h) => {
-    ctx.fillStyle = '#b99c6d'; // 绫裱外框
-    ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#e5d4ae'; // 绢本画心
-    ctx.fillRect(42, 66, w - 84, h - 132);
-    ctx.strokeStyle = '#7c5324';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(42, 66, w - 84, h - 132);
-    // 远山淡墨云气
-    ctx.fillStyle = 'rgba(66,104,96,0.52)';
-    ctx.beginPath();
-    ctx.moveTo(46, 520);
-    ctx.quadraticCurveTo(160, 320, 270, 410);
-    ctx.quadraticCurveTo(370, 270, w - 46, 460);
-    ctx.lineTo(w - 46, 630); ctx.lineTo(46, 630); ctx.closePath();
-    ctx.fill();
-    // 虬曲红梅与翠竹枝影
-    ctx.strokeStyle = '#3b2b1e';
-    ctx.lineWidth = 8;
-    ctx.beginPath(); ctx.moveTo(78, 660); ctx.quadraticCurveTo(170, 480, 340, 310); ctx.stroke();
-    ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.moveTo(190, 460); ctx.quadraticCurveTo(280, 440, 395, 395); ctx.stroke();
-    ctx.fillStyle = '#c43a4c';
-    for (const [bx, by, r] of [[240, 390, 12], [278, 352, 14], [326, 320, 11], [358, 398, 13], [310, 428, 10], [202, 438, 11]]) {
-      ctx.beginPath(); ctx.arc(bx, by, r, 0, Math.PI * 2); ctx.fill();
-    }
-    // 右上竖排题跋与朱红印章
-    ctx.fillStyle = '#332820';
-    ctx.font = 'bold 26px serif';
-    const poem = ['霓', '裳', '羽', '衣', '大', '宋', '雅', '樂'];
-    poem.forEach((ch, idx) => ctx.fillText(ch, 405, 130 + idx * 34));
-    ctx.fillStyle = '#b4241e';
-    ctx.fillRect(403, 418, 28, 28);
-  }, 0xdccaa2);
-
-  cachedJiaofangArtMats = { screenMat, scrollMat };
-  return cachedJiaofangArtMats;
-}
-
-/** 雕造北宋「金漆凤首竖箜篌」（曲首金凤、琴弦排柱、朱漆底座，教坊丝竹标志器乐！） */
-function addPhoenixKonghouHarp(parent, craft, im, x, floorY, z, rotY = 0) {
-  const grp = new THREE.Group();
-  grp.position.set(x, floorY, z);
-  grp.rotation.y = rotY;
-  parent.add(grp);
-  const sub = createCraftCollector(grp, 'jiaofang-konghou-craft');
-  sub.box([0.52, 0.14, 1.05], [0, 0.08, 0], 0x4b2416);
-  sub.box([0.36, 0.10, 0.88], [0, 0.18, 0], 0xd8a63c);
-  // 弧形共鸣箱与金柱
-  sub.cyl(0.055, 0.085, 1.88, [0, 1.12, -0.32], 0x7c221b, 8, [0.14, 0, 0]);
-  sub.cyl(0.036, 0.048, 1.62, [0, 1.02, 0.34], 0xd8a83e, 8, [-0.18, 0, 0]);
-  // 顶端凤首曲颈
-  sub.box([0.08, 0.16, 0.82], [0, 1.98, -0.02], 0xdfb044, [0.16, 0, 0]);
-  sub.sphere([0.11, 0.14, 0.15], [0, 2.12, -0.38], 0xe8bc4c, 10); // 金凤昂首
-  // 8 根琴弦
-  for (let si = 0; si < 8; si++) {
-    const t = si / 7;
-    const sz = THREE.MathUtils.lerp(-0.22, 0.24, t);
-    const sh = THREE.MathUtils.lerp(1.76, 1.48, t);
-    sub.cyl(0.005, 0.005, sh, [0, 0.22 + sh * 0.5, sz], 0xf2df9e, 5);
-  }
-  sub.flush();
-}
-
-export function furnishJiaofangMusicHall(parent, {
-  cx = 0,
-  floorY = 2.2,
-  cz = 0,
-  width = 46.0,
-  depth = 17.6,
-  height = 6.8,
-  plaqueMat = null,
-  withPointLight = true,
-  colliders = null,
-  colliderTransform = null,
-} = {}) {
-  const im = getSongInteriorMaterials();
-  const art = getJiaofangArtMaterials();
-  const pushCol = makeInteriorColliderHelper(colliders, colliderTransform);
-  const g = new THREE.Group();
-  g.name = 'jiaofang-music-hall-interior';
-  parent.add(g);
-  const craft = createCraftCollector(g, 'jiaofang-music-hall-craft');
-
-  const halfW = width * 0.5;
-  const halfD = depth * 0.5;
-
-  // 1) 温润花梨拼花殿地 + 湖碧织金团花观乐地毯（严守垂直分层零闪烁，彻底移除衙门式中轴红公堂长毯！）+ 彩绘藻井天花
-  addPart(g, new THREE.BoxGeometry(width - 0.5, 0.08, depth - 0.5), im.cedar, [cx, floorY + 0.04, cz]);
-  craft.cyl(3.65, 3.65, 0.018, [cx, floorY + 0.098, cz + 3.25], 0xd8aa46, 28);
-  craft.cyl(3.40, 3.40, 0.018, [cx, floorY + 0.114, cz + 3.25], 0x2d6860, 28);
-  craft.cyl(1.85, 1.85, 0.014, [cx, floorY + 0.128, cz + 3.25], 0xc9963a, 24);
-  craft.cyl(1.68, 1.68, 0.014, [cx, floorY + 0.140, cz + 3.25], 0x8f2228, 24);
-  addCofferedCeiling(g, cx, floorY + height - 0.16, cz, width, depth, true);
-
-  // 2) 四壁精装宋式木构护墙板（朱漆嵌金裙墙 + 青绿彩画额枋 + 丝绸挂轴 + 两翼名琴乐器博古架）
-  const dadoH = 1.62;
-  craft.box([width - 0.4, dadoH, 0.20], [cx, floorY + dadoH * 0.5, cz - halfD + 0.18], 0x6c241b);
-  craft.box([width - 0.4, 0.14, 0.28], [cx, floorY + dadoH + 0.05, cz - halfD + 0.20], 0xd4a23e);
-  craft.box([width - 0.4, 0.48, 0.24], [cx, floorY + height - 0.52, cz - halfD + 0.20], 0x2d5e52);
-  for (const side of [-1, 1]) {
-    const wx = cx + side * (halfW - 0.18);
-    craft.box([0.20, dadoH, depth - 0.4], [wx, floorY + dadoH * 0.5, cz], 0x6c241b);
-    craft.box([0.28, 0.14, depth - 0.4], [wx, floorY + dadoH + 0.05, cz], 0xd4a23e);
-    craft.box([0.24, 0.48, depth - 0.4], [wx, floorY + height - 0.52, cz], 0x2d5e52);
-    for (const sz of [cz - 3.6, cz + 2.8]) {
-      craft.box([0.14, 3.35, 2.25], [wx - side * 0.10, floorY + 3.65, sz], 0x3b2214);
-      addPart(g, new THREE.BoxGeometry(0.08, 3.05, 1.96), art.scrollMat, [wx - side * 0.16, floorY + 3.65, sz]);
-    }
-    // 东西博古乐器曲谱大书架（四层敞开红木架，陈列曲谱、汝瓷花瓶与怀抱琵琶）
-    const cabX = cx + side * (halfW - 0.72);
-    craft.box([0.85, 0.36, 5.2], [cabX, floorY + 0.22, cz - 0.4], 0x3d2314);
-    craft.box([0.92, 0.16, 5.4], [cabX, floorY + 3.25, cz - 0.4], 0x522e1b);
-    for (const pz of [-2.9, -1.0, 0.9, 2.2]) {
-      craft.box([0.80, 3.15, 0.12], [cabX, floorY + 1.68, cz + pz - 0.4], 0x4b2a18);
-    }
-    for (let sh = 0; sh < 3; sh++) {
-      const sy = floorY + 0.62 + sh * 0.88;
-      craft.box([0.80, 0.08, 5.0], [cabX, sy, cz - 0.4], 0x663b22);
-      for (let bi = 0; bi < 4; bi++) {
-        const bz = cz - 2.2 + bi * 1.15;
-        if ((sh + bi) % 2 === 0) {
-          craft.box([0.42, 0.22, 0.62], [cabX - side * 0.06, sy + 0.15, bz], 0x2a4f66);
-          craft.box([0.38, 0.06, 0.56], [cabX - side * 0.06, sy + 0.28, bz], 0xe8d9b4);
-        } else {
-          craft.cyl(0.11, 0.18, 0.42, [cabX - side * 0.06, sy + 0.24, bz], 0x7daea4, 10);
-          craft.sphere([0.15, 0.14, 0.15], [cabX - side * 0.06, sy + 0.52, bz], 0xd9566e, 8);
-        }
-      }
-    }
-    pushCol(cabX, floorY, cz - 0.4, 1.05, 3.4, 5.4);
-  }
-  for (const bx of [-17.6, -12.6, 12.6, 17.6]) {
-    craft.box([2.55, 3.55, 0.16], [cx + bx, floorY + 3.72, cz - halfD + 0.24], 0x3b2214);
-    addPart(g, new THREE.BoxGeometry(2.26, 3.22, 0.10), art.scrollMat, [cx + bx, floorY + 3.72, cz - halfD + 0.30]);
-  }
-
-  // 3) 朱漆内柱与东西「透空海棠镂花月洞门罩」（视线通透，令两厢雅阁赏乐席浑然一体！）
-  for (const px of [-15.8, -10.4, 10.4, 15.8]) {
-    for (const pz of [cz - 4.4, cz + 4.0]) {
-      addPart(g, new THREE.CylinderGeometry(0.28, 0.32, height - 0.14, 10), im.vermilion, [cx + px, floorY + height * 0.5, pz]);
-      addPart(g, new THREE.CylinderGeometry(0.44, 0.50, 0.28, 10), im.marble, [cx + px, floorY + 0.14, pz]);
-      addPart(g, new THREE.CylinderGeometry(0.36, 0.30, 0.34, 10), im.gold, [cx + px, floorY + height - 0.55, pz]);
-      craft.box([0.96, 0.24, 0.96], [cx + px, floorY + height - 0.30, pz], 0x2d5e52);
-      craft.box([1.18, 0.14, 0.36], [cx + px, floorY + height - 0.44, pz], 0xd4a23c);
-      craft.box([0.36, 0.14, 1.18], [cx + px, floorY + height - 0.44, pz], 0xd4a23c);
-      pushCol(cx + px, floorY, pz, 0.82, height, 0.82);
-    }
-  }
-  for (const side of [-1, 1]) {
-    const fx = cx + side * 10.4;
-    craft.box([0.22, 1.05, 8.4], [fx, floorY + height - 0.92, cz - 0.2], 0x76231a);
-    craft.box([0.28, 0.12, 8.6], [fx, floorY + height - 1.46, cz - 0.2], 0xd8a640);
-    for (const lz of [-3.4, -1.7, 0, 1.7, 3.0]) {
-      craft.box([0.14, 0.90, 0.10], [fx, floorY + height - 0.92, cz + lz], 0xc99636);
-    }
-    for (const sz of [cz - 4.0, cz + 3.6]) {
-      craft.box([0.18, 4.2, 0.58], [fx, floorY + 2.7, sz], 0x9b242a);
-      craft.box([0.22, 0.16, 0.62], [fx, floorY + 0.65, sz], 0xd9a63e);
-    }
-  }
-
-  // 4) 核心改造：彻底告别衙门高背椅公案！正北打造重幔华美「梨園丝竹演乐大歌臺」（半月高台 + 垂花帷幕 + 《霓裳牡丹瑞鹤图》大画幕 + 七音部伴奏 + 舞姬！）
-  const stageZ = cz - 4.65;
-  const stageW = 16.8;
-  const stageD = 7.4;
-  const stageTopY = floorY + 0.68;
-  // 台基主体与镶金缘饰（严格无公案、无太师椅、无仪仗扇！）
-  craft.box([stageW, 0.62, stageD], [cx, floorY + 0.31, stageZ], 0x5c2419);
-  craft.box([stageW + 0.36, 0.09, stageD + 0.36], [cx, floorY + 0.64, stageZ], 0xd8a63c);
-  // 歌台中央织金牡丹圆舞毯（清晰分层防 Z-fighting）
-  craft.cyl(3.45, 3.45, 0.020, [cx, stageTopY + 0.015, stageZ + 0.95], 0xdba940, 32);
-  craft.cyl(3.22, 3.22, 0.020, [cx, stageTopY + 0.032, stageZ + 0.95], 0x9e232a, 32);
-  craft.cyl(1.72, 1.72, 0.016, [cx, stageTopY + 0.046, stageZ + 0.95], 0xdfad46, 24);
-  craft.cyl(1.54, 1.54, 0.016, [cx, stageTopY + 0.060, stageZ + 0.95], 0x8a1e24, 24);
-  // 台前三阶雕栏舞梯（仅占中央 4.6m）
-  craft.box([4.8, 0.22, 0.95], [cx, floorY + 0.11, stageZ + stageD * 0.5 + 0.42], 0x7b241d);
-  craft.box([4.4, 0.42, 0.48], [cx, floorY + 0.21, stageZ + stageD * 0.5 + 0.20], 0x962924);
-  // 歌台东西两侧寻杖矮护栏 + 前隅青瓷牡丹台花尊（正中阔敞无遮挡）
-  for (const side of [-1, 1]) {
-    craft.box([0.18, 0.62, stageD - 0.6], [cx + side * (stageW * 0.5 - 0.18), stageTopY + 0.32, stageZ], 0x7b221a);
-    craft.box([0.24, 0.10, stageD - 0.5], [cx + side * (stageW * 0.5 - 0.18), stageTopY + 0.66, stageZ], 0xd9a840);
-    craft.box([3.2, 0.62, 0.18], [cx + side * 6.5, stageTopY + 0.32, stageZ + stageD * 0.5 - 0.16], 0x7b221a);
-    craft.box([3.3, 0.10, 0.22], [cx + side * 6.5, stageTopY + 0.66, stageZ + stageD * 0.5 - 0.16], 0xd9a840);
-    // 歌台前角青瓷牡丹插瓶
-    const vx = cx + side * 4.9;
-    const vz = stageZ + stageD * 0.5 - 0.38;
-    craft.cyl(0.18, 0.24, 0.52, [vx, stageTopY + 0.26, vz], 0x74a69c, 10);
-    craft.sphere([0.24, 0.18, 0.24], [vx, stageTopY + 0.60, vz], 0xd8526e, 10);
-    craft.sphere([0.16, 0.14, 0.16], [vx + side * 0.10, stageTopY + 0.68, vz + 0.08], 0xf092a2, 8);
-  }
-  pushCol(cx, floorY, stageZ, stageW + 0.3, 0.72, stageD + 0.3);
-
-  // 戏台前列「绯红碧玉抱柱绣金垂幔」+ 舞台地灯（柔和环抱台柱外侧，绝不生硬遮挡两侧建鼓鼓手！）
-  const curtainZ = stageZ + stageD * 0.5 - 0.32;
-  for (const side of [-1, 1]) {
-    // 戏台朱漆台柱（x = ±7.85 & ±5.45，正中台口宏敞通透！）
-    for (const colX of [side * 7.85, side * 5.45]) {
-      addPart(g, new THREE.CylinderGeometry(0.22, 0.26, height - 0.8, 10), im.vermilion, [cx + colX, floorY + (height - 0.6) * 0.5, curtainZ]);
-      addPart(g, new THREE.CylinderGeometry(0.34, 0.38, 0.22, 10), im.marble, [cx + colX, stageTopY + 0.11, curtainZ]);
-      addPart(g, new THREE.CylinderGeometry(0.30, 0.24, 0.28, 10), im.gold, [cx + colX, floorY + height - 0.72, curtainZ]);
-    }
-    // 贴合台外立柱的自然弧面束腰彩绸帷幔（上宽下束于束金绶环再自然下垂，告别硬斜木板感且绝不挡住鼓手！）
-    const drX = cx + side * 7.85;
-    craft.cyl(0.54, 0.30, 2.35, [drX - side * 0.22, floorY + 3.95, curtainZ + 0.06], 0xa4202c, 12);
-    craft.cyl(0.32, 0.32, 0.14, [drX - side * 0.18, floorY + 2.74, curtainZ + 0.08], 0xdca83e, 12); // 金绶束帘环
-    craft.cyl(0.30, 0.46, 1.95, [drX - side * 0.12, floorY + 1.72, curtainZ + 0.06], 0x8f1e28, 12);
-    craft.cyl(0.36, 0.24, 2.85, [cx + side * 5.45, floorY + 3.85, curtainZ + 0.08], 0x2a665c, 10);
-    // 歌台前沿暖光地灯三盏
-    for (const flx of [1.4, 3.0]) {
-      const lx = cx + side * flx;
-      craft.cyl(0.14, 0.18, 0.12, [lx, stageTopY + 0.06, curtainZ - 0.08], 0x3b2214, 8);
-      addPart(g, new THREE.SphereGeometry(0.10, 8, 6), im.warmGlow, [lx, stageTopY + 0.17, curtainZ - 0.08]);
-    }
-  }
-  // 戏台顶额横挑「绣金垂花幔眉」+ 「大曲霓裳」红金御匾
-  craft.box([16.4, 0.62, 0.24], [cx, floorY + height - 0.92, curtainZ + 0.06], 0x9b222a);
-  craft.box([16.6, 0.14, 0.28], [cx, floorY + height - 1.24, curtainZ + 0.08], 0xdba83e);
-  for (let si = -6; si <= 6; si++) {
-    craft.cyl(0.48, 0.48, 0.12, [cx + si * 1.22, floorY + height - 1.28, curtainZ + 0.10], si % 2 === 0 ? 0xa8262e : 0x2d685e, 10, [Math.PI * 0.5, 0, 0]);
-  }
-  if (plaqueMat) {
-    addPart(g, new THREE.BoxGeometry(4.1, 0.96, 0.16), im.wood, [cx, floorY + height - 1.56, curtainZ + 0.22], [0.10, 0, 0]);
-    addPart(g, new THREE.BoxGeometry(3.80, 0.76, 0.18), plaqueMat, [cx, floorY + height - 1.56, curtainZ + 0.24], [0.10, 0, 0]);
-  }
-
-  // 舞台后景：整幅曲折《霓裳牡丹瑞鹤图》大画幕（纯粹诗意山水画幕，前方绝无公案或宝座！）
-  const scrZ = stageZ - stageD * 0.5 + 0.55;
-  craft.box([8.4, 0.24, 0.40], [cx, stageTopY + 0.12, scrZ], 0x3b2214);
-  craft.box([8.2, 3.85, 0.16], [cx, stageTopY + 2.16, scrZ], 0x452616);
-  addPart(g, new THREE.BoxGeometry(7.84, 3.48, 0.08), art.screenMat, [cx, stageTopY + 2.16, scrZ + 0.10]);
-  addPart(g, new THREE.BoxGeometry(8.4, 0.16, 0.24), im.gold, [cx, stageTopY + 4.14, scrZ]);
-  for (const sx of [-1, 1]) {
-    const wingX = cx + sx * 4.92;
-    const wingRot = -sx * 0.36;
-    craft.box([2.05, 3.55, 0.14], [wingX, stageTopY + 2.02, scrZ + 0.36], 0x452616, [0, wingRot, 0]);
-    addPart(g, new THREE.BoxGeometry(1.82, 3.22, 0.08), art.scrollMat, [wingX - sx * 0.04, stageTopY + 2.02, scrZ + 0.42], [0, wingRot, 0]);
-  }
-
-  // 5) 舞台之上半月「大晟丝竹九奏乐阵」：编钟 + 编磬 + 十三弦古筝案 + 金漆凤首竖箜篌 + 双座朱漆建鼓！
-  // (a) 左/右斜向编钟架 & 编磬架（摆于台后两翼呈半圆形环抱舞池！）
-  for (const side of [-1, 1]) {
-    const rx = cx + side * 5.65;
-    const rz = stageZ - 1.15;
-    const rRot = -side * 0.36;
-    const rGrp = new THREE.Group();
-    rGrp.position.set(rx, stageTopY, rz);
-    rGrp.rotation.y = rRot;
-    g.add(rGrp);
-    const rCraft = createCraftCollector(rGrp, `jiaofang-stage-chime-${side}`);
-    rCraft.box([0.56, 0.18, 3.1], [0, 0.10, 0], 0x3b2416);
-    rCraft.box([0.46, 0.18, 3.25], [0, 2.52, 0], 0xd9a63c);
-    rCraft.box([0.18, 0.14, 2.85], [0, 1.52, 0], 0x7b281c);
-    for (const endZ of [-1.38, 1.38]) rCraft.box([0.24, 2.38, 0.22], [0, 1.32, endZ], 0x6d2218);
-    for (let bi = -2; bi <= 2; bi++) {
-      const bz = bi * 0.48;
-      if (side < 0) {
-        rCraft.cyl(0.075, 0.125, 0.42, [0, 2.08, bz], 0x526f60, 8);
-        rCraft.cyl(0.095, 0.155, 0.50, [0, 1.08, bz], 0x466153, 8);
-      } else {
-        rCraft.box([0.07, 0.28, 0.28], [0, 2.08, bz], 0x7da79b, [0.35, 0, 0]);
-        rCraft.box([0.07, 0.34, 0.32], [0, 1.08, bz], 0x6a9388, [0.35, 0, 0]);
-      }
-    }
-    rCraft.flush();
-
-    // 台角「建鼓」（朱漆镂金华盖大鼓，内收至 x = ±6.75 清朗入镜！）
-    const dgx = cx + side * 6.75;
-    const dgz = stageZ + 0.95;
-    craft.box([1.25, 0.20, 1.25], [dgx, stageTopY + 0.10, dgz], 0x452616);
-    craft.cyl(0.075, 0.09, 2.55, [dgx, stageTopY + 1.32, dgz], 0x7a241b, 8);
-    craft.cyl(0.58, 0.58, 0.78, [dgx, stageTopY + 1.34, dgz], 0xa62c24, 14, [0, 0, Math.PI * 0.5]);
-    craft.cyl(0.52, 0.52, 0.82, [dgx, stageTopY + 1.34, dgz], 0xe8dcbe, 14, [0, 0, Math.PI * 0.5]);
-    craft.cyl(0.38, 0.72, 0.28, [dgx, stageTopY + 2.62, dgz], 0xd8a63c, 10);
-  }
-
-  // (b) 舞台左侧十三弦古筝琴案 + 右侧金漆凤首竖箜篌
-  const zitherX = cx - 2.95, zitherZ = stageZ - 1.35;
-  craft.box([1.85, 0.11, 0.62], [zitherX, stageTopY + 0.82, zitherZ + 0.68], 0x5c321d, [0, 0.18, 0]);
-  craft.box([1.56, 0.05, 0.36], [zitherX, stageTopY + 0.90, zitherZ + 0.68], 0xd8a142, [0, 0.18, 0]);
-  for (const lx of [-0.72, 0.72]) {
-    craft.box([0.11, 0.78, 0.52], [zitherX + Math.cos(0.18) * lx, stageTopY + 0.41, zitherZ + 0.68 - Math.sin(0.18) * lx], 0x452515, [0, 0.18, 0]);
-  }
-  addPhoenixKonghouHarp(g, craft, im, cx + 3.05, stageTopY, stageZ - 1.15, -0.32);
-
-  // 6) 堂下前景与中景「韩熙载夜宴图 · 观舞赏乐茶座群」（4 席八仙茶宴 & 锦榻围案 + 两厢琴谱雅座，推门即见雅客听曲赏舞！）
-  const salonSpots = [
-    { x: cx - 5.2, z: cz + 1.85, rotY: 0.32 },
-    { x: cx + 5.2, z: cz + 1.85, rotY: -0.32 },
-    { x: cx - 5.8, z: cz + 5.15, rotY: 0.24 },
-    { x: cx + 5.8, z: cz + 5.15, rotY: -0.24 },
-    { x: cx - 15.2, z: cz + 1.4, rotY: 0.42 },
-    { x: cx + 15.2, z: cz + 1.4, rotY: -0.42 },
-  ];
-  for (const sp of salonSpots) {
-    const tGrp = new THREE.Group();
-    tGrp.position.set(sp.x, floorY, sp.z);
-    tGrp.rotation.y = sp.rotY;
-    g.add(tGrp);
-    const tc = createCraftCollector(tGrp, 'jiaofang-banquet-salon');
-    // 朱漆八仙茶宴方桌
-    addPart(tGrp, new THREE.BoxGeometry(1.74, 0.10, 1.74), im.vermilion, [0, 0.86, 0]);
-    tc.box([1.58, 0.16, 1.58], [0, 0.74, 0], 0x462917);
-    for (const lx of [-0.70, 0.70]) for (const lz of [-0.70, 0.70]) {
-      addPart(tGrp, new THREE.BoxGeometry(0.10, 0.80, 0.10), im.wood, [lx, 0.42, lz]);
-    }
-    // 汝窑青瓷执壶 + 荷叶果盘 + 仙桃青梅 + 四面酒盏
-    tc.cyl(0.06, 0.11, 0.26, [-0.20, 1.04, -0.10], 0x82b6ad, 10);
-    tc.cyl(0.24, 0.18, 0.07, [0.22, 0.94, 0.16], 0x9e2820, 10);
-    tc.sphere([0.07, 0.06, 0.07], [0.18, 1.01, 0.12], 0xe87b64, 8);
-    tc.sphere([0.06, 0.06, 0.06], [0.28, 1.01, 0.20], 0x72a256, 8);
-    for (const [cx0, cz0] of [[-0.42, 0.35], [0.42, -0.35], [-0.42, -0.35], [0.42, 0.35]]) {
-      tc.cyl(0.05, 0.035, 0.075, [cx0, 0.94, cz0], 0x99c6be, 8);
-    }
-    // 四面雕花绣墩锦凳
-    for (const [sx0, sz0] of [[0, 1.18], [0, -1.18], [1.18, 0], [-1.18, 0]]) {
-      tc.cyl(0.26, 0.24, 0.48, [sx0, 0.26, sz0], 0x4b2c1a, 10);
-      tc.cyl(0.24, 0.24, 0.06, [sx0, 0.52, sz0], 0xb23430, 10);
-    }
-    tc.flush();
-    pushCol(sp.x, floorY, sp.z, 2.25, 1.1, 2.25);
-  }
-
-  // 两厢试音抚筝琴案 + 曲谱架 + 落地六角暖光宫灯架
-  for (const side of [-1, 1]) {
-    const zx = cx + side * 14.2, zz = cz - 2.6;
-    craft.box([1.05, 0.12, 2.35], [zx, floorY + 0.82, zz], 0x5c321d);
-    craft.box([0.52, 0.08, 1.92], [zx, floorY + 0.92, zz], 0xd49c42);
-    for (const lz of [-0.90, 0.90]) craft.box([0.84, 0.76, 0.12], [zx, floorY + 0.42, zz + lz], 0x452515);
-    pushCol(zx, floorY, zz, 1.35, 1.1, 2.5);
-
-    for (const fz of [cz - 0.2, cz + 5.2]) {
-      const flx = cx + side * 8.45;
-      craft.cyl(0.28, 0.36, 0.20, [flx, floorY + 0.14, fz], 0x3b2214, 8);
-      craft.cyl(0.045, 0.055, 2.25, [flx, floorY + 1.30, fz], 0x7c241b, 6);
-      craft.cyl(0.26, 0.22, 0.08, [flx, floorY + 2.56, fz], 0xd6a43e, 6);
-      addPart(g, new THREE.CylinderGeometry(0.20, 0.20, 0.44, 6), im.warmGlow, [flx, floorY + 2.32, fz]);
-      craft.cyl(0.22, 0.26, 0.08, [flx, floorY + 2.08, fz], 0xd6a43e, 6);
-    }
-  }
-
-  // 7) 12 盏大红雕花暖光宫灯悬于殿中梁下
-  for (const lx of [-16.5, -11.8, -4.4, 4.4, 11.8, 16.5]) {
-    for (const lz of [cz - 3.4, cz + 3.4]) {
-      addInteriorPalaceLantern(g, craft, cx + lx, floorY + height - 0.22, lz, 1.15);
-    }
-  }
-  craft.flush();
-
-  // 8) 14 名 Blender 5.2 3A 真骨骼活态乐舞众生（台心 3 水袖领舞 + 台上 6 名各奏其器乐师 + 堂下 5 名举盏挥扇赏舞雅士，全员实时舞动奏乐绝不僵立！）
-  const interiorCast = [
-    // ① 演乐大歌臺正中三位《霓裳羽衣》长水袖领舞（实时舞姿舒展，水袖飞扬！）
-    { pos: [cx - 1.55, stageTopY + 0.04, stageZ + 1.15], rotY: 0.36, pRole: 'lady', sOpts: { archetype: 'song-lady-plum', role: 'lady', robeColor: 0xc84862, tintStrength: 0.86, height: 1.65, perfMode: 'dance', walkWeight: 0.18, seed: 1209 } },
-    { pos: [cx + 0.02, stageTopY + 0.05, stageZ + 0.08], rotY: 0.04, pRole: 'lady', sOpts: { archetype: 'song-lady-ivory', role: 'lady', robeColor: 0xdca048, tintStrength: 0.84, height: 1.66, perfMode: 'dance', walkWeight: 0.22, seed: 1221 } },
-    { pos: [cx + 1.58, stageTopY + 0.04, stageZ + 1.12], rotY: -0.38, pRole: 'lady', sOpts: { archetype: 'song-lady-cyan', role: 'lady', robeColor: 0x368c82, tintStrength: 0.86, height: 1.64, perfMode: 'dance', walkWeight: 0.18, seed: 1217 } },
-    // ② 舞台半月乐阵六名各执其器实时奏乐之大晟乐师（古筝/琵琶/翠笛/箜篌/编钟/建鼓！）
-    { pos: [cx - 3.10, stageTopY + 0.02, stageZ - 1.55], rotY: 0.24, pRole: 'lady', sOpts: { archetype: 'song-lady-celadon', role: 'lady', robeColor: 0x52927a, tintStrength: 0.82, height: 1.63, perfMode: 'guzheng', seed: 1223 } },
-    { pos: [cx + 2.25, stageTopY + 0.02, stageZ - 1.30], rotY: -0.26, pRole: 'lady', sOpts: { archetype: 'song-lady-cloak', role: 'lady', robeColor: 0xb6526c, tintStrength: 0.84, height: 1.65, perfMode: 'pipa', seed: 1231 } },
-    { pos: [cx - 0.15, stageTopY + 0.02, stageZ - 1.75], rotY: 0.06, pRole: 'scholar', sOpts: { archetype: 'song-scholar', role: 'scholar', robeColor: 0x386e74, tintStrength: 0.84, height: 1.74, perfMode: 'flute', seed: 1235 } },
-    { pos: [cx - 4.85, stageTopY + 0.02, stageZ - 1.05], rotY: -1.15, pRole: 'scholar', sOpts: { archetype: 'song-scholar-white', role: 'scholar', robeColor: 0xc2b28c, tintStrength: 0.80, height: 1.74, perfMode: 'chime', seed: 1239 } },
-    { pos: [cx - 5.95, stageTopY + 0.02, stageZ + 0.85], rotY: 1.25, pRole: 'scholar', sOpts: { archetype: 'song-commoner', role: 'scholar', robeColor: 0x4c6b78, tintStrength: 0.82, height: 1.72, perfMode: 'drum', seed: 1243 } },
-    { pos: [cx + 5.95, stageTopY + 0.02, stageZ + 0.85], rotY: -1.25, pRole: 'scholar', sOpts: { archetype: 'song-merchant', role: 'merchant', robeColor: 0x7c4e36, tintStrength: 0.78, height: 1.72, perfMode: 'drum', seed: 1247 } },
-    // ③ 堂下前景及两厢观舞赏乐文士佳人（面对歌台举盏挥扇赏演！）
-    { pos: [cx - 3.65, floorY + 0.08, cz + 2.05], rotY: 2.35, pRole: 'scholar', sOpts: { archetype: 'song-scholar', role: 'scholar', robeColor: 0x44787e, tintStrength: 0.86, height: 1.75, perfMode: 'toast', seed: 1251 } },
-    { pos: [cx + 3.65, floorY + 0.08, cz + 2.05], rotY: -2.35, pRole: 'lady', sOpts: { archetype: 'song-lady-plum', role: 'lady', robeColor: 0xc66270, tintStrength: 0.84, height: 1.64, perfMode: 'fan', seed: 1255 } },
-    { pos: [cx - 4.10, floorY + 0.08, cz + 5.15], rotY: 2.65, pRole: 'official', sOpts: { archetype: 'song-official', role: 'courtOfficial', robeColor: 0x822a32, tintStrength: 0.86, height: 1.77, perfMode: 'toast', seed: 1259, dnaOverrides: { beardStyle: 1 } } },
-    { pos: [cx + 4.10, floorY + 0.08, cz + 5.15], rotY: -2.65, pRole: 'lady', sOpts: { archetype: 'song-lady-celadon', role: 'lady', robeColor: 0x5c967e, tintStrength: 0.82, height: 1.63, perfMode: 'fan', seed: 1263, dnaOverrides: { propType: 'round_fan' } } },
-    // ④ 西厢试琴古筝乐伎
-    { pos: [cx - 15.35, floorY + 0.08, cz - 2.6], rotY: Math.PI * 0.5, pRole: 'lady', sOpts: { archetype: 'song-lady', role: 'lady', robeColor: 0xd48e54, tintStrength: 0.82, height: 1.63, perfMode: 'guzheng', seed: 1267 } },
-  ];
-  for (const ic of interiorCast) {
-    mountInteriorFigure(
-      g,
-      ic.pos,
-      ic.rotY,
-      { role: ic.pRole, height: ic.sOpts.height, seed: ic.sOpts.seed },
-      ic.sOpts,
-    );
-  }
-
-  if (withPointLight) {
-    const ptStage = new THREE.PointLight(0xffd482, 42.0, 36.0, 1.25);
-    ptStage.position.set(cx, floorY + height - 0.9, stageZ + 0.6);
-    const ptCenter = new THREE.PointLight(0xffcb78, 30.0, 38.0, 1.30);
-    ptCenter.position.set(cx, floorY + height - 1.0, cz + 3.2);
-    const ptWest = new THREE.PointLight(0xffc06a, 24.0, 30.0, 1.35);
-    ptWest.position.set(cx - 15.0, floorY + height - 1.1, cz);
-    const ptEast = new THREE.PointLight(0xffc06a, 24.0, 30.0, 1.35);
-    ptEast.position.set(cx + 15.0, floorY + height - 1.1, cz);
-    g.add(ptStage, ptCenter, ptWest, ptEast);
   }
   return g;
 }

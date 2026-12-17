@@ -6,9 +6,13 @@ import * as THREE from 'three/webgpu';
 import {
   createSongCrowdPBRTextures,
   computeWeldedSmoothNormals,
+  bakeSkinnedClipToMorphTargets,
   normalizeMorphGLBGeometry,
   bakeProceduralHumanWalkMorphs,
   createInstancedMorphDriver,
+  walkingCrowd,
+  createMorphPipelineWarmupGroup,
+  createStreetWarmup,
   createMorphInstancedPBRMaterial,
   createSongHumanPBRMaterial,
   createSongCarriagePBRMaterial,
@@ -30,6 +34,39 @@ import {
 } from '../src/song-character-parametric.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
+
+test('同名位置的两侧衣缝保留各自法线，动作帧同时包含形变与骨骼的影响',()=>{
+  const root=new THREE.Group(),bone=new THREE.Bone();
+  bone.name='coat';
+  const geo=new THREE.BufferGeometry();
+  const attribute=(a,n=3)=>new THREE.Float32BufferAttribute(a,n);
+  geo.setAttribute('position',attribute([0,0,0, 1,0,0, 0,1,0, 0,0,0, 0,1,0, 0,0,1]));
+  geo.setAttribute('normal',attribute([0,0,1, 0,0,1, 0,0,1, 1,0,0, 1,0,0, 1,0,0]));
+  geo.setAttribute('skinIndex',new THREE.Uint16BufferAttribute(new Uint16Array(24),4));
+  geo.setAttribute('skinWeight',attribute(Array.from({length:24},(_,i)=>i%4===0?1:0),4));
+  geo.morphAttributes.position=[attribute(Array.from({length:18},(_,i)=>i===3?.15:0))];
+  geo.morphTargetsRelative=true;
+  const skin=new THREE.SkinnedMesh(geo);
+  skin.name='costume';
+  skin.add(bone);root.add(skin);
+  skin.bind(new THREE.Skeleton([bone]));
+  const walk=new THREE.AnimationClip('turn',1,[
+    new THREE.QuaternionKeyframeTrack('coat.quaternion',[0,.5,1],[0,0,0,1,0,Math.SQRT1_2,0,Math.SQRT1_2,0,0,0,1]),
+    new THREE.NumberKeyframeTrack('costume.morphTargetInfluences[0]',[0,.5,1],[0,1,0])
+  ]);
+  const {geometry:g}=bakeSkinnedClipToMorphTargets(root,skin,walk,{numFrames:2,targetHeight:null});
+  const read=(name,k,move=false)=>{
+    const v=new THREE.Vector3().fromBufferAttribute(g.attributes[name],k);
+    if(move)v.add(new THREE.Vector3().fromBufferAttribute(g.morphAttributes[name][1],k));
+    return v;
+  };
+  const z=new THREE.Vector3(0,0,1),x=new THREE.Vector3(1,0,0);
+  assert.ok(read('normal',0).distanceTo(z)<1e-6);
+  assert.ok(read('normal',3).distanceTo(x)<1e-6);
+  assert.ok(read('normal',0,true).distanceTo(x)<1e-6);
+  assert.ok(read('normal',3,true).distanceTo(z.negate())<1e-6);
+  assert.ok(Math.abs(read('position',1,true).distanceTo(read('position',0,true))-1.15)<1e-6);
+});
 
 test('开源写实动物 GLB 资产清单与文件完整性校验', () => {
   const manifestPath = path.join(ROOT, 'public/assets/creatures/manifest.json');
@@ -140,7 +177,7 @@ test('Blender 5.2 全年龄/双性别 25 套全精雕北宋骨骼人物、6 套�
     assert.ok(cfg, `Missing human archetype: ${id}`);
     assert.equal(cfg.walkClip, 'Walk');
     assert.equal(cfg.idleClip, 'Idle');
-    assert.equal(cfg.bones, 20);
+    assert.equal(cfg.bones, id==='song-porter'?25:20);
     for (const url of [cfg.url, cfg.lod1Url]) {
       assert.ok(url, `${id} must define both url and lod1Url`);
       const fp = path.join(ROOT, 'public', url.replace(/^\.\//, ''));
@@ -239,4 +276,105 @@ test('Blender 5.2 全年龄/双性别 25 套全精雕北宋骨骼人物、6 套�
   // 验证主世界 18 模块池化 LOD 登记器在 Node 环境安全无报错
   registerPooledWorldHuman(dummyRoot, { role: 'soldier', seed: 11, isWalker: true });
   updateSkinnedShowcaseActors(0.016, new THREE.Vector3(0, 0, 0), 48);
+});
+
+test('村落与街市共用完整步态，独立写入各自的动作相位，跨步末端与原始权重一致',()=>{
+  const source=new THREE.BoxGeometry();
+  const n=source.attributes.position.count;
+  source.morphTargetsRelative=true;
+  for(const [offset,key] of ['position','normal'].entries()){
+    source.morphAttributes[key]=Array.from({length:10},(_,i)=>new THREE.Float32BufferAttribute(
+      Float32Array.from({length:3*n},(_,j)=>(offset*101+i*59+j)/127),3));
+  }
+  const actor=()=>walkingCrowd(source,createSongHumanPBRMaterial(null,{isInstancedMorph:true}),4);
+  const a=actor(),b=actor(),sheet=a.walkCycle.image;
+  assert.equal(a.walkCycle,b.walkCycle);
+  const blend=a.geometry.getAttribute('walkBlend'),other=b.geometry.getAttribute('walkBlend');
+  assert.notEqual(blend,other);
+  assert.equal(sheet.width,n);
+  assert.equal(sheet.height,20);
+  const walk=createInstancedMorphDriver(a);
+  const ref=new THREE.InstancedMesh(source,new THREE.MeshBasicMaterial(),4);
+  const original=createInstancedMorphDriver(ref);
+  for(const [phase,amp] of [[.33,.75],[-.067,1],[.96,1.13],[.2,0],[0,.002],[1.88,.78]]){
+    walk.setPhase(2,phase,amp);
+    original.setPhase(2,phase,amp);
+    const [row,next,t,u]=blend.array.slice(8,12);
+    assert.equal(next,(row+2)%20);
+    for(const [offset,key] of ['position','normal'].entries()){
+      for(const j of [0,7,3*n-1]){
+        const expected=source.morphAttributes[key].reduce((v,m,f)=>v+
+          m.array[j]*ref.morphTexture.image.data[2*11+1+f],0);
+        const read=r=>sheet.data[4*((r+offset)*n+Math.floor(j/3))+j%3];
+        assert.ok(Math.abs(read(row)*t+read(next)*u-expected)<1e-6);
+      }
+    }
+  }
+  walk.commit();
+  walk.setPhase(0,.2);
+  walk.commit();
+  assert.deepEqual(blend.updateRanges,[{start:0,count:12}]);
+  assert.ok(other.array.every(v=>v===0));
+  assert.equal(source.morphAttributes.normal.length,10);
+  assert.equal(a.geometry.morphAttributes.position,undefined);
+  const exotic=source.clone();
+  exotic.morphTargetsRelative=false;
+  const fallback=walkingCrowd(exotic,a.material,2);
+  assert.ok(createInstancedMorphDriver(fallback).morphTexture);
+  assert.equal(fallback.walkCycle,undefined);
+});
+
+test('主世界和汴京都可单独预热街市，移出场景后到退出时才释放',()=>{
+  const scene=new THREE.Scene();
+  const a=createStreetWarmup(),b=createStreetWarmup();
+  assert.notEqual(a.color,b.color);
+  assert.notEqual(a.group,b.group);
+  const beard=a.group.getObjectByName('async-warmup-parametric-acc').children.find(m=>m.material.bumpMap);
+  assert.ok(beard.material.transparent);
+  assert.equal(beard.receiveShadow,true);
+  const walkers=a.group.children.find(m=>m.walkCycle);
+  const tracked=[a.color,a.normal,walkers.geometry,walkers.walkCycle,
+    a.group.children.find(m=>m.skeleton).skeleton];
+  let released=0;
+  for(const resource of tracked){
+    const original=resource.dispose;
+    resource.dispose=function(){released++;original.call(this);};
+  }
+  scene.add(a.group);
+  scene.remove(a.group);
+  assert.equal(released,0);
+  a.dispose();
+  assert.equal(released,tracked.length);
+  b.dispose();
+});
+
+test('预编译覆盖实机街道骨骼、共享动物宽度、车轮标志和动态染色流',()=>{
+  const map=new THREE.Texture(),normal=new THREE.Texture(),rm=new THREE.Texture();
+  const warm=createMorphPipelineWarmupGroup(map,normal,rm);
+  const meshes=warm.children.filter(m=>m.isInstancedMesh);
+  const animal=vertices=>meshes.find(m=>m.geometry.attributes.position.count===vertices);
+  const people=animal(4096);
+  assert.equal(people.geometry.attributes.color.itemSize,4);
+  assert.ok(people.geometry.attributes.color.array instanceof Uint16Array);
+  assert.equal(people.geometry.attributes.color.normalized,true);
+  assert.equal(people.walkCycle.image.width,4096);
+  assert.equal(people.walkCycle.image.height,20);
+  assert.equal(people.geometry.attributes.walkBlend.itemSize,4);
+  assert.equal(people.geometry.morphAttributes.normal,undefined);
+  assert.equal(people.instanceColor.usage,THREE.DynamicDrawUsage);
+  assert.equal(animal(1024).geometry.morphAttributes.normal.length,15);
+  assert.equal(animal(1728).geometry.index,null);
+  assert.equal(animal(2048).material.normalMap,normal);
+  assert.equal(animal(2048).material.roughnessMap,rm);
+  const coaches=meshes.filter(m=>m.geometry.attributes._wheel);
+  assert.equal(coaches.length,2);
+  for(const m of coaches){
+    assert.ok(m.geometry.index.array instanceof Uint32Array);
+    assert.equal(m.geometry.attributes.aVehAnim.usage,THREE.DynamicDrawUsage);
+  }
+  for(const m of meshes)assert.equal(m.instanceMatrix.usage,THREE.DynamicDrawUsage);
+  const porter=warm.children.find(m=>m.skeleton?.bones.length===25);
+  assert.ok(porter.geometry.attributes.skinIndex.array instanceof Uint8Array);
+  assert.equal(porter.geometry.attributes.color.normalized,true);
+  assert.equal(porter.material.roughnessMap,rm);
 });

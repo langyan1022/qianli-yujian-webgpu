@@ -14,7 +14,12 @@ import {
 import {
   createSongWebGPURenderer,
   createSongRenderPipeline,
+  precompileSceneMaterialsAsync,
+  precompileObjectAsync,
+  registerActiveWebGPUContext,
   bakeSkyPMREM,
+  createSkyBaker,
+  skyReflection,
 } from '../src/tsl/webgpu-core.js';
 import { createSongSkyDome, createBianliangSkyDome } from '../src/tsl/sky-node.js';
 import {
@@ -74,12 +79,229 @@ function collectJsFiles(dir) {
 test('Three.js r188dev WebGPU + TSL + RenderPipeline 依赖与版本校验', () => {
   assert.ok(String(THREE.REVISION).startsWith('188'), `应使用 Three.js r188+，实际 REVISION=${THREE.REVISION}`);
   assert.equal(typeof THREE.WebGPURenderer, 'function');
+  assert.equal(typeof THREE.WebGPURenderer.prototype.updateFrame, 'function', '需要含手动帧控制的 r188dev 快照');
+  assert.equal(typeof TSL.orthonormalBasis, 'function');
   assert.equal(typeof THREE.RenderPipeline, 'function');
   assert.equal(typeof TSL.reflector, 'function');
   assert.equal(typeof TSL.pass, 'function');
   assert.equal(typeof createSongWebGPURenderer, 'function');
   assert.equal(typeof createSongRenderPipeline, 'function');
   assert.equal(typeof bakeSkyPMREM, 'function');
+});
+
+test('昼夜反射共用强度和天空立方体，独立环境仍能换图', t => {
+  const a = new THREE.CubeRenderTarget(256);
+  const b = new THREE.CubeRenderTarget(256);
+  const shared = new THREE.Scene();
+  shared.environmentIntensity = .37;
+  const reflections = skyReflection(shared);
+  assert.equal(reflections.strength.groupNode, TSL.renderGroup);
+  assert.equal(reflections.strength.value, .37);
+  const pass = t.mock.method(THREE.PMREMGenerator.prototype, 'fromScene',
+    (_scene, _blur, _near, _far, options) => options.renderTarget ?? a);
+  const material = new THREE.MeshBasicNodeMaterial();
+  const sky = createSkyBaker({}, material);
+  const target = sky.bake();
+  reflections.setMap(target.texture);
+  const binding = shared.environmentNode;
+  assert.equal(shared.environmentIntensity, 1);
+  reflections.strength.value = .14;
+  const night = sky.bake({renderTarget: target});
+  reflections.setMap(night.texture);
+  assert.equal(pass.mock.calls[0].this, pass.mock.calls[1].this);
+  assert.equal(pass.mock.calls[1].arguments[4].renderTarget, a);
+  assert.equal(shared.environmentNode, binding);
+  assert.equal(reflections.strength.value, .14);
+  reflections.setMap(b.texture);
+  assert.equal(shared.environment, b.texture);
+  assert.notEqual(shared.environmentNode, binding);
+  sky.dispose();
+  a.dispose();
+  b.dispose();
+  material.dispose();
+});
+
+test('高画质切换复用场景深度，保留昼夜光晕参数，释放后可重建', t => {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  const direct = t.mock.fn();
+  const renderer = { backend: { isWebGPUBackend: true }, render: direct };
+  const composed = t.mock.method(THREE.RenderPipeline.prototype, 'render', () => {});
+  const pipe = createSongRenderPipeline(renderer, scene, camera, { enabled: false });
+  pipe.setBloom({ strength: .23, radius: .42, threshold: .96 });
+  pipe.render();
+  assert.equal(direct.mock.callCount(), 1);
+  assert.equal(pipe.scenePass, null);
+  pipe.setEnabled(true);
+  pipe.render();
+  assert.equal(pipe.isActive(), true);
+  assert.equal(composed.mock.callCount(), 1);
+  const pass = pipe.scenePass;
+  assert.equal(pass.renderTarget.texture.colorSpace, THREE.ColorManagement.workingColorSpace);
+  assert.equal(pass.getTextureNode('depth'), pipe.contact.depthNode);
+  assert.equal(pipe.filter.depthNode, pipe.contact.depthNode);
+  assert.equal(pipe.filter.inputNode, pipe.contact.getTextureNode());
+  assert.equal(pipe.filter.camera, camera);
+  assert.equal(pipe.bloomNode.strength.value, .23);
+  assert.equal(pipe.bloomNode.threshold.value, .96);
+  pipe.setEnabled(false);
+  pipe.render();
+  assert.equal(pipe.isActive(), false);
+  assert.equal(direct.mock.callCount(), 2);
+  pipe.setBloom({ strength: .04, threshold: 1.62 });
+  pipe.setEnabled(true);
+  pipe.render();
+  assert.equal(pipe.scenePass, pass);
+  assert.equal(pipe.bloomNode.strength.value, .04);
+  pipe.dispose();
+  assert.equal(pipe.contact, null);
+  assert.equal(pipe.isActive(), false);
+  pipe.render();
+  assert.notEqual(pipe.scenePass, pass);
+  assert.equal(composed.mock.callCount(), 3);
+  pipe.dispose();
+});
+
+test('场景与深度保留原生 4K，仅限制模糊层，缩回窗口后恢复常规采样', t=>{
+  let width=3840,height=2160;
+  const renderer={
+    backend:{isWebGPUBackend:true}, getDrawingBufferSize:v=>v.set(width,height),
+  };
+  t.mock.method(THREE.RenderPipeline.prototype,'render',()=>{});
+  const pipe=createSongRenderPipeline(renderer,new THREE.Scene(),new THREE.PerspectiveCamera());
+  pipe.render();
+  const pass=pipe.scenePass;
+  assert.equal(pass.getResolutionScale(),1);
+  assert.equal(pass.getTextureNode('depth'),pipe.contact.depthNode);
+  assert.equal(pipe.contact.samples.value,12);
+  assert.equal(pipe.filter.iterations,2);
+  assert.equal(pipe.contact.resolutionScale,1/3);
+  assert.equal(pipe.bloomNode.getResolutionScale(),2/9);
+  width=1920;height=1080;
+  pipe.render();
+  assert.equal(pipe.scenePass,pass);
+  assert.equal(pipe.contact.resolutionScale,.5);
+  assert.equal(pipe.bloomNode.getResolutionScale(),1/3);
+  pipe.dispose();
+});
+
+test('汴京预热仅上传同一材质和顶点格式的一个建筑样本，过场后恢复可见性',async()=>{
+  const scene=new THREE.Scene(),root=new THREE.Group(),camera=new THREE.PerspectiveCamera();
+  scene.add(root);
+  const stone=new THREE.MeshStandardMaterial(),geometry=new THREE.PlaneGeometry();
+  const wall=new THREE.Mesh(geometry,stone),second=wall.clone(),trim=wall.clone();
+  trim.geometry=geometry.clone();
+  trim.geometry.deleteAttribute('uv');
+  const other=wall.clone(),scarf=wall.clone(),room=wall.clone(),portal=wall.clone();
+  other.material=stone.clone();
+  scarf.morphTargetInfluences=[0];
+  room.visible=false;
+  const group=wall.clone();
+  group.add(new THREE.Object3D());
+  const stalls=new THREE.InstancedMesh(geometry,stone,4);
+  root.add(wall,second,other,trim,scarf,room,group,stalls);
+  scene.add(portal);
+  const samples=[];
+  const renderer={async compileAsync(){
+    await Promise.resolve();
+    const shown=[];
+    scene.traverseVisible(o=>{if(o.isMesh)shown.push(o);});
+    samples.push([shown,wall.frustumCulled]);
+  }};
+  for(const sampleStatic of [true,false]){
+    await precompileSceneMaterialsAsync(renderer,scene,camera,[],{visibleRoot:root,sampleStatic});
+    assert.ok(wall.visible&&second.visible&&wall.frustumCulled&&!room.visible);
+    assert.equal(stalls.count,4);
+  }
+  const normal=[wall,second,other,trim,scarf,group,stalls,portal];
+  assert.deepEqual(samples[0],[normal.filter(o=>o!==second),false]);
+  assert.deepEqual(samples[1],[normal,false]);
+});
+
+test('预编译复用游戏 HDR 缓冲，在下一帧前归还目标，关闭后处理时不额外分配', async()=>{
+  const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera();
+  let target=null;
+  const seen=[],renderer={
+    backend:{isWebGPUBackend:true},samples:4,
+    getRenderTarget:()=>target,getActiveCubeFace:()=>0,getActiveMipmapLevel:()=>0,
+    setRenderTarget:t=>{target=t;},
+    async compileAsync(){seen.push(target);await Promise.resolve();seen.push(target);},
+  };
+  const pipe=createSongRenderPipeline(renderer,scene,camera);
+  const compile=()=>precompileSceneMaterialsAsync(renderer,scene,camera);
+  const task=compile();
+  assert.equal(target,null);
+  await task;
+  assert.ok(pipe.scenePass);
+  assert.equal(seen[0],pipe.scenePass.renderTarget);
+  assert.equal(seen[0].samples,4);
+  assert.equal(seen[1],null);
+  pipe.setEnabled(false);
+  await compile();
+  assert.equal(seen[2],null);
+  pipe.setEnabled(true);
+  const mirror=new THREE.RenderTarget(1,1);
+  target=mirror;
+  await compile();
+  assert.equal(seen[4],mirror);
+  assert.equal(target,mirror);
+  mirror.dispose();
+  pipe.dispose();
+});
+
+test('每组动态村民的形变纹理单独预热，复用场景通道上下文并即时归还渲染状态', async()=>{
+  const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera();
+  const mat=new THREE.MeshStandardMaterial(),geo=new THREE.BoxGeometry();
+  geo.morphAttributes.position=[geo.attributes.position.clone()];
+  let target=null;
+  const jobs=[];
+  const renderer={
+    isRenderer:true,_callDepth:-1,backend:{isWebGPUBackend:true},samples:0,
+    getRenderTarget:()=>target,getActiveCubeFace:()=>0,getActiveMipmapLevel:()=>0,
+    setRenderTarget:t=>{target=t;},
+    async compileAsync(mesh){
+      jobs.push([mesh,target,this._callDepth,mesh.count,mesh.visible]);
+      await Promise.resolve();
+      jobs.push([target,this._callDepth]);
+    },
+  };
+  const pipe=createSongRenderPipeline(renderer,scene,camera);
+  registerActiveWebGPUContext(renderer,scene,camera);
+  const crowd=()=>{
+    const m=new THREE.InstancedMesh(geo,mat,2);
+    m.setMorphAt(0,{morphTargetInfluences:[1]});
+    m.count=0;
+    m.visible=false;
+    return m;
+  };
+  const a=crowd(),b=crowd();
+  await Promise.all([a,b,a].map(precompileObjectAsync));
+  const hdr=pipe.scenePass.renderTarget;
+  assert.deepEqual(jobs,[[a,hdr,0,1,true],[null,-1],[b,hdr,0,1,true],[null,-1]]);
+  assert.equal(a.count,0);
+  assert.equal(b.visible,false);
+  assert.equal(geo.drawRange.count,Infinity);
+  // Ordinary instanced props still share the same preflight.
+  pipe.setEnabled(false);
+  const plain=new THREE.BoxGeometry();
+  const p=new THREE.InstancedMesh(plain,mat,2);
+  const q=new THREE.InstancedMesh(plain,mat,2);
+  await Promise.all([p,q].map(precompileObjectAsync));
+  assert.deepEqual(jobs.slice(4),[[p,null,-1,1,true],[null,-1]]);
+  pipe.dispose();
+  for(const m of [a,b,p,q])m.dispose();
+  geo.dispose();
+  plain.dispose();
+  mat.dispose();
+});
+
+test('预览页关闭后处理时，切换高画质仍保持直接渲染', t => {
+  const renderer = { backend: { isWebGPUBackend: true }, render: t.mock.fn() };
+  const pipe = createSongRenderPipeline(renderer, new THREE.Scene(), new THREE.PerspectiveCamera(), { available: false });
+  pipe.setEnabled(true);
+  pipe.render();
+  assert.equal(pipe.isActive(), false);
+  assert.equal(pipe.scenePass, null);
+  assert.equal(renderer.render.mock.callCount(), 1);
 });
 
 test('全量 src 零遗留 WebGLRenderer / ShaderMaterial / RawShaderMaterial / onBeforeCompile / requestPointerLock', () => {
@@ -112,10 +334,16 @@ test('所有核心原生 TSL 材质与多像素 WebGPU 粒子系统构造无报�
 
   const songSky = createSongSkyDome();
   assert.ok(songSky.mesh.isMesh && songSky.skyUniforms.uSunDir?.isNode);
+  const cloudSky = createSongSkyDome({cloudSky:true});
+  assert.ok(cloudSky.material.colorNode.isNode);
+  cloudSky.material.dispose();
+  cloudSky.mesh.geometry.dispose();
   const blSky = createBianliangSkyDome();
   assert.ok(blSky.mesh.isMesh && blSky.uniforms.uNightFactor?.isNode);
 
   const greatRiver = createGreatRiverTSLMaterial({ usePlanarReflection: true });
+  assert.equal(greatRiver.material.uniforms.uWakeTrail.value.length,16);
+  assert.equal(greatRiver.material.uniforms.uActivityCenters.value.length,12);
   assert.ok(greatRiver.material.isNodeMaterial && greatRiver.reflection?.target);
   assert.ok(
     greatRiver.material.uniforms.uSkyHorizon?.isNode

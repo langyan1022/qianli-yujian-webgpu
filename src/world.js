@@ -1,15 +1,51 @@
 import * as THREE from 'three/webgpu';
 import { uniform } from 'three/tsl';
 import { SongStandardNodeMaterial } from './tsl/material-base.js';
-import { makeWorldTreeWindPositionNode, SONG_TERRAIN_TIME_UNIFORM } from './tsl/terrain-foliage-node.js';
+import { SONG_TERRAIN_TIME_UNIFORM, SONG_MOUNTAIN_LIGHT_UNIFORMS } from './tsl/terrain-foliage-node.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
 import { MAP, SCENERY } from './config.js';
 import { createHero, updateHero } from './hero.js';
+import {setCanopyFocus} from './tsl/canopy-sight.js';
 import { createRiver, createShorelineMaterial, sampleRiverSurfaceY, WAKE_TRAIL_LENGTH } from './river.js';
 import { createAtmosphere } from './atmosphere.js';
 import { createAmbientLife } from './ambient-life.js';
+import { ferryMotion, ferryTraffic } from './world/river-crossing.js';
+import { canalFleet } from './world/canal-fleet.js';
+import { distantFishingFleet } from './world/distant-fleet.js';
 import { createVillageLife } from './village-life.js';
+import {fieldMirror} from './world/field-mirror.js';
+import { actorContact } from './world/actor-contact.js';
+import {innHorses} from './world/stable-herd.js';
+import { createActorView } from './world/actor-view.js';
+import {createWalkerPassing} from './world/walker-passing.js';
+import {travelingParty} from './world/wayfarers.js';
+import {posternRoutes} from './world/jinxi-links.js';
+import { localLights } from './local-lights.js';
+import { fenceSegments } from './world/homestead-access.js';
+import { pushAlignedOrObbCollider } from './song-metrics.js';
+import {crossingColliders} from './world/field-crossings.js';
+import { addVillageCraft } from './world/village-craft.js';
+import { createVillageShadows } from './world/village-shadows.js';
+import { createNearOccluders } from './world/near-occluders.js';
+import { createWoodlandBelt } from './world/woodland-belt.js';
+import { plantMoat } from './world/moat-verge.js';
+import {riverTerraces} from './world/river-terraces.js';
+import { pinePlacements, moveFieldPines, scrollPines } from './world/scroll-pines.js';
+import { MILL_APPROACH } from './world/world-builders.js';
+import { createVillageLighting } from './world/village-lighting.js';
+import { placeVillagePavilion } from './world/village-pavilion.js';
+import { fieldRicks } from './world/rice-ricks.js';
+import { pairRiceShoots } from './world/rice-shoots.js';
+import { ridgePalette } from './world/scroll-pigments.js';
+import { fieldSurfaces } from './world/field-surfaces.js';
+import { createFoliageView, updateNearbyInstances } from './world/foliage-view.js';
+import { compactShading } from './world/static-shading.js';
+import { createDistrictView } from './world/district-view.js';
+import { rampartView } from './world/rampart-view.js';
+import { createTerrainLOD } from './world/terrain-lod.js';
+import { hideForReflection, restoreAfterReflection, prepareReflection } from './world/reflection-mask.js';
+import { createVillageSurfaceMaps, refineVillageBamboo } from './world/village-surfaces.js';
 import { createMountainHamlets } from './mountain-hamlets.js';
 import { createBoat, createBoatMaterials } from './boat.js';
 import { scrollBackdropMasses, scrollExtendedMasses, paleColorAttribute, worldToScrollX, scrollToWorldX, riverCenterAt, riverHalfAt } from './scroll-world.js';
@@ -20,10 +56,22 @@ import { applySongMountainShader, createMirrorPaddyMaterial, createSongRoadMater
 import { buildSongFigure, buildAnimatedSongWalker, buildSongWaterBuffalo, buildSongCormorant, buildSongPastoralScene } from './song-creatures.js';
 import { createWaterfallCascade, createWaterfallSplash, buildRockyStreamBanks, createAlpineTarn } from './waterfall.js';
 import { createShoreWillows } from './scroll-content.js';
-import { createScrollSettlements } from './scroll-settlements.js';
-import { addSongBambooClump, beginBambooCollector, flushBambooCollector, buildAlluvialPlainSurface, buildCompactTimberPier, populatePlainsAndBacksideValleys } from './plains-and-basins.js';
+import {fishingResidents} from './world/fishing-residents.js';
+import {postalTraffic} from './world/postal-traffic.js';
+import {relayLife} from './world/relay-life.js';
+import {lakePavilions} from './world/cuiwei-pavilion.js';
+import { lizhu, lizhuSurface, isLizhuGlen, longxuBed } from './world/lizhu-plan.js';
+import { buildLizhuBridge } from './world/lizhu-bridge.js';
+import { buildLongxuPool } from './world/longxu-pool.js';
+import {bridgeVisitors} from './world/lizhu-visitors.js';
+import {lakeCompany} from './world/cuiwei-company.js';
+import {relayBuildings} from './world/relay-station.js';
+import {fishingWharves,moorSkiffs} from './world/fishing-villages.js';
+import { buildSection, yieldToPaintFrame } from './world/build-sections.js';
+import { settlementSteps } from './scroll-settlements.js';
+import { addSongBambooClump, beginBambooCollector, flushBambooCollector, buildAlluvialPlainSurface, buildCompactTimberPier, basinSteps } from './plains-and-basins.js';
 import { createSongVignettes } from './song-vignettes.js';
-import { createSongCountyTown } from './song-county-town.js';
+import { createSongCountyTown, countySteps } from './song-county-town.js';
 import { createSongMarketTowns } from './song-market-towns.js';
 import { createSongPagodas } from './song-pagoda.js';
 import { createWoodlandStiltHomes } from './song-woodland-stilts.js';
@@ -37,12 +85,14 @@ import {
   MOUNTAIN_ABBEY_SPECS,
 } from './song-mountain-sanctuaries.js';
 import { createSongTreasureShips, buildJiangnanPleasureBarge } from './song-treasure-ships.js';
-import { createSongNorthernFrontier } from './song-northern-frontier.js';
-import { createSongWaterCity } from './song-water-city.js';
+import { createSongNorthernFrontier, northSteps } from './song-northern-frontier.js';
+import { createSongWaterCity, waterCitySteps } from './song-water-city.js';
 import { createSongWuxiaWondersAndCamps } from './song-wuxia-wonders-and-camps.js';
-import { createSongFarmlandsAndSuburbs } from './song-farmlands-and-suburbs.js';
+import { farmlandSteps } from './song-farmlands-and-suburbs.js';
+import { prepareTeaCourts } from './world/tea-yard.js';
 import { createWorldCollisionGuard } from './world-collision-guard.js';
 import { createRoadCorridorGuard } from './road-corridor-guard.js';
+import { animalSites } from './world/settlement-footing.js';
 import { createSongLivingWorld } from './song-living-world.js';
 import { createSongTransportSystem } from './song-transport-system.js';
 import { planMainWorldSongBuildings, createSongBuildingInstancer } from './song-building-assets.js';
@@ -60,7 +110,6 @@ import {
 import {
   createHomesteadTextures,
   buildAuthenticThatchRoof,
-  buildAuthenticHaystack,
   buildSpaciousIrregularCourtyard,
 } from './song-homestead.js';
 import {
@@ -77,17 +126,19 @@ import {
 
 import {
   TAU, V, standard, coastlineClosed, coastHeight, coastGeometry,
-  random, resetWorldSeed, mesh, box, beam, mergeEntriesDirect, consolidate, dedupeStaticMaterials, freezeStaticSubtree,
-  mineralTexture, massSeed, terrain, island,
+  random, resetWorldSeed, mesh, box, beam, mergeEntriesDirect, consolidate, consolidateSteps, dedupeStaticMaterials, freezeStaticSubtree,
+  mineralTexture, massSeed, terrain, island, staticTileSelection,
 } from './world/world-terrain-merge.js';
 import {
-  roof, house, ribbon, shoreline, pavilion, distantBridge,
-  pineCrownGeometry, pine, scrollScenes, buildBambooRaftMesh,
+  roof, house, terrainRibbons, shoreline, pavilion, distantBridge,
+  pine, scrollScenes, buildBambooRaftMesh,
 } from './world/world-builders.js';
 
+// Progress budgets follow measured world construction costs. Report a step
+// immediately before its work so the text names the operation in flight.
 function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   const step = (stage, percent, label, detail) => ({ stage, percent, label, detail });
-  yield step('mountains', 4, '研墨调青 · 铺展宣绡与江河水脉', '调配石青石绿矿物设色，生成万里长卷底纹与水波着色器…');
+  yield step('mountains', 0, '石青石绿', '正在铺设江面、山石与木构的底色');
   const detailScale = quality === 'low' ? .35 : quality === 'medium' ? .72 : 1;
   resetWorldSeed(72819);
   beginBambooCollector();
@@ -96,7 +147,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   scene.add(root);
   const colliders = [], branches = [], waterMeshes = [], boats = [];
   const mineral = textures ? mineralTexture() : null, river = createRiver(), atmosphere = createAtmosphere();
-  const homesteadTex = textures ? createHomesteadTextures() : null;
+  const homesteadTex = textures ? createVillageSurfaceMaps() : null;
   const archTex = textures ? getSongArchTextures() : null;
   const boatMaterials = createBoatMaterials();
   const mats = {
@@ -108,11 +159,11 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     wood: standard(0x745b3f, { map: archTex?.woodGrainMap ?? null, bumpMap: archTex?.woodGrainBump ?? null, bumpScale: .024 }),
     woodLight: standard(0xad9364, { map: archTex?.woodGrainMap ?? null, bumpMap: archTex?.woodGrainBump ?? null, bumpScale: .020 }),
     darkWood: standard(0x3a4d42, { map: archTex?.woodGrainMap ?? null, bumpMap: archTex?.woodGrainBump ?? null, bumpScale: .024 }),
-    roof: standard(0x3a5f56, { side: THREE.DoubleSide, roughness: .80, map: archTex?.tileMap ?? null, bumpMap: archTex?.tileBump ?? null, bumpScale: .036 }),
-    thatch: standard(0xb89f60, { side: THREE.DoubleSide, roughness: .95, map: homesteadTex?.thatchMap ?? archTex?.thatchMap ?? null, bumpMap: homesteadTex?.thatchBump ?? archTex?.thatchBump ?? null, bumpScale: .16 }),
-    thatchDark: standard(0x8e7b4b, { side: THREE.DoubleSide, roughness: .97, map: homesteadTex?.thatchMap ?? archTex?.thatchMap ?? null, bumpMap: homesteadTex?.thatchBump ?? archTex?.thatchBump ?? null, bumpScale: .16 }),
-    mudWall: standard(0xc9b487, { roughness: .95, map: homesteadTex?.mudMap ?? archTex?.plasterMap ?? null, bumpMap: homesteadTex?.mudMap ?? archTex?.plasterMap ?? null, bumpScale: .08 }),
-    wattleWall: standard(0xb7a06f, { roughness: .94, map: homesteadTex?.mudMap ?? archTex?.plasterMap ?? null, bumpMap: homesteadTex?.mudMap ?? archTex?.plasterMap ?? null, bumpScale: .09 }),
+    roof: standard(0x586363, { side: THREE.DoubleSide, roughness: .80, map: archTex?.tileMap ?? null, bumpMap: archTex?.tileBump ?? null, bumpScale: .063 }),
+    thatch: standard(0xb79460, { side: THREE.DoubleSide, roughness: .95, map: homesteadTex?.thatchMap ?? archTex?.thatchMap ?? null, bumpMap: homesteadTex?.thatchBump ?? archTex?.thatchBump ?? null, bumpScale: .045 }),
+    thatchDark: standard(0x938159, { side: THREE.DoubleSide, roughness: .97, map: homesteadTex?.thatchMap ?? archTex?.thatchMap ?? null, bumpMap: homesteadTex?.thatchBump ?? archTex?.thatchBump ?? null, bumpScale: .045 }),
+    mudWall: standard(0xecd1a2, { roughness: .95, map: homesteadTex?.mudMap ?? archTex?.plasterMap ?? null, bumpMap: homesteadTex?.mudMap ?? archTex?.plasterMap ?? null, bumpScale: .031 }),
+    wattleWall: standard(0xd0ae78, { roughness: .94, map: homesteadTex?.mudMap ?? archTex?.plasterMap ?? null, bumpMap: homesteadTex?.mudMap ?? archTex?.plasterMap ?? null, bumpScale: .031 }),
     timber: standard(0x836844, { roughness: .86, map: archTex?.woodGrainMap ?? null, bumpMap: archTex?.woodGrainBump ?? null, bumpScale: .024 }),
     slate: standard(0x4a5962, { roughness: .82, map: archTex?.tileMap ?? null, bumpMap: archTex?.tileBump ?? null, bumpScale: .032 }),
     stoneSlab: standard(0x788583, { roughness: .86, map: archTex?.ashlarMap ?? mineral, bumpMap: archTex?.ashlarBump ?? mineral, bumpScale: .032 }),
@@ -142,12 +193,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
 
   function massPalette(index) {
     const a = massSeed(index, 11), b = massSeed(index, 17), c = massSeed(index, 23);
-    const warm = new THREE.Color(0xb59863).offsetHSL((a - .5) * .028, (b - .5) * .06, (c - .5) * .05);
-    const green = new THREE.Color(0x69915c).offsetHSL((b - .5) * .032, (a - .5) * .07, (c - .5) * .04);
-    const jade = new THREE.Color(0x459476).offsetHSL((c - .5) * .028, (a - .5) * .08, (b - .5) * .04);
-    const blue = new THREE.Color(0x287696).offsetHSL((a - .5) * .024, (b - .5) * .06, (c - .5) * .035);
-    const deep = new THREE.Color(0x1a4c76).offsetHSL((c - .5) * .018, (a - .5) * .05, (b - .5) * .03);
-    return { warm, green, jade, blue, deep };
+    return ridgePalette(a,b,c);
   }
 
   // =========================================================================
@@ -310,9 +356,10 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
 
   const mossPositions = [];
   const halfMassIdx = Math.floor(masses.length / 2);
+  yield step('near-peaks', 1.5, '近山初现', '正在勾勒主峰与峰间河谷');
   for (let i = 0; i < masses.length; i++) {
     if (i === halfMassIdx) {
-      yield step('mountains-core', 12, '皴染重峦 · 叠筑千峰竞秀', '刻画矾头主峰、折带岩脉与高山天池冰斗…');
+      yield step('mountains-core', 3.7, '皴染重峦', '正在雕刻山脊、溪流与高山天池');
     }
     const mass = masses[i];
     const retries = mass.scrollSegment === undefined ? 1 : 6;
@@ -357,7 +404,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     }
   }
 
-  yield step('mountains-far', 20, '远岫横云 · 合拢南北群山屏障', '推远南岸夹江峭壁、北山远黛与四隅山郭…');
+  yield step('mountains-far', 5, '远岫横云', '正在连接南岸群山与夹江峭壁');
 
   // 南岸远山主脊 + 千峰层叠段夹江峭壁 + 北山山后远黛屏障（合拢南北群山视野）
   const southRidgeSpecs = [
@@ -388,6 +435,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     terrainSurfaces.push(made);
     if (isSouthGorgeFalls) alpineWaterfallSurfaces.push(made);
   }
+  yield step('backdrop', 6, '北山远黛', '正在修整远山与沿岸半岛');
   for (let idx = 0; idx < NORTHERN_BACKDROP_RIDGES.length; idx++) {
     const [rx, rz, w, d, height] = NORTHERN_BACKDROP_RIDGES[idx];
     const made = terrain(root, { x: rx, z: rz, rx: w, rz: d, height, pale: true, seedIndex: 460 + idx, palette: massPalette(Math.round(rx / 100) + 41) }, mats, colliders, false);
@@ -415,17 +463,18 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     terrainSurfaces.push(surface);
   }
 
-  yield step('plains-west', 28, '开疆平畴 · 塑形江南冲积沃野', '开凿九大冲积平原、蜿蜒内河水系与山麓坡积扇…');
+  yield step('plains-west', 7, '沃野初开', '正在塑造冲积平原与山麓缓坡');
 
   // 广袤冲积大平原与蜿蜒内陆大河（传入全部山脉锚点以塑形“山脚支脉余脉 -> 山前坡积扇 -> 层叠缓丘岗垄”丰富过渡带！）
   const foothillAnchors = terrainSurfaces.map(s => [s.x, s.z, s.rx, s.rz, Math.max(20, s.max[1])]);
   const alluvialPlainSurfaces = [];
   for (let pIdx = 0; pIdx < ALLUVIAL_PLAINS.length; pIdx++) {
-    if (pIdx === Math.ceil(ALLUVIAL_PLAINS.length / 2)) {
-      yield step('plains-east', 32, '疏浚川泽 · 贯通山阴平川与海门滩涂', '雕琢云朔山台、叠翠等高线梯田与海门渔港岸线…');
+    if (pIdx) {
+      yield step('plains-east', 7+7*pIdx/ALLUVIAL_PLAINS.length, '疏浚川泽',
+        '正在雕刻平川与河道　'+(pIdx+1)+' / '+ALLUVIAL_PLAINS.length);
     }
     alluvialPlainSurfaces.push(
-      buildAlluvialPlainSurface(root, ALLUVIAL_PLAINS[pIdx], mats, colliders, { coastGeometry, coastHeight }, textures, foothillAnchors),
+      buildAlluvialPlainSurface(root, ALLUVIAL_PLAINS[pIdx], mats, colliders, { coastGeometry, coastHeight }, foothillAnchors),
     );
   }
 
@@ -449,7 +498,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     });
   });
 
-  yield step('islands', 37, '烟波洲渚 · 点染江心沙洲与瀑布飞泉', '生成五十二处沙洲群岛与百米高山悬瀑水网…');
+  yield step('islands', 14, '烟波洲渚', '正在铺设沙洲、岛屿与溪瀑');
   // 32 处核心洲渚（精确承接既有桥村、水磨、长桥与四大聚落）
   const shores = [
     [-390, -50, 61, 44], [-260, -45, 31, 25], [-445, -96, 46, 28], [-80, -104, 42, 22], [92, -60, 73, 25], [183, -84, 28, 16],
@@ -488,7 +537,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   const surfaces = [...terrainSurfaces, ...alluvialPlainSurfaces, ...islandSurfaces, peachBlossomSurface];
   const SURFACE_CELL = 512;
   const surfaceBuckets = new Map();
-  for (const surface of surfaces) {
+  function indexSurface(surface) {
     const cx0 = Math.floor(surface.min[0] / SURFACE_CELL);
     const cx1 = Math.floor(surface.max[0] / SURFACE_CELL);
     const cz0 = Math.floor(surface.min[2] / SURFACE_CELL);
@@ -502,6 +551,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       }
     }
   }
+  for(const surface of surfaces)indexSurface(surface);
   const groundAt = (x, z) => {
     let height = -.32;
     const list = surfaceBuckets.get(Math.floor(x / SURFACE_CELL) * 8192 + Math.floor(z / SURFACE_CELL));
@@ -575,6 +625,9 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     return rawPts;
   });
   groundAt.waterfallStreams = waterfallStreams;
+  // More streams are registered while settlements are built. Index each finished
+  // polyline on first use so those additions participate in the same query.
+  const streamExtents = new WeakMap();
   groundAt.isNearWaterfall = (px, pz, pad = 9.0) => {
     for (const tarn of waterfallTarns) {
       const ux = (px - tarn.cx) / (tarn.rx + pad);
@@ -584,7 +637,18 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     for (const stream of waterfallStreams) {
       const pts = stream?.points;
       if (!pts || pts.length < 2) continue;
-      const limitSq = ((stream.halfWidth ?? 5.5) + pad) ** 2;
+      let box = streamExtents.get(pts);
+      if (!box || box.count !== pts.length) {
+        box = { minX: Infinity, minZ: Infinity, maxX: -Infinity, maxZ: -Infinity, count: pts.length };
+        for (const [x,,z] of pts) {
+          box.minX = Math.min(box.minX, x); box.maxX = Math.max(box.maxX, x);
+          box.minZ = Math.min(box.minZ, z); box.maxZ = Math.max(box.maxZ, z);
+        }
+        streamExtents.set(pts, box);
+      }
+      const limit = (stream.halfWidth ?? 5.5) + pad;
+      if (px < box.minX - limit || px > box.maxX + limit || pz < box.minZ - limit || pz > box.maxZ + limit) continue;
+      const limitSq = limit * limit;
       for (let i = 1; i < pts.length; i++) {
         const ax = pts[i - 1][0], az = pts[i - 1][2];
         const bx = pts[i][0], bz = pts[i][2];
@@ -618,6 +682,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     return dx * dx + dz * dz;
   };
   groundAt.paddyPlots = paddyPlots;
+  groundAt.fields=fieldSurfaces();
   groundAt.addPaddyPlot = (q00, q10, q11, q01, maybeYaw = 0) => {
     if (!Array.isArray(q00)) {
       const cx0 = Number(q00), cz0 = Number(q10);
@@ -839,6 +904,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   // 分区生态植被（苍松、潇湘修竹、浅滩荻芦，全部严格检验真实 groundAt 高程）
   // 分区生态植被（苍松、潇湘修竹 + 移植自 What the water keeps 的 14 羽芒荻芦花穗、天鹅绒香蒲与黄菖蒲）
   const waterfrontTime = uniform(0);
+  yield step('shores', 15.3, '沿岸草木', '正在布置水草、芦苇与岸线');
   const waterfrontFlora = createWaterfrontFlora({
     root,
     groundAt,
@@ -896,6 +962,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   // =========================================================================
   const settlements = [[-1430, 280], [-1730, 410], [1490, 300], [2700, 400]];
   const roads = [];
+  const ribbon=terrainRibbons(groundAt);
   groundAt.roadsRef = roads;
   const collisionGuard = createWorldCollisionGuard({ roads });
   groundAt.collisionGuard = collisionGuard;
@@ -936,6 +1003,12 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
 
   const buildings = [];
   groundAt.buildingsRef = buildings;
+  groundAt.harvestSites=[];
+  collisionGuard.registerRoadPolyline(MILL_APPROACH,2.1);
+  // The stone bridge is built after the eastern homes. Reserve its skew
+  // approach, including the projecting abutments, before fitting the yards.
+  const eastBridge=[[1560,270],[1720,155]];
+  collisionGuard.registerRoadPolyline(eastBridge,6.45);
   const bridgeVillageVariants = [0, 1, 2, 5, 3, 6, 1, 4, 7, 2, 8, 9];
   const bridgeVillage = [[-416, -44, 1.04, .12], [-402, -45, .87, -.13], [-376, -46, 1.07, .17], [-366, -56.4, .95, -.12], [-381, -62, 1.12, .14], [-371, -72, .86, -.17], [-400, -72.6, .96, .11], [-414, -65, .98, -.10], [-423, -55, .83, .18], [-381, -75, .90, .08], [-428, -39.6, .81, -.14], [-405, -58, .93, .20]];
   bridgeVillage.forEach(([x, z, size, angle], idx) => {
@@ -957,9 +1030,10 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   for (const [hx, hz, hs] of [[-429, -62, .95], [-363, -67, 1.02]]) {
     const hg = groundAt(hx, hz);
     if (hg > .9) {
-      buildAuthenticHaystack(root, hx, hg, hz, hs, mats, { mesh, beam });
+      groundAt.harvestSites.push([hx,hz,hs]);
     }
   }
+  yield step('rainbow', 16.2, '长桥卧波', '正在搭建虹桥与渡口');
   for (let i = 0; i < 7; i++) {
     try {
       buildings.push(house(root, 534 + i * 6.8, 177 + (i % 2) * 7.5, .76 + random() * .22, mats, colliders, groundAt, .22 + (i % 3 - 1) * .12, .5, [1, 2, 0, 5, 6, 7, 4][i]));
@@ -981,19 +1055,21 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     for (let i = 0; i < homes.length; i++) {
       const [dx, dz] = homes[i], x = cx + dx, z = cz + dz;
       try {
-        buildings.push(house(root, x, z, .84 + random() * .26, mats, colliders, groundAt, (random() - .5) * .32, .5, settlementVariants[i % settlementVariants.length]));
+        const yaw = (dz > -6 ? Math.PI : 0) + (random() - .5) * .14;
+        buildings.push(house(root, x, z, .84 + random() * .26, mats, colliders, groundAt, yaw, .5,
+          settlementVariants[i % settlementVariants.length], { maxSideways:1.7, yardWidth:9.37 }));
       } catch {}
     }
     for (const [hdx, hdz] of [[-44, -14], [42, -14], [-34, 18], [29, 17]]) {
       const hx = cx + hdx, hz = cz + hdz, hg = groundAt(hx, hz);
       if (hg > .95) {
-        buildAuthenticHaystack(root, hx, hg, hz, 1.0, mats, { mesh, beam });
+        groundAt.harvestSites.push([hx,hz,1]);
       }
     }
-    pavilion(root, cx + 47, cz + 4, 1.3, mats, colliders, groundAt);
+    placeVillagePavilion(pavilion,root,cx+47,cz+4,1.3,mats,colliders,groundAt);
   }
 
-  const distantBridges = [distantBridge(root, [1560, 270], [1720, 155], mats, colliders, groundAt)];
+  const distantBridges = [distantBridge(root, ...eastBridge, mats, colliders, groundAt)];
 
   const wfMatsMain = getWaterfrontPropMaterials(mats);
   const pilingWaterPoints = [];
@@ -1121,6 +1197,10 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     addCatenaryRope(root, [xFend, 2.22, 7], [xFend, 2.38, 12], .18, .022, wfMatsMain.hempRope, 7);
   }
   colliders.push({ type: 'box', min: [-391.75, 1.6, -20], max: [-388.25, 1.96, 12] });
+  // Other landing surveys must see the original bridge-village wharf.
+  // The elevated deck above already supplies the physical contact.
+  collisionGuard.registerObstacle({x:-390,z:-4,width:3.58,depth:32,yaw:0,
+    kind:'ferry-pier',ref:{userData:{hasPhysicalWalls:true}}});
 
   // 关键不变量：桥村码头停泊渔舟作为第一艘 speed===0 船只入列！
   const fishing = createBoat(boatMaterials, { canopy: true, action: 'idle' });
@@ -1148,7 +1228,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
 
   // 检验任意水面坐标是否处于真实开阔水域（绝不搁浅在洲渚或山脚上）
   const isOpenWater = (x, z, radius = 9, maxGround = -.22) => {
-    if (groundAt(x, z) > maxGround) return false;
+    if (groundAt(x, z)>maxGround||groundAt.nearFishingWharf?.(x,z,radius))return false;
     for (let a = 0; a < 8; a++) {
       const ang = (a / 8) * TAU;
       if (groundAt(x + Math.cos(ang) * radius, z + Math.sin(ang) * radius) > maxGround) return false;
@@ -1208,19 +1288,21 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
 
   // 主峰东侧三叠飞泉 + 全卷群峰环抱高山天池（高山蓄水湖泊 -> 溢口石梁 -> 多级悬泉飞瀑直泻大江！）
   const fallsPath = waterfallTerrain.channelPoints.map(([x, y, z]) => [x, Math.max(.035, y), z]);
-  const fallsCascade = createWaterfallCascade({ points: fallsPath, width: 3.95, colorTop: 0x7fb4c4, colorBottom: 0xf1f8f2 });
+  const fallsCascade = createWaterfallCascade({ points: fallsPath, width: 3.95, colorTop: 0x90becc, colorBottom: 0x50877d });
   const fallsMesh = fallsCascade.mesh;
   root.add(fallsMesh);
-  buildRockyStreamBanks(root, fallsPath, mats, groundAt, { halfWidth: 2.35, seed: 11 });
+  buildRockyStreamBanks(root, fallsPath, mats, groundAt, {
+    halfWidth: 2.35, seed: 11, skipBanks:(x,z)=>z>=lizhu.z-57 && z<=lizhu.z+18,
+  });
   const outlet = fallsPath.at(-1);
   const fallsSplash = createWaterfallSplash({ x: outlet[0], y: .05, z: outlet[2], radius: 2.45, seed: 11 });
   root.add(fallsSplash.group);
   const waterfalls = [fallsCascade, fallsSplash];
   const alpineExclusions = [fallsSplash.group];
-  for (const ledgeRatio of [0.34, 0.66]) {
+  for (const ledgeRatio of [0.34, 0.5]) {
     const lp = fallsPath[Math.floor(fallsPath.length * ledgeRatio)];
     if (lp && lp[1] > 2.2) {
-      const ledgeSplash = createWaterfallSplash({ x: lp[0], y: lp[1] + .06, z: lp[2], radius: 1.55, seed: Math.round(ledgeRatio * 100) });
+      const ledgeSplash = createWaterfallSplash({ x: lp[0], y: lp[1] + .06, z: lp[2], radius: ledgeRatio>.4?.86:1.55, density: ledgeRatio>.4?.225:1, seed: Math.round(ledgeRatio * 100) });
       root.add(ledgeSplash.group);
       waterfalls.push(ledgeSplash);
       alpineExclusions.push(ledgeSplash.group);
@@ -1288,16 +1370,17 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   }
 
   const details = scrollScenes(root, mats, boatMaterials, groundAt, colliders, buildings, roads, boats, monasteryStreamTerrain?.channelPoints ?? []);
-  yield step('settlements', 44, '长桥卧波 · 构筑飞梁水磨与沿江村舍', '搭建主卷虹桥、水碓磨坊、垂柳江岸与山坞人家…');
-  const scrollSettlements = createScrollSettlements({
+
+  const scrollSettlements = yield* buildSection(settlementSteps({
     root, mats, boatMaterials, groundAt, colliders, roads, buildings, boats,
     builders: { house, pavilion, ribbon, box, beam, roof, createBoat },
-  });
+  }), 'settlements', 18, 26, '沿江村舍', '正在沿水脉布置山村、庄院与渡口');
+  yield step('hamlets', 26, '杨柳人家', '正在布置河岸垂柳与山坞人家');
   const willows = createShoreWillows({ root, mats, groundAt, surfaces });
   const mountainHamlets = createMountainHamlets({
     root, mats, groundAt, surfaces, colliders, roads, buildings,
     builders: {
-      house: (x, z, size, angle, foundationLimit) => house(root, x, z, size, mats, colliders, groundAt, angle, foundationLimit),
+      house: (x, z, size, angle, foundationLimit) => house(root, x, z, size, mats, colliders, groundAt, angle, foundationLimit, undefined, {fixedSite:true}),
       pavilion: (x, z, size) => pavilion(root, x, z, size, mats, colliders, groundAt),
       box, beam, roof, ribbon, consolidate,
     },
@@ -1433,6 +1516,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       if (chosenStartZ === null) continue;
 
       const isPastoralRider = idx % 3 === 0 && member === 0;
+      const loaded=!isPastoralRider&&(idx+member)%2===0;
       const walker = isPastoralRider
         ? buildSongPastoralScene({
             mode: idx % 6 === 0 ? 'ridingFlute' : 'ridingPointing',
@@ -1441,7 +1525,8 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
             seed: idx * 5 + 1,
           })
         : buildAnimatedSongWalker({
-            carrying: (idx + member) % 2 === 0,
+            role:loaded?'porter':'villager',
+            carrying:loaded,
             hat: (idx + member) % 3 !== 1,
             scale: 1.08,
             seed: idx * 7 + member * 3,
@@ -1453,22 +1538,25 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       const initX = startX + Math.sin(initPhase) * walkSpan;
       walker.group.position.set(initX, groundAt(initX, startZ), startZ);
       root.add(walker.group);
-      if (idx % 4 === 0 && member === 0) {
-        const buffalo = buildSongWaterBuffalo({ scale: .92, animated: false });
-        buffalo.group.position.set(-1.35, 0, -.55);
-        buffalo.group.rotation.y = Math.PI * .5;
-        walker.group.add(buffalo.group);
-      }
       riverWalkers.push({
         ...walker,
-        isQuadruped: isPastoralRider,
+        isQuadruped: isPastoralRider, loaded,
         startX,
         walkSpan,
         fixedZ: startZ,
         phase: initPhase,
-        linearSpeed: isPastoralRider ? .56 : (.68 + ((idx + member) % 3) * .06),
+        linearSpeed:isPastoralRider?.671:(.927+((idx+member)%3)*.09),
         walkDist: (idx * 3 + member) * 1.7,
       });
+      if(idx%4===0&&member===0){
+        // Keep the accompanying ox independent when the skinned figure
+        // takes over and the placeholder's children are released.
+        const animal=buildSongWaterBuffalo({scale:.92,grazing:true,animated:true});
+        animal.group.position.copy(walker.group.position);
+        root.add(animal.group);
+        riverWalkers.push({...animal,isQuadruped:true,grazing:true,
+          startX,walkSpan,fixedZ:startZ,phase:initPhase+.19,linearSpeed:.479,walkDist:idx*.86});
+      }
       if (member === 0 && idx % 3 === 0) {
         riverLandmarkSites.push({ kind: 'traveler', scrollX: Math.round(worldToScrollX(startX)), x: startX, z: startZ, houses: 0 });
       }
@@ -1523,116 +1611,23 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   // =========================================================================
   // 南支水道真实水村吊脚水榭（water-village 架于真实水面 groundAt < -0.25）、渡船、浮标与洲渚行人
   // =========================================================================
-  function buildStiltWaterVillage(islandSurface, angleToWater, seedVal) {
-    const shore = findTrueShoreTransition(islandSurface, angleToWater);
-    if (!shore) return null;
-    // 向外推进至确保水深 groundAt < -0.26 的真实水面处架设木桩水榭与连廊
-    let wx = shore.waterX, wz = shore.waterZ;
-    for (let d = 9; d <= 26; d += 3) {
-      const tx = shore.edgeX + shore.dirX * d, tz = shore.edgeZ + shore.dirZ * d;
-      if (isOpenWater(tx, tz, 6.5, -.26)) { wx = tx; wz = tz; break; }
+  // Build the smaller island households from the same shore survey as
+  // the long fishing villages. Their doors, steps and docks share a datum.
+  function buildStiltWaterVillage(island,angleHint,seed) {
+    for(const turn of [0,-.64,.64,-1.22,1.22]){
+      const edge=findTrueShoreTransition(island,angleHint+turn);
+      if(!edge)continue;
+      const shore={
+        x:edge.edgeX,z:edge.edgeZ,direction:Math.atan2(-edge.dirZ,-edge.dirX),distance:0,
+      };
+      const village=scrollSettlements.fishing.add(shore,2,seed,riverLandmarkSites);
+      if(!village)continue;
+      const {x,z}=village;
+      riverLandmarkSites.push({kind:'water-village',scrollX:Math.round(worldToScrollX(x)),x,z,houses:2});
+      return village;
     }
-    if (groundAt(wx, wz) >= -.22) return null;
-
-    const deckY = 1.85;
-    const villageGroup = new THREE.Group();
-    villageGroup.name = 'song-stilt-water-village';
-    villageGroup.position.set(wx, 0, wz);
-    villageGroup.rotation.y = shore.yaw;
-    root.add(villageGroup);
-
-    // 水上主木平台 + 8 根深入江底的乌木桥桩
-    box(villageGroup, [11.6, .24, 7.8], [0, deckY, 0], mats.woodLight);
-    for (const px of [-5.0, -1.7, 1.7, 5.0]) for (const pz of [-3.3, 3.3]) {
-      beam(villageGroup, [px, -2.2, pz], [px, deckY + .95, pz], .13, mats.darkWood);
-    }
-    // 三座错落宋式临水吊脚渔舍（带木门、支摘格窗、穿斗立柱、加厚草脊与叉手压脊木）
-    const decorateCabin = (grp, cw, ch, cd, wallM, roofM, postM, isThatch) => {
-      box(grp, [cw, ch, cd], [0, ch * .5, 0], wallM);
-      for (const cx of [-cw * .49, cw * .49]) for (const cz of [-cd * .49, cd * .49]) {
-        beam(grp, [cx, 0, cz], [cx, ch, cz], .06, postM, 5);
-      }
-      box(grp, [.74, 1.56, .08], [0, .78, cd * .5 + .03], postM);
-      for (const face of [1, -1]) {
-        const fz = face * (cd * .5 + .03);
-        for (const wx of [-cw * .28, cw * .28]) {
-          if (face === 1 && Math.abs(wx) < .5) continue;
-          box(grp, [.56, .54, .06], [wx, 1.18, fz], mats.window);
-          box(grp, [.66, .07, .09], [wx, 1.48, fz], postM);
-        }
-      }
-      for (const sx of [-cw * .5 - .03, cw * .5 + .03]) {
-        box(grp, [.06, .52, .58], [sx, 1.18, 0], mats.window);
-      }
-      roof(grp, cw + 1.18, cd + 1.08, isThatch ? 1.22 : 1.14, [0, ch + .02, 0], mats, roofM, wallM);
-    };
-
-    const h1 = new THREE.Group();
-    h1.position.set(-3.2, deckY + .12, -.5);
-    h1.rotation.y = .10;
-    villageGroup.add(h1);
-    decorateCabin(h1, 3.7, 2.20, 3.1, mats.mudWall, mats.thatch, mats.timber, true);
-
-    const h2 = new THREE.Group();
-    h2.position.set(.45, deckY + .12, .65);
-    h2.rotation.y = -.14;
-    villageGroup.add(h2);
-    const midTile = Math.round(seedVal * 10) % 3 === 0;
-    decorateCabin(
-      h2, 3.5, 2.28, 3.0,
-      midTile ? mats.wall : mats.wattleWall,
-      midTile ? mats.roof : mats.thatchDark,
-      midTile ? mats.darkWood : mats.timber,
-      !midTile,
-    );
-
-    const h3 = new THREE.Group();
-    h3.position.set(3.85, deckY + .12, -.35);
-    h3.rotation.y = -.24;
-    villageGroup.add(h3);
-    decorateCabin(h3, 3.0, 1.98, 2.7, mats.mudWall, mats.thatch, mats.timber, true);
-
-    // 水榭四围木栏杆与晒网竹竿
-    beam(villageGroup, [-5.4, deckY + .82, 3.6], [5.4, deckY + .82, 3.6], .052, mats.wood);
-    beam(villageGroup, [-5.4, deckY + .82, -3.6], [-1.5, deckY + .82, -3.6], .052, mats.wood);
-    beam(villageGroup, [1.5, deckY + .82, -3.6], [5.4, deckY + .82, -3.6], .052, mats.wood);
-    // 短促立体木栈桥连接水际干岸边缘与水上吊脚楼（带木桩支撑，绝无沙滩长纸条）
-    const spanDx = wx - shore.edgeX, spanDz = wz - shore.edgeZ;
-    const spanLen = Math.hypot(spanDx, spanDz);
-    if (spanLen > 1 && spanLen < 28) {
-      const midX = (shore.edgeX + wx) * .5, midZ = (shore.edgeZ + wz) * .5;
-      const bridgePlank = box(root, [spanLen, .16, 1.9], [midX, (shore.edgeY + .25 + deckY) * .5, midZ], mats.woodLight);
-      bridgePlank.rotation.y = Math.atan2(-spanDz, spanDx);
-      beam(root, [midX, -1.2, midZ], [midX, deckY + .1, midZ], .10, mats.darkWood);
-    }
-    colliders.push({ type: 'box', min: [wx - 4.6, -.5, wz - 3.8], max: [wx + 4.6, deckY + 3.6, wz + 3.8] });
-    collisionGuard.registerObstacle({
-      x: wx,
-      z: wz,
-      width: 12.0,
-      depth: 8.2,
-      yaw: shore.yaw,
-      kind: 'water-village',
-      ref: villageGroup,
-    });
-
-    // 水榭旁真实水面停泊乌篷渔舟
-    const boatX = wx + shore.dirX * 6.8, boatZ = wz + shore.dirZ * 6.8;
-    if (isOpenWater(boatX, boatZ, 5, -.24)) {
-      const moored = createBoat(boatMaterials, { canopy: true, action: 'idle' });
-      moored.scale.setScalar(.92);
-      moored.position.set(boatX, .25, boatZ);
-      moored.rotation.y = shore.yaw + Math.PI * .5;
-      Object.assign(moored.userData, { origin: moored.position.clone(), phase: seedVal, speed: 0 });
-      root.add(moored);
-      boats.push(moored);
-    }
-
-    riverLandmarkSites.push({ kind: 'water-village', scrollX: Math.round(worldToScrollX(wx)), x: wx, z: wz, houses: 2 });
-    return { island: islandSurface, wx, wz, boatX, boatZ };
   }
 
-  // 在江天渔村、江湾洲渚、平阔烟波天际孤屿与卷尾洲渚布置 9 处真实临水吊脚水村
   const southVillageCenters = [];
   const waterVillageCandidates = islandSurfaces.filter(s => (
     (s.x >= -6200 && s.x <= -3400 && s.z > 280) ||
@@ -1640,13 +1635,15 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     (s.x >= 5400 && s.x <= 6600 && s.z > 800) ||
     (s.x >= 7350 && s.x <= 8800 && s.z > 220)
   ));
+  yield step('vignettes', 27.8, '百舸千帆', '正在布置沿岸船只与渡口行人');
   waterVillageCandidates.forEach((surface, idx) => {
     if (riverLandmarkSites.filter(s => s.kind === 'water-village').length >= 10 && idx % 2 === 1) return;
     const built = buildStiltWaterVillage(surface, Math.PI * .5, idx * 1.3);
-    if (built) southVillageCenters.push([surface.x, surface.z, built.wx, built.wz, surface]);
+    if (built) southVillageCenters.push([surface.x, surface.z, built.x, built.z, surface]);
   });
 
   // 南支内河渡船航线与水上航标浮灯（全程校验 100% 连续深水航道，绝无陆上行舟或泥饼垫底！）
+  moorSkiffs(scrollSettlements.fishing.sites,root,boats,boatMaterials);
   const southShuttles = [], southBuoys = [], southWalkers = [];
   const buoyMaterial = new THREE.MeshStandardMaterial({ color: 0xf2bc68, emissive: 0x6e4312, emissiveIntensity: .55, roughness: .58 });
   const shuttleCorridors = [
@@ -1752,6 +1749,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     const walkR = chosenR;
     for (let member = 0; member < 2; member++) {
       const walker = buildAnimatedSongWalker({
+        role:member?'villager':'porter',
         carrying: member === 0,
         hat: (islandIndex + member) % 2 === 0,
         scale: .98,
@@ -1763,10 +1761,10 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       root.add(walker.group);
       southWalkers.push({
         ...walker,
-        center: [cx, cz],
+        center:chosenCenter,loaded:!member,
         radius: walkR,
         phase: initPhase,
-        linearSpeed: .54 + member * .06,
+        linearSpeed:.836+islandIndex*.029,
         walkDist: (islandIndex * 3 + member) * 1.5,
       });
     }
@@ -1795,10 +1793,10 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   // =========================================================================
   // 江南广袤冲积大平原 + 山体另一侧（北山背坡河谷大平川）：村落、阡陌乡道、成片水田、石拱桥与内河舟楫
   // =========================================================================
-  yield step('river-vignettes', 51, '百舸千帆 · 排布渔浦吊脚楼与渡船航标', '安放江天渔村、水上航标灯浮与跨水石拱桥…');
+
   const paddyMaterial = createMirrorPaddyMaterial(mats.water.uniforms.time);
   const bundMat = standard(0x7c744e, { roughness: .96 });
-  populatePlainsAndBacksideValleys({
+  yield* buildSection(basinSteps({
     root,
     plains: ALLUVIAL_PLAINS,
     mats,
@@ -1815,11 +1813,11 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     detailScale,
     branches,
     builders: { house, pavilion, distantBridge, ribbon, box, beam, roof, createBoat, pine },
-  });
-  yield step('plains', 58, '阡陌炊烟 · 营建平原聚落与连片稻畴', '铺设乡野庄园、村旁镜面水田带与内河舟楫…');
+  }), 'plains', 29, 38, '阡陌平畴', '正在布置平原聚落与水田');
+
 
   // 北宋临江大邑「清溪县城」与五座无城墙水陆草市乡镇（构建完整「州县—草市集镇—乡野村墟」三级人间烟火聚落体系！）
-  const countyTown = createSongCountyTown({
+  const countyTown = yield* buildSection(countySteps({
     root,
     mats,
     boatMaterials,
@@ -1832,9 +1830,9 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     pilingWaterPoints,
     detailScale,
     builders: { house, pavilion, ribbon, box, beam, roof, pine, consolidate, createBoat },
-  });
+  }), 'county-town', 38, 43, '清溪县城', '正在砌筑清溪城墙与水关');
   riverLandmarkSites.push(...countyTown.placedSites);
-  yield step('county-town', 65, '州县冠冕 · 筑造清溪县城与水陆草市', '立起城垣瓮城、十字御街、文庙州衙与望江木塔…');
+  yield step('markets', 43, '水陆草市', '正在布置集镇、铺面与古塔');
 
   const marketTowns = createSongMarketTowns({
     root,
@@ -1861,6 +1859,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   riverLandmarkSites.push(...pagodas.placedSites);
 
   // 群山之间的零散云霞道观、幽谷山村与绝壁松风观景胜地
+  yield step('sanctuaries', 45, '深山钟磬', '正在修筑山门、寺殿与道观');
   const mountainSanctuaries = createSongMountainSanctuaries({
     root,
     mats,
@@ -1873,7 +1872,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     builders: { house, ribbon, box, beam, roof, pine, consolidate },
   });
   riverLandmarkSites.push(...mountainSanctuaries.placedSites);
-  yield step('sanctuaries', 71, '深山钟磬 · 修造飞檐古刹与玄门道宫', '雕琢叠涩山门、九脊歇山大殿、八角舍利塔与千年古银杏…');
+  yield step('treasure-ships', 48, '沧溟楼船', '正在布置宝船与穿峡船队');
 
   // 贯通地图东西海门、云门穿山大峡口与山阴沧溟水道的五桅货运大宝船与重檐客运大楼船船队
   const treasureShips = createSongTreasureShips({
@@ -1884,10 +1883,10 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     builders: { box, beam, roof, consolidate },
   });
   riverLandmarkSites.push(...treasureShips.placedSites);
-  yield step('treasure-ships', 76, '沧溟楼船 · 扬帆五桅宝船与穿峡舰队', '启航跨海商船、重檐客运楼船与穿峡护航舟师…');
+
 
   // 山阴三叠磐石高台县城「云朔山城」（含飞云入海深涧大瀑布、望海孤峰飞云栈桥、双阙望火塔深水宝船港）与三座差异化地形市镇
-  const northernFrontier = createSongNorthernFrontier({
+  const northernFrontier = yield* buildSection(northSteps({
     root,
     mats,
     boatMaterials,
@@ -1903,13 +1902,13 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     bundMat,
     treasureShipBuilders: treasureShips,
     builders: { house, ribbon, box, beam, roof, pine, consolidate, createBoat },
-  });
+  }), 'northern-frontier', 50, 55, '云朔山城', '正在修筑山城的码头、石堤与烽灯');
   riverLandmarkSites.push(...northernFrontier.placedSites);
   if (northernFrontier.waterfalls?.length) waterfalls.push(...northernFrontier.waterfalls);
-  yield step('northern-frontier', 82, '朔方雄城 · 垒筑云朔山城与叠翠梯田', '构筑弧形防波石堤、贯木飞云虹桥、层叠梯田与海门渔埠…');
+
 
   // 江南平江式双棋盘水陆大城 —— 「锦溪水城」（十座通航水关 + 三纵三横水巷 + 二十七座月桥烟雨廊桥 + 160+ 粉墙黛瓦枕水楼阁 + 百舸争流画舫乌篷！）
-  const waterCity = createSongWaterCity({
+  const waterCity = yield* buildSection(waterCitySteps({
     root,
     mats,
     groundAt,
@@ -1921,9 +1920,9 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     pilingWaterPoints,
     treasureShipBuilders: treasureShips,
     builders: { house, ribbon, box, roof, pine, consolidate },
-  });
+  }), 'water-city', 55, 62, '烟雨锦溪', '正在开辟运河、河埠与水巷');
   riverLandmarkSites.push(...waterCity.placedSites);
-  yield step('water-city', 87, '烟雨水国 · 雕琢锦溪水城与二十七桥', '贯通三纵三横水巷、十道水关、烟雨廊桥与乌篷画舫…');
+  yield step('camps', 62, '江湖行旅', '正在营建山庄、营寨与驿站');
 
   // 武侠仙侠奇景与城外禁厢演武大营：三座郊野军营校场 + 东邪桃花岛 + 姑苏燕子坞（参合庄/还施水阁/听香水榭）+ 苍云迷踪密林 + 乡野大户庄院！
   const wuxiaWonders = createSongWuxiaWondersAndCamps({
@@ -1946,7 +1945,9 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   riverLandmarkSites.push(...(wuxiaWonders.placedSites ?? []));
 
   // 十五座环城卫星村落与五大类北宋特色农田（油菜花田 / 金黄麦田与晒麦场 / 半山层叠茶园 / 城郊精耕菜畦瓜棚 / 江南桑基鱼塘）
-  const farmlandsAndSuburbs = createSongFarmlandsAndSuburbs({
+  yield step('crossings', 64.5, '山路相通', '正在校准过桥与涉水的落脚点');
+  crossingColliders(groundAt,colliders);
+  const farmlandsAndSuburbs = yield* buildSection(farmlandSteps({
     root,
     mats,
     plains: ALLUVIAL_PLAINS,
@@ -1961,9 +1962,9 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     branches,
     detailScale,
     builders: { house, ribbon, box, beam, roof, pine, consolidate },
-  });
+  }), 'farmlands', 65, 72, '村田相依', '正在修建近郊村舍与井台');
   riverLandmarkSites.push(...farmlandsAndSuburbs.placedSites);
-  yield step('farmlands', 91, '村田相依 · 铺展五色农畴与城郊桑麻', '环绕村落排布连片菜花、金麦、茶垄、菜畦与桑基鱼塘…');
+  yield step('woodland-homes', 72, '林间草堂', '正在营建林中高脚屋');
 
   // 密林修竹与缓丘林坡间的北宋干栏高脚草堂、双层望竹敞轩木楼及不规则柴扉篱笆小院
   const woodlandStilts = createWoodlandStiltHomes({
@@ -1987,13 +1988,17 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       ref: site.building?.group,
     });
     if (site.building?.courtyardFootprint?.length >= 3) {
-      collisionGuard.registerPolygonObstacle(site.building.courtyardFootprint, 'courtyard');
+      const outline = site.building.courtyardFootprint;
+      collisionGuard.registerPolygonObstacle(outline, {
+        kind:'courtyard', yaw:site.angle, ref:{outline,style:site.fenceStyle,scale:site.size},
+      });
     }
   }
   collisionGuard.syncRoads();
   riverLandmarkSites.push(...woodlandStilts.placedSites);
 
   // 全卷水陆立体交通体系：有人洲岛渡口码头与横水渡、村村通陆路支线、宋制官道急递铺驿站/十里长亭茶寮与江心望火航标
+  yield step('transport', 72.7, '车马往来', '正在连接沿河驿路、集市与村道');
   const transportSystem = createSongTransportSystem({
     root,
     mats,
@@ -2005,6 +2010,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     roads,
     boats,
     southShuttles,
+    shoreRoutes:scrollSettlements.ferryRoutes,
     pilingWaterPoints,
     placedSites: [...riverLandmarkSites, ...(scrollSettlements.placedSites ?? [])],
     mountainSanctuaries,
@@ -2045,23 +2051,29 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     }
   }
 
-  // 提前同步全部官道与城街路权走廊，供 15 类 Blender 实雕宋代建筑全域防穿模规划使用（先于林木生成，树木自动绕开建筑！）
+  // Reserve the sites before planting the adjoining streets and woodland.
   roadCorridorGuard.ingestWorldRoads(roads, 1.0);
+  yield step('landmarks', 74, '点景楼阁', '正在安放沿河楼阁、挑台与驿马');
   const mainWorldSongBuildingPlacements = planMainWorldSongBuildings({
-    groundAt,
-    collisionGuard,
-    roadCorridorGuard,
-    colliders,
-    buildings,
+    groundAt,collisionGuard,roadCorridorGuard,colliders,ferryGate:countyTown.ferry.gate,
   });
   const songBuildingInstancer = createSongBuildingInstancer(root, mainWorldSongBuildingPlacements, {
     namePrefix: 'world-sculpted-bldg',
+    colliders,
+    groundAt:(x,z)=>x>=4080&&x<=4640&&z>=770&&z<=1250
+      ? waterCity.walkSurfaceYAt(x,z,{allowWater:true}) : Math.max(groundAt(x,z),countyTown.ferry.sample(x,z)),
     castShadowLod0: true,
     streetNearScale: 0.78,
     streetFarScale: 0.70,
   });
+  const postHorses=innHorses(root,songBuildingInstancer.placements);
+  const balconies=riverTerraces(countyTown.streetCraft,songBuildingInstancer.placements,groundAt,colliders,countyTown.streetLights);
+  countyTown.riverTerraces=balconies;
+  const moatVerge=plantMoat(countyTown.streetCraft,groundAt,roadCorridorGuard,colliders,countyTown.cuiwei.survey.bank);
+  countyTown.moat.verge=moatVerge.stats;
 
   // 全卷苍翠混交林、万竿潇湘竹海、十里绯桃林、农家硕果园与山野水岸灌木丛（并环抱每处林间高脚屋与竹篱小院）
+  yield step('woodlands', 75.4, '万木春深', '正在布置竹海、桃林与苍松');
   const woodlands = createSongWoodlands({
     root,
     surfaces,
@@ -2074,7 +2086,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     detailScale,
   });
   riverLandmarkSites.push(...woodlands.placedSites);
-  yield step('woodlands', 95, '万木春深 · 晕染潇湘竹海与十里桃林', '植下层峦苍松、万竿修竹、春郊绯桃与山间高脚草堂…');
+  yield step('fisherfolk', 76, '渔歌互答', '正在布置渔村与江上人家');
 
   // 渔村、江滩、内河与湖畔北宋渔家风物：搁浅残破旧渔舟、竹竿晾晒菱纹麻渔网架、鱼篓修网渔翁与水岸四角扳罾大网
   const fisherfolk = createSongFisherfolk({
@@ -2090,7 +2102,9 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   riverLandmarkSites.push(...(fisherfolk.placedSites ?? []));
 
   // Painted Valley + touch-grass 手绘茵茵柔草甸与四色缤纷花草地（近景清晰、中景没骨柔晕、远景山水花色罩染 + 千亩芳甸花海！）
+  yield step('meadows', 77, '芳甸春色', '正在布置山间草甸与岸边花木');
   const paintedMeadows = createPaintedMeadows({
+    clearing: isLizhuGlen,
     root,
     mats,
     plains: ALLUVIAL_PLAINS,
@@ -2102,13 +2116,15 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     builders: { ribbon },
   });
   riverLandmarkSites.push(...(paintedMeadows.placedSites ?? []));
-  yield step('meadows', 98, '芳甸点睛 · 罩染四色花海与人间风物', '点缀千亩芳草花甸、水岸荷塘、白鹅酒旗与御剑仙踪…');
+  yield step('village-animals', 78, '闲庭生趣', '正在安排村落里的家禽与牲畜');
 
   const weedSkirtMesh = createPileWeedSkirtMesh(pilingWaterPoints, waterfrontTime);
   if (weedSkirtMesh) root.add(weedSkirtMesh);
 
   // 全卷北宋风物小景系统：水村山郭酒旗茶肆、春岸绯桃落英、浅湾十里碧荷红莲、曲项白鹅、晒秋竹匾、青蓝染布、大竹筒水车与苍松石案雅集
+  const settleAnimal=animalSites(groundAt,surfaceYAt,colliders);
   const songVignettes = createSongVignettes({
+    settleAnimal,
     root,
     mats,
     plains: ALLUVIAL_PLAINS,
@@ -2121,14 +2137,21 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   });
 
   // 主角御剑入画与柔光补光
-  const player = createHero();
+  yield step('hero', 79.5, '御剑游江', '正在装配主角与渡口船只');
+  const player = createHero(quality);
   player.position.set(...MAP.start);
   root.add(player);
   const heroFill = new THREE.PointLight(0xffe9ce, .38, 3.8, 2);
   heroFill.position.set(0, 1.72, -.62);
   player.add(heroFill);
 
-  const ambient = createAmbientLife(root, boats, groundAt, colliders);
+  scrollSettlements.outerLanes();
+  const ferries=[...southShuttles,...scrollSettlements.ferryRoutes];
+  const piers=[...transportSystem.piers,...scrollSettlements.piers];
+  const galleries=scrollSettlements.galleries;
+  const landings=[...piers,...galleries];
+  ferryTraffic(groundAt,landings,ferries);
+  const ambient = createAmbientLife(root, boats, groundAt, colliders,ferries);
   let sharedIdleCrewMeshes = null;
   for (const boat of boats) {
     if (!boat?.isGroup) continue;
@@ -2166,9 +2189,13 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       } catch (error) { console.warn('空闲船夫共享合并失败', error); }
     }
     boat.traverse(object => {
-      if (object.isMesh) {
-        object.castShadow = false;
-        object.matrixAutoUpdate = false;
+      if (!object.isMesh) return;
+      object.castShadow=false;
+      // The splash ring and articulated crew must keep updating. Only the
+      // rigid hull meshes are fixed in local space.
+      if (object.parent===boat && object.name!=='pole-surface-ripple') {
+        if(object.matrixAutoUpdate)object.updateMatrix();
+        object.matrixAutoUpdate=false;
       }
     });
     if (crew) {
@@ -2177,43 +2204,55 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     }
   }
 
-  // 统一主世界单一真相可行走表面高程查询（涵括：地形、主虹桥、三大城池 60+ 拱桥/石阶/驳岸、武侠奇观及全部建筑踏道/月台！）
-  // 提前在创建 villageLife 之前声明，确保锦溪水城/云朔山城/清溪县城全部乡村行人 100% 稳立石街台面零陷地！
-  const surfaceYAt = (x, z, refY = Infinity) => {
+  // Town paving, steps, bridges and banks support villagers, animals and the traveller.
+  function surfaceYAt(x, z, refY = Infinity) {
     const gy = groundAt(x, z);
     const onMainBridge = x >= -367 && x <= -255 && Math.abs(z - bz) <= 2.35;
     const brY = onMainBridge ? heightAt(x) : -Infinity;
     let cityY = -Infinity;
-    if (x >= 20 && x <= 340 && z >= 750 && z <= 1040 && countyTown?.walkSurfaceYAt) {
-      cityY = Math.max(cityY, countyTown.walkSurfaceYAt(x, z, { allowWater: true }));
+    if (x >= 20 && x <= 340 && z >= 719 && z <= 1040 && countyTown?.walkSurfaceYAt) {
+      cityY = Math.max(cityY,balconies.sample(x,z), countyTown.walkSurfaceYAt(x, z, { allowWater: true }));
     }
-    if (x >= 4080 && x <= 4640 && z >= 770 && z <= 1250 && waterCity?.walkSurfaceYAt) {
+    if (x >= 4080 && x <= 4640 && z >= 750 && z <= 1250 && waterCity?.walkSurfaceYAt) {
       cityY = Math.max(cityY, waterCity.walkSurfaceYAt(x, z, { allowWater: true }));
     }
-    if (northernFrontier?.walkSurfaceYAt && ((x >= -2820 && x <= -2380 && z >= -1840 && z <= -1380) || x <= -8400 || x >= 7900)) {
+    if (northernFrontier?.walkSurfaceYAt && ((x >= -2820 && x <= -2380 && z >= -1840 && z <= -1380)
+      || (Math.abs(x+1120)<80&&Math.abs(z+1635)<84) || x <= -8400 || x >= 7900)) {
       cityY = Math.max(cityY, northernFrontier.walkSurfaceYAt(x, z, { allowWater: true }));
     }
     if (wuxiaWonders?.walkSurfaceYAt) {
-      cityY = Math.max(cityY, wuxiaWonders.walkSurfaceYAt(x, z));
+      cityY = Math.max(cityY, wuxiaWonders.walkSurfaceYAt(x, z, refY));
     }
     const archY = sampleWalkableArchitectureY(x, z, refY);
-    return Math.max(gy, brY, cityY, archY);
-  };
+    if(x>35&&x<325&&z>760&&z<1050)cityY=Math.max(cityY,moatVerge.rockY(x,z));
+    const fieldY = groundAt.fields.footing(x,z);
+    return Math.max(longxuBed(x,z,gy),brY,cityY,archY,fieldY,lizhuSurface(x,z,refY),ribbon.banks.sample(x,z),
+      songBuildingInstancer.bridgeYAt(x,z),songBuildingInstancer.floorAt(x,z));
+  }
 
-  const villageLife = createVillageLife(root, { groundAt, surfaceYAt, buildings, roads, surfaces, colliders });
-  const livingWorld = createSongLivingWorld({
-    root,
-    groundAt,
-    surfaces,
-    plains: ALLUVIAL_PLAINS,
-    islandSurfaces,
-    buildings,
-    roads,
-    placedSites: [...riverLandmarkSites, ...(scrollSettlements.placedSites ?? [])],
-    countyTown,
-    waterCity,
-    northernFrontier,
+  yield step('lizhu', 80.7, '廊桥听水', '正在搭建廊桥、龙须潭与临湖亭台');
+  const teaPlots=prepareTeaCourts(buildings,groundAt,colliders);
+  const villageLighting=textures?createVillageLighting(mats):null;
+  const fishingVillages=fishingWharves(scrollSettlements.fishing.sites,colliders,villageLighting,landings);
+  const relays=relayBuildings(transportSystem,colliders,villageLighting,fishingVillages);
+  const lakeHalls=lakePavilions(countyTown.cuiwei,colliders,villageLighting,fishingVillages);
+  const lizhuBridge=buildLizhuBridge(colliders,villageLighting,fishingVillages);
+  const longxu=buildLongxuPool(groundAt,lizhuBridge.wood,lizhuBridge.relic.pulse);
+  indexSurface(longxu.ledges.field);
+  colliders.push(longxu.ledges.field);
+  longxu.reflection.relic=lizhuBridge.relic.mesh;
+  longxu.reflection.gallery=lizhuBridge.root.getObjectByName('lizhu-timber-and-ashlar');
+  addVillageCraft(root, buildings, mats, groundAt, villageLighting,fieldRicks(groundAt,colliders));
+  const passing=createWalkerPassing(colliders,surfaceYAt,sampleRiverSurfaceY);
+  yield step('village-life', 82, '市井烟火', '正在安排村民的日常行程');
+  const villageLife = createVillageLife(root, {
+    passing,
+    groundAt, surfaceYAt, buildings, roads, surfaces, colliders, hero:player.userData.hero,
+    teaPlots,villageLighting,clearing:isLizhuGlen,
+    gateRoutes:posternRoutes(surfaceYAt),
+    stableRoutes:wuxiaWonders.camps.map(c=>c.feeding),
   });
+  yield step('pines', 84, '松风入林', '正在为行人和屋舍留出林间空地');
   const pineBuildingBoxes = buildings.map(building => {
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (const p of building.footprint) {
@@ -2271,7 +2310,6 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     const r = pineRoadBoxes[i];
     addToGrid(pineRoadGrid, r.minX, r.maxX, r.minZ, r.maxZ, r);
   }
-  const removedPines = new Set();
   for (const tree of root.children.filter(object => object.name === 'pine')) {
     const tx = tree.position.x, tz = tree.position.z;
     const gKey = `${Math.floor(tx / PINE_CELL)},${Math.floor(tz / PINE_CELL)}`;
@@ -2304,43 +2342,18 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       }
     }
     const intersectsPaved = !intersectsBuilding && !intersectsRoad && Boolean(groundAt.isInPavedZone?.(tx, tz, 1.2));
-    if (intersectsBuilding || intersectsRoad || intersectsPaved) {
-      removedPines.add(tree);
+    if (intersectsBuilding || intersectsRoad || intersectsPaved || isLizhuGlen(tx,tz)) {
       tree.removeFromParent();
     }
   }
-  if (removedPines.size > 0) {
-    let w = 0;
-    for (let i = 0; i < branches.length; i++) {
-      if (!removedPines.has(branches[i].parent)) branches[w++] = branches[i];
-    }
-    branches.length = w;
-  }
-
-  const foliageTime = uniform(0);
-  const worldWindPosNode = makeWorldTreeWindPositionNode();
-  // 注意：mats.foliage 会经 consolidate 合批为世界坐标静态块，绝不可注入依赖本地 positionGeometry.y 的风摆节点，
-  // 否则村舍庭院矮灌木会在合批后随世界高程横向漂移穿墙；松冠仅通过 InstancedMesh 专用材质 pineCrownMaterial 轻摆。
-  const pineCrownMaterial = standard(0xffffff, {
-    vertexColors: true,
-    roughness: .85,
-    side: THREE.DoubleSide,
-  });
-  pineCrownMaterial.positionNode = worldWindPosNode;
-  const crownInstances = new THREE.InstancedMesh(pineCrownGeometry, pineCrownMaterial, branches.length);
-  root.add(crownInstances);
-  root.updateWorldMatrix(true, true);
-  const rootInverse = root.matrixWorld.clone().invert(), crownMatrix = new THREE.Matrix4();
-  branches.forEach((branch, i) => {
-    crownInstances.setMatrixAt(i, crownMatrix.copy(rootInverse).multiply(branch.matrixWorld));
-    branch.visible = false;
-  });
-  crownInstances.computeBoundingSphere();
+  const pineStands=pinePlacements(root,branches);
+  const fieldPines=moveFieldPines(pineStands,groundAt);
 
   flushBambooCollector(root, mats);
+  refineVillageBamboo(root);
   consolidate(bridge, new Set([bridgeDeck]));
 
-  yield step('pre-consolidate', 99, '合卷润色 · 凝练万象山河光影', '合并全卷静态批次，校验无瑕网格与水面波光…');
+  yield step('pre-consolidate', 85, '万象合卷', '正在整理山水与城郭的材质');
   // 贴地台基、平铺道路与细微动态点景免投射冗余阴影（主体殿宇楼阁、山峦、巨舰与飞剑完整投射阴影，Draw Call 立减 2000+！）
   for (const b of buildings) {
     if (b?.foundation) b.foundation.castShadow = false;
@@ -2354,7 +2367,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     }
   }
   for (const dyn of [
-    ...countyTown.dynamicExclusions,
+    ...countyTown.dynamicExclusions.filter(obj => obj !== countyTown.streetCraft),
     ...marketTowns.dynamicExclusions,
     ...northernFrontier.dynamicExclusions,
     ...waterCity.dynamicExclusions,
@@ -2381,12 +2394,11 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   dedupeStaticMaterials(root);
 
   // 合并静态建筑与点景网格，完整保留所有动态行人、竹筏、航标、烟云、舟楫与水面！
-  consolidate(root, new Set([
+  for (const part of consolidateSteps(root, new Set([
     player,
     atmosphere.clouds,
     ambient.root,
     villageLife.root,
-    livingWorld.root,
     countyTown.staticGroup,
     marketTowns.staticGroup,
     mountainSanctuaries.staticGroup,
@@ -2406,7 +2418,6 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     ...southWalkers.map(walker => walker.group),
     ...riverRafts.map(raft => raft.group),
     ...southBuoys.flatMap(buoy => [buoy.mesh, buoy.glow].filter(Boolean)),
-    ...branches,
     ...surfaces.map(s => s.mesh),
     ...buildings.map(b => b.foundation),
     bridge,
@@ -2430,14 +2441,8 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     woodlands.root,
     fisherfolk.root,
     paintedMeadows.root,
-  ]));
-  branches.forEach(branch => branch.removeFromParent());
-  {
-    const deadPines = [];
-    root.traverse(obj => {
-      if (obj.name === 'pine' && obj.children.length === 0) deadPines.push(obj);
-    });
-    for (let i = 0; i < deadPines.length; i++) deadPines[i].removeFromParent();
+  ]), { palette: true, deduped: true })) {
+    yield step('consolidate',86+part*5,'合并山水','正在合并村舍、栈桥与沿江景物');
   }
 
   // 全局材质去重后对八大片区静态组做二次合批与矩阵冻结（合并去重后的同材质碎块并收拢至空间区块，立省数百 Draw Call 与万级矩阵遍历！）
@@ -2453,14 +2458,19 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   ].filter(Boolean);
   for (let i = 0; i < districtStaticGroups.length; i++) {
     const sg = districtStaticGroups[i];
-    try { consolidate(sg, new Set()); } catch (err) { /* ignore */ }
+    yield step('district-batches',91+3.5*i/districtStaticGroups.length,'整理城郭',
+      '正在合并城郭与乡野景物　'+(i+1)+' / '+districtStaticGroups.length);
+    consolidate(sg, new Set(), { palette: true, deduped: true });
     freezeStaticSubtree(sg, { freezeUpdate: true });
   }
+  // The tower, lamps, quays and bridges animate light and visibility only.
+  // Their fixed transforms can share a depth map, even for instanced masonry.
+  freezeStaticSubtree(countyTown.streetCraft, { freezeUpdate: true });
   freezeStaticSubtree(woodlands.root, { freezeUpdate: true });
   freezeStaticSubtree(paintedMeadows.root, { freezeUpdate: true });
   freezeStaticSubtree(fisherfolk.root, { freezeUpdate: true });
   if (villageLife?.root) {
-    const vActors = new Set(villageLife.actorMeshes ?? []);
+    const vActors = new Set(villageLife.dynamicMeshes);
     const hasVillageActor = node => {
       if (vActors.has(node)) return true;
       for (let ci = 0; ci < node.children.length; ci++) {
@@ -2477,6 +2487,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   // 预合并全部房屋台基为单批次网格（零克隆直写加速，节省 ~2400 Draw Calls！）
   root.updateWorldMatrix(true, true);
   // 冻结全卷全部踏道/丹陛/高台可行走表面世界矩阵，保证徒步与NPC登阶零陷膝！
+  yield step('walkable', 94.5, '石阶与河岸', '正在校准建筑台阶与地面高度');
   finalizeWalkableArchitectureSurfaces();
   const rootInvForFoundations = root.matrixWorld.clone().invert();
   const foundationGeosByMat = new Map();
@@ -2507,10 +2518,11 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       foundationBatchMeshes.push(fm);
     }
   }
-  // 按 1600m 空间网格预合并 265 座山体与沙洲地形网格为 ~20 块静态地形（浏览器首帧无缝切换，立减 ~245 Draw Call 且 100% 兼容 Node 地形单测！）
+  // 分块仅改变渲染批次，保留原有海岸线、碰撞面与地形高度查询。
   const terrainBatchSources = [...terrainSurfaces, ...islandSurfaces, peachBlossomSurface];
+  yield step('terrain-tiles', 95, '山河合卷', '正在整理山峰、平原与岛屿');
   const terrainBuckets = new Map();
-  const TERRAIN_TILE = 1600;
+  const TERRAIN_TILE = 800;
   for (let i = 0; i < terrainBatchSources.length; i++) {
     const s = terrainBatchSources[i];
     const sm = s?.mesh;
@@ -2549,10 +2561,13 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       terrainBatchMeshes.push(tm);
     }
   }
+  const terrainLOD = createTerrainLOD([...terrainBatchMeshes, ...alluvialPlainSurfaces.map(s => s.mesh)]);
   let foundationsBatched = false;
   root.matrixAutoUpdate = false;
 
-  // 为全卷 ~15,000 株实例化古木树干建立 O(1) 空间哈希圆柱碰撞网格（trunkGrid，彻底告别林木穿模且零性能损耗！）
+  const pines=scrollPines(root,pineStands);
+  pines.stats.fieldPines=fieldPines;
+  // Index permanent trunks before any batches change their counts.
   {
     const TRUNK_CELL = 16;
     const trunkCells = new Map();
@@ -2566,39 +2581,47 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     const classifyTrunkMesh = obj => {
       if (!obj.isInstancedMesh || obj.count <= 0) return null;
       const n = (obj.name || '').toLowerCase();
+      if (obj.userData?.trunkProfile) return obj.userData.trunkProfile;
       if (obj.userData?.isTreeTrunkCollider) return { radius: 0.44, height: 5.4 };
-      if (n.startsWith('broadleaf-trunks-')) return { radius: 0.42, height: 6.2 };
-      if (n.startsWith('song-cypresses-')) return { radius: 0.45, height: 7.4 };
-      if (n.startsWith('peach-grove-trunks-')) return { radius: 0.36, height: 4.5 };
-      if (n.startsWith('orchard-trunks-')) return { radius: 0.34, height: 4.2 };
+      // Orchard stems use unit geometry scaled by the tree's height.
+      if (n === 'sophora-trunks') return { radius: .078, height: .63 };
+      if (n.startsWith('broadleaf-trunks-')) return { radius: .073, height: .55 };
+      if (n.startsWith('song-cypresses-')) return { radius: .047, height: 1.17 };
+      if (n.startsWith('peach-grove-trunks-')) return { radius: .066, height: .42 };
+      if (n.startsWith('orchard-trunks-')) return { radius: .064, height: .44 };
       if (n === 'willow-trunks' || n === 'jiangnan-weeping-willow-trunks') return { radius: 0.40, height: 5.2 };
       return null;
     };
 
+    function indexTrunk(transform,spec){
+      transform.decompose(tPos, tQuat, tScale);
+      const s = Math.max(0.4, (Math.abs(tScale.x) + Math.abs(tScale.z)) * 0.5);
+      const sy = Math.max(0.4, Math.abs(tScale.y));
+      const tx = tPos.x, ty = tPos.y, tz = tPos.z;
+      // 保护起始点附近空中安全区
+      if (Math.hypot(tx - MAP.start[0], tz - MAP.start[2]) < 14) return;
+      const r = Math.min(1.1, spec.radius * s);
+      const topY = ty + spec.height * sy;
+      const gx = Math.floor(tx / TRUNK_CELL);
+      const gz = Math.floor(tz / TRUNK_CELL);
+      const key = `${gx},${gz}`;
+      let bucket = trunkCells.get(key);
+      if (!bucket) {
+        bucket = [];
+        trunkCells.set(key, bucket);
+      }
+      // Keep the stride in sync with insideCollider and hitsSolidWall.
+      bucket.push(tx, tz, ty - .5, topY, r);
+      indexedTrunkCount++;
+    }
+    pines.indexTrunks(indexTrunk);
     root.traverse(obj => {
       const spec = classifyTrunkMesh(obj);
       if (!spec) return;
       for (let i = 0; i < obj.count; i++) {
         obj.getMatrixAt(i, instM);
         worldM.multiplyMatrices(obj.matrixWorld, instM);
-        worldM.decompose(tPos, tQuat, tScale);
-        const s = Math.max(0.4, (Math.abs(tScale.x) + Math.abs(tScale.z)) * 0.5);
-        const sy = Math.max(0.4, Math.abs(tScale.y));
-        const tx = tPos.x, ty = tPos.y, tz = tPos.z;
-        // 保护起始点附近空中安全区
-        if (Math.hypot(tx - MAP.start[0], tz - MAP.start[2]) < 14) continue;
-        const r = Math.min(1.1, spec.radius * s);
-        const topY = ty + spec.height * sy;
-        const gx = Math.floor(tx / TRUNK_CELL);
-        const gz = Math.floor(tz / TRUNK_CELL);
-        const key = `${gx},${gz}`;
-        let bucket = trunkCells.get(key);
-        if (!bucket) {
-          bucket = [];
-          trunkCells.set(key, bucket);
-        }
-        bucket.push(tx, tz, r, ty - 0.5, topY);
-        indexedTrunkCount++;
+        indexTrunk(worldM,spec);
       }
     });
 
@@ -2612,6 +2635,27 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     }
   }
 
+  // Crowd batches are dynamic. Build after the woodland index so deer
+  // can choose runs that avoid real trunks as well as walls and roads.
+  yield step('living-world', 96, '人行舟渡', '正在衔接行人与舟楫的路线');
+  const livingWorld = createSongLivingWorld({
+    settleAnimal,
+    passing,
+    glades:songVignettes.deerPlacements,
+    trunks:colliders.find(c=>c.type==='trunkGrid'),
+    root,
+    groundAt,
+    surfaces,
+    plains: ALLUVIAL_PLAINS,
+    islandSurfaces,
+    buildings,
+    roads,
+    placedSites: [...riverLandmarkSites, ...(scrollSettlements.placedSites ?? [])],
+    countyTown,
+    waterCity,
+    northernFrontier,
+  });
+
   const noopWorldMatrix = () => {};
   const setObjMatrixFrozen = (obj, frozen) => {
     if (!obj) return;
@@ -2623,13 +2667,11 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     }
   };
 
-  const wideCullSet = new Set([
-    ...boats.filter(Boolean),
-    ...riverRafts.map(r => r?.group).filter(Boolean),
-  ]);
-  // 收集细微动态行人/小舟供视距裁剪（舟楫保留 720m 视距，细小陆上行人/农夫/僧道收束至 260m，立减近百万远距人物面数！）
+  // Ambient life owns both hiding and thawing each boat. Two independent
+  // distance checks could wake its crew while leaving the hull matrix frozen.
+  const boatSet = new Set(boats);
+  const wideCullSet = new Set(riverRafts.map(r => r?.group).filter(Boolean));
   const positionCulledProps = [
-    ...boats.filter(b => b && !b.userData?.isGrandTreasureShip),
     ...riverWalkers.map(w => w.group),
     ...southWalkers.map(w => w.group),
     ...riverRafts.map(r => r.group),
@@ -2642,18 +2684,32 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     ...transportSystem.dynamicExclusions.filter(o => !o?.isInstancedMesh && o?.position && (o.position.x !== 0 || o.position.z !== 0)),
     ...countyTown.dynamicExclusions.filter(o => !o?.isInstancedMesh && o?.position && (o.position.x !== 0 || o.position.z !== 0)),
     ...waterCity.dynamicExclusions.filter(o => !o?.isInstancedMesh && o?.position && (o.position.x !== 0 || o.position.z !== 0)),
-    ...(wuxiaWonders.dynamicGroup?.children ?? []).filter(o => !o?.isInstancedMesh && o?.position && (o.position.x !== 0 || o.position.z !== 0)),
-  ].filter(Boolean);
+  ].filter(o => o && !boatSet.has(o)).map(obj=>({
+    obj,wide:wideCullSet.has(obj) || /boat|ship|ferry|raft|barge|bridge|banner|smoke|gate/i.test(obj.name),
+  }));
 
-  // WebGPU TSL 平面反射通道（ReflectorBaseNode.updateBefore）：镜像渲染时跳过细碎草花、农田茶树、村间鸡犬、
-  // 远处细微行人，并收束反射视距至 3400m 且复用主通道阴影贴图（主相机 100% 完整保留，省去大量重复渲染！）
-  let waterMirrorWarmupDefer = 0;
+  // Water captures share the main pass's shadow map and restore visibility
+  // even if the reflection renderer unwinds with an exception.
+
+  let mirrorEnabled = true;
+  const setWaterMirrorEnabled=enabled=>{mirrorEnabled=enabled;};
   let curViewerSpeed = 0;
-  const setWaterMirrorWarmupDefer = (frames = 0) => { waterMirrorWarmupDefer = Math.max(0, frames | 0); };
-  const reflBase = river?.userData?.reflector?._reflectorBaseNode;
+  const fishingFleet=distantFishingFleet(root,boats);
+  const jinxiFleet=canalFleet(waterCity.root,boats);
+
+  const reflBase = river?.userData?.reflector?.reflector;
+  let skipInWaterMirror, prepareWaterMirror;
   if (reflBase && typeof reflBase.updateBefore === 'function') {
-    const skipInWaterMirror = [
-      player,
+    const {uMirrorVP,uMirrorMix,night}=river.material.uniforms;
+    // The river is opaque. Submit it after the banks so the GPU can
+    // reject covered fragments and report whether any water was visible.
+    river.renderOrder=37;
+    river.occlusionTest=true;
+    const mirrorStats=river.userData.mirrorStats={visible:0,hidden:0,captures:0};
+    let missed=0;
+    const eye=new THREE.Vector3(),heading=new THREE.Quaternion();
+    const reflectedHulls=boats.map(boat=>[boat,boat.getObjectByName('boat-crew')]);
+    skipInWaterMirror = [
       woodlands.root,
       villageLife.root,
       livingWorld.root,
@@ -2664,15 +2720,13 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       transportSystem.root,
       marketTowns.root,
       mountainSanctuaries.root,
-      countyTown.staticGroup,
       northernFrontier.staticGroup,
       waterCity.staticGroup,
       wuxiaWonders.staticGroup,
-      wuxiaWonders.dynamicGroup,
       ...(waterfrontFlora?.meshes ?? []),
       ...farmlandsAndSuburbs.dynamicExclusions,
       ...transportSystem.dynamicExclusions,
-      ...countyTown.dynamicExclusions,
+      ...countyTown.dynamicExclusions.filter(o=>!o.userData?.reflectOnWater),
       ...marketTowns.dynamicExclusions,
       ...pagodas.dynamicExclusions,
       ...mountainSanctuaries.dynamicExclusions,
@@ -2688,44 +2742,15 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       ...alluvialPlainSurfaces.map(s => s?.mesh),
       waterCity.root,
       northernFrontier.root,
-    ].filter(Boolean);
+    ].filter(o=>o&&o!==root&&o!==scene);
     root.traverse(obj => {
-      if (obj.isInstancedMesh && /^(mountain-pine-crowns|mountain-pine-trunks|peach-grove-blossoms|bamboo-(stalks|crowns|shoots))/i.test(obj.name || '')) {
+      if (obj.userData.reflectionDetail ||
+          obj.userData.villageCraft && /-yard-|-worn-earth|-rick|-post-bases|-step-caps/.test(obj.name) ||
+          obj.isInstancedMesh && /^(mountain-pine-(crowns|trunks|copse)|peach-grove-blossoms|bamboo-(stalks|crowns|shoots))/i.test(obj.name || '')) {
         skipInWaterMirror.push(obj);
       }
     });
-    const origUpdateBefore = reflBase.updateBefore;
-    let reflFrameTick = 0;
-    let cachedPooledHumansRoot = null;
-    let cachedSceneVfxSkips = null;
-    let lastSceneChildCount = -1;
-    let lastReflCamX = NaN, lastReflCamY = NaN, lastReflCamZ = NaN, lastReflQuatDot = 0;
-    const lastReflQuat = new THREE.Quaternion();
-    reflBase.updateBefore = function (frame) {
-      // 首帧 96% 预热期间暂缓平面水镜二次渲染，进画第 2 帧在揭幕丝绢渐隐期间立刻补齐镜面反射，直降首帧卡顿！
-      if (waterMirrorWarmupDefer > 0) {
-        waterMirrorWarmupDefer--;
-        return;
-      }
-      // 内陆低空（如城内街巷）且距主江 >235m 时跳过水镜；镜头静止每 9 帧、缓飞每 4 帧、疾飞 (>22m/s) 每 6 帧刷新！
-      const camCheck = frame?.camera;
-      if (camCheck && reflFrameTick > 2 && camCheck.position.y < 16 && Math.abs(camCheck.position.z - riverCenterAt(camCheck.position.x)) > 235) {
-        return;
-      }
-      let camStatic = false;
-      if (camCheck && Number.isFinite(lastReflCamX)) {
-        const cd2 = (camCheck.position.x - lastReflCamX) ** 2 + (camCheck.position.y - lastReflCamY) ** 2 + (camCheck.position.z - lastReflCamZ) ** 2;
-        lastReflQuatDot = Math.abs(camCheck.quaternion.dot(lastReflQuat));
-        camStatic = cd2 < 0.04 && lastReflQuatDot > 0.99992;
-      }
-      const reflStep = curViewerSpeed > 22 ? 6 : (camStatic ? 9 : 4);
-      if (reflFrameTick++ > 1 && (reflFrameTick % reflStep) !== 0) return;
-      if (camCheck) {
-        lastReflCamX = camCheck.position.x;
-        lastReflCamY = camCheck.position.y;
-        lastReflCamZ = camCheck.position.z;
-        lastReflQuat.copy(camCheck.quaternion);
-      }
+    function hideMirrorDetails(hidden,camCheck) {
       if (!cachedPooledHumansRoot || !cachedPooledHumansRoot.parent) {
         cachedPooledHumansRoot = scene.getObjectByName('pooled-world-humans-lod') || null;
       }
@@ -2740,36 +2765,112 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
           }
         }
       }
-      const pooledHumansRoot = cachedPooledHumansRoot;
-      const prevPooledVis = pooledHumansRoot ? pooledHumansRoot.visible : false;
-      if (pooledHumansRoot) pooledHumansRoot.visible = false;
-      const prevVfxVis = new Array(cachedSceneVfxSkips.length);
-      for (let i = 0; i < cachedSceneVfxSkips.length; i++) {
-        prevVfxVis[i] = cachedSceneVfxSkips[i].visible;
-        cachedSceneVfxSkips[i].visible = false;
+      // Keep the fill light slot stable. Dropping the player's entire
+      // subtree would create another shader for every lit material.
+      for (const part of player.children) {
+        if (part!==heroFill) hideForReflection(hidden,part);
       }
-      const prevVis = new Array(skipInWaterMirror.length);
-      for (let i = 0; i < skipInWaterMirror.length; i++) {
-        prevVis[i] = skipInWaterMirror[i].visible;
-        skipInWaterMirror[i].visible = false;
-      }
-      const hiddenTerrainTiles = [];
+      hideForReflection(hidden, cachedPooledHumansRoot);
+      for (const object of cachedSceneVfxSkips) hideForReflection(hidden, object);
+      for (const object of skipInWaterMirror) hideForReflection(hidden, object);
       const reflCamX = camCheck ? camCheck.position.x : viewerPosition.x;
       const reflCamZ = camCheck ? camCheck.position.z : viewerPosition.z;
+      for(const [hull,crew] of reflectedHulls){
+        if(!hull.visible)continue;
+        const d2=(hull.position.x-reflCamX)**2+(hull.position.z-reflCamZ)**2;
+        if(d2>200*200&&!hull.userData.isGrandTreasureShip)hideForReflection(hidden,hull);
+        else if(d2>25*25)hideForReflection(hidden,crew);
+      }
       for (let i = 0; i < terrainBatchMeshes.length; i++) {
         const tm = terrainBatchMeshes[i];
         if (!tm?.visible) continue;
         const dx = (tm.userData.tileCenterX ?? 0) - reflCamX;
         const dz = (tm.userData.tileCenterZ ?? 0) - reflCamZ;
         const maxD = 920 + (tm.userData.tileRadius ?? 1000);
-        if (dx * dx + dz * dz > maxD * maxD) {
-          hiddenTerrainTiles.push(tm);
-          tm.visible = false;
+        if (dx * dx + dz * dz > maxD * maxD) hideForReflection(hidden, tm);
+      }
+    }
+    prepareWaterMirror = (renderer,camera,onProgress) =>
+      prepareReflection(renderer,scene,camera,reflBase,(hidden,cam)=>{
+        hideForReflection(hidden,river);
+        hideMirrorDetails(hidden,cam);
+      },onProgress);
+    const hiddenInMirror = [];
+    const origUpdateBefore = reflBase.updateBefore;
+    let reflFrameTick = 0;
+    let cachedPooledHumansRoot = null;
+    let cachedSceneVfxSkips = null;
+    let lastSceneChildCount = -1;
+    let lastReflCamX = NaN, lastReflCamY = NaN, lastReflCamZ = NaN, lastReflQuatDot = 0;
+    const lastReflQuat = new THREE.Quaternion();
+    let lastReflNight=-1;
+    reflBase.updateBefore = function (frame) {
+      // A planar reflection renders the scene again. It must not open a
+      // nested render pass while compileAsync has no active render target.
+      if (!mirrorEnabled) {
+        uMirrorMix.value=0;
+        return;
+      }
+      // Inland boat channels and lakes still need a fresh reflection. Probe
+      // the nearby ground once per 8 m cell rather than on every mirror tap.
+      const camCheck = frame?.camera;
+      // Query results refer to an earlier frame. A camera cut, a turn
+      // or a crossing at speed must not inherit an occluded river.
+      if(camCheck && frame.renderer?.backend?.isWebGPUBackend) {
+        const hidden=frame.renderer.isOccluded?.(river);
+        const moving=eye.distanceToSquared(camCheck.position)>.16 ||
+          Math.abs(heading.dot(camCheck.quaternion))<.99992;
+        eye.copy(camCheck.position);
+        heading.copy(camCheck.quaternion);
+        if(hidden)mirrorStats.hidden++;
+        else mirrorStats.visible++;
+        missed=hidden && !moving ? missed+1 : 0;
+        if(missed>2) {
+          uMirrorMix.value=0;
+          return;
         }
       }
+      let bank=false;
+      if(camCheck){
+        const {x,y,z}=camCheck.position;
+        const inland=Math.abs(z-riverCenterAt(x))>235;
+        if(inland&&y<28){
+          const tx=Math.floor(x/8),tz=Math.floor(z/8);
+          const cache=this.bankProbe;
+          if(!cache||cache.x!==tx||cache.z!==tz) {
+            let wet=false;
+            for(let i=-5;i<=5&&!wet;i++)for(let j=-5;j<=5;j++){
+              if(groundAt((tx+i+.5)*8,(tz+j+.5)*8)<.24){wet=true;break;}
+            }
+            this.bankProbe={x:tx,z:tz,wet};
+          }
+          bank=this.bankProbe.wet;
+          if(!bank&&y<16&&reflFrameTick>2){
+            uMirrorMix.value=0;
+            return;
+          }
+        }
+      }
+      let camStatic = false;
+      if (camCheck && Number.isFinite(lastReflCamX)) {
+        const cd2 = (camCheck.position.x - lastReflCamX) ** 2 + (camCheck.position.y - lastReflCamY) ** 2 + (camCheck.position.z - lastReflCamZ) ** 2;
+        lastReflQuatDot = Math.abs(camCheck.quaternion.dot(lastReflQuat));
+        camStatic = cd2 < 0.04 && lastReflQuatDot > 0.99992;
+      }
+      const shift=camCheck&&((camCheck.position.x-lastReflCamX)**2+(camCheck.position.z-lastReflCamZ)**2>25||
+        lastReflQuatDot<.996 || Math.abs(lastReflNight-night.value)>.05 || !uMirrorMix.value);
+      const reflStep = curViewerSpeed > 22 ? 5 : (camStatic ? 8 : (bank ? 3 : 4));
+      if (reflFrameTick++ > 1 && !shift && (reflFrameTick % reflStep) !== 0) return;
+      if (camCheck) {
+        lastReflCamX = camCheck.position.x;
+        lastReflCamY = camCheck.position.y;
+        lastReflCamZ = camCheck.position.z;
+        lastReflQuat.copy(camCheck.quaternion);
+      }
+      hideMirrorDetails(hiddenInMirror,camCheck);
       const cam = frame?.camera;
       const prevFar = cam?.far;
-      const reflFarLimit = curViewerSpeed > 22 ? 780 : 950;
+      const reflFarLimit = bank ? 316 : curViewerSpeed > 22 ? 493 : 775;
       const clampedFar = Boolean(cam && typeof cam.updateProjectionMatrix === 'function' && prevFar > reflFarLimit);
       if (clampedFar) {
         cam.far = reflFarLimit;
@@ -2778,31 +2879,32 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       const shadowMap = frame?.renderer?.shadowMap;
       const prevShadowAuto = shadowMap?.autoUpdate;
       if (shadowMap) shadowMap.autoUpdate = false;
+      const fill=heroFill.intensity;
+      heroFill.intensity=0;
       try {
-        return origUpdateBefore.call(this, frame);
+        const result=origUpdateBefore.call(this, frame);
+        uMirrorVP.value.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse);
+        lastReflNight=night.value;
+        uMirrorMix.value=1;
+        mirrorStats.captures++;
+        return result;
       } finally {
+        heroFill.intensity=fill;
         if (shadowMap) shadowMap.autoUpdate = prevShadowAuto;
         if (clampedFar) {
           cam.far = prevFar;
           cam.updateProjectionMatrix();
         }
-        for (let i = 0; i < hiddenTerrainTiles.length; i++) {
-          hiddenTerrainTiles[i].visible = true;
-        }
-        if (pooledHumansRoot) pooledHumansRoot.visible = prevPooledVis;
-        for (let i = 0; i < cachedSceneVfxSkips.length; i++) {
-          cachedSceneVfxSkips[i].visible = prevVfxVis[i];
-        }
-        for (let i = 0; i < skipInWaterMirror.length; i++) {
-          skipInWaterMirror[i].visible = prevVis[i];
-        }
+        restoreAfterReflection(hiddenInMirror);
       }
     };
   }
 
   // P0 GPU 分层视距与阴影裁剪表 + 20km 全卷超宽静态 InstancedMesh 实例紧凑器（彻底消除千万级远景草木/庄稼/芦苇/林冠三角面！）
-  let instCullTable = null;
+  let instCullTable = null, selectTiles;
   let staticInstCompactors = null;
+  const districts=createDistrictView(
+    rampartView([...countyTown.wallSegRecords,...waterCity.wallSegRecords]),waterCity.skyline);
   let lastCullX = 1e9, lastCullZ = 1e9;
   let lastCompactX = 1e9, lastCompactZ = 1e9;
   const isDescendantOf = (obj, ancestor) => {
@@ -2814,7 +2916,19 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     }
     return false;
   };
-  const villageActorSet = new Set(villageLife?.actorMeshes ?? []);
+  yield step('culling', 97.8, '远近层次', '正在安排远山与近景的绘制顺序');
+  const villageActorSet = new Set(villageLife?.dynamicMeshes);
+  // The two willow draws use identical placements. Cull the whole tree once,
+  // including its overhanging fronds, so a turn cannot leave a detached curtain.
+  const { trunkInst: willowStems, frondInst: willowCurtains } = wuxiaWonders.weepingWillows;
+  let curtainRadius = 0;
+  if (willowCurtains) {
+    willowCurtains.instanceMatrix = willowStems.instanceMatrix;
+    willowCurtains.frustumCulled = false;
+    if (!willowCurtains.geometry.boundingSphere) willowCurtains.geometry.computeBoundingSphere();
+    const sphere = willowCurtains.geometry.boundingSphere;
+    curtainRadius = sphere.center.length() + sphere.radius;
+  }
   const buildInstCullTable = () => {
     const list = [];
     const compactors = [];
@@ -2823,7 +2937,8 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     const tmpVec = new THREE.Vector3();
     root.updateMatrixWorld(true);
     root.traverse(obj => {
-      if (!obj.isMesh || obj.isWater) return;
+      if (!obj.isMesh || obj.isWater || obj === willowCurtains || obj.userData.shadowOnly || obj.userData.woodlandBatch) return;
+      if (paintedMeadows.dynamicRings.includes(obj)) return;
       if (isDescendantOf(obj, player)) return;
       const inDynamicLife = isDescendantOf(obj, livingWorld?.root) || villageActorSet.has(obj) || isDescendantOf(obj, ambient?.root);
       const nm = obj.name || '';
@@ -2833,7 +2948,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
         || isDescendantOf(obj, paintedMeadows?.root);
       const isWuxiaInstFoliage = Boolean(obj.isInstancedMesh && isDescendantOf(obj, wuxiaWonders?.dynamicGroup));
       const isTreeChunk = !isFineFoliage && (
-        /broadleaf|cypress|bamboo|peach-grove|orchard|pine|willow|tree|canopy|crown|trunk/i.test(nm)
+        /broadleaf|cypress|bamboo|peach-grove|peach-blossoms|sophora|orchard|pine|willow|tree|canopy|crown|trunk/i.test(nm)
         || isDescendantOf(obj, woodlands?.root)
         || isWuxiaInstFoliage
       );
@@ -2854,6 +2969,18 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
         || isDescendantOf(obj, wuxiaWonders?.staticGroup)
         || isDescendantOf(obj, farmlandsAndSuburbs?.root)
       );
+      // Only the tips of the water weeds sway in the vertex shader. Their
+      // roots, the towpath and the lake shore are fixed across the whole map.
+      if (textures && !inDynamicLife) {
+        if (obj === weedSkirtMesh) districts.add(obj, 12);
+        else if (!obj.matrixWorldAutoUpdate) {
+          if (nm === 'long-scroll-static-chunk') {
+            compactShading(obj.geometry);
+            districts.add(obj,24,isDescendantOf(obj,waterCity.staticGroup));
+          }
+          else if (nm === 'qingxi-towpath-and-landings' || nm === 'cuiwei-shore') districts.add(obj, 10);
+        }
+      }
       if (!inDynamicLife && (isMergedPropChunk || isFineFoliage || isTreeChunk) && !isDescendantOf(obj, transportSystem?.root)) {
         obj.matrixAutoUpdate = false;
       }
@@ -2869,7 +2996,15 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
 
         // 对大跨度静态 InstancedMesh（林木区块 >160m，全卷其他实例化 >650m）启用近清远淡按距离动态紧凑缓冲！
         const compactRadMin = (isFineFoliage || isTreeChunk) ? 160 : 650;
-        if (!inDynamicLife && obj.count >= 48 && tmpSphere.radius > compactRadMin && obj.instanceMatrix.usage !== THREE.DynamicDrawUsage) {
+        const villageCraft = obj.userData.villageCraft === true;
+        const rice = nm === 'rice-seedling-instances';
+        // Fixed rows of roof tiles, balconies and lanterns span a whole
+        // district. Exclude moving shutters, light pools and distance LODs
+        // whose owner already manages instance order.
+        const street = obj.count >= 3 && obj.count === obj.instanceMatrix.count &&
+          obj.frustumCulled && !obj.morphTexture && !obj.matrixWorldAutoUpdate &&
+          (obj.userData.streetDetail===true || isDescendantOf(obj, countyTown.streetCraft));
+        if (!inDynamicLife && (rice || street || villageCraft || (obj.count >= 48 && tmpSphere.radius > compactRadMin)) && obj.instanceMatrix.usage === THREE.StaticDrawUsage) {
           const total = obj.count;
           const baseMat = new Float32Array(obj.instanceMatrix.array);
           const baseCol = obj.instanceColor ? new Float32Array(obj.instanceColor.array) : null;
@@ -2882,33 +3017,60 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
                 instAttrs.push({
                   attr,
                   itemSize: attr.itemSize,
-                  base: new Float32Array(attr.array),
+                  base: attr.array.slice(),
                 });
               }
             }
           }
           const xs = new Float32Array(total);
           const zs = new Float32Array(total);
+          // Sills, shutters and individual grass blades can dominate the cost
+          // inside a town. Compact the per-instance lamp/cloth channels with
+          // the same frustum and reflection test as the foliage.
+          const byView = street || villageCraft || isTreeChunk || isFineFoliage;
+          const ys = byView ? new Float32Array(total) : null;
+          const radii = byView ? new Float32Array(total) : null;
           const wm = obj.matrixWorld;
+          const local = new THREE.Matrix4();
+          if (byView && !obj.geometry.boundingSphere) obj.geometry.computeBoundingSphere();
+          const sphere = obj.geometry.boundingSphere;
+          // The distance filter uses the stem, not the crown centre.
+          const extent = byView ? sphere.center.length() + sphere.radius : 0;
+          const bound = byView ? Math.max(extent, obj === willowStems ? curtainRadius : 0) * wm.getMaxScaleOnAxis() : 0;
           for (let i = 0; i < total; i++) {
             const off = i * 16;
-            tmpVec.set(baseMat[off + 12], baseMat[off + 13], baseMat[off + 14]).applyMatrix4(wm);
+            if (street) tmpVec.copy(sphere.center).applyMatrix4(local.fromArray(baseMat, off)).applyMatrix4(wm);
+            else tmpVec.set(baseMat[off + 12], baseMat[off + 13], baseMat[off + 14]).applyMatrix4(wm);
             xs[i] = tmpVec.x;
             zs[i] = tmpVec.z;
+            if (byView) {
+              ys[i] = tmpVec.y;
+              radii[i] = street ? sphere.radius * wm.getMaxScaleOnAxis() * local.getMaxScaleOnAxis()
+                : bound * local.fromArray(baseMat, off).getMaxScaleOnAxis();
+            }
           }
           const isMountainPine = /mountain-pine/i.test(nm) || /mountain-pine/i.test(pnm);
-          const cullR = isFineFoliage ? 105 : (isMountainPine ? 360 : (isTreeChunk ? 245 : 500));
+          const smallBed = /yard-(vine|allium|crop|trellis)|rick-binding|pan-tiles-/.test(nm);
+          const craftReach = /yard-(cane|lash)|craft-grass/.test(nm) ? 26 : smallBed ? 47 : /firewood|winnower|drying-rack|straw/.test(nm) ? 78 : 117;
+          const lod = obj.userData.orchardLOD;
+          // A terrace used to remain visible up to 132 m from its bounding
+          // sphere. Preserve even the far row at that distance.
+          const cullR = rice ? 132 + 2 * tmpSphere.radius
+            : street ? 1640 : lod ? 530 : villageCraft ? craftReach : isFineFoliage ? 105 : (isMountainPine ? 360 : (isTreeChunk ? 245 : 500));
           // 远景大块林木树冠/植被紧凑实例关闭全局阴影投射，避免 50 万+ 树冠三角面重复光栅入阴影贴图！
-          if (isTreeChunk || isFineFoliage) obj.castShadow = false;
-          obj.frustumCulled = false;
+          if (!street && (isTreeChunk || isFineFoliage)) obj.castShadow = false;
+          if (!street) obj.frustumCulled = false;
           compactors.push({
+            lod, street,
             obj,
             total,
             baseMat,
             baseCol,
             instAttrs,
-            xs,
-            zs,
+            xs, ys, zs, radii,
+            near: new Uint32Array(0), nearCount: 0,
+            cx: tmpSphere.center.x, cz: tmpSphere.center.z,
+            outerR2: (tmpSphere.radius + cullR) ** 2,
             cullR2: cullR * cullR,
           });
           return;
@@ -2937,25 +3099,69 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
         maxVisDist: isTerrainTile ? 2850 : (isFineFoliage ? 132 : (isTreeChunk ? 330 : (isFisherProp ? 310 : (isMergedPropChunk ? 310 : 0)))),
       });
     });
+    // Add siblings only after traversal, and exclude both levels from the river.
+    for (const batch of compactors) {
+      if (batch.obj.name !== 'rice-seedling-instances') continue;
+      const far = pairRiceShoots(batch);
+      skipInWaterMirror?.push(far);
+    }
+    // Resolve near-field door, eave and yard batches first after a long jump.
+    compactors.sort((a, b) => Number(!!b.obj.userData.villageCraft) - Number(!!a.obj.userData.villageCraft));
     staticInstCompactors = compactors;
+    selectTiles=staticTileSelection(list);
     return list;
   };
 
+  yield step('company',98.1,'水榭人家','正在安放渡口、廊桥与驿路上的行人');
+  root.add(fishingVillages.root,relays.root,lakeHalls.root,lizhuBridge.root,longxu.group);
+  const roadBanks=ribbon.banks.build(root);
+  fishingVillages.residents=fishingResidents(fishingVillages.root,fishingVillages.sites,fishingVillages.wood,passing,null,landings);
+  const residentPack=fishingVillages.residents.pack;
+  lakeHalls.company=lakeCompany(lakeHalls.root,lakeHalls,residentPack);
+  lizhuBridge.company=bridgeVisitors(lizhuBridge.root,lizhuBridge.wood,residentPack);
+  relays.life=relayLife(relays.root,transportSystem.postStations,residentPack);
+  relays.traffic=postalTraffic(relays.root,transportSystem.dispatches,groundAt,residentPack,q=>{
+    villageLife.collectActors(q);
+    livingWorld?.collectActors(q);
+  });
+  const villageShadows = textures ? createVillageShadows(root,buildings,villageLife,groundAt.villagePavilions) : null;
+  const updateOccluders = textures ? createNearOccluders(root) : null;
+  const nearbyLights=textures?localLights(root,{
+    keep:heroFill,lamps:villageLighting.lamps,
+    streetLights:[...countyTown.streetLights,...waterCity.streetLights,...songBuildingInstancer.streetLights],
+    openings:[...countyTown.shops.openings,...countyTown.lanes.openings],
+  }):null;
+  const woodlandBelt = textures && typeof window !== 'undefined' ? createWoodlandBelt(root, {
+    groundAt,colliders,isClearForMeadow: paintedMeadows.isClearForMeadow,
+    urban: (x,z)=>livingWorld.isInsideUrbanCityZone(x,z,true),
+    fringe:{submit(eye,planes,visible,emit){
+      moatVerge.submit(eye,planes,visible,emit);
+      longxu.shores.submit(eye,planes,visible,emit);
+    }}, playerWake:paintedMeadows.playerWake,
+  }) : null;
   const viewerPosition = new THREE.Vector3(...MAP.start);
   const prevViewerPos = new THREE.Vector3(...MAP.start);
   let wakeDirX = 0, wakeDirZ = -1, wakeTrailTimer = 0, wakeInitialized = false;
   let compactQueueIdx = -1;
   let compactTargetX = 0, compactTargetZ = 0, compactFastScale = 1.0;
   let lastFastLodState = false;
-  function update(dt, time, state = {}) {
+  const updateFoliageView = createFoliageView(districts);
+  const actorGround = { surfaceYAt, direction: SONG_MOUNTAIN_LIGHT_UNIFORMS.uSunDir.value, sunlight: 0, walkingShadows: false };
+  actorGround.view = root.userData.actorView = createActorView();
+  const paddyMirror=textures && typeof window!=='undefined'
+    ?fieldMirror(scene,groundAt,buildings,player,villageLife,livingWorld.herd,longxu.reflection):null;
+  function update(dt, time, state = {}, camera = null, walkingShadows = false) {
+    root.userData.walkingShadows = walkingShadows;
+    paddyMirror?.step(dt);
     mats.water.uniforms.time.value = time;
     SONG_TERRAIN_TIME_UNIFORM.value = time;
     if (dt > 0) {
-      foliageTime.value += dt;
       waterfrontTime.value += dt;
     }
     atmosphere.update(time);
-    updateHero(player, dt, time, state);
+    updateHero(player, dt, time, state, walkingShadows);
+    player.userData.hero.selectDetail?.(camera, player);
+    setCanopyFocus(player.position,state.touringMode==='walk'&&player.visible);
     if (state.player) {
       if (!foundationsBatched) {
         foundationsBatched = true;
@@ -2981,14 +3187,14 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       const rawSpd = state.player?.speed ?? (dt > 1e-4 ? viewerPosition.distanceTo(prevViewerPos) / dt : 0);
       curViewerSpeed = Number.isFinite(rawSpd) ? rawSpd : 0;
       const vx = viewerPosition.x, vz = viewerPosition.z;
+      terrainLOD.update(vx, vz);
       const fastFlightLod = curViewerSpeed > 34;
       const boatMaxDistSq = fastFlightLod ? (520 * 520) : (720 * 720);
       const figMaxDistSq = fastFlightLod ? (200 * 200) : (260 * 260);
       for (let i = 0; i < positionCulledProps.length; i++) {
-        const obj = positionCulledProps[i];
+        const {obj,wide} = positionCulledProps[i];
         const dx = obj.position.x - vx, dz = obj.position.z - vz;
-        const isWide = wideCullSet.has(obj) || /boat|ship|ferry|raft|barge|bridge|banner|smoke|gate/i.test(obj.name || '');
-        const inRange = dx * dx + dz * dz <= (isWide ? boatMaxDistSq : figMaxDistSq);
+        const inRange = dx * dx + dz * dz <= (wide ? boatMaxDistSq : figMaxDistSq);
         if (obj.visible !== inRange) {
           obj.visible = inRange;
           setObjMatrixFrozen(obj, !inRange);
@@ -3003,19 +3209,21 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
         const visScale = fastFlightLod ? 0.78 : 1.0;
         for (let i = 0; i < instCullTable.length; i++) {
           const item = instCullTable[i];
-          const d = Math.hypot(item.cx - vx, item.cz - vz);
+          const d2 = (item.cx-vx)**2 + (item.cz-vz)**2;
           if (item.maxVisDist > 0) {
-            item.obj.visible = d <= item.maxVisDist * visScale + item.radius;
+            item.obj.visible = d2 <= (item.maxVisDist * visScale + item.radius)**2;
           }
           if (item.origCastShadow) {
-            item.obj.castShadow = item.obj.visible && d <= 85 + Math.min(item.radius * 0.25, 45);
+            item.obj.castShadow = item.obj.visible && d2 <= (85 + Math.min(item.radius * 0.25, 45))**2;
           }
         }
+        selectTiles();
         updateStatueVisibility(vx, vz);
       }
       const compactThreshSq = fastFlightLod ? (110 * 110) : (32 * 32);
       const compactJumpSq = (vx - lastCompactX) * (vx - lastCompactX) + (vz - lastCompactZ) * (vz - lastCompactZ);
-      if (staticInstCompactors && (compactQueueIdx < 0) && (compactJumpSq > compactThreshSq)) {
+      const jumped = compactJumpSq > 260 * 260;
+      if (staticInstCompactors && (jumped || (compactQueueIdx < 0 && compactJumpSq > compactThreshSq))) {
         lastCompactX = vx;
         lastCompactZ = vz;
         compactTargetX = vx;
@@ -3024,60 +3232,25 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
         compactQueueIdx = 0;
       }
       if (staticInstCompactors && compactQueueIdx >= 0) {
-        // 分帧紧凑刷新（瞬移大跳时加速清空远区残留实例，常规飞行每帧 2~3 组 + addUpdateRange 局部上传！）
-        const isTeleportJump = compactJumpSq > 260 * 260;
-        const maxPerFrame = dt === 0 ? staticInstCompactors.length : (isTeleportJump ? 12 : (fastFlightLod ? 2 : 3));
+        // Discard the old destination after a jump. Refresh trunks, crowns and
+        // household details together so a newly arrived player never sees the old set.
+        const maxPerFrame = dt === 0 || jumped ? staticInstCompactors.length
+          : Math.max(3, Math.ceil(staticInstCompactors.length / (fastFlightLod ? 10 : 14)));
         const endCi = Math.min(staticInstCompactors.length, compactQueueIdx + maxPerFrame);
         const cvx = compactTargetX, cvz = compactTargetZ;
         const rScaleSq = compactFastScale * compactFastScale;
         for (let ci = compactQueueIdx; ci < endCi; ci++) {
           const sc = staticInstCompactors[ci];
-          const { obj, total, baseMat, baseCol, instAttrs, xs, zs, cullR2 } = sc;
-          const effR2 = cullR2 <= (240 * 240) ? (cullR2 * rScaleSq) : cullR2;
-          const dstMat = obj.instanceMatrix.array;
-          const dstCol = baseCol && obj.instanceColor ? obj.instanceColor.array : null;
-          let active = 0;
-          for (let i = 0; i < total; i++) {
-            const dx = xs[i] - cvx;
-            const dz = zs[i] - cvz;
-            if (dx * dx + dz * dz <= effR2) {
-              const srcOff = i * 16;
-              dstMat.set(baseMat.subarray(srcOff, srcOff + 16), active * 16);
-              if (dstCol) {
-                const cSrc = i * 3, cDst = active * 3;
-                dstCol[cDst] = baseCol[cSrc];
-                dstCol[cDst + 1] = baseCol[cSrc + 1];
-                dstCol[cDst + 2] = baseCol[cSrc + 2];
-              }
-              for (let ai = 0; ai < instAttrs.length; ai++) {
-                const ia = instAttrs[ai];
-                const sz = ia.itemSize;
-                const sOff = i * sz, dOff = active * sz;
-                for (let k = 0; k < sz; k++) ia.attr.array[dOff + k] = ia.base[sOff + k];
-              }
-              active++;
-            }
-          }
-          obj.count = active;
-          obj.visible = active > 0;
-          if (active > 0) {
-            obj.instanceMatrix.clearUpdateRanges?.();
-            obj.instanceMatrix.addUpdateRange?.(0, active * 16);
-            obj.instanceMatrix.needsUpdate = true;
-            if (dstCol && obj.instanceColor) {
-              obj.instanceColor.clearUpdateRanges?.();
-              obj.instanceColor.addUpdateRange?.(0, active * 3);
-              obj.instanceColor.needsUpdate = true;
-            }
-            for (let ai = 0; ai < instAttrs.length; ai++) {
-              const ia = instAttrs[ai];
-              ia.attr.clearUpdateRanges?.();
-              ia.attr.addUpdateRange?.(0, active * ia.itemSize);
-              ia.attr.needsUpdate = true;
-            }
-          }
+          const r2 = sc.cullR2;
+          updateNearbyInstances(sc, cvx, cvz, r2 <= 240 * 240 ? r2 * rScaleSq : r2);
         }
         compactQueueIdx = endCi >= staticInstCompactors.length ? -1 : endCi;
+      }
+      if (staticInstCompactors) updateFoliageView(staticInstCompactors, camera,
+        SONG_MOUNTAIN_LIGHT_UNIFORMS.uSunDir.value, walkingShadows ? 51 : 108);
+      if (willowCurtains) {
+        willowCurtains.count = willowStems.count;
+        willowCurtains.visible = willowStems.visible;
       }
       const qingxiDistSq = (vx - 178) * (vx - 178) + (vz - 885) * (vz - 885);
       const qingxiVisible = qingxiDistSq <= 680 * 680;
@@ -3085,13 +3258,19 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
         if (dyn && !dyn.isInstancedMesh) dyn.visible = qingxiVisible;
       }
       const jinxiDistSq = (vx - 4360) * (vx - 4360) + (vz - 1010) * (vz - 1010);
-      if (waterCity?.root) waterCity.root.visible = jinxiDistSq <= 2650 * 2650;
+      if (waterCity?.root) {
+        waterCity.root.visible = jinxiDistSq <= 2650 * 2650;
+        setObjMatrixFrozen(waterCity.root,!waterCity.root.visible);
+      }
       const jinxiVisible = jinxiDistSq <= 750 * 750;
       for (const dyn of waterCity.dynamicExclusions) {
         if (dyn && !dyn.isInstancedMesh) dyn.visible = jinxiVisible;
       }
       const yunshuoDistSq = (vx + 2640) * (vx + 2640) + (vz + 1615) * (vz + 1615);
-      if (northernFrontier?.root) northernFrontier.root.visible = yunshuoDistSq <= 2650 * 2650;
+      if (northernFrontier?.root) {
+        northernFrontier.root.visible = yunshuoDistSq <= 2650 * 2650;
+        setObjMatrixFrozen(northernFrontier.root,!northernFrontier.root.visible);
+      }
       const yunshuoVisible = yunshuoDistSq <= 780 * 780;
       for (const p of northernFrontier.patrols ?? []) {
         if (p?.group) p.group.visible = yunshuoVisible;
@@ -3219,47 +3398,86 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       }
     }
     for (const waterfall of waterfalls) {
+      if(waterfall.group?.name==='plunge-pool-splash'){
+        const {x,z}=waterfall.group.position;
+        waterfall.group.visible=!state.player || (x-viewerPosition.x)**2+(z-viewerPosition.z)**2<440*440;
+        if(!waterfall.group.visible)continue;
+      }
       if (waterfall.material) waterfall.update(dt);
       else waterfall.update(dt, time);
     }
     const scoopWheels = groundAt.scoopWaterwheels;
-    if (scoopWheels && scoopWheels.length > 0 && dt > 0) {
+    if (scoopWheels && scoopWheels.length > 0) {
       const hV = Boolean(state?.player?.position);
       const vpx = viewerPosition.x, vpz = viewerPosition.z;
       for (let i = 0; i < scoopWheels.length; i++) {
         const w = scoopWheels[i];
         if (!w?.spinner) continue;
-        if (hV) {
-          const dx = w.x - vpx, dz = w.z - vpz;
-          if (dx * dx + dz * dz > 950 * 950) continue;
-        }
-        w.spinner.rotation.x = (w.spinner.rotation.x + dt * w.speed) % TAU;
+        const dx=w.x-vpx, dz=w.z-vpz;
+        w.root.visible=!hV || dx*dx+dz*dz<620*620;
+        if(w.root.visible && dt>0)w.spinner.rotation.x = (w.spinner.rotation.x + dt * w.speed) % TAU;
       }
     }
     const hasViewer = Boolean(state?.player?.position);
     const activeViewer = hasViewer ? viewerPosition : null;
+    villageShadows?.update(activeViewer);
+    updateOccluders?.(activeViewer,walkingShadows);
+    woodlandBelt?.update(camera, activeViewer);
+    villageLighting?.update(activeViewer,state.dayNight?.nightFactor??0);
+    fishingVillages.update(viewerPosition);
+    relays.update(viewerPosition);
+    lakeHalls.update(viewerPosition);
+    lizhuBridge.update(viewerPosition);
+    lizhuBridge.relic.update(dt,viewerPosition);
+    nearbyLights?.update(activeViewer,state.dayNight?.nightFactor??0);
     const smokeHour = state?.dayNight?.hour ?? 12.0;
     const smokeRain = state?.weather?.rain ?? getGlobalWindState().rain ?? 0;
     const hearthSmokeFactor = computeCookingSmokeFactor(smokeHour, { kind: 'hearth', rain: smokeRain });
-    ambient.update(dt, activeViewer);
-    villageLife.update(dt, activeViewer, hearthSmokeFactor);
-    livingWorld.update(dt, activeViewer, hearthSmokeFactor);
+    // Keep the timetable running in distant reaches, animate the visible boatmen once in ambient.
+    for (const shuttle of southShuttles) ferryMotion(shuttle,dt);
+    scrollSettlements.update(dt);
+    ambient.update(dt, activeViewer, curViewerSpeed>34?520:720);
+    const isWalking = state.touringMode==='walk' && !state.player?.walkAirborne && !state.waterWalking;
+    const lead=player.userData.hero;
+    lead.boots.step(lead.motion?.soles,groundAt.fields,dt,isWalking);
+    const sunlight = (1 - (state.dayNight?.nightFactor ?? 0)) * (1 - smokeRain);
+    actorGround.sunlight = sunlight;
+    actorGround.walkingShadows = walkingShadows;
+    actorGround.direction = SONG_MOUNTAIN_LIGHT_UNIFORMS.uSunDir.value;
+    actorGround.view.update(camera,actorGround.direction);
+    passing.begin(isWalking ? activeViewer : null,dt);
+    wayfarers.update(dt,activeViewer);
+    fishingVillages.residents.update(dt,smokeHour,activeViewer,isWalking?activeViewer:null);
+    relays.life.update(dt,smokeHour,activeViewer,isWalking?activeViewer:null);
+    lakeHalls.company.update(dt,smokeHour,activeViewer,isWalking?activeViewer:null);
+    lizhuBridge.company.update(dt,smokeHour,activeViewer,isWalking?activeViewer:null);
+    villageLife.update(dt, activeViewer, hearthSmokeFactor, SONG_MOUNTAIN_LIGHT_UNIFORMS.uSunDir.value, sunlight, isWalking ? activeViewer : null, smokeHour,
+      Math.max(state.weather?.snow??0,state.weather?.snowCover??0));
+    livingWorld.update(dt, activeViewer, hearthSmokeFactor, smokeHour, SONG_MOUNTAIN_LIGHT_UNIFORMS.uSunDir.value, sunlight,
+      state.touringMode==='walk' && !state.waterWalking ? activeViewer : null);
+    relays.traffic.update(dt,smokeHour,activeViewer,isWalking?activeViewer:null);
     details.update(dt, time);
-    songVignettes.update(dt);
-    countyTown.update(dt);
+    songVignettes.update(dt,activeViewer);
+    countyTown.update(dt,activeViewer,smokeHour,smokeRain,state.dayNight?.nightFactor??0);
+    balconies.light(time,state.dayNight?.nightFactor??0,0,activeViewer);
+    moatVerge.update(activeViewer);
+    longxu.update(activeViewer);
+    pines.update(activeViewer);
     marketTowns.update(dt);
     pagodas.update(dt, viewerPosition);
     mountainSanctuaries.update(dt);
     treasureShips.update(dt, viewerPosition);
     northernFrontier.update(dt);
-    waterCity.update(dt);
+    waterCity.update(dt,activeViewer,state.dayNight?.nightFactor??0);
     wuxiaWonders.update(dt, time, viewerPosition);
-    farmlandsAndSuburbs.update(dt, activeViewer);
-    transportSystem.update(dt);
+    farmlandsAndSuburbs.update(dt,activeViewer,smokeHour,isWalking?activeViewer:null,actorGround.view);
+    transportSystem.update(dt,activeViewer,getGlobalWindState().strength);
     woodlands.update(dt);
     fisherfolk.update?.(dt);
-    paintedMeadows.update(dt, viewerPosition);
+    paintedMeadows.update(dt, viewerPosition, camera);
+    postHorses.update(activeViewer,time);
     songBuildingInstancer.update(activeViewer, {
+      night: state.dayNight?.nightFactor ?? 0,
       isFastFlight: viewerSpeed > 22,
       isStreetLevel: hasViewer ? (viewerPosition.y - Math.max(0, groundAt(viewerPosition.x, viewerPosition.z))) < 22 : false,
     });
@@ -3274,33 +3492,6 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       buoy.mesh.position.y = bobY;
       buoy.mesh.rotation.z = Math.sin(time * (1.2 + wLive.strength * 1.1) + buoy.phase) * (.05 * wBoost);
       if (buoy.glow) buoy.glow.position.y = bobY;
-    }
-    for (const shuttle of southShuttles) {
-      if (hasViewer && dt > 0 && (shuttle.boat.position.x - vx) ** 2 + (shuttle.boat.position.z - vz) ** 2 > 1100 * 1100) continue;
-      const phaseRate = (shuttle.linearSpeed * 2) / shuttle.routeLen;
-      shuttle.phase += dt * phaseRate;
-      const t = (Math.sin(shuttle.phase) + 1) * .5;
-      const shuttleX = shuttle.from[0] + (shuttle.to[0] - shuttle.from[0]) * t;
-      const shuttleZ = shuttle.from[1] + (shuttle.to[1] - shuttle.from[1]) * t;
-      const dir = Math.cos(shuttle.phase) >= 0 ? 1 : -1;
-      shuttle.boat.position.set(shuttleX, .25 + Math.sin(time * (1.5 + wLive.strength * 1.2) + shuttle.phase) * (.03 * wBoost), shuttleZ);
-      shuttle.boat.rotation.y = Math.atan2((shuttle.to[0] - shuttle.from[0]) * dir, (shuttle.to[1] - shuttle.from[1]) * dir);
-      shuttle.boat.rotation.z = Math.sin(time * (1.4 + wLive.strength * 1.1) + shuttle.phase) * (.025 * wBoost);
-      if (shuttle.boat.userData.animate) shuttle.boat.userData.animate(time, viewerPosition);
-    }
-    for (const walker of southWalkers) {
-      if (hasViewer && dt > 0 && (walker.center[0] - vx) ** 2 + (walker.center[1] - vz) ** 2 > WORLD_DYN_R2) continue;
-      const angularRate = walker.linearSpeed / Math.max(4, walker.radius * .82);
-      walker.phase += dt * angularRate;
-      walker.walkDist += dt * walker.linearSpeed;
-      const wx = walker.center[0] + Math.cos(walker.phase) * walker.radius;
-      const wz = walker.center[1] + Math.sin(walker.phase) * walker.radius * .62;
-      const gy = Math.max(.85, groundAt(wx, wz));
-      walker.group.position.set(wx, gy + Math.abs(Math.sin(walker.walkDist * 2.35)) * .018, wz);
-      walker.group.rotation.y = Math.atan2(-Math.sin(walker.phase) * walker.radius, Math.cos(walker.phase) * walker.radius * .62);
-      const stride = Math.sin(walker.walkDist * 2.35) * .25;
-      if (walker.legs) { walker.legs[0].rotation.x = stride; walker.legs[1].rotation.x = -stride; }
-      if (walker.arms) { walker.arms[0].rotation.x = -stride * .5; walker.arms[1].rotation.x = stride * .5; }
     }
     for (const plane of mistPlanes) {
       plane.position.x += dt * (1.2 + wLive.strength * 6.5) * wLive.dirX;
@@ -3321,43 +3512,20 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       raft.bird.position.y = .24 + Math.sin(time * 2.1 + raft.baseX * .01) * .02;
       raft.bird.rotation.z = Math.sin(time * 1.6) * .035;
     }
-    for (const walker of riverWalkers) {
-      if (hasViewer && dt > 0 && (walker.startX - vx) ** 2 + (walker.fixedZ - vz) ** 2 > WORLD_DYN_R2) continue;
-      const angularRate = walker.linearSpeed / walker.walkSpan;
-      walker.phase += dt * angularRate;
-      const speedFactor = Math.abs(Math.cos(walker.phase));
-      walker.walkDist += dt * walker.linearSpeed * speedFactor;
-      const walkX = walker.startX + Math.sin(walker.phase) * walker.walkSpan;
-      const walkZ = walker.fixedZ;
-      const gy = Math.max(.65, groundAt(walkX, walkZ));
-      walker.group.position.set(walkX, gy + Math.abs(Math.sin(walker.walkDist * 2.35)) * .016 * speedFactor, walkZ);
-      walker.group.rotation.y = Math.cos(walker.phase) >= 0 ? Math.PI / 2 : -Math.PI / 2;
-      const stride = Math.sin(walker.walkDist * 2.35) * .24 * (.35 + .65 * speedFactor);
-      if (walker.legs) {
-        if (walker.isQuadruped && walker.legs.length >= 4) {
-          walker.legs[0].rotation.x = stride;
-          walker.legs[1].rotation.x = -stride;
-          walker.legs[2].rotation.x = -stride;
-          walker.legs[3].rotation.x = stride;
-        } else {
-          walker.legs[0].rotation.x = stride;
-          walker.legs[1].rotation.x = -stride;
-        }
-      }
-      if (walker.arms) { walker.arms[0].rotation.x = -stride * .5; walker.arms[1].rotation.x = stride * .5; }
-    }
-    scrollSettlements.update(dt);
+    fishingFleet.update(activeViewer);
+    jinxiFleet.update();
   }
 
   function setGrowth(t) { root.scale.y = Math.max(.01, t); }
   for (const site of riverLandmarkSites) scrollSettlements.placedSites.push(site);
 
   const landscape = {
+    pines:pines.stats,
     surfaces, groundAt, buildings, roads, collisionGuard, livingWorld, distantBridges, details, mountainHamlets,
     countyTown, marketTowns, pagodas, mountainSanctuaries, treasureShips, northernFrontier,
     waterCity, wuxiaWonders, farmlandsAndSuburbs, transportSystem, waterfalls,
     woodlandStilts, woodlands, fisherfolk, paintedMeadows,
-    scroll: { settlements: scrollSettlements.stats, placedSites: scrollSettlements.placedSites },
+    scroll: { piers, galleries, ferries, settlements: scrollSettlements.stats, placedSites: scrollSettlements.placedSites, fishing: scrollSettlements.fishing.sites },
     willows: { count: willows.count, placements: willows.placements },
     bridge: { deck: bridgeDeck, deckMesh: bridgeDeck, entrances, samples: bridgeSamples, pierFeet, heightAt, center: [bx, bh, bz], centerClearance: bh - .28 },
     dock: { deck: dockDeck, entrance: dockEntrance, end: dockEnd, samples: dockSamples },
@@ -3385,6 +3553,8 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     }
     const skipKinds = new Set([
       'stair',
+      'entry-path',
+      'rick',
       'bailu-academy',
       'camp',
       'temple-compound',
@@ -3413,7 +3583,16 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       well: 1.4,
     };
     for (const o of collisionGuard.obstacles) {
-      if (!o || skipKinds.has(o.kind)) continue;
+      if (!o || skipKinds.has(o.kind) || o.ref?.userData?.hasPhysicalWalls) continue;
+      const wall=o.ref?.userData?.physicalWall;
+      if (wall) {
+        pushAlignedOrObbCollider(colliders,{...wall,ox:o.x,oz:o.z,yaw:o.yaw,tag:o.kind});
+        continue;
+      }
+      if (o.kind==='courtyard' && o.ref?.outline) {
+        fenceSegments(colliders,o.ref.outline,o.ref.style,groundAt,o.ref.scale);
+        continue;
+      }
       const bucket = boxGrid.get(`${Math.floor(o.x / CELL)},${Math.floor(o.z / CELL)}`);
       let has3D = false;
       if (bucket) {
@@ -3448,7 +3627,14 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     }
   }
 
+  // Fences and orchard trunks can both invalidate a planned village lane.
+  yield step('wayfarers',98.55,'村道通行','正在检查村道与沿岸行人的落脚点');
+  const wayfarers=travelingParty({
+    shore:southWalkers,river:riverWalkers,road:scrollSettlements.roadTravelers,
+  },groundAt,colliders,passing,surfaceYAt);
+
   let sanitizedVertices = 0;
+  yield step('validation', 99, '核对地貌', '正在检查山石、屋舍与道路的边界');
   const seenGeos = new Set();
   root.traverse(object => {
     if (object.isInstancedMesh && !object.boundingSphere) {
@@ -3476,57 +3662,40 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   // 汇总主世界全部官道与城街路权走廊供 CI 与动态校验共享！
   roadCorridorGuard.ingestWorldRoads(roads, 1.0);
 
-  // 主角与主世界全量村民、三大城池市井人潮、车马及沿江洲渚行人实时碰撞分离（根除主角穿人！）
-  const resolveHeroActorCollision = (x, y, z, heroRadius = 0.34) => {
-    let cx = x, cz = z, hit = false;
-    const pushCircle = (ox, oy, oz, otherR) => {
-      if (Math.abs(oy - y) > 1.55) return;
-      const minD = heroRadius + otherR;
-      const dx = cx - ox, dz = cz - oz;
-      const d2 = dx * dx + dz * dz;
-      if (d2 >= minD * minD) return;
-      hit = true;
-      if (d2 > 1e-6) {
-        const d = Math.sqrt(d2);
-        const push = (minD - d) + 0.008;
-        cx += (dx / d) * push;
-        cz += (dz / d) * push;
-      } else {
-        cx += minD;
-      }
-    };
-    if (villageLife?.resolveActorCollision) {
-      const r1 = villageLife.resolveActorCollision(cx, y, cz, heroRadius);
-      if (r1.hit) { hit = true; cx = r1.x; cz = r1.z; }
-    }
-    if (livingWorld?.resolveActorCollision) {
-      const r2 = livingWorld.resolveActorCollision(cx, y, cz, heroRadius);
-      if (r2.hit) { hit = true; cx = r2.x; cz = r2.z; }
-    }
-    for (let i = 0; i < riverWalkers.length; i++) {
-      const gp = riverWalkers[i].group?.position;
-      if (gp) pushCircle(gp.x, gp.y, gp.z, riverWalkers[i].isQuadruped ? 0.65 : 0.34);
-    }
-    for (let i = 0; i < southWalkers.length; i++) {
-      const gp = southWalkers[i].group?.position;
-      if (gp) pushCircle(gp.x, gp.y, gp.z, 0.34);
-    }
-    return { hit, x: cx, z: cz };
+  const resolveHeroActorCollision = (x, y, z, heroRadius = .34) => {
+    const query = actorContact(x,y,z,heroRadius);
+    villageLife?.collectActors(query);
+    fishingVillages.residents.collectActors(query);
+    relays.life.collectActors(query);
+    relays.traffic.collectActors(query);
+    lakeHalls.company.collectActors(query);
+    lizhuBridge.company.collectActors(query);
+    postHorses.collectActors(query);
+    countyTown.deliveries.collectActors(query);
+    countyTown.landings.collectActors(query);
+    countyTown.shops.collectActors(query);
+    countyTown.fair.collectActors(query);
+    countyTown.lanes.collectActors(query);
+    livingWorld?.collectActors(query);
+    farmlandsAndSuburbs.wells.collectActors(query);
+    for (const camp of wuxiaWonders.camps) camp.collectActors(query);
+    wayfarers.collectActors(query);
+    return query.solve();
   };
 
   update(0, 0, {});
   return {
-    root, player, heroFill, colliders, waterMeshes, mats, update, setGrowth, boats,
+    root, player, heroFill, actorGround, colliders, waterMeshes, mats, update, setGrowth, boats, terrainLOD, districtStats:districts.stats,
     birds: ambient.birds, ambient, villageLife, livingWorld, collisionGuard, roadCorridorGuard,
-    surfaceYAt, resolveHeroActorCollision, bridge, landscape,
-    riverWalkers, riverRafts, riverLandmarkSites, sanitizedVertices,
-    southShuttles, southWalkers, southBuoys, southVillageCenters,
+    paddyMirror, surfaceYAt, resolveHeroActorCollision, bridge, landscape, lizhuBridge, longxu,
+    riverWalkers, riverRafts, riverLandmarkSites, roadTravelers:scrollSettlements.roadTravelers, wayfarers, sanitizedVertices,
+    southShuttles, southWalkers, southBuoys, southVillageCenters, fishingVillages, relays, roadBanks, lakeHalls,
     songVignettes, countyTown, marketTowns, pagodas, mountainSanctuaries, treasureShips, northernFrontier,
     waterCity, wuxiaWonders, farmlandsAndSuburbs, transportSystem, waterfalls,
-    woodlandStilts, woodlands, fisherfolk, paintedMeadows, songBuildingInstancer,
+    woodlandStilts, woodlands, woodlandBelt, fisherfolk, paintedMeadows, songBuildingInstancer, postHorses,
     planDistrictAt: value => districtAt(value),
-    waterScaleAt,
-    setWaterMirrorWarmupDefer,
+    waterScaleAt, setWaterMirrorEnabled, prepareWaterMirror, prepareDistricts:districts.prepareNear,
+
   };
 }
 
@@ -3542,24 +3711,6 @@ export function createWorld(scene, options = {}) {
     onProgress('ready', { stage: 'ready', percent: 100, label: '画卷初成 · 御剑乘风破云来', detail: '千里江山万象齐备，即刻入画御剑！' });
   }
   return res.value;
-}
-
-function yieldToPaintFrame() {
-  return new Promise(resolve => {
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      resolve();
-    };
-    const fallback = setTimeout(finish, 26);
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => {
-        clearTimeout(fallback);
-        setTimeout(finish, 0);
-      });
-    }
-  });
 }
 
 export async function createWorldAsync(scene, options = {}) {
@@ -3633,7 +3784,7 @@ export function createCityPreview(scene, cityKey = 'yunshuo') {
     wood: standard(0x745b3f, { map: archTex?.woodGrainMap ?? null, bumpMap: archTex?.woodGrainBump ?? null, bumpScale: .024 }),
     woodLight: standard(0xad9364, { map: archTex?.woodGrainMap ?? null, bumpMap: archTex?.woodGrainBump ?? null, bumpScale: .020 }),
     darkWood: standard(0x3a4d42, { map: archTex?.woodGrainMap ?? null, bumpMap: archTex?.woodGrainBump ?? null, bumpScale: .024 }),
-    roof: standard(0x3a5f56, { side: THREE.DoubleSide, roughness: .80, map: archTex?.tileMap ?? null, bumpMap: archTex?.tileBump ?? null, bumpScale: .036 }),
+    roof: standard(0x586363, { side: THREE.DoubleSide, roughness: .80, map: archTex?.tileMap ?? null, bumpMap: archTex?.tileBump ?? null, bumpScale: .063 }),
     thatch: standard(0xb89f60, { side: THREE.DoubleSide, roughness: .95, map: homesteadTex?.thatchMap ?? archTex?.thatchMap ?? null, bumpMap: homesteadTex?.thatchBump ?? archTex?.thatchBump ?? null, bumpScale: .16 }),
     thatchDark: standard(0x8e7b4b, { side: THREE.DoubleSide, roughness: .97, map: homesteadTex?.thatchMap ?? archTex?.thatchMap ?? null, bumpMap: homesteadTex?.thatchBump ?? archTex?.thatchBump ?? null, bumpScale: .16 }),
     mudWall: standard(0xc9b487, { roughness: .95, map: homesteadTex?.mudMap ?? archTex?.plasterMap ?? null, bumpMap: homesteadTex?.mudMap ?? archTex?.plasterMap ?? null, bumpScale: .08 }),
@@ -3661,7 +3812,7 @@ export function createCityPreview(scene, cityKey = 'yunshuo') {
   root.add(waterPlane);
 
   const nearbyPlains = ALLUVIAL_PLAINS.filter(p => Math.hypot(p.x - spec.cx, p.z - spec.cz) < Math.max(p.rx, p.rz) + 500);
-  const plainSurfaces = nearbyPlains.map(p => buildAlluvialPlainSurface(root, p, mats, colliders, { coastGeometry, coastHeight }, true, []));
+  const plainSurfaces = nearbyPlains.map(p => buildAlluvialPlainSurface(root, p, mats, colliders, { coastGeometry, coastHeight }));
 
   const groundAt = (x, z) => {
     let h = -.32;
@@ -3674,6 +3825,7 @@ export function createCityPreview(scene, cityKey = 'yunshuo') {
     }
     return h;
   };
+  const ribbon=terrainRibbons(groundAt);
   const pavedZones = [];
   groundAt.pavedZones = pavedZones;
   groundAt.addPavedZone = (minX, maxX, minZ, maxZ) => pavedZones.push({ minX: Math.min(minX, maxX), maxX: Math.max(minX, maxX), minZ: Math.min(minZ, maxZ), maxZ: Math.max(minZ, maxZ) });
@@ -3705,21 +3857,10 @@ export function createCityPreview(scene, cityKey = 'yunshuo') {
       builders: { house, ribbon, box, beam, roof, pine, consolidate, createBoat },
     });
   }
-  // 将城内全部静态网格合并为 ~40 次 Draw Call，确保软件 WebGL 4 视角秒渲不卡顿！
+  const stands=pinePlacements(root,branches);
   try { consolidate(root, new Set()); } catch (e) {}
-
-  if (branches.length > 0) {
-    const pineCrownMat = standard(0xffffff, { vertexColors: true, roughness: .85, side: THREE.DoubleSide });
-    const crownInstances = new THREE.InstancedMesh(pineCrownGeometry, pineCrownMat, branches.length);
-    root.add(crownInstances);
-    root.updateWorldMatrix(true, true);
-    const rootInv = root.matrixWorld.clone().invert(), m4 = new THREE.Matrix4();
-    branches.forEach((b, i) => {
-      crownInstances.setMatrixAt(i, m4.copy(rootInv).multiply(b.matrixWorld));
-      b.visible = false;
-    });
-    crownInstances.computeBoundingSphere();
-  }
+  scrollPines(root,stands,true);
+  ribbon.banks.build(root);
 
   return { root, spec, buildings, roads };
 }

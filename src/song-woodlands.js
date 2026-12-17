@@ -1,4 +1,7 @@
 import * as THREE from 'three/webgpu';
+import { riverBamboo } from './world/river-bamboo.js';
+import { orchardTree } from './world/orchard-tree.js';
+import { orchardMaterials } from './tsl/orchard-node.js';
 import { createWoodlandWindTSLMaterial } from './tsl/terrain-foliage-node.js';
 import { createPeachPetalSprite } from './tsl/vfx-world-node.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -178,52 +181,7 @@ function addSongFoliageRosette(_padParts, posArr, colArr, idxArr, cx, cy, cz, sp
   }
 }
 
-// 1. 混交阔叶乔木（古樟/青冈/枫香）：鹿角分叉露干虬枝 + 疏朗分层「攒三聚五」点叶云冠（绝非实心大圆球！）
-function createBroadleafGeometries() {
-  const branchSpecs = [
-    [[0, -0.06, 0], [0.02, 0.28, -0.01], 0.074, 0.058],
-    [[0.02, 0.26, -0.01], [-0.02, 0.50, 0.02], 0.056, 0.042],
-    // 五大主枝斜逸伸展，中留透光天窗
-    [[0.01, 0.38, -0.01], [-0.30, 0.68, 0.14], 0.040, 0.022],
-    [[-0.30, 0.68, 0.14], [-0.48, 0.84, 0.22], 0.021, 0.010],
-    [[-0.26, 0.64, 0.12], [-0.22, 0.92, 0.34], 0.018, 0.009],
-    [[0.02, 0.40, -0.01], [0.32, 0.72, -0.12], 0.040, 0.022],
-    [[0.32, 0.72, -0.12], [0.50, 0.88, -0.18], 0.021, 0.010],
-    [[0.28, 0.68, -0.10], [0.24, 0.95, 0.18], 0.018, 0.009],
-    [[-0.01, 0.44, 0.01], [0.08, 0.82, 0.30], 0.034, 0.018],
-    [[0.08, 0.82, 0.30], [0.14, 0.98, 0.44], 0.017, 0.008],
-    [[-0.02, 0.46, 0.01], [-0.14, 0.84, -0.28], 0.034, 0.018],
-    [[-0.14, 0.84, -0.28], [-0.26, 1.00, -0.40], 0.017, 0.008],
-    // 顶部主冠双叉梢枝
-    [[-0.02, 0.48, 0.02], [-0.12, 0.96, 0.02], 0.032, 0.015],
-    [[-0.12, 0.96, 0.02], [-0.22, 1.14, -0.06], 0.015, 0.008],
-    [[-0.01, 0.50, 0.01], [0.14, 1.02, -0.04], 0.030, 0.014],
-    [[0.14, 1.02, -0.04], [0.04, 1.22, 0.04], 0.014, 0.007],
-  ];
-  const trunkParts = branchSpecs.map(([a, b, r0, r1], idx) =>
-    limbSegment(a, b, r0, r1, idx < 2 ? 7 : 5, 0x493b2d, 0x695642),
-  );
-
-  // 22 簇轻盈错落的扁平叶丛（围绕各分叉细梢排布，簇与簇之间留出枝影与天光呼吸感）
-  const nodes = [
-    [-0.48, 0.85, 0.22, 0.17], [-0.36, 0.78, 0.10, 0.15], [-0.22, 0.94, 0.35, 0.16],
-    [0.50, 0.89, -0.18, 0.17], [0.36, 0.80, -0.06, 0.15], [0.25, 0.96, 0.19, 0.16],
-    [0.14, 0.99, 0.44, 0.16], [0.02, 0.88, 0.30, 0.15],
-    [-0.26, 1.01, -0.40, 0.16], [-0.08, 0.90, -0.28, 0.15], [0.16, 0.86, -0.28, 0.15],
-    [-0.30, 1.04, -0.08, 0.16], [-0.16, 1.15, -0.05, 0.17], [-0.04, 1.06, 0.14, 0.15],
-    [0.24, 1.06, -0.05, 0.16], [0.12, 1.16, -0.08, 0.16], [0.04, 1.23, 0.04, 0.17],
-    [-0.08, 1.20, 0.06, 0.15],
-  ];
-  const padParts = [];
-  const lPos = [], lCol = [], lIdx = [];
-  nodes.forEach(([nx, ny, nz, sp], i) => {
-    const bHex = i % 2 === 0 ? 0x7ea984 : 0x86b28b;
-    const tHex = ny > 1.05 ? 0xecf8e4 : 0xdcf0d6;
-    addSongFoliageRosette(padParts, lPos, lCol, lIdx, nx, ny, nz, sp, bHex, tHex, i + 1);
-  });
-  padParts.push(buildCustomFloraBuffer(lPos, lCol, lIdx));
-  return { trunk: joinParts(trunkParts), crown: joinParts(padParts) };
-}
+// The deciduous species use the same branching model as the village landmarks.
 
 // 2. 宋画奇秀侧柏/翠柏（微曲苍干 + 横出短虬枝 + 层层透空平披翠叶簇，告别糖葫芦圆球堆叠！）
 function createCypressGeometry() {
@@ -251,64 +209,6 @@ function createCypressGeometry() {
 
 // 3. 万竿潇湘修竹（带竹节微弯青竹竿 + 15 簇羽状竹叶 + 林间春笋）
 function createBambooGroveGeometries() {
-  const culmParts = [];
-  const nodes = [0, 0.22, 0.45, 0.68, 0.88, 1.06];
-  for (let i = 0; i < nodes.length - 1; i++) {
-    const y0 = nodes[i], y1 = nodes[i + 1];
-    const x0 = y0 * y0 * 0.11, x1 = y1 * y1 * 0.11;
-    const z0 = y0 * y0 * 0.04, z1 = y1 * y1 * 0.04;
-    const r0 = THREE.MathUtils.lerp(0.022, 0.009, i / (nodes.length - 1));
-    const r1 = THREE.MathUtils.lerp(0.022, 0.009, (i + 1) / (nodes.length - 1));
-    culmParts.push(limbSegment([x0, y0, z0], [x1, y1, z1], r0, r1, 6, 0x5c7d47, 0x7fa15d));
-    if (i > 0) {
-      const ring = new THREE.CylinderGeometry(r0 * 1.28, r0 * 1.28, 0.014, 6);
-      ring.translate(x0, y0, z0);
-      culmParts.push(paintGeometry(ring, 0x466236, 0x8ab068, y0 - 0.01, y0 + 0.01));
-    }
-  }
-
-  // 潇湘披拂竹叶羽簇（自中段至竹梢错落舒展）
-  const leafPos = [], leafCol = [], leafIdx = [];
-  const cBase = new THREE.Color(0x36643c);
-  const cTip = new THREE.Color(0x6c9958);
-  const tmp = new THREE.Color();
-  for (let b = 0; b < 15; b++) {
-    const t = b / 14;
-    const by = 0.40 + t * 0.68;
-    const bx = by * by * 0.11;
-    const bz = by * by * 0.04;
-    const az = b * 2.39996;
-    const dx = Math.cos(az), dz = Math.sin(az);
-    const reach = (0.34 - t * 0.09) * (0.88 + (b % 3) * 0.12);
-    // 每簇三枚交错披针竹叶
-    for (const fan of [-0.34, 0, 0.34]) {
-      const ca = az + fan;
-      const fx = Math.cos(ca), fz = Math.sin(ca);
-      const len = reach * (fan === 0 ? 1.08 : 0.86);
-      const droop = fan === 0 ? -0.045 : -0.03;
-      const w = 0.028;
-      const start = leafPos.length / 3;
-      leafPos.push(
-        bx + dx * 0.02, by, bz + dz * 0.02,
-        bx + fx * len * 0.48 - fz * w, by + 0.032, bz + fz * len * 0.48 + fx * w,
-        bx + fx * len, by + droop, bz + fz * len,
-        bx + fx * len * 0.48 + fz * w, by + 0.032, bz + fz * len * 0.48 - fx * w,
-      );
-      for (const mix of [0.15, 0.55, 0.95, 0.55]) {
-        tmp.copy(cBase).lerp(cTip, mix * (0.7 + t * 0.3));
-        leafCol.push(tmp.r, tmp.g, tmp.b);
-      }
-      leafIdx.push(start, start + 1, start + 2, start, start + 2, start + 3);
-    }
-  }
-  const leafGeo = new THREE.BufferGeometry();
-  leafGeo.setAttribute('position', new THREE.Float32BufferAttribute(leafPos, 3));
-  leafGeo.setAttribute('color', new THREE.Float32BufferAttribute(leafCol, 3));
-  leafGeo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((leafPos.length / 3) * 2), 2));
-  leafGeo.setIndex(leafIdx);
-  leafGeo.computeVertexNormals();
-  culmParts.push(leafGeo.toNonIndexed());
-  leafGeo.dispose();
 
   // 林缘破土春笋
   const shootCone = new THREE.ConeGeometry(0.11, 0.46, 7);
@@ -316,95 +216,11 @@ function createBambooGroveGeometries() {
   const shootGeo = paintGeometry(shootCone, 0x6b5635, 0xa89d60, 0, 0.45);
   shootGeo.computeVertexNormals();
 
-  return { culm: joinParts(culmParts), shoot: shootGeo };
+  return { culm: riverBamboo(), shoot: shootGeo };
 }
 
-// 4. 十里桃花林（北宋“疏影横斜、花间见枝”画意：曲铁苍褐分叉细枝 + 近百朵独立五瓣春桃与胭脂花苞 + 初抽嫩柳绿桃叶尖 + 零星细碎落瓣！）
 function createPeachBlossomGeometries() {
-  // 20 段曲折分叉的苍褐老桃干与横斜细花枝（完全不使用任何圆球，枝干贯穿花丛清晰可见！）
-  const trunkBranches = [
-    [[0, -0.05, 0], [0.04, 0.22, 0.01], 0.066, 0.048],
-    [[0.04, 0.20, 0.01], [-0.02, 0.38, -0.02], 0.046, 0.034],
-  ];
-  const floralTwigs = [
-    // 左前横逸长花枝及分梢
-    [[-0.01, 0.32, 0.0], [-0.28, 0.56, 0.14], 0.032, 0.017],
-    [[-0.28, 0.56, 0.14], [-0.54, 0.72, 0.26], 0.017, 0.007],
-    [[-0.24, 0.52, 0.12], [-0.36, 0.80, -0.02], 0.014, 0.006],
-    // 右后斜挑主花枝及双分梢
-    [[0.02, 0.34, -0.01], [0.30, 0.60, -0.12], 0.032, 0.017],
-    [[0.30, 0.60, -0.12], [0.56, 0.78, -0.22], 0.017, 0.007],
-    [[0.26, 0.56, -0.10], [0.40, 0.86, 0.08], 0.014, 0.006],
-    // 前向探水花枝及细梢
-    [[0.0, 0.35, 0.01], [0.08, 0.62, 0.30], 0.026, 0.014],
-    [[0.08, 0.62, 0.30], [0.18, 0.78, 0.50], 0.014, 0.006],
-    [[0.06, 0.58, 0.25], [-0.12, 0.82, 0.40], 0.012, 0.005],
-    // 后向清疏花枝及细梢
-    [[-0.02, 0.36, -0.02], [-0.12, 0.64, -0.28], 0.026, 0.014],
-    [[-0.12, 0.64, -0.28], [-0.26, 0.82, -0.46], 0.014, 0.006],
-    [[-0.08, 0.60, -0.24], [0.12, 0.84, -0.38], 0.012, 0.005],
-    // 树冠中上挑空清枝（高低错落，留出大片疏朗天光）
-    [[-0.02, 0.38, -0.01], [-0.14, 0.78, 0.06], 0.024, 0.012],
-    [[-0.14, 0.78, 0.06], [-0.26, 1.02, 0.14], 0.012, 0.005],
-    [[-0.10, 0.74, 0.04], [0.02, 1.12, -0.04], 0.011, 0.005],
-    [[-0.01, 0.37, 0.0], [0.16, 0.82, 0.04], 0.022, 0.011],
-    [[0.16, 0.82, 0.04], [0.28, 1.05, -0.06], 0.011, 0.005],
-  ];
-
-  const trunkParts = [...trunkBranches, ...floralTwigs].map(([a, b, r0, r1], idx) =>
-    limbSegment(a, b, r0, r1, idx < 2 ? 6 : 4, 0x38251e, 0x593e33),
-  );
-
-  // 沿 17 条细桃枝贴梗缀生独立五瓣春桃（攒三聚五、疏密有致）+ 含苞胭脂花蕾 + 嫩柳绿桃叶新芽
-  const bPos = [], bCol = [], bIdx = [];
-  const budParts = [];
-  const blossomPalettes = [
-    [0xb23f59, 0xe5869a, 0xfeeef2], // 绯桃正色
-    [0xc2526b, 0xee9eb0, 0xfff6f8], // 浅绛粉白
-    [0xa4354e, 0xdc758b, 0xfbe2e8], // 胭脂深晕
-  ];
-
-  floralTwigs.forEach(([a, b], tIdx) => {
-    const isOuterTwig = b[3] === undefined && Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) > 0.12;
-    const clustersOnTwig = 4;
-    for (let k = 0; k < clustersOnTwig; k++) {
-      const frac = 0.22 + (k / Math.max(1, clustersOnTwig - 1)) * 0.80;
-      const bx = THREE.MathUtils.lerp(a[0], b[0], frac);
-      const by = THREE.MathUtils.lerp(a[1], b[1], frac);
-      const bz = THREE.MathUtils.lerp(a[2], b[2], frac);
-      const seed = tIdx * 17 + k * 7;
-
-      // 每个枝节簇生 1 朵（梢头及中坚枝节偶双朵）立体五瓣桃花，疏朗见枝且三角面减半
-      const flowersAtNode = (k === 1 && (tIdx % 2 === 0)) ? 2 : 1;
-      for (let f = 0; f < flowersAtNode; f++) {
-        const ang = hash2(seed + f * 3, 1) * TAU;
-        const offR = 0.016 + hash2(seed + f * 5, 2) * 0.032;
-        const fx = bx + Math.cos(ang) * offR;
-        const fy = by + (hash2(seed + f * 7, 3) - 0.35) * 0.036;
-        const fz = bz + Math.sin(ang) * offR;
-        const nx = Math.cos(ang) * 0.65 + (bx > 0 ? 0.25 : -0.25);
-        const ny = 0.55 + hash2(seed, f + 9) * 0.65;
-        const nz = Math.sin(ang) * 0.65 + (bz > 0 ? 0.25 : -0.25);
-        const rad = (0.050 + hash2(seed + f, 11) * 0.028) * (isOuterTwig ? 1.0 : 0.92);
-        const pal = blossomPalettes[(tIdx + k + f) % blossomPalettes.length];
-        pushFivePetalBlossom(bPos, bCol, bIdx, fx, fy, fz, nx, ny, nz, rad, pal[0], pal[1], pal[2], ang);
-      }
-
-      // 梢头点缀深胭脂未开桃蕾，并抽出 1~2 枚嫩柳绿尖桃叶，红绿相映、灵气逼人
-      if (k === clustersOnTwig - 1) {
-        const bud = new THREE.ConeGeometry(0.016, 0.042, 5);
-        bud.translate(bx + (b[0] - a[0]) * 0.08, by + 0.02, bz + (b[2] - a[2]) * 0.08);
-        budParts.push(paintGeometry(bud, 0x9e2f48, 0xe87d94, by, by + 0.04));
-      }
-      if ((k + tIdx) % 2 === 0) {
-        const leafYaw = hash2(seed, 21) * TAU;
-        pushPointedLeaf(bPos, bCol, bIdx, bx, by + 0.008, bz, leafYaw, 0.32, 0.068, 0.024, 0x48733c, 0x8ebc6c);
-      }
-    }
-  });
-
-  const blossomGeo = joinParts([buildCustomFloraBuffer(bPos, bCol, bIdx), ...budParts]);
-
+  const tree = orchardTree('peach');
   // 树下芳草间零星散落的细小单枚花瓣（半径仅 0.018~0.028，彻底取代过去大圆粉饼！）
   const pPos = [], pCol = [], pIdx = [];
   for (let p = 0; p < 28; p++) {
@@ -413,65 +229,26 @@ function createPeachBlossomGeometries() {
     const px = Math.cos(a) * r;
     const pz = Math.sin(a) * r;
     const yaw = hash2(p * 23, 3) * TAU;
-    const len = 0.028 + (p % 3) * 0.008;
+    const len = 0.007 + (p % 3) * 0.002;
     pushPointedLeaf(pPos, pCol, pIdx, px, 0.012, pz, yaw, 0.08, len, len * 0.72, 0xd8748a, 0xfff0f4);
   }
 
   return {
-    trunk: joinParts(trunkParts),
-    crown: blossomGeo,
+    trunk: tree.trunk,
+    crown: tree.crown,
     petals: buildCustomFloraBuffer(pPos, pCol, pIdx),
   };
 }
 
-// 5. 农家果树林（开心形修剪分枝 + 透气簇叶 + 枝梢垂挂累累丹柿/金枇杷 + 竹编果箩筐）
 function createOrchardGeometries() {
-  const limbs = [
-    [[0, -0.05, 0], [0, 0.34, 0], 0.064, 0.046],
-    [[0, 0.32, 0], [-0.26, 0.60, 0.14], 0.035, 0.018],
-    [[-0.26, 0.60, 0.14], [-0.42, 0.78, 0.22], 0.018, 0.009],
-    [[0, 0.32, 0], [0.28, 0.62, -0.12], 0.035, 0.018],
-    [[0.28, 0.62, -0.12], [0.44, 0.80, -0.20], 0.018, 0.009],
-    [[0, 0.34, 0], [0.06, 0.66, -0.26], 0.032, 0.016],
-    [[0.06, 0.66, -0.26], [0.10, 0.84, -0.40], 0.016, 0.008],
-    [[0, 0.34, 0], [-0.06, 0.66, 0.26], 0.032, 0.016],
-    [[-0.06, 0.66, 0.26], [-0.10, 0.84, 0.40], 0.016, 0.008],
-    [[0, 0.35, 0], [-0.10, 0.86, -0.04], 0.026, 0.012],
-    [[0, 0.35, 0], [0.12, 0.90, 0.06], 0.024, 0.011],
-  ];
-  const trunkParts = limbs.map(([a, b, r0, r1], idx) =>
-    limbSegment(a, b, r0, r1, idx === 0 ? 6 : 5, 0x503e2d, 0x6c5640),
-  );
-
-  const padParts = [];
-  const lPos = [], lCol = [], lIdx = [];
-  const foliageNodes = [
-    [-0.42, 0.80, 0.22, 0.15], [-0.28, 0.72, 0.08, 0.14],
-    [0.44, 0.82, -0.20, 0.15], [0.28, 0.74, -0.06, 0.14],
-    [0.10, 0.86, -0.40, 0.15], [0.24, 0.80, -0.26, 0.14],
-    [-0.10, 0.86, 0.40, 0.15], [-0.24, 0.80, 0.26, 0.14],
-    [0.20, 0.82, 0.24, 0.14], [-0.20, 0.82, -0.24, 0.14],
-    [-0.12, 0.94, -0.04, 0.16], [0.14, 0.96, 0.06, 0.16], [0.0, 1.02, 0.0, 0.15],
-  ];
-  foliageNodes.forEach(([nx, ny, nz, sp], i) => {
-    addSongFoliageRosette(padParts, lPos, lCol, lIdx, nx, ny, nz, sp, 0x2b5637, 0x609158, 40 + i);
+  const tree = orchardTree('fruit');
+  const fruitParts = tree.fruitSites.map(([x, y, z], i) => {
+    const r = .012 + (i % 3) * .002;
+    const orb = new THREE.SphereGeometry(r, 6, 4);
+    orb.scale(1.06, .94, 1.06);
+    orb.translate(x, y - r*.86, z);
+    return paintGeometry(orb, 0xd8b9a2, 0xffffff, y-r*2, y);
   });
-  padParts.push(buildCustomFloraBuffer(lPos, lCol, lIdx));
-
-  // 枝头垂挂的 22 颗饱满果实（自然悬垂于外围枝叶之下，使用亮白底色以便通过 instanceColor 染作丹柿红、枇杷金或雪梨白）
-  const fruitParts = [];
-  for (let f = 0; f < 22; f++) {
-    const a = (f / 22) * TAU + (f % 2) * 0.16;
-    const tier = f % 3;
-    const rad = tier === 0 ? 0.44 : tier === 1 ? 0.34 : 0.22;
-    const fy = tier === 0 ? 0.68 : tier === 1 ? 0.80 : 0.93;
-    const fx = Math.cos(a) * rad * (0.90 + hash2(f, 3) * 0.18);
-    const fz = Math.sin(a) * rad * (0.90 + hash2(f, 7) * 0.18);
-    const orb = new THREE.SphereGeometry(0.042 + (f % 2) * 0.008, 7, 5);
-    orb.scale(1.06, 0.90, 1.06);
-    orb.translate(fx, fy, fz);
-    fruitParts.push(paintGeometry(orb, 0xd8d2c5, 0xffffff, fy - 0.05, fy + 0.05));
-  }
 
   // 树下满载鲜果的竹编果箩筐
   const basketCyl = new THREE.CylinderGeometry(0.24, 0.18, 0.30, 8);
@@ -485,8 +262,8 @@ function createOrchardGeometries() {
   ]);
 
   return {
-    trunk: joinParts(trunkParts),
-    crown: joinParts(padParts),
+    trunk: tree.trunk,
+    crown: tree.crown,
     fruits: joinParts(fruitParts),
     basket: basketGeo,
   };
@@ -715,7 +492,7 @@ export function createSongWoodlands({
   const watersideShrubList = [];
   const placedSites = [];
 
-  const broadleafTints = [0x26523d, 0x2f6346, 0x3b6e4a, 0x224838, 0x4c794e, 0x6b6c3e];
+  const broadleafTints = [0xa8c6ab, 0xcedaa6, 0xdcedc8, 0xb6dcd0, 0xf5f8da, 0xfaf4b9];
   const peachTints = [0xffffff, 0xfde6ea, 0xf7cbd4, 0xffeef0, 0xf5bfc9];
   const cushionTints = [0x2f5f42, 0x3b6d49, 0x28533b, 0x48794f, 0x5c7c48];
 
@@ -960,7 +737,7 @@ export function createSongWoodlands({
   });
 
   // ── D2. 十六片连绵浩瀚「苍山深谷与原野大森林 (Vast Contiguous Deep Forests & Bamboo Seas)」──
-  const autumnAccentTints = [0xd8a838, 0xc8832c, 0x9e4b30, 0x3b6e4a, 0x26523d, 0x2f6346];
+  const autumnAccentTints = [0xffc06b, 0xfbb868, 0xf18e63, ...broadleafTints.slice(0, 3)];
   const grandContiguousForestSpecs = [
     // 1~4. 云朔山城背山苍莽林海 + 北境长半岛连绵大森林（彻底覆盖山阴半岛裸地！）
     { name: '云朔后山苍莽松阔林海', x: -2640, z: -1895, rx: 320, rz: 105, trees: 260, mix: 'pine-broadleaf' },
@@ -1263,18 +1040,17 @@ export function createSongWoodlands({
   });
 
   // ── 统一按 640m 空间扇区构建 GPU InstancedMesh，兼顾万木葱茏与超低 Draw Call ──
-  const broadleafGeo = createBroadleafGeometries();
+  const broadleafGeo = orchardTree('broadleaf');
   const cypressGeo = createCypressGeometry();
   const bambooGeo = createBambooGroveGeometries();
   const peachGeo = createPeachBlossomGeometries();
   const orchardGeo = createOrchardGeometries();
   const shrubGeo = createShrubGeometries();
 
-  const barkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.95 });
+  const { bark: barkMat, crown: shootMat } = orchardMaterials();
   const canopyMat = createWindFoliageMaterial(windTime, { swayAmp: 0.075, roughness: 0.90 });
   const bambooMat = createWindFoliageMaterial(windTime, { swayAmp: 0.115, roughness: 0.86 });
-  const blossomMat = createWindFoliageMaterial(windTime, { swayAmp: 0.082, roughness: 0.84 });
-  const fruitMat = createWindFoliageMaterial(windTime, { swayAmp: 0.070, roughness: 0.62 });
+  const fruitMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .63 });
   const shrubMat = createWindFoliageMaterial(windTime, { swayAmp: 0.065, roughness: 0.91 });
   const staticPropMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.92 });
 
@@ -1322,18 +1098,18 @@ export function createSongWoodlands({
   }
 
   buildSectorInstanced('broadleaf-trunks', broadleafGeo.trunk, barkMat, broadleafList, false, true);
-  buildSectorInstanced('broadleaf-crowns', broadleafGeo.crown, canopyMat, broadleafList, true, true);
+  buildSectorInstanced('broadleaf-crowns', broadleafGeo.crown, shootMat, broadleafList, true, true);
   buildSectorInstanced('song-cypresses', cypressGeo, canopyMat, cypressList, false, true);
 
   buildSectorInstanced('bamboo-grove-culms', bambooGeo.culm, bambooMat, bambooList, true, true);
   buildSectorInstanced('bamboo-grove-shoots', bambooGeo.shoot, staticPropMat, bambooShootList, false, false);
 
   buildSectorInstanced('peach-grove-trunks', peachGeo.trunk, barkMat, peachList, false, true);
-  buildSectorInstanced('peach-grove-blossoms', peachGeo.crown, blossomMat, peachList, true, true);
+  buildSectorInstanced('peach-grove-blossoms', peachGeo.crown, shootMat, peachList, true, true);
   buildSectorInstanced('peach-fallen-petals', peachGeo.petals, staticPropMat, peachPetalGroundList, true, false);
 
   buildSectorInstanced('orchard-trunks', orchardGeo.trunk, barkMat, orchardList, false, true);
-  buildSectorInstanced('orchard-crowns', orchardGeo.crown, canopyMat, orchardList, false, true);
+  buildSectorInstanced('orchard-crowns', orchardGeo.crown, shootMat, orchardList, false, true);
   buildSectorInstanced('orchard-fruits', orchardGeo.fruits, fruitMat, orchardList, true, false);
   buildSectorInstanced('orchard-baskets', orchardGeo.basket, staticPropMat, orchardBasketList, false, false);
 

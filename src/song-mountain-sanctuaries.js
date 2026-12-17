@@ -1,4 +1,7 @@
 import * as THREE from 'three/webgpu';
+import { PLANK_TOP, PLANK_BOTTOM, trestleBrace, trestleSlab } from './world/trail-deck.js';
+import { scrollBands } from './world/scroll-bands.js';
+import { plaqueGlyphs } from './plaque.js';
 import { worldToScrollX } from './scroll-world.js';
 import { buildSongFigure, buildAnimatedSongWalker } from './song-creatures.js';
 import { addSongBambooClump } from './plains-and-basins.js';
@@ -12,6 +15,7 @@ import {
   addMullionedWindowOrDoor,
   addCraggyCliffBoulders,
   buildSongSteppedApproach,
+  registerWalkableRamp,
   registerWalkablePlatform,
   finalizeWalkableArchitectureSurfaces,
 } from './song-architecture-kit.js';
@@ -32,6 +36,205 @@ import { pushLocalObbCollider } from './landmarks/song-landmark-materials.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+const REST_PAVILION_ROOF = 4.35;
+
+// 旋转后的亭顶会在世界空间生成轴对齐碰撞盒。按实檐投影与整段路宽验空，
+// 避免只测路点或亭心时，栈道转角擦过屋檐碰撞盒的角部。
+export function restPavilionClearsTrail(x, z, yaw, samples, width) {
+  const half = REST_PAVILION_ROOF * .5 * (Math.abs(Math.sin(yaw)) + Math.abs(Math.cos(yaw)));
+  const margin = width * .5 + .18;
+  for (let i = 1; i < samples.length; ++i) {
+    const a = samples[i - 1], b = samples[i];
+    const dx = b[0] - a[0], dz = b[2] - a[2];
+    if (Math.abs(x - (a[0] + b[0]) / 2) > half + margin + Math.abs(dx) / 2 ||
+        Math.abs(z - (a[2] + b[2]) / 2) > half + margin + Math.abs(dz) / 2) continue;
+    const perpendicular = Math.abs((x - a[0]) * dz - (z - a[2]) * dx);
+    if (perpendicular <= half * (Math.abs(dx) + Math.abs(dz)) + margin * Math.hypot(dx, dz)) return false;
+  }
+  return true;
+}
+
+// 与 ribbon() 共用前后节点差分切线，让折弯处共用同一断面，分别测两边坡脚。
+export function addMountainTrailSupports(parent, chain, width, groundAt, materials, { box, beam, colliders }) {
+  const half = width * .5 + .12;
+  const sections = chain.map(([x, y, z], i) => {
+    const prev = chain[Math.max(0, i - 1)], next = chain[Math.min(chain.length - 1, i + 1)];
+    const dx = next[0] - prev[0], dz = next[2] - prev[2];
+    const len = Math.hypot(dx, dz) || 1;
+    return section(x, y, z, dz / len, -dx / len);
+  });
+
+  function section(x, y, z, nx, nz) {
+    const left = groundAt(x - half * nx, z - half * nz);
+    const right = groundAt(x + half * nx, z + half * nz);
+    const center = groundAt(x, z);
+    return { x, y, z, nx, nz, left, right, center, drop: y - Math.min(left, right, center) };
+  }
+
+  function midpoint(a, b) {
+    return section((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2,
+      (a.nx + b.nx) / 2, (a.nz + b.nz) / 2);
+  }
+
+  const point = (p, offset, y) => [p.x + p.nx * offset, y, p.z + p.nz * offset];
+  const timber = [], masonry = [];
+  const at = (a, b, t) => [
+    a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t,
+  ];
+
+  // 每条山道仅按木、石两种材质汇总，避免每块板单独绘制。
+  function emit(quads, material, name) {
+    if (!quads.length) return;
+    const pos = [], uv = [], indices = [];
+    for (const [a, b, c, d] of quads) {
+      const i = pos.length / 3;
+      const u = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / 3;
+      const v = Math.hypot(d[0] - a[0], d[1] - a[1], d[2] - a[2]) / 3;
+      pos.push(...a, ...b, ...c, ...d);
+      uv.push(0, 0, u, 0, u, v, 0, v);
+      indices.push(i, i + 1, i + 2, i, i + 2, i + 3);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = name;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+  }
+
+  function profile(p, wood) {
+    const y = p.y + (wood ? PLANK_TOP : -.018);
+    const floor = g => wood ? p.y + PLANK_BOTTOM : Math.min(p.y - .36, g - .48, p.center - .40);
+    return {
+      l: point(p, -half, y), r: point(p, half, y),
+      lb: point(p, -half, floor(p.left)), rb: point(p, half, floor(p.right)),
+    };
+  }
+
+  function bed(a, b, wood, capA, capB) {
+    const q = wood ? timber : masonry;
+    const p0 = profile(a, wood), p1 = profile(b, wood);
+    q.push([p0.l, p0.lb, p1.lb, p1.l], [p0.r, p1.r, p1.rb, p0.rb]);
+    if (capA) q.push([p0.l, p0.r, p0.rb, p0.lb]);
+    if (capB) q.push([p1.l, p1.lb, p1.rb, p1.r]);
+    if (!wood) {
+      q.push([p0.l, p1.l, p1.r, p0.r]);
+      return;
+    }
+    q.push([p0.lb, p0.rb, p1.rb, p1.lb]);
+    const count = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / .42));
+    for (let i = 0; i < count; ++i) {
+      const t0 = i / count, t1 = (i + .965) / count;
+      q.push([at(p0.r, p1.r, t0), at(p0.l, p1.l, t0), at(p0.l, p1.l, t1), at(p0.r, p1.r, t1)]);
+    }
+  }
+
+  function brace(a, b, r, material) {
+    beam(parent, a, b, r, material, 4);
+    colliders?.push(trestleBrace(a, b, r));
+  }
+
+  // 相邻跨共用一道穿梁和柱脚。量柱位的实际落差，靠山一侧可直接搁在岩面上。
+  function pier(p) {
+    if (p.feet) return p.feet;
+    const yaw = Math.atan2(-p.nz, p.nx);
+    const sill = box(parent, [width + .45, .22, .29], [p.x, p.y - .284, p.z], materials.cypressDark);
+    sill.rotation.y = yaw;
+    colliders?.push({ type: 'obb', tag: 'trestle-frame', cx: p.x, cz: p.z,
+      hx: half + .225, hz: .145, yaw, minY: p.y - .394, maxY: p.y - .174 });
+    p.feet = [-1, 1].map(sign => {
+      const top = point(p, sign * (half - .24), p.y - .25);
+      const [x, , z] = top, g = groundAt(x, z);
+      const bottom = Math.min(g, groundAt(x + .18, z), groundAt(x - .18, z),
+        groundAt(x, z + .18), groundAt(x, z - .18)) - .31;
+      const foot = Math.min(g + .27, bottom + .75, top[1]);
+      if (top[1] <= bottom) return null;
+      const block = box(parent, [.51, foot - bottom, .51], [x, (foot + bottom) * .5, z], materials.stoneBase);
+      block.rotation.y = yaw;
+      if (top[1] <= foot + .025) return null;
+      const h = top[1] - foot;
+      const post = box(parent, [.235, h + .06, .235], [x, (foot + top[1]) * .5, z], materials.cypressDark);
+      post.rotation.y = yaw;
+      colliders?.push({ type: 'obb', tag: 'trestle-frame', cx: x, cz: z, hx: .12, hz: .12, yaw, minY: bottom, maxY: top[1] });
+      return { top, h };
+    });
+    // 只有临空侧有立柱时，增设一道斜撑回接靠山端。
+    const lone = p.feet[0] && p.feet[1] ? null : p.feet[0] || p.feet[1];
+    if (lone && lone.h > 1.8) {
+      const [x, y, z] = lone.top;
+      brace([x, y - Math.min(lone.h * .86, width), z],
+        point(p, (p.feet[0] ? 1 : -1) * width * .32, y), .096, materials.cedarWarm);
+    }
+    return p.feet;
+  }
+
+  function trestle(a, b) {
+    const left = pier(a), right = pier(b);
+    for (let side = 0; side < 2; ++side) {
+      const from = left[side], to = right[side];
+      if (!from && !to) continue;
+      const tall = !to || (from && from.h > to.h) ? from : to;
+      const next = tall === from ? b : a;
+      const shoulder = point(next, (side ? 1 : -1) * (half - .24), next.y - .25);
+      if (tall.h < .57) continue;
+      const [x, y, z] = tall.top;
+      // 矮栈道用短托木，高栈道增设下层横枋和反向斜撑。
+      const end = at(tall.top, shoulder, tall.h < 1.6 ? .47 : 1);
+      brace([x, y - Math.min(tall.h * .9, 3.4), z], end, .106, materials.cedarWarm);
+      if (from && to && Math.min(from.h, to.h) > 5) {
+        const tie = -Math.min(from.h, to.h) * .62;
+        const p = [from.top[0], from.top[1] + tie, from.top[2]];
+        const q = [to.top[0], to.top[1] + tie, to.top[2]];
+        brace(p, q, .11, materials.cypressDark);
+        brace(tall === from ? q : p, [x, y - 2.45, z], .095, materials.cedarWarm);
+      }
+    }
+  }
+
+  const spans = [];
+  for (let i = 1; i < sections.length; i++) {
+    const a = sections[i - 1], b = sections[i];
+    const length = Math.hypot(b.x - a.x, b.z - a.z);
+    const mid = midpoint(a, b);
+    const depth = Math.max(a.drop, mid.drop, b.drop);
+    spans.push({ a, b, mid, length, wood: depth > 1.75 });
+  }
+  for (let i = 0; i < spans.length; i++) {
+    const { a, b, mid, length, wood } = spans[i];
+    if (length < .01) continue;
+    const capA = spans[i - 1]?.wood !== wood, capB = spans[i + 1]?.wood !== wood;
+    if (wood) {
+      bed(a, b, true, capA, capB);
+      colliders?.push(trestleSlab(a, b, half, length));
+      if (length > 3.5 || (mid.drop > 1.75 && Math.max(a.drop, b.drop) < .9)) {
+        trestle(a, mid);
+        trestle(mid, b);
+      } else trestle(a, b);
+    } else {
+      bed(a, mid, false, capA, false);
+      bed(mid, b, false, false, capB);
+    }
+
+    // 步行和相机采样架空路面；静态几何合并前统一锁定世界变换。
+    if (wood || Math.max(a.y - a.center, mid.y - mid.center, b.y - b.center) > .32) {
+      const frame = new THREE.Group();
+      frame.position.set(a.x, 0, a.z);
+      frame.rotation.y = Math.atan2(b.x - a.x, b.z - a.z);
+      parent.add(frame);
+      registerWalkableRamp(frame, {
+        width: width - .22, zStart: 0, zEnd: length,
+        yStart: a.y, yEnd: b.y, stepPad: wood ? PLANK_TOP : .04, suspended: wood,
+      });
+    }
+  }
+  emit(masonry, materials.stoneBase, 'mountain-trail-stone-bed');
+  emit(timber, materials.cedarWarm, 'mountain-trail-timber-deck');
+  return spans;
+}
 
 // ============================================================================
 // 群山深处：六座依山三进叠院古刹禅寺（九脊歇山大殿 + 八角飞檐舍利塔 + 虬枝古银杏 + 贴地青石香道）
@@ -276,7 +479,7 @@ export function createSongMountainSanctuaries({
     ctx.textBaseline = 'middle';
     ctx.shadowColor = 'rgba(0,0,0,0.65)';
     ctx.shadowBlur = 4;
-    ctx.fillText(text, 256, 76);
+    ctx.fillText(plaqueGlyphs(text).join(''), 256, 76, 446);
     const tex = new THREE.CanvasTexture(cvs);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
@@ -388,7 +591,7 @@ export function createSongMountainSanctuaries({
       box(grp, [27.2, 0.24, 11.4], [0, yBack - 0.08, -20.7], sanctuaryMats.stoneLight);
       box(grp, [26.4, 0.12, 10.8], [0, yBack + 0.06, -20.7], sanctuaryMats.stoneBase);
       registerWalkablePlatform(grp, { x: 0, z: -20.7, width: 26.4, depth: 10.8, topY: yBack + 0.12 });
-      // 东西双侧石阶由二进大殿两侧绕廊登临三进后阁（x = ±10.2, z = -15.2 -> -13.0）
+      // 后阁台基随山势抬高，双侧石阶以 2.6 米为最短进深，落差大时向前延展。
       for (const sSide of [-1, 1]) {
         buildSongSteppedApproach(grp, {
           x: sSide * 10.2,
@@ -398,7 +601,7 @@ export function createSongMountainSanctuaries({
           yEnd: yRear + 0.10,
           width: 2.8,
           withSpiritWay: false,
-          fixedSpan: true,
+          maxSlopeRatio: 0.5,
         });
       }
 
@@ -523,7 +726,7 @@ export function createSongMountainSanctuaries({
       beam(pGrp, [side * 1.30, 0.72, -1.24], [side * 1.30, 0.72, 1.24], 0.048, sanctuaryMats.vermilion, 5);
     }
     box(pGrp, [2.72, 0.16, 2.72], [0, 2.50, 0], sanctuaryMats.cypressDark);
-    roof(pGrp, 4.35, 4.35, 1.48, [0, 2.58, 0], mats, sanctuaryMats.slateTile);
+    roof(pGrp, REST_PAVILION_ROOF, REST_PAVILION_ROOF, 1.48, [0, 2.58, 0], mats, sanctuaryMats.slateTile);
 
     groundAt.addPavedZone?.(px - 2.4, px + 2.4, pz - 2.4, pz + 2.4);
     groundAt.collisionGuard?.registerObstacle({
@@ -578,23 +781,23 @@ export function createSongMountainSanctuaries({
     return d;
   }
 
-  function pointNearAnyBuilding(px, pz, pad = 6.2) {
-    for (let i = 0; i < buildings.length; i++) {
-      const b = buildings[i];
-      if (b?.min && b?.max) {
-        if (
-          px >= b.min[0] - pad && px <= b.max[0] + pad &&
-          pz >= b.min[2] - pad && pz <= b.max[2] + pad
-        ) return true;
-        continue;
-      }
-      const gx = b?.group?.position?.x;
-      const gz = b?.group?.position?.z;
-      if (Number.isFinite(gx) && Number.isFinite(gz)) {
-        if (Math.abs(px - gx) <= 3.6 + pad && Math.abs(pz - gz) <= 3.2 + pad) return true;
+  const houseBands=scrollBands();
+  let indexedHouses=0;
+  function pointNearAnyBuilding(px,pz,pad=6.2) {
+    while(indexedHouses<buildings.length) {
+      const b=buildings[indexedHouses++];
+      if(b?.min && b.max)houseBands.add(b,b.min[0],b.max[0]);
+      else if(b?.group?.position){
+        const x=b.group.position.x;
+        houseBands.add(b,x-3.6,x+3.6);
       }
     }
-    return false;
+    return houseBands.some(px,pad,b=>{
+      if(b.min && b.max)return px>=b.min[0]-pad && px<=b.max[0]+pad &&
+        pz>=b.min[2]-pad && pz<=b.max[2]+pad;
+      const {x,z}=b.group.position;
+      return Math.abs(px-x)<=3.6+pad && Math.abs(pz-z)<=3.2+pad;
+    });
   }
 
   // ==========================================================================
@@ -704,7 +907,7 @@ export function createSongMountainSanctuaries({
         zigCounter = 0;
       }
 
-      const tryFindStep = (signTry) => {
+      const tryFindStep = (signTry, alongPath = false) => {
         let desiredAng;
         if (nearTrailTarget) {
           desiredAng = Math.atan2(nearTrailTarget[0] - curX, nearTrailTarget[2] - curZ);
@@ -725,7 +928,8 @@ export function createSongMountainSanctuaries({
           }
         }
 
-        // 严格限制单步最大转向角 <= 0.78 rad (~45°)，彻底杜绝发卡急折返自相交与栏杆互穿！
+        // 入口落在窄山脊时，最近的山道可能隔着沟壑。沿入口切向再找可行的等高线。
+        if (alongPath) desiredAng = curAng;
         const angleOffsets = [
           0, 0.12, -0.12, 0.24, -0.24, 0.36, -0.36,
           0.48, -0.48, 0.62, -0.62, 0.76, -0.76,
@@ -782,6 +986,7 @@ export function createSongMountainSanctuaries({
         zigCounter = 0;
         bestCand = tryFindStep(zigSign);
       }
+      if (!bestCand && step <= 3) bestCand = tryFindStep(zigSign, true);
       if (!bestCand) break;
 
       curX = bestCand.nx;
@@ -885,7 +1090,7 @@ export function createSongMountainSanctuaries({
         groundAt.addPavedZone?.(chain[i][0] - pad, chain[i][0] + pad, chain[i][2] - pad, chain[i][2] + pad);
       }
 
-      // 逐段雕琢：全宽傍山青石护坡挡墙路基 + 立体青石踏跺石级 + 临崖险段青石望柱木护栏 + 石经幢灯
+      const trailSpans = addMountainTrailSupports(staticGroup, chain, width, groundAt, sanctuaryMats, { box, beam, colliders });
       let prevLeftTop = null;
       let prevRightTop = null;
       let segAcc = 0;
@@ -902,18 +1107,9 @@ export function createSongMountainSanctuaries({
         const nx = dz / lenXZ, nz = -dx / lenXZ;
         const midX = (a[0] + b[0]) * 0.5, midY = (a[1] + b[1]) * 0.5, midZ = (a[2] + b[2]) * 0.5;
 
-        // 全断面傍山条石护坡挡土路基：从路面直扎两侧坡面最低点以下 0.45m，彻底消灭悬空或单侧被草坡斜切！
-        const edgeHalf = width * 0.5 + 0.16;
-        const gC = groundAt(midX, midZ);
-        const gEdgeL = groundAt(midX + nx * edgeHalf, midZ + nz * edgeHalf);
-        const gEdgeR = groundAt(midX - nx * edgeHalf, midZ - nz * edgeHalf);
-        const lowEdge = Math.min(gC, gEdgeL, gEdgeR, groundAt(a[0], a[2]), groundAt(b[0], b[2]));
-        const benchH = clamp(Math.max(0.48, midY - lowEdge + 0.65), 0.48, 8.5);
-        const bench = box(staticGroup, [width + 0.28, benchH, lenXZ + 0.34], [midX, midY - benchH * 0.5 - 0.01, midZ], sanctuaryMats.stoneBase);
-        bench.rotation.y = segYaw;
-
-        // 坡度 > 7.5% 铺设立体青石条石踏跺
-        if (grade > 0.075) {
+        const { wood, mid } = trailSpans[i - 1];
+        // 石阶只落在实砌护坡段，木栈道保留横向铺板和板缝。
+        if (!wood && grade > 0.075) {
           const treadSteps = Math.max(1, Math.floor(lenXZ / 0.88));
           for (let sIdx = 0; sIdx < treadSteps; sIdx++) {
             const u = (sIdx + 0.5) / treadSteps;
@@ -925,16 +1121,16 @@ export function createSongMountainSanctuaries({
           }
         }
 
-        // 仅在下坡临崖侧（横向落差 > 0.85m）立起单列整洁宋式石望柱与柏木扶手护栏
-        const railOff = width * 0.5 + 0.14;
+        // 石道临崖处立望柱，木栈两侧沿实际板边设扶手，避免转弯处的柱脚悬在外侧。
+        const railOff = width * 0.5 + 0.055;
         const probeOff = width * 0.5 + 1.35;
 
         const gLeft = groundAt(midX + nx * probeOff, midZ + nz * probeOff);
-        if (midY - gLeft > 0.85 && i % 2 === 1) {
-          const rx = midX + nx * railOff, rz = midZ + nz * railOff;
-          const postBase = midY - Math.min(benchH * 0.85, 0.45);
+        if (wood || (midY - gLeft > 0.85 && i % 2 === 1)) {
+          const rx = midX + mid.nx * railOff, rz = midZ + mid.nz * railOff;
+          const postBase = midY - (wood ? .18 : .30);
           const postH = (midY + 0.72) - postBase;
-          box(staticGroup, [0.16, postH, 0.16], [rx, postBase + postH * 0.5, rz], sanctuaryMats.stoneLight);
+          box(staticGroup, [0.16, postH, 0.16], [rx, postBase + postH * 0.5, rz], wood ? sanctuaryMats.cypressDark : sanctuaryMats.stoneLight);
           const curTop = [rx, midY + 0.66, rz];
           if (prevLeftTop && Math.hypot(curTop[0] - prevLeftTop[0], curTop[2] - prevLeftTop[2]) < 6.2) {
             beam(staticGroup, prevLeftTop, curTop, 0.046, sanctuaryMats.cypressDark, 5);
@@ -945,11 +1141,11 @@ export function createSongMountainSanctuaries({
         }
 
         const gRight = groundAt(midX - nx * probeOff, midZ - nz * probeOff);
-        if (midY - gRight > 0.85 && i % 2 === 1) {
-          const rx = midX - nx * railOff, rz = midZ - nz * railOff;
-          const postBase = midY - Math.min(benchH * 0.85, 0.45);
+        if (wood || (midY - gRight > 0.85 && i % 2 === 1)) {
+          const rx = midX - mid.nx * railOff, rz = midZ - mid.nz * railOff;
+          const postBase = midY - (wood ? .18 : .30);
           const postH = (midY + 0.72) - postBase;
-          box(staticGroup, [0.16, postH, 0.16], [rx, postBase + postH * 0.5, rz], sanctuaryMats.stoneLight);
+          box(staticGroup, [0.16, postH, 0.16], [rx, postBase + postH * 0.5, rz], wood ? sanctuaryMats.cypressDark : sanctuaryMats.stoneLight);
           const curTop = [rx, midY + 0.66, rz];
           if (prevRightTop && Math.hypot(curTop[0] - prevRightTop[0], curTop[2] - prevRightTop[2]) < 6.2) {
             beam(staticGroup, prevRightTop, curTop, 0.046, sanctuaryMats.cypressDark, 5);
@@ -989,9 +1185,13 @@ export function createSongMountainSanctuaries({
         const len = Math.hypot(dx, dz) || 1;
         const nx = dz / len, nz = -dx / len;
         const yawPav = Math.atan2(dx, dz);
+        const projectedHalf = REST_PAVILION_ROOF * .5 * (Math.abs(nx) + Math.abs(nz)) ** 2;
+        const setback = width * .5 + projectedHalf + .38;
         for (const side of [1, -1]) {
-          const px = primaryChain[k][0] + nx * side * (width * 0.5 + 2.55);
-          const pz = primaryChain[k][2] + nz * side * (width * 0.5 + 2.55);
+          const px = primaryChain[k][0] + nx * side * setback;
+          const pz = primaryChain[k][2] + nz * side * setback;
+          if (!restPavilionClearsTrail(px, pz, yawPav, primaryChain, width)) continue;
+          if (mountainTrails.some(t => !restPavilionClearsTrail(px, pz, yawPav, t.samples, t.width))) continue;
           if (buildMidSlopeRestPavilion(px, pz, yawPav, seed)) {
             builtRestPavilion = true;
             break;
@@ -1549,7 +1749,7 @@ export function createSongMountainSanctuaries({
     // (F) 庭前双株虬枝盘根千年古银杏 + 后院古柏 + 中庭大宝鼎香烟
     buildAncientGnarledGinkgo(grp, -4.8, yMid, 3.2, 0.92, tIdx * 7 + 1);
     buildAncientGnarledGinkgo(grp, 4.8, yMid, 3.2, 0.88, tIdx * 7 + 2);
-    buildSanctuaryAncientTree(grp, 10.6, yRear, -12.6, { kind: 'cypress', scale: 0.86, seed: tIdx * 11 + 3 });
+    buildSanctuaryAncientTree(grp, 12.1, yRear, -9.4, { kind: 'cypress', scale: 0.86, seed: tIdx * 11 + 3 });
     addIncenseBurner(grp, toWorld, 0, yMid, 2.6, tIdx * 1.3);
     pushCol(0, yMid - 0.1, 2.6, 1.75, 1.45, 1.75);
 
@@ -1737,8 +1937,8 @@ export function createSongMountainSanctuaries({
     }
 
     // 东隅古银杏与西隅望云古柏
-    buildAncientGnarledGinkgo(grp, 10.4, yRear, -12.6, 0.84, 50 + aIdx * 9);
-    buildSanctuaryAncientTree(grp, -10.4, yRear, -12.6, { kind: 'cypress', scale: 0.86, seed: 80 + aIdx * 13 });
+    buildAncientGnarledGinkgo(grp, 12.1, yRear, -9.4, 0.84, 50 + aIdx * 9);
+    buildSanctuaryAncientTree(grp, -12.1, yRear, -9.4, { kind: 'cypress', scale: 0.86, seed: 80 + aIdx * 13 });
 
     // (D) 第二进宏大可步入主殿：重檐九脊青绿琉璃歇山顶「三清宝殿」（中空四壁 + 4.2m 大敞朱门 + 三清尊神 + 太极八卦地雕 + 全套防穿模！）
     const hallZ = -8.8;
@@ -1970,6 +2170,14 @@ export function createSongMountainSanctuaries({
 
     let builtCount = 0;
     const builtPositions = [];
+    const cV = Math.cos(vSpec.yaw), sV = Math.sin(vSpec.yaw);
+    const toVillageWorld = (lx, lz) => [vCx + lx * cV + lz * sV, vCz - lx * sV + lz * cV];
+    const rawTrailPts = [
+      toVillageWorld(-16, 0.8),
+      toVillageWorld(0, 1.4),
+      toVillageWorld(16, 0.8),
+    ];
+    groundAt.collisionGuard?.registerRoadPolyline(rawTrailPts,1.85);
     vSpec.offsets.forEach(([ox, oz, sc, rotOff], hIdx) => {
       const c = Math.cos(vSpec.yaw), s = Math.sin(vSpec.yaw);
       const hx = vCx + ox * c + oz * s;
@@ -1983,7 +2191,7 @@ export function createSongMountainSanctuaries({
         rec = house(
           staticGroup, hx, hz, sc, mats, colliders, groundAt,
           vSpec.yaw + rotOff, 2.35, variant,
-          { skipCourtyard: hIdx % 2 === 1, courtyardScale: 0.72 },
+          { courtyardScale: 0.81 },
         );
       } catch {
         try {
@@ -1996,19 +2204,12 @@ export function createSongMountainSanctuaries({
       }
       if (rec) {
         buildings.push(rec);
-        builtPositions.push([hx, hz]);
+        builtPositions.push([rec.group.position.x, rec.group.position.z]);
         builtCount++;
       }
     });
 
     if (builtCount >= 2) {
-      const cV = Math.cos(vSpec.yaw), sV = Math.sin(vSpec.yaw);
-      const toVillageWorld = (lx, lz) => [vCx + lx * cV + lz * sV, vCz - lx * sV + lz * cV];
-      const rawTrailPts = [
-        toVillageWorld(-16, 0.8),
-        toVillageWorld(0, 1.4),
-        toVillageWorld(16, 0.8),
-      ];
       if (groundAt.collisionGuard) {
         const chains = groundAt.collisionGuard.routeRoadSamples(rawTrailPts, 1.85, groundAt, {
           minGround: 5.0,
@@ -2031,6 +2232,8 @@ export function createSongMountainSanctuaries({
       const wellY = groundAt(wellX, wellZ);
       if (!groundAt.collisionGuard?.pointInObstacle(wellX, wellZ, 0.6)) {
         addMesh(staticGroup, new THREE.CylinderGeometry(0.68, 0.74, 0.65, 10), sanctuaryMats.stoneBase, [wellX, wellY + 0.30, wellZ]);
+        colliders.push({type:'box',tag:'hamlet-well',min:[wellX-.7,wellY-.025,wellZ-.74],
+          max:[wellX+.7,wellY+.625,wellZ+.74]});
       }
       addSongBambooClump(staticGroup, vCx - 18, vCz - 6, 750 + vIdx * 13, mats, groundAt, detailScale);
       if (pine && branches) {

@@ -15,6 +15,9 @@ const hash = (a, b = 0) => {
 };
 
 // 全卷五座北宋特色无城墙「草市乡镇」（介于临江清溪县城与散落乡野村舍之间的核心人文聚落层级）
+// Street paving, coach circulation and footways use the same bends.
+export const MARKET_STREET=[[-52,-4],[-34,-1.86],[-16,.32],[0,0],[18,-1.48],[36,1.28],[54,3.5]];
+
 export const MARKET_TOWN_SPECS = Object.freeze([
   {
     id: 'liuxi-market-town',
@@ -149,17 +152,17 @@ export function createSongMarketTowns({
     grp.rotation.y = yaw;
     staticGroup.add(grp);
 
-    for (const px of [-3.4, -1.65, 1.65, 3.4]) {
-      const inner = Math.abs(px) < 2.2;
+    for (const px of [-5.36, -3.45, 3.45, 5.36]) {
+      const inner = Math.abs(px) < 4.1;
       const h = inner ? 4.95 : 3.95;
       box(grp, [0.48, 0.65, 0.68], [px, 0.32, 0], mats.rock);
       beam(grp, [px, 0.2, 0], [px, h, 0], 0.115, mats.darkWood, 6);
     }
-    beam(grp, [-3.55, 3.55, 0], [3.55, 3.55, 0], 0.085, mats.darkWood, 6);
-    box(grp, [2.95, 0.54, 0.14], [0, 4.18, 0], twMats.plaqueGold);
-    roof(grp, 4.35, 1.85, 0.85, [0, 4.88, 0], mats);
-    roof(grp, 2.35, 1.55, 0.62, [-2.55, 3.88, 0], mats);
-    roof(grp, 2.35, 1.55, 0.62, [2.55, 3.88, 0], mats);
+    beam(grp, [-5.54, 3.87, 0], [5.54, 3.87, 0], 0.085, mats.darkWood, 6);
+    box(grp, [3.65, 0.61, 0.14], [0, 4.35, 0], twMats.plaqueGold);
+    roof(grp, 8.26, 2.37, 0.85, [0, 4.88, 0], mats);
+    roof(grp, 2.35, 1.55, 0.62, [-4.59, 3.91, 0], mats);
+    roof(grp, 2.35, 1.55, 0.62, [4.59, 3.91, 0], mats);
   }
 
   // 构建乡集核心「万年台古戏台」（高筑青石台基 + 敞口四角飞檐歇山顶 + 藻井屏风 + 锣鼓案）
@@ -296,16 +299,14 @@ export function createSongMarketTowns({
     ];
 
     // 1. 蜿蜒曲折的「丁字青石老街 + 乡野黄沙支巷」（绝非死板正交网格，富有自然聚落生长肌理！）
-    const mainStreetLocal = [
-      [-52, -4], [-34, -1.5], [-16, 1.8], [0, 0], [18, -2.2], [36, 1.4], [54, 3.5],
-    ];
+    const mainStreetLocal = MARKET_STREET;
     const branchStreetLocal = [
       [0, 0], [1.8, 16], [-1.5, 32], [2.2, 46],
     ];
     const backLaneLocal = [
       [-32, -22], [-8, -20], [18, -23], [36, -19],
     ];
-    addTownshipRoad(mainStreetLocal.map(([u, v]) => toWorld(u, v)), 4.4, 'flagstone');
+    addTownshipRoad(mainStreetLocal.map(([u, v]) => toWorld(u, v)), 8.72, 'flagstone');
     addTownshipRoad(branchStreetLocal.map(([u, v]) => toWorld(u, v)), 3.6, 'gravel');
     addTownshipRoad(backLaneLocal.map(([u, v]) => toWorld(u, v)), 2.6, 'dirt');
 
@@ -320,7 +321,7 @@ export function createSongMarketTowns({
     buildVillageOperaStage(stageX, stageZ, yaw);
 
     // 3. 临街廊棚与地方特色工坊（晒鱼鲞架 / 蓝染晒布架 / 车马拴马桩草料场）
-    const [verX, verZ] = toWorld(14, -7.2);
+    const [verX, verZ] = toWorld(14, -8.14);
     buildMarketVeranda(verX, verZ, yaw, 16.5);
 
     if (specialty === 'dyehouse') {
@@ -392,8 +393,8 @@ export function createSongMarketTowns({
       [27, -9.8, -0.06, 0.94, 4, 0.62, true],
       [39, -9.2, 0.08, 0.90, 1, 0.85, false],
       // 主街南侧商铺与人家
-      [-39, 7.5, Math.PI - 0.06, 0.92, 2, 0.85, false],
-      [-27, 8.2, Math.PI + 0.05, 0.95, 0, 0.65, true],
+      [-39, 8.55, Math.PI - 0.06, 0.92, 2, 0.85, false],
+      [-27, 9.33, Math.PI + 0.05, 0.95, 0, 0.65, true],
       [15, 8.8, Math.PI - 0.04, 0.96, 3, 0.58, true],
       [27, 9.2, Math.PI + 0.06, 0.92, 9, 0.65, false],
       [39, 10.5, Math.PI - 0.08, 0.90, 6, 0.95, false],

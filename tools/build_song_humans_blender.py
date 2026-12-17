@@ -27,9 +27,10 @@ HERO_ASSETS = os.path.join(REPO_ROOT, 'src', 'hero-assets')
 EXPORT_DIR = os.path.join(REPO_ROOT, 'public', 'assets', 'humans')
 REVIEW_DIR = os.path.join(REPO_ROOT, '.work', 'blender_humans')
 TEX_TMP_DIR = os.path.join(REVIEW_DIR, "tex_tmp")
-os.makedirs(EXPORT_DIR, exist_ok=True)
-os.makedirs(REVIEW_DIR, exist_ok=True)
-os.makedirs(TEX_TMP_DIR, exist_ok=True)
+if __name__ == "__main__":
+    os.makedirs(EXPORT_DIR, exist_ok=True)
+    os.makedirs(REVIEW_DIR, exist_ok=True)
+    os.makedirs(TEX_TMP_DIR, exist_ok=True)
 
 with open(os.path.join(HERO_ASSETS, "young-male-head.json"), "r", encoding="utf-8") as f:
     MH_HEAD = json.load(f)
@@ -415,6 +416,9 @@ def generate_archetype_atlas(cfg):
     rough_map[H+Q:S, H+Q:S] = 0.42
     metal_map[H+Q:S, H+Q:S] = 0.05
 
+    if cfg.get("finish_atlas"):
+        cfg["finish_atlas"](cfg, col, height_map, rough_map, metal_map)
+
     # Quadrant-clamped OpenGL Tangent-Space Normal Map (calibrated clean strengths!)
     nrm = np.zeros((S, S, 4), dtype=np.float32)
     nrm[:, :, 2] = 1.0
@@ -757,17 +761,18 @@ def build_makehuman_head_and_eyes(cfg):
     bpy.context.scene.collection.objects.link(head_ob)
     ensure_outward_normals(head_ob, (0.0, 0.0, crown_z - 0.12))
 
-    # Protect 100% of front face, ears & jawline; gently decimate ONLY rear skull behind ears
-    vg_back = head_ob.vertex_groups.new(name="BackSkull")
-    for v in me.vertices:
-        if v.co.y > 0.038 and v.co.z > jaw_p.z:
-            vg_back.add([v.index], 1.0, 'REPLACE')
-    dec = head_ob.modifiers.new("DecBack", 'DECIMATE')
-    dec.ratio = 0.55
-    dec.vertex_group = "BackSkull"
-    with bpy.context.temp_override(object=head_ob, active_object=head_ob, selected_objects=[head_ob]):
-        bpy.ops.object.modifier_apply(modifier=dec.name)
-    head_ob.vertex_groups.clear()
+    if not cfg.get("keep_head"):
+        # Protect 100% of front face, ears & jawline; gently decimate ONLY rear skull behind ears
+        vg_back = head_ob.vertex_groups.new(name="BackSkull")
+        for v in me.vertices:
+            if v.co.y > 0.038 and v.co.z > jaw_p.z:
+                vg_back.add([v.index], 1.0, 'REPLACE')
+        dec = head_ob.modifiers.new("DecBack", 'DECIMATE')
+        dec.ratio = 0.55
+        dec.vertex_group = "BackSkull"
+        with bpy.context.temp_override(object=head_ob, active_object=head_ob, selected_objects=[head_ob]):
+            bpy.ops.object.modifier_apply(modifier=dec.name)
+        head_ob.vertex_groups.clear()
 
     eye_center_z = 0.5 * (l_up.z + l_lo.z)
     lip_c = cfg["lip_rgb"]
@@ -948,6 +953,10 @@ def build_song_hair_and_hat(cfg, hm):
             parts.append(sb)
 
     style = cfg["hat_style"]
+    if style == "custom":
+        # Wardrobes with a fitted wrap, bun or comb supply their own
+        # headwear over the hair base. A second cap would cut the bun.
+        return parts
     if style == "lady_chignon":
         # Lush sculpted Song dynasty high chignon (朝天髻) + gold hairpin & pearl floral crown
         bun = make_loft_object("LadyChignon", [
@@ -1924,7 +1933,10 @@ def author_human_animations(arm_ob, cfg):
             set_world_rot(pbs["upperarm.R"], rx_deg=-8.0, ry_deg=-6.0)
             set_world_rot(pbs["forearm.R"], rx_deg=-28.0 + br * 1.8, ry_deg=-14.0)
 
-    act_walk = make_action("Walk", 33, walk_pose)
+        if cfg.get("idle_feet"):
+            cfg["idle_feet"](pbs, u)
+
+    act_walk = make_action("Walk", 33, cfg.get("walk_pose", walk_pose))
     act_idle = make_action("Idle", 61, idle_pose)
     arm_ob.animation_data.action = act_walk
     arm_ob.animation_data.action_slot = act_walk.slots[0]
@@ -1991,107 +2003,108 @@ def render_review_sheet(arm_ob, mesh_ob, cfg):
     scene.frame_set(1)
 
 
-manifest = {
-    "version": 1,
-    "description": "Blender 5.2 3A Northern Song Dynasty Rigged Human Archetypes (MakeHuman sculpted head + 3D eyeballs + 5-finger hands + Cloth-Sim Song garments + 20-bone humanoid armature + Walk/Idle clips)",
-    "humans": {},
-}
-
-for cfg in ARCHETYPES:
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    mat = build_unified_material(cfg)
-    head_parts, hm = build_makehuman_head_and_eyes(cfg)
-    hair_parts = build_song_hair_and_hat(cfg, hm)
-    body_parts, bm_meta = build_song_body_and_garments(cfg, hm)
-
-    all_parts = head_parts + hair_parts + body_parts
-    arm_ob = build_humanoid_armature(cfg, hm, bm_meta)
-    assign_weights_per_part(all_parts, arm_ob, hm, bm_meta)
-    mesh_ob = join_weighted_parts(all_parts, cfg["name"], mat, arm_ob)
-    author_human_animations(arm_ob, cfg)
-    render_review_sheet(arm_ob, mesh_ob, cfg)
-
-    out_glb = os.path.join(EXPORT_DIR, f"{cfg['id']}.glb")
-    bpy.ops.object.select_all(action='DESELECT')
-    arm_ob.select_set(True)
-    mesh_ob.select_set(True)
-    bpy.context.view_layer.objects.active = arm_ob
-
-    bpy.ops.export_scene.gltf(
-        filepath=out_glb,
-        export_format='GLB',
-        use_selection=True,
-        export_yup=True,
-        export_apply=False,
-        export_texcoords=True,
-        export_normals=True,
-        export_attributes=True,
-        export_materials='EXPORT',
-        export_image_format='WEBP',
-        export_image_quality=88,
-        export_skins=True,
-        export_def_bones=False,
-        export_all_influences=False,
-        export_animations=True,
-        export_animation_mode='NLA_TRACKS',
-        export_force_sampling=True,
-        export_optimize_animation_size=True,
-    )
-
-    fsize_kb = round(os.path.getsize(out_glb) / 1024.0, 1)
-    tri_count = sum(len(p.vertices) - 2 for p in mesh_ob.data.polygons)
-    dims = [round(v, 3) for v in mesh_ob.dimensions]
-
-    # Export ultra-lightweight ~2.1k-tri LOD1 mesh (no duplicate textures! shares LOD0's 1024x1024 PBR Atlas) for >36m GPU Morph crowds -> 7x fewer GPU tris!
-    lod1_glb = os.path.join(EXPORT_DIR, f"{cfg['id']}-lod1.glb")
-    dec_lod1 = mesh_ob.modifiers.new("LOD1Decimate", 'DECIMATE')
-    dec_lod1.ratio = 0.145
-    # Move Decimate above Armature modifier so skin weights & UVs collapse cleanly in bind pose!
-    with bpy.context.temp_override(object=mesh_ob, active_object=mesh_ob, selected_objects=[mesh_ob]):
-        bpy.ops.object.modifier_move_to_index(modifier=dec_lod1.name, index=0)
-        bpy.ops.object.modifier_apply(modifier=dec_lod1.name)
-    lod1_tris = sum(len(p.vertices) - 2 for p in mesh_ob.data.polygons)
-    bpy.ops.object.select_all(action='DESELECT')
-    arm_ob.select_set(True)
-    mesh_ob.select_set(True)
-    bpy.context.view_layer.objects.active = arm_ob
-    bpy.ops.export_scene.gltf(
-        filepath=lod1_glb,
-        export_format='GLB',
-        use_selection=True,
-        export_yup=True,
-        export_apply=False,
-        export_texcoords=True,
-        export_normals=True,
-        export_attributes=True,
-        export_materials='NONE',
-        export_skins=True,
-        export_def_bones=False,
-        export_all_influences=False,
-        export_animations=True,
-        export_animation_mode='NLA_TRACKS',
-        export_force_sampling=True,
-        export_optimize_animation_size=True,
-    )
-    lod1_kb = round(os.path.getsize(lod1_glb) / 1024.0, 1)
-    print(f"EXPORTED {cfg['id']}.glb | tris={tri_count} ({fsize_kb}KB) | LOD1 tris={lod1_tris} ({lod1_kb}KB) | bones={len(arm_ob.data.bones)} | dims={dims}")
-
-    manifest["humans"][cfg["id"]] = {
-        "url": f"./assets/humans/{cfg['id']}.glb",
-        "lod1Url": f"./assets/humans/{cfg['id']}-lod1.glb",
-        "kind": "skinned",
-        "targetHeight": cfg["height"],
-        "walkClip": "Walk",
-        "idleClip": "Idle",
-        "tris": tri_count,
-        "lod1Tris": lod1_tris,
-        "bones": len(arm_ob.data.bones),
-        "sizeKB": fsize_kb,
-        "lod1SizeKB": lod1_kb,
-        "clothUVRect": [0.50, 0.00, 1.00, 0.50],
+if __name__ == "__main__":
+    manifest = {
+        "version": 1,
+        "description": "Blender 5.2 3A Northern Song Dynasty Rigged Human Archetypes (MakeHuman sculpted head + 3D eyeballs + 5-finger hands + Cloth-Sim Song garments + 20-bone humanoid armature + Walk/Idle clips)",
+        "humans": {},
     }
 
-with open(os.path.join(EXPORT_DIR, "manifest.json"), "w", encoding="utf-8") as f:
-    json.dump(manifest, f, indent=2, ensure_ascii=False)
+    for cfg in ARCHETYPES:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        mat = build_unified_material(cfg)
+        head_parts, hm = build_makehuman_head_and_eyes(cfg)
+        hair_parts = build_song_hair_and_hat(cfg, hm)
+        body_parts, bm_meta = build_song_body_and_garments(cfg, hm)
 
-print("ALL_5_SONG_HUMANS_V3_OK")
+        all_parts = head_parts + hair_parts + body_parts
+        arm_ob = build_humanoid_armature(cfg, hm, bm_meta)
+        assign_weights_per_part(all_parts, arm_ob, hm, bm_meta)
+        mesh_ob = join_weighted_parts(all_parts, cfg["name"], mat, arm_ob)
+        author_human_animations(arm_ob, cfg)
+        render_review_sheet(arm_ob, mesh_ob, cfg)
+
+        out_glb = os.path.join(EXPORT_DIR, f"{cfg['id']}.glb")
+        bpy.ops.object.select_all(action='DESELECT')
+        arm_ob.select_set(True)
+        mesh_ob.select_set(True)
+        bpy.context.view_layer.objects.active = arm_ob
+
+        bpy.ops.export_scene.gltf(
+            filepath=out_glb,
+            export_format='GLB',
+            use_selection=True,
+            export_yup=True,
+            export_apply=False,
+            export_texcoords=True,
+            export_normals=True,
+            export_attributes=True,
+            export_materials='EXPORT',
+            export_image_format='WEBP',
+            export_image_quality=88,
+            export_skins=True,
+            export_def_bones=False,
+            export_all_influences=False,
+            export_animations=True,
+            export_animation_mode='NLA_TRACKS',
+            export_force_sampling=True,
+            export_optimize_animation_size=True,
+        )
+
+        fsize_kb = round(os.path.getsize(out_glb) / 1024.0, 1)
+        tri_count = sum(len(p.vertices) - 2 for p in mesh_ob.data.polygons)
+        dims = [round(v, 3) for v in mesh_ob.dimensions]
+
+        # Export ultra-lightweight ~2.1k-tri LOD1 mesh (no duplicate textures! shares LOD0's 1024x1024 PBR Atlas) for >36m GPU Morph crowds -> 7x fewer GPU tris!
+        lod1_glb = os.path.join(EXPORT_DIR, f"{cfg['id']}-lod1.glb")
+        dec_lod1 = mesh_ob.modifiers.new("LOD1Decimate", 'DECIMATE')
+        dec_lod1.ratio = 0.145
+        # Move Decimate above Armature modifier so skin weights & UVs collapse cleanly in bind pose!
+        with bpy.context.temp_override(object=mesh_ob, active_object=mesh_ob, selected_objects=[mesh_ob]):
+            bpy.ops.object.modifier_move_to_index(modifier=dec_lod1.name, index=0)
+            bpy.ops.object.modifier_apply(modifier=dec_lod1.name)
+        lod1_tris = sum(len(p.vertices) - 2 for p in mesh_ob.data.polygons)
+        bpy.ops.object.select_all(action='DESELECT')
+        arm_ob.select_set(True)
+        mesh_ob.select_set(True)
+        bpy.context.view_layer.objects.active = arm_ob
+        bpy.ops.export_scene.gltf(
+            filepath=lod1_glb,
+            export_format='GLB',
+            use_selection=True,
+            export_yup=True,
+            export_apply=False,
+            export_texcoords=True,
+            export_normals=True,
+            export_attributes=True,
+            export_materials='NONE',
+            export_skins=True,
+            export_def_bones=False,
+            export_all_influences=False,
+            export_animations=True,
+            export_animation_mode='NLA_TRACKS',
+            export_force_sampling=True,
+            export_optimize_animation_size=True,
+        )
+        lod1_kb = round(os.path.getsize(lod1_glb) / 1024.0, 1)
+        print(f"EXPORTED {cfg['id']}.glb | tris={tri_count} ({fsize_kb}KB) | LOD1 tris={lod1_tris} ({lod1_kb}KB) | bones={len(arm_ob.data.bones)} | dims={dims}")
+
+        manifest["humans"][cfg["id"]] = {
+            "url": f"./assets/humans/{cfg['id']}.glb",
+            "lod1Url": f"./assets/humans/{cfg['id']}-lod1.glb",
+            "kind": "skinned",
+            "targetHeight": cfg["height"],
+            "walkClip": "Walk",
+            "idleClip": "Idle",
+            "tris": tri_count,
+            "lod1Tris": lod1_tris,
+            "bones": len(arm_ob.data.bones),
+            "sizeKB": fsize_kb,
+            "lod1SizeKB": lod1_kb,
+            "clothUVRect": [0.50, 0.00, 1.00, 0.50],
+        }
+
+    with open(os.path.join(EXPORT_DIR, "manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2, ensure_ascii=False)
+
+    print("ALL_5_SONG_HUMANS_V3_OK")

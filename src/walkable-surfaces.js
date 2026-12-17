@@ -45,6 +45,19 @@ function resolveWalkableEntry(entry) {
       if (_tmpWalkV.z > maxZ) maxZ = _tmpWalkV.z;
     }
   }
+  // Include the reach of a leading toe or trailing hem in neighbouring
+  // cells too. The narrow-phase test still uses the actual stair bounds.
+  if(entry.treadHeight){
+    minX-=1.15;maxX+=1.15;minZ-=1.15;maxZ+=1.15;
+    const m=entry.inv.elements,forward=entry.zEnd>entry.zStart?1:-1;
+    entry.contact=(x,z)=>{
+      const u=x*m[0]+z*m[8]+m[12],v=x*m[2]+z*m[10]+m[14];
+      if(u<entry.xMin+.14 || u>entry.xMax-.14)return -Infinity;
+      if((v-entry.zStart)*forward<=0)return entry.worldY0+entry.scaleY*entry.yStart;
+      const h=entry.treadHeight(u,v);
+      return entry.worldY0+entry.scaleY*(h??entry.yEnd);
+    };
+  }
   entry.minX = minX;
   entry.maxX = maxX;
   entry.minZ = minZ;
@@ -90,11 +103,14 @@ export function registerWalkableRamp(group, {
   yStart = 0,
   yEnd = -1.2,
   stepPad = 0.04,
+  treadHeight = null,
+  suspended = false,
 } = {}) {
   if (!group) return;
   const hw = width * 0.5 + 0.14;
   WALKABLE_ARCH_SURFACES.push({
     kind: 'ramp',
+    suspended, treadHeight,
     group,
     xMin: x - hw,
     xMax: x + hw,
@@ -107,19 +123,38 @@ export function registerWalkableRamp(group, {
   walkableDirty = true;
 }
 
+// Uneven ground is walkable, but is neither a solid foundation nor a
+// staircase. It must not suppress a nearby wall or drive stair foot IK.
+export function registerWalkablePatch(group, width, depth, heightAt, x=0, z=0) {
+  WALKABLE_ARCH_SURFACES.push({
+    kind: 'patch', group, heightAt,
+    xMin: x-width*.5, xMax: x+width*.5, zStart: z-depth*.5, zEnd: z+depth*.5,
+    resolved: false,
+  });
+  walkableDirty = true;
+}
+
 export function registerWalkablePlatform(group, {
   x = 0,
   z = 0,
   width = 4.0,
+  // A fitted stair already reaches the edge. A lip here would mask the top tread.
+  exact = false,
   depth = 4.0,
   topY = 0,
   baseY = null,
+  // Distance from the centre to each flat face. Useful for an octagonal
+  // podium with a column at every corner and water beneath the overhang.
+  sides = 0,
+  faceAngle = 0,
+  cutout = null,
 } = {}) {
   if (!group) return;
-  const hw = width * 0.5 + 0.12;
-  const hd = depth * 0.5 + 0.12;
+  const hw = width * 0.5 + (exact ? 0 : 0.12);
+  const hd = depth * 0.5 + (exact ? 0 : 0.12);
   WALKABLE_ARCH_SURFACES.push({
-    kind: 'platform',
+    kind: 'platform', exact, cutout,
+    polygon:sides>=3?{x,z,faceAngle,angle:2*Math.PI/sides,apothem:width*.5*Math.cos(Math.PI/sides)}:null,
     group,
     xMin: x - hw,
     xMax: x + hw,
@@ -131,6 +166,12 @@ export function registerWalkablePlatform(group, {
     resolved: false,
   });
   walkableDirty = true;
+}
+
+function insidePlatform(p,x,z,clearance=0){
+  const dx=x-p.x,dz=z-p.z;
+  const a=Math.round((Math.atan2(dz,dx)-p.faceAngle)/p.angle)*p.angle+p.faceAngle;
+  return dx*Math.cos(a)+dz*Math.sin(a)<=p.apothem+clearance;
 }
 
 /**
@@ -152,6 +193,7 @@ export function hitsWalkablePlinthWall(x, z, footY, radius = 0.44) {
       if (!bucket) continue;
       for (let i = 0; i < bucket.length; i++) {
         const e = bucket[i];
+        if (e.kind === 'patch') continue;
         if (x < e.minX - radius - 0.3 || x > e.maxX + radius + 0.3 || z < e.minZ - radius - 0.3 || z > e.maxZ + radius + 0.3) continue;
         _tmpWalkV.set(x, 0, z).applyMatrix4(e.inv);
         const lx = _tmpWalkV.x;
@@ -169,8 +211,11 @@ export function hitsWalkablePlinthWall(x, z, footY, radius = 0.44) {
           continue;
         }
         // platform solid stone plinth core (inset 0.12m from outer stair-lip so top step never snags!)
-        if (lx >= e.xMin + 0.12 - rLoc && lx <= e.xMax - 0.12 + rLoc
-          && lz >= zLo + 0.12 - rLoc && lz <= zHi - 0.12 + rLoc) {
+        if(e.polygon&&!insidePlatform(e.polygon,lx,lz,rLoc))continue;
+        if(e.cutout?.(lx,lz,rLoc))continue;
+        const lip=e.exact?0:.12;
+        if (lx >= e.xMin + lip - rLoc && lx <= e.xMax - lip + rLoc
+          && lz >= zLo + lip - rLoc && lz <= zHi - lip + rLoc) {
           const platTopY = e.worldY0 + e.yStart * e.scaleY;
           const platBaseY = e.worldY0 + (Number.isFinite(e.baseY) ? e.baseY : (e.yStart - 4.2)) * e.scaleY;
           if (footY < platTopY - 0.36 && footY + 1.65 > platBaseY + 0.08) {
@@ -181,6 +226,18 @@ export function hitsWalkablePlinthWall(x, z, footY, radius = 0.44) {
     }
   }
   return hitsPlinth && !onConnectingRamp;
+}
+
+// One lookup for a whole pose. This surface can be sampled in the inner
+// skinning loop without walking the city's architecture grid per vertex.
+export function treadPatchAt(x,y,z){
+  if(walkableDirty)finalizeWalkableArchitectureSurfaces();
+  const bucket=WALKABLE_GRID.get(`${Math.floor(x/WALKABLE_CELL)},${Math.floor(z/WALKABLE_CELL)}`);
+  if(bucket)for(const e of bucket){
+    if(!e.contact||x<e.minX||x>e.maxX||z<e.minZ||z>e.maxZ)continue;
+    if(Math.abs(e.contact(x,z)-y)<.185)return e.contact;
+  }
+  return null;
 }
 
 export function sampleWalkableArchitectureY(x, z, refY = Infinity) {
@@ -199,17 +256,27 @@ export function sampleWalkableArchitectureY(x, z, refY = Infinity) {
     if (lx < e.xMin || lx > e.xMax) continue;
     const zLo = Math.min(e.zStart, e.zEnd);
     const zHi = Math.max(e.zStart, e.zEnd);
-    const zPad = e.kind === 'platform' ? 0.04 : 0.24;
+    const zPad = e.kind === 'ramp' ? 0.24 : (e.kind === 'platform' && !e.exact ? 0.04 : 0);
     if (lz < zLo - zPad || lz > zHi + zPad) continue;
     let ly;
     if (e.kind === 'platform') {
+      if(e.polygon&&!insidePlatform(e.polygon,lx,lz))continue;
+      if(e.cutout?.(lx,lz,0))continue;
       ly = e.yStart;
+    } else if(e.heightAt){
+      ly=e.heightAt(lx,lz);
+      if(!Number.isFinite(ly))continue;
+    } else if(e.treadHeight){
+      ly=e.treadHeight(lx,lz);
+      if(!Number.isFinite(ly))continue;
     } else {
       const span = e.zEnd - e.zStart;
       const u = Math.abs(span) > 1e-4 ? THREE.MathUtils.clamp((lz - e.zStart) / span, 0, 1) : 0;
       ly = e.yStart + (e.yEnd - e.yStart) * u;
     }
     const wy = e.worldY0 + ly * e.scaleY;
+    // A hanging deck is a landing surface only from above or within a step.
+    if (e.suspended && wy > refY + .56) continue;
     if (wy <= maxAllowed && wy > best) best = wy;
   }
   return best;

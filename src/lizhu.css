@@ -1,0 +1,36 @@
+/* One prompt in the crossing, then only the spoken line and a skip key. */
+.lizhu-ask[hidden],.lizhu-cinema[hidden],body.is-ui-hidden .lizhu-ask { display:none; }
+.lizhu-ask {
+  position:fixed; left:50%; bottom:max(18vh,76px); transform:translateX(-50%);
+  display:flex; align-items:center; justify-content:center; gap:10px; z-index:48;
+  padding:11px 38px; color:#fff1cc; background:linear-gradient(90deg,transparent,#091d1edb 24%,#091d1edb 76%,transparent);
+  font:500 clamp(15px,1.14vw,21px) 'SimSun','Songti SC',serif; letter-spacing:.12em; white-space:nowrap;
+  cursor:pointer; border:0; text-shadow:0 1px 3px #100d08; touch-action:manipulation;
+}
+.lizhu-ask:hover { color:#fff; }
+.lizhu-ask kbd,.lizhu-cinema kbd { padding:3px 6px; border:1px solid #dece9eaa; border-radius:4px; font:500 13px Georgia,serif; letter-spacing:0; }
+body.lizhu-story :is(#interface,#song-webgpu-badge,#altitude-haze) { display:none; }
+.lizhu-cinema {
+  position:fixed; inset:0; z-index:362; display:flex; align-items:end; justify-content:center;
+  pointer-events:auto; color:#fff5dc; background:linear-gradient(0deg,#050906b5 0%,transparent 24%,transparent 86%,#0a101233);
+  border-block:clamp(7px,4.2vh,68px) solid #080c0d; touch-action:none;
+}
+.lizhu-cinema i { position:absolute; inset:0; pointer-events:none; background:#080c0d; }
+.lizhu-cinema p {
+  position:relative; margin:0 1.1rem 4.3vh; max-width:92%;
+  font:500 clamp(16px,1.52vw,33px)/1.65 'Songti SC','SimSun',serif;
+  text-shadow:0 1px 4px #000,0 0 12px #000,1px 2px 6px #000;
+  letter-spacing:.079em; text-align:center; text-wrap:balance;
+}
+.lizhu-cinema b { color:#ffde9e; font-weight:600; white-space:nowrap; }
+.lizhu-cinema b::after { content:'　'; }
+.lizhu-cinema button {
+  position:absolute; top:1.8vh; right:2.3vw; display:flex; align-items:center; gap:.65rem;
+  padding:9px; border:0; background:none; color:#fff8e9d6; font:14px 'Microsoft YaHei',sans-serif;
+  cursor:pointer; text-shadow:0 1px 4px #000;
+}
+.lizhu-cinema button:hover { color:#fff; }
+@media(pointer:coarse){
+  .lizhu-cinema kbd,.lizhu-ask kbd { display:none; }
+  .lizhu-ask { bottom:max(15vh,72px); min-height:44px; }
+}

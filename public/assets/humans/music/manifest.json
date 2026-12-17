@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "humans": {
+    "song-red-lotus": {
+      "kind": "skinned",
+      "targetHeight": 1.647,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "clothUVRect": [
+        0.5,
+        0,
+        1,
+        0.5
+      ],
+      "rigOnly": true,
+      "walkSource": "CMU 07_01",
+      "strideMeters": 1.24519,
+      "tris": 41950,
+      "lod1Tris": 2765,
+      "bones": 20,
+      "sizeKB": 690,
+      "lod1SizeKB": 196.3,
+      "url": "./assets/humans/music/song-red-lotus.glb",
+      "lod1Url": "./assets/humans/music/song-red-lotus-lod1.glb",
+      "tailoring": "courtyard"
+    },
+    "song-spring-pine": {
+      "kind": "skinned",
+      "targetHeight": 1.662,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "clothUVRect": [
+        0.5,
+        0,
+        1,
+        0.5
+      ],
+      "rigOnly": true,
+      "walkSource": "CMU 07_01",
+      "strideMeters": 1.25653,
+      "tris": 43542,
+      "lod1Tris": 2780,
+      "bones": 20,
+      "sizeKB": 704.5,
+      "lod1SizeKB": 198.1,
+      "url": "./assets/humans/music/song-spring-pine.glb",
+      "lod1Url": "./assets/humans/music/song-spring-pine-lod1.glb",
+      "tailoring": "courtyard"
+    },
+    "song-moon-silk": {
+      "kind": "skinned",
+      "targetHeight": 1.621,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "clothUVRect": [
+        0.5,
+        0,
+        1,
+        0.5
+      ],
+      "rigOnly": true,
+      "walkSource": "CMU 07_01",
+      "strideMeters": 1.22554,
+      "tris": 43542,
+      "lod1Tris": 2781,
+      "bones": 20,
+      "sizeKB": 707.9,
+      "lod1SizeKB": 197.1,
+      "url": "./assets/humans/music/song-moon-silk.glb",
+      "lod1Url": "./assets/humans/music/song-moon-silk-lod1.glb",
+      "tailoring": "courtyard"
+    },
+    "song-blue-iris": {
+      "kind": "skinned",
+      "targetHeight": 1.674,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "clothUVRect": [
+        0.5,
+        0,
+        1,
+        0.5
+      ],
+      "rigOnly": true,
+      "walkSource": "CMU 07_01",
+      "strideMeters": 1.26561,
+      "tris": 41950,
+      "lod1Tris": 2766,
+      "bones": 20,
+      "sizeKB": 697.6,
+      "lod1SizeKB": 196.7,
+      "url": "./assets/humans/music/song-blue-iris.glb",
+      "lod1Url": "./assets/humans/music/song-blue-iris-lod1.glb",
+      "tailoring": "courtyard"
+    }
+  }
+}

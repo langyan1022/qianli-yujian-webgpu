@@ -7,6 +7,7 @@ import { createWorld } from '../src/world.js';
 import { Simulation } from '../src/simulation.js';
 import { createDayNightSystem, DAY_NIGHT_PHASES } from '../src/day-night-system.js';
 import { SONG_MOUNTAIN_LIGHT_UNIFORMS } from '../src/song-shaders.js';
+import { reservedDryLand } from '../src/world/water-lift.js';
 import { TELEPORT_FORMATION_SPECS, createTeleportFormations } from '../src/teleport-formations.js';
 import { createSeekSeals } from '../src/seek-seals.js';
 import { createEncounters } from '../src/encounters.js';
@@ -20,6 +21,11 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xdcd3b6);
 scene.fog = new THREE.Fog(0xdcd3b6, 640, 5800);
 const world = createWorld(scene, { textures: false });
+// Later tests move the shared viewer. Capture the planting before the first
+// distance/view compaction changes the live prefix of the instance buffer.
+const planting = world.wuxiaWonders.weepingWillows;
+const plantedStems = planting.trunkInst?.instanceMatrix.array.slice(0, planting.trunkInst.count * 16);
+const plantedFronds = planting.frondInst?.instanceMatrix.array.slice(0, planting.frondInst.count * 16);
 
 test('主世界彻底清除虚假简陋赤龙谷模型，保留澄澈潜龙渊与独立秘境传送法阵，且秘境支持御剑飞行与传送法阵返卷', () => {
   assert.equal(world.crimsonLoongValley, undefined, '主世界严禁再生成简陋版 world.crimsonLoongValley');
@@ -324,6 +330,18 @@ test('大面积水田普遍配备纵横水道沟渠、圆润覆草泥埂与江�
   // 2) 江岸大筒车均装配独立旋转轮盘与 YXZ 斜向流槽，且随 world.update() 真实转动
   const scoopWheels = groundAt.scoopWaterwheels ?? [];
   assert.ok(scoopWheels.length >= 3, `scoopWaterwheels 应包含所有临河筒车 (>=3)，实际 ${scoopWheels.length}`);
+  for (const {route,radius,head} of scoopWheels) {
+    assert.ok(route.length>=3 && radius*1.81-.09>head+.3, '筒车须能越过接水木槽');
+    for (let j=1;j<route.length;j++) {
+      const a=route[j-1], b=route[j];
+      assert.ok(a.y>b.y,'木槽必须顺坡落水');
+      for(let k=0;k<=10;k++) {
+        const t=k/10, x=a.x+(b.x-a.x)*t, z=a.z+(b.z-a.z)*t;
+        assert.ok(!reservedDryLand(x,z), '木槽不得穿过后建的院墙');
+        assert.ok(a.y+(b.y-a.y)*t-groundAt(x,z)>.16,'木槽底板入土');
+      }
+    }
+  }
   const w0 = scoopWheels[0];
   const prevRot = w0.spinner.rotation.x;
   world.update(0.5, 1.0, { player: { position: [w0.x, 2, w0.z] } });
@@ -519,7 +537,12 @@ test('画卷深度完善：宋式石板纹铺装、江南拂水垂柳、白鹿�
   const willowFronds = scene.getObjectByName('jiangnan-weeping-willow-fronds');
   assert.ok(willowTrunks?.isInstancedMesh, '全卷水岸应存在垂柳树干 InstancedMesh');
   assert.ok(willowFronds?.isInstancedMesh, '全卷水岸应存在垂柳柔丝枝帘 InstancedMesh');
-  assert.ok(willowTrunks.count >= 60, `垂柳植栽数量应 >= 60 株，实际 ${willowTrunks.count}`);
+  assert.equal(willowTrunks, planting.trunkInst);
+  assert.equal(willowFronds, planting.frondInst);
+  const planted = plantedStems.length / 16;
+  assert.ok(planted >= 60, `垂柳植栽数量应 >= 60 株，实际 ${planted}`);
+  assert.equal(planted, planting.count);
+  assert.deepEqual(plantedStems, plantedFronds, '全卷每株树干与垂丝必须同位、同向、同缩放');
   assert.equal(willowTrunks.count, willowFronds.count, '垂柳树干与柳丝帘实例数应严格一致');
 
   // 3) 北宋山林讲学圣地 · 白鹿松风书院 (1320, 952)
@@ -675,4 +698,40 @@ test('三大升级专项验证：老中幼密集桃海与宏阔内湖三级大�
     checkedWaterPatrol + checkedCountyPatrol + checkedFrontierPatrol >= 20,
     `应校验至少 20 名锦溪/清溪/云朔三城巡防兵卒高度，实际校验 ${checkedWaterPatrol + checkedCountyPatrol + checkedFrontierPatrol} 名`,
   );
+});
+
+test('江南垂柳跨区首帧只保留本地植株，转到视野边缘也不会留下悬空柳帘', () => {
+  const { trunkInst: stems, frondInst: fronds } = planting;
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, .22, 6800);
+  let time = 10;
+  function visit(x, z, yaw = null) {
+    camera.position.set(x, 4, z);
+    camera.rotation.y = yaw ?? 0;
+    const player = { position: [x, 4, z], speed: 0, yaw: 0 };
+    world.update(1 / 60, time += 1 / 60, { player }, yaw === null ? null : camera);
+    assert.equal(stems.count, fronds.count);
+    assert.equal(stems.visible, stems.count > 0);
+    assert.equal(fronds.visible, stems.visible);
+    const current = stems.instanceMatrix.array.slice(0, stems.count * 16);
+    assert.deepEqual(fronds.instanceMatrix.array.subarray(0, fronds.count * 16), current);
+    if (yaw === null) {
+      const expected = [];
+      for (let i = 0; i < plantedStems.length; i += 16) {
+        if ((plantedStems[i + 12] - x) ** 2 + (plantedStems[i + 14] - z) ** 2 <= 245 ** 2) {
+          expected.push(...plantedStems.subarray(i, i + 16));
+        }
+      }
+      assert.deepEqual(current, Float32Array.from(expected));
+    }
+    return stems.count;
+  }
+  const qingxi = visit(178, 885);
+  assert.ok(qingxi > 0 && qingxi < planting.count);
+  for (const [x, z, yaw] of [[4360, 1010, 1.35], [3650, 1066, 1.95]]) {
+    const near = visit(x, z);
+    const inView = visit(x, z, yaw);
+    assert.ok(inView > 0 && inView < near);
+  }
+  assert.equal(visit(10420, 180), 0);
+  assert.equal(visit(178, 885), qingxi);
 });

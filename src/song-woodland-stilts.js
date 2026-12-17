@@ -1,7 +1,10 @@
 import * as THREE from 'three/webgpu';
+import { hingeGate, layFlagstones } from './world/yard-entrance.js';
 import { worldToScrollX } from './scroll-world.js';
-import { buildAuthenticThatchRoof, buildAuthenticHaystack } from './song-homestead.js';
-import { buildSongFigure } from './song-creatures.js';
+import { buildAuthenticThatchRoof } from './song-homestead.js';
+import { reserveRick } from './world/rice-ricks.js';
+import { STAIR_RUN, STAIR_WIDTH, stiltAccess, viewingGallery } from './world/stilt-house.js';
+import { isInsideUrbanCityZone } from './world/urban-zones.js';
 
 const TAU = Math.PI * 2;
 
@@ -59,7 +62,7 @@ const STILT_ANCHORS = [
   { x: 1522, z: 278, theme: 'bamboo', archetype: 0, fence: 'bamboo', size: 1.00, landmark: false },
   { x: 2732, z: 378, theme: 'forest', archetype: 1, fence: 'branch', size: 1.00, landmark: false },
   { x: 3242, z: 1078, theme: 'bamboo', archetype: 0, fence: 'bamboo', size: 1.04, landmark: true },
-  { x: 4395, z: 995, theme: 'forest', archetype: 2, fence: 'branch', size: 1.00, landmark: false },
+  { x: 4010, z: 995, theme: 'forest', archetype: 2, fence: 'branch', size: 1.00, landmark: false },
   { x: 7246, z: 1092, theme: 'bamboo', archetype: 1, fence: 'bamboo', size: 1.02, landmark: false },
   { x: 8318, z: 246, theme: 'forest', archetype: 0, fence: 'branch', size: 0.98, landmark: false },
   { x: 1898, z: -1668, theme: 'peach-bamboo', archetype: 0, fence: 'bamboo', size: 1.02, landmark: false },
@@ -68,10 +71,10 @@ const STILT_ANCHORS = [
 // 生成不规则十边形林间篱笆小院局部顶点（包裹高脚屋与前伸木梯，绝不呈死板方框）
 function computeYardLocalPolygon(seed, yardScale = 1.0) {
   const halfW = (5.45 + hash2(seed, 1) * 1.15) * yardScale;
-  const frontD = (6.35 + hash2(seed, 2) * 1.15) * yardScale;
+  const frontD = (7.55 + hash2(seed, 2) * 1.15) * yardScale;
   const backD = -(2.35 + hash2(seed, 3) * 0.45);
   const gateShift = (hash2(seed, 4) - 0.5) * 1.65;
-  const gateHalf = 0.88;
+  const gateHalf = 1.09;
 
   const j = (idx, amp = 0.45) => (hash2(seed * 13.7, idx) - 0.5) * 2 * amp;
 
@@ -118,8 +121,8 @@ export function createWoodlandStiltHomes({
     emissiveIntensity: 0.72,
     roughness: 0.55,
   });
-  const sunProduceRedMat = new THREE.MeshStandardMaterial({ color: 0xb84632, roughness: 0.88 });
-  const sunProduceGoldMat = new THREE.MeshStandardMaterial({ color: 0xd49b38, roughness: 0.88 });
+  const ribbonRed = new THREE.MeshStandardMaterial({ color: 0xb84632, roughness: 0.88 });
+  const ribbonGold = new THREE.MeshStandardMaterial({ color: 0xd49b38, roughness: 0.88 });
 
   const insideWalledCounty = (x, z) => x > 76 && x < 254 && z > 790 && z < 934;
   const nearPagoda = (x, z) =>
@@ -181,11 +184,11 @@ export function createWoodlandStiltHomes({
 
   // 在锚点周边螺旋搜索干燥、缓坡、远离溪瀑与道路的最佳林间空地，并顺应坡势确定朝向
   function findDryForestClearing(anchor, idx) {
-    const size = anchor.size ?? 1.0;
+    const size = (anchor.size ?? 1.0) * 1.12;
     const seed = idx * 17.31 + Math.abs(anchor.x * 0.03 + anchor.z * 0.05);
     const yard = computeYardLocalPolygon(seed, 1.0);
 
-    for (let ring = 0; ring <= 11; ring++) {
+    for (let ring = 0; ring <= 24; ring++) {
       const steps = ring === 0 ? 1 : ring * 8;
       const rad = ring * 4.5;
       for (let s = 0; s < steps; s++) {
@@ -193,7 +196,7 @@ export function createWoodlandStiltHomes({
         const cx = anchor.x + Math.cos(theta) * rad;
         const cz = anchor.z + Math.sin(theta) * rad;
 
-        if (insideWalledCounty(cx, cz) || nearPagoda(cx, cz)) continue;
+        if (insideWalledCounty(cx, cz) || nearPagoda(cx, cz) || isInsideUrbanCityZone(cx,cz)) continue;
         const centerG = groundAt(cx, cz);
         if (centerG < 1.05 || centerG > 78) continue;
 
@@ -207,6 +210,13 @@ export function createWoodlandStiltHomes({
           : Math.atan2(-cx * 0.02, cz > 200 ? -1 : 1);
         const angle = baseAngle + (hash2(idx, ring + s) - 0.5) * 0.28;
         const cos = Math.cos(angle), sin = Math.sin(angle);
+        // The foundations list only contains houses. Reserve the entire court
+        // against towers, market halls, temples and other civic footprints.
+        const [yardX,yardZ] = toWorld(cx,cz,cos,sin,size,0,(yard.frontD+yard.backD)*.5);
+        if (groundAt.collisionGuard?.obbOverlapsObstacle(
+          yardX,yardZ,(yard.halfW*1.04+.42)*size,
+          ((yard.frontD-yard.backD)*.5+.41)*size,angle,.48,'all',
+        )) continue;
 
         // 1) 校验 4.4×3.4 主屋柱基垫坪四角与 5×5 网格：严保干燥、缓坡且绝不侵占水系瀑布
         const footprint = [
@@ -240,7 +250,7 @@ export function createWoodlandStiltHomes({
         const worldYardLoop = yard.loop.map(([u, v]) => toWorld(cx, cz, cos, sin, size, u, v));
         const extraChecks = [
           [0, 2.8],
-          [0, 4.2],
+          [(idx % 2 === 0 ? -1 : 1)*1.18,2.62 + STAIR_RUN],
           [-2.8, 2.6],
           [2.8, 2.6],
           [yard.gateShift, yard.frontD + 0.6],
@@ -259,6 +269,10 @@ export function createWoodlandStiltHomes({
           maxYardG = Math.max(maxYardG, g);
         }
         if (!yardValid || maxYardG - minYardG > 3.2) continue;
+        const [sx,sz] = extraChecks[1];
+        const outer = groundAt(sx+sin*.46*size,sz+cos*.46*size);
+        const drop = (maxPadG+.12-outer)/size;
+        if (drop > .79 || drop < -.44 || Math.abs(outer-groundAt(sx,sz))>.098) continue;
 
         return {
           x: cx,
@@ -289,15 +303,15 @@ export function createWoodlandStiltHomes({
     const hx = -lx * 0.85 * sideSign;
     for (let k = 0; k < 3; k++) {
       const cx = hx + (k - 1) * 0.22;
-      beam(group, [cx, ly + 0.02, lz + 0.04], [cx, ly - 0.42 - (k % 2) * 0.08, lz + 0.04], 0.036, k === 1 ? sunProduceRedMat : sunProduceGoldMat, 6);
+      beam(group, [cx, ly + 0.02, lz + 0.04], [cx, ly - 0.42 - (k % 2) * 0.08, lz + 0.04], 0.036, k === 1 ? ribbonRed : ribbonGold, 6);
     }
   }
 
   // 绘制宋式高脚露台寻杖美人靠木竹栏杆（自动留出登楼木梯豁口）
   function buildVerandaRailing(group, deckW, deckBackV, deckFrontV, deckY, stairU, stairHalfW, railMat, postMat) {
     const halfW = deckW * 0.5 - 0.08;
-    const railH = 0.68;
-    const midH = 0.34;
+    const railH = 0.82;
+    const midH = 0.385;
     const lowH = 0.12;
 
     const addSpan = (u0, v0, u1, v1) => {
@@ -333,9 +347,9 @@ export function createWoodlandStiltHomes({
 
   // 绘制斜搭登楼双梁木梯 + 踏步板 + 双侧竹木扶手 + 阶前青石迎客拜石
   function buildSlantedTimberStair(group, stairU, deckFrontV, deckY, localGroundY) {
-    const footV = deckFrontV + 1.62;
-    const footG = localGroundY(stairU, footV);
-    const stairW = 0.96;
+    const footV = deckFrontV + STAIR_RUN;
+    const footG = localGroundY(stairU, footV+.46);
+    const stairW = STAIR_WIDTH;
     const halfSW = stairW * 0.5;
 
     // 阶前青石迎客大拜石
@@ -357,13 +371,12 @@ export function createWoodlandStiltHomes({
       beam(group, [su, sg + 0.76, footV], [su, deckY + 0.70, deckFrontV], 0.028, bambooMat, 5);
     }
 
-    // 8 级厚实原木踏步板
-    const steps = 8;
+    const steps = Math.max(11,Math.ceil((deckY-footG-.12)*group.scale.y/.207));
     for (let i = 0; i < steps; i++) {
       const t = (i + 0.5) / steps;
       const tv = THREE.MathUtils.lerp(footV - 0.04, deckFrontV + 0.04, t);
       const ty = THREE.MathUtils.lerp(footG + 0.10, deckY - 0.04, t);
-      box(group, [stairW - 0.04, 0.055, 0.24], [stairU, ty, tv], i % 2 === 0 ? timberMat : mats.woodLight ?? timberMat);
+      box(group, [stairW - 0.04, .061, STAIR_RUN/steps+.042], [stairU, ty, tv], i % 2 === 0 ? timberMat : mats.woodLight ?? timberMat);
     }
 
     return [stairU, footV + 0.36];
@@ -402,8 +415,8 @@ export function createWoodlandStiltHomes({
 
   // 绘制林间不规则十边形「柴扉竹篱小院」（树枝荆笆篱 / 潇湘青竹编篱 / 山石夹横木栏，绝不使用死板白墙！）
   function buildForestFenceCourtyard(group, yard, fenceStyle, stairFootUV, localGroundY, seed) {
-    const { leftChain, rightChain, halfW, frontD, gateShift } = yard;
-
+    const { leftChain, rightChain, halfW, frontD } = yard;
+    const canes=[];
     const drawChain = (pts, salt) => {
       for (let i = 1; i < pts.length; i++) {
         const [u0, v0] = pts[i - 1];
@@ -449,8 +462,10 @@ export function createWoodlandStiltHomes({
             const bu = THREE.MathUtils.lerp(u0, u1, kt);
             const bv = THREE.MathUtils.lerp(v0, v1, kt);
             const bg = THREE.MathUtils.lerp(g0, g1, kt);
-            const bh = 1.06 + hash2(salt + k, i * 17) * 0.38;
-            beam(group, [bu, bg - 0.16, bv], [bu, bg + bh, bv], 0.038, k % 3 === 0 ? (mats.woodLight ?? bambooMat) : bambooMat, 5);
+            if((i>1 && k===0) || (pts===leftChain && i===pts.length-1 && k===postCnt) || (pts===rightChain && i===1 && k===0)) continue;
+            const bh = 1.06 + hash2(salt + k, i * 17) * .38;
+            canes.push([bu,bg,bv,Math.atan2(v0-v1,u1-u0),bh]);
+            beam(group, [bu, bg - .16, bv], [bu, bg + bh, bv], .033, k % 3 === 0 ? (mats.woodLight ?? bambooMat) : bambooMat, 5);
           }
           for (const railH of [0.25, 0.62, 0.98]) {
             beam(group, [u0, g0 + railH, v0], [u1, g1 + railH, v1], 0.025, bambooMat, 5);
@@ -491,63 +506,29 @@ export function createWoodlandStiltHomes({
     const gMidU = (glU + grU) * 0.5, gMidV = (glV + grV) * 0.5;
     const gGateY = localGroundY(gMidU, gMidV);
     const gateYaw = Math.atan2(-(grV - glV), grU - glU);
+    const garden = {canes,rows:[],gate:{x:gMidU,z:gMidV}};
+    hingeGate(garden.gate,leftChain.at(-1),rightChain[0],localGroundY,fenceStyle,seed);
 
     if (fenceStyle === 'bamboo') {
-      beam(group, [glU, gGateY - 0.16, glV], [glU, gGateY + 2.15, glV], 0.055, bambooMat, 6);
-      beam(group, [grU, gGateY - 0.16, grV], [grU, gGateY + 2.15, grV], 0.055, bambooMat, 6);
-      beam(group, [glU - 0.16, gGateY + 2.08, glV], [grU + 0.16, gGateY + 2.08, grV], 0.046, bambooMat, 6);
-      beam(group, [glU - 0.12, gGateY + 1.86, glV], [grU + 0.12, gGateY + 1.86, grV], 0.032, mats.woodLight ?? bambooMat, 5);
-      // 拱门顶攀援青翠山藤与葫芦叶团 + 镂空竹栅半掩柴扉
-      mesh(group, SHARED_PLINTH_DODECA, mats.foliage, [gMidU - 0.34, gGateY + 2.14, gMidV], [0.46, 0.22, 0.34]);
-      mesh(group, SHARED_PLINTH_DODECA, mats.foliage, [gMidU + 0.36, gGateY + 2.08, gMidV], [0.38, 0.19, 0.30]);
-      const wicket = new THREE.Group();
-      wicket.position.set(glU + 0.06, gGateY, glV);
-      wicket.rotation.y = gateYaw + 0.58;
-      group.add(wicket);
-      for (let s = 0; s < 6; s++) {
-        beam(wicket, [0.12 + s * 0.14, 0.06, 0], [0.12 + s * 0.14, 1.04 + (s % 2) * 0.05, 0], 0.020, s % 2 === 0 ? bambooMat : (mats.woodLight ?? bambooMat), 5);
-      }
-      beam(wicket, [0.04, 0.24, 0], [0.90, 0.24, 0], 0.022, bambooMat, 5);
-      beam(wicket, [0.04, 0.82, 0], [0.90, 0.82, 0], 0.022, bambooMat, 5);
-      beam(wicket, [0.06, 0.24, 0], [0.88, 0.82, 0], 0.016, mats.woodLight ?? bambooMat, 4);
+      beam(group, [glU,gGateY-.16,glV],[glU,gGateY+2.34,glV],.052,bambooMat,7);
+      beam(group, [grU,gGateY-.16,grV],[grU,gGateY+2.34,grV],.052,bambooMat,7);
+      beam(group, [glU-.14,gGateY+2.28,glV],[grU+.14,gGateY+2.28,grV],.042,bambooMat,7);
+      beam(group, [glU-.09,gGateY+2.10,glV],[grU+.09,gGateY+2.10,grV],.032,timberMat,6);
+      garden.gate.vine = [gMidU,gGateY+2.34,gMidV,gateYaw,Math.hypot(grU-glU,grV-glV)/2.296,.93];
     } else if (fenceStyle === 'stone-rail') {
-      beam(group, [glU, gGateY - 0.18, glV], [glU, gGateY + 2.02, glV], 0.072, mats.darkWood, 6);
-      beam(group, [grU, gGateY - 0.18, grV], [grU, gGateY + 2.02, grV], 0.072, mats.darkWood, 6);
-      beam(group, [glU - 0.18, gGateY + 1.96, glV], [grU + 0.18, gGateY + 1.96, grV], 0.062, timberMat, 6);
-      buildAuthenticThatchRoof(group, 2.35, 1.12, 0.48, [gMidU, gGateY + 2.00, gMidV], mats, mats.thatchDark ?? mats.thatch, { mesh, beam });
-      const wicket = box(group, [0.78, 1.24, 0.05], [glU + 0.36, gGateY + 0.68, glV + 0.24], timberMat);
-      wicket.rotation.y = gateYaw + 0.52;
+      beam(group, [glU, gGateY - 0.18, glV], [glU, gGateY + 2.22, glV], 0.072, mats.darkWood, 6);
+      beam(group, [grU, gGateY - 0.18, grV], [grU, gGateY + 2.22, grV], 0.072, mats.darkWood, 6);
+      beam(group, [glU - 0.18, gGateY + 2.18, glV], [grU + 0.18, gGateY + 2.18, grV], 0.062, timberMat, 6);
+      buildAuthenticThatchRoof(group, 2.82, 1.12, 0.48, [gMidU, gGateY + 2.22, gMidV], mats, mats.thatchDark ?? mats.thatch, { mesh, beam });
     } else {
       // 原木立桩 + 半敞歪斜树枝柴扉（「柴门闻犬吠 / 小扣柴扉久不开」意境）
       beam(group, [glU, gGateY - 0.16, glV], [glU - 0.05, gGateY + 1.44, glV], 0.062, mats.darkWood, 6);
       beam(group, [grU, gGateY - 0.16, grV], [grU + 0.06, gGateY + 1.40, grV], 0.062, mats.darkWood, 6);
-      const wicket = new THREE.Group();
-      wicket.position.set(glU + 0.08, gGateY, glV);
-      wicket.rotation.y = gateYaw + 0.62;
-      group.add(wicket);
-      for (let s = 0; s < 5; s++) {
-        beam(wicket, [0.15 + s * 0.17, 0.08, 0], [0.17 + s * 0.17, 1.02 + (s % 2) * 0.09, 0], 0.024, timberMat, 4);
-      }
-      beam(wicket, [0.05, 0.28, 0], [0.94, 0.32, 0], 0.024, mats.wood, 4);
-      beam(wicket, [0.05, 0.78, 0], [0.94, 0.74, 0], 0.024, mats.wood, 4);
     }
 
     // 蜿蜒青石板汀步（从柴扉门一路曲折接至高脚屋木梯前的迎客拜石！）
     const [stU, stV] = stairFootUV;
-    const stoneSteps = 5;
-    for (let s = 0; s < stoneSteps; s++) {
-      const t = (s + 0.5) / stoneSteps;
-      const su = THREE.MathUtils.lerp(stU, gMidU, t) + Math.sin(t * Math.PI) * 0.36;
-      const sv = THREE.MathUtils.lerp(stV + 0.35, gMidV - 0.18, t);
-      const sg = localGroundY(su, sv);
-      const slab = box(
-        group,
-        [0.64 + (s % 2) * 0.16, 0.075, 0.42 + ((s + 1) % 2) * 0.08],
-        [su, sg + 0.035, sv],
-        s % 2 === 0 ? mats.slate : mats.rock,
-      );
-      slab.rotation.y = (hash2(seed, s * 7) - 0.5) * 0.38;
-    }
+    layFlagstones(garden,localGroundY,stU,stV+.35,gMidU,gMidV-.1,seed);
 
     // 小院左侧：晒山笋/红椒/药材圆竹匾木架 + 袖珍山草垛
     const traySide = stU >= 0 ? -1 : 1;
@@ -559,25 +540,19 @@ export function createWoodlandStiltHomes({
       beam(group, [rackU + du, rackG - 0.12, rackV + 0.36], [rackU + du, rackG + 0.78, rackV], 0.032, bambooMat, 5);
     }
     beam(group, [rackU - 0.72, rackG + 0.74, rackV], [rackU + 0.72, rackG + 0.74, rackV], 0.028, timberMat, 5);
-    mesh(group, SHARED_DISC_10, mats.thatch, [rackU - 0.34, rackG + 0.78, rackV], [0.38, 0.04, 0.38]);
-    mesh(group, SHARED_DISC_10, sunProduceRedMat, [rackU - 0.34, rackG + 0.81, rackV], [0.28, 0.035, 0.28]);
-    mesh(group, SHARED_DISC_10, mats.thatch, [rackU + 0.36, rackG + 0.78, rackV], [0.38, 0.04, 0.38]);
-    mesh(group, SHARED_DISC_10, sunProduceGoldMat, [rackU + 0.36, rackG + 0.81, rackV], [0.29, 0.035, 0.29]);
+    garden.rack = [rackU,rackG+.76,rackV];
 
     const rickU = traySide * halfW * 0.68, rickV = 0.85;
-    buildAuthenticHaystack(group, rickU, localGroundY(rickU, rickV), rickV, 0.52, mats, { mesh, beam });
+    if(Math.abs(rickU)>2.87) garden.rick=[rickU,localGroundY(rickU,rickV),rickV,seed*TAU,.52,.52,.52];
 
     // 小院右侧：林间山蔬菜畦茶垄 + 青石茶案石鼓凳 + 院中劳作樵夫/山民
     const gardenU = -traySide * halfW * 0.54;
     for (let row = 0; row < 2; row++) {
       const rv = 2.45 + row * 0.76;
       const rg = localGroundY(gardenU, rv);
-      box(group, [1.52, 0.13, 0.46], [gardenU, rg + 0.06, rv], mudMat);
-      for (const vu of [-0.48, 0, 0.48]) {
-        mesh(group, SHARED_PLINTH_DODECA, mats.foliage, [gardenU + vu, rg + 0.20, rv], [0.20, 0.13, 0.18]);
-      }
+      garden.rows.push([gardenU,rg,rv,0,.86]);
     }
-    const teaU = -traySide * halfW * 0.46, teaV = 4.55;
+    const teaU = -traySide * halfW * 0.56, teaV = 4.55;
     const teaG = localGroundY(teaU, teaV);
     mesh(group, SHARED_DISC_10, mats.rock, [teaU, teaG + 0.22, teaV], [0.20, 0.44, 0.20]);
     mesh(group, SHARED_DISC_10, mats.slate, [teaU, teaG + 0.46, teaV], [0.50, 0.07, 0.50]);
@@ -585,19 +560,7 @@ export function createWoodlandStiltHomes({
       mesh(group, SHARED_DISC_10, mats.rock, [teaU + su, teaG + 0.15, teaV], [0.15, 0.30, 0.15]);
     }
 
-    const yardFolkColor = fenceStyle === 'bamboo' ? 0x567164 : 0x7d6e54;
-    const yardFolk = buildSongFigure(mats, {
-      role: 'farmer',
-      robeColor: yardFolkColor,
-      robeHex: yardFolkColor,
-      hat: true,
-      scale: 0.94,
-      seed: seed + 19,
-    });
-    const folkU = traySide * 0.95, folkV = 3.55;
-    yardFolk.position.set(folkU, localGroundY(folkU, folkV), folkV);
-    yardFolk.rotation.y = traySide > 0 ? -0.8 : 0.8;
-    group.add(yardFolk);
+    return garden;
   }
 
   const sites = [];
@@ -702,7 +665,7 @@ export function createWoodlandStiltHomes({
     box(group, [deckW, 0.13, deckDepth], [0, stiltLift + 0.04, deckCenterV], timberMat);
     box(group, [deckW + 0.10, 0.08, 0.12], [0, stiltLift + 0.05, deckFrontV + 0.02], mats.darkWood);
 
-    // 4. 美人靠木竹回廊栏杆 + 斜搭九级登楼木梯 + 架空层柴垛水瓮
+    // 临水前廊与木梯共用栏杆开口。
     const stairU = (idx % 2 === 0 ? -1 : 1) * 1.18;
     buildVerandaRailing(
       group,
@@ -711,7 +674,7 @@ export function createWoodlandStiltHomes({
       deckFrontV - 0.06,
       stiltLift + 0.10,
       stairU,
-      0.56,
+      STAIR_WIDTH*.5+.027,
       archetype === 1 ? bambooMat : timberMat,
       mats.darkWood,
     );
@@ -721,10 +684,13 @@ export function createWoodlandStiltHomes({
     // 5. 高脚屋上部堂室与屋顶（三大北宋山林建筑形制）
     const floorY = stiltLift + 0.10;
     let totalCabinH = 3.85;
+    const cabinHeight = [2.35,2.50,2.39][archetype];
+    const front = [1.09,1.06,1.16][archetype];
+    let gallery = null;
 
     if (archetype === 0) {
       // 【形制 A：林间三重披草干栏高脚茅庐】（竹篾编壁 + 支摘格扇窗 + 四阿歇山参差厚茅草顶）
-      const cabW = 4.16, cabH = 2.24, cabD = 2.86, cabV = -0.34;
+      const cabW = 4.16, cabH = cabinHeight, cabD = 2.86, cabV = -0.34;
       box(group, [cabW, cabH, cabD], [0, floorY + cabH * 0.5, cabV], wattleMat);
       box(group, [cabW + 0.08, 0.10, cabD + 0.08], [0, floorY + 0.05, cabV], mats.darkWood);
       for (const cu of [-cabW * 0.5 + 0.12, 0, cabW * 0.5 - 0.12]) {
@@ -733,7 +699,7 @@ export function createWoodlandStiltHomes({
         }
       }
       // 前廊双扇板门与上翻支摘竹格窗
-      box(group, [0.88, 1.72, 0.07], [0, floorY + 0.88, cabV + cabD * 0.5 + 0.03], timberMat);
+      box(group, [1.02, 2.02, 0.07], [0, floorY + 1.04, cabV + cabD * 0.5 + 0.03], timberMat);
       for (const wu of [-1.24, 1.24]) {
         box(group, [0.72, 0.68, 0.05], [wu, floorY + 1.34, cabV + cabD * 0.5 + 0.04], mats.window);
         const shutter = box(group, [0.76, 0.46, 0.04], [wu, floorY + 1.62, cabV + cabD * 0.5 + 0.22], mats.woodLight ?? bambooMat);
@@ -760,61 +726,43 @@ export function createWoodlandStiltHomes({
       addEaveLanternAndHerbs(group, 1.88, floorY + cabH - 0.12, deckFrontV - 0.12, 1);
       totalCabinH = cabH + 1.65;
     } else if (archetype === 1) {
-      // 【形制 B：修竹林双层望竹敞轩高脚竹木楼】（首层竹编茶室 + 挑腰檐 + 二层四面透空凭栏望林敞轩）
-      const cabW = 4.04, cabH = 2.08, cabD = 2.76, cabV = -0.32;
+      // 前廊单披檐下为茶室，二层为听竹敞轩。
+      const cabW = 4.04, cabH = cabinHeight, cabD = 2.76, cabV = -0.32;
       box(group, [cabW, cabH, cabD], [0, floorY + cabH * 0.5, cabV], wattleMat);
       for (const cu of [-cabW * 0.5 + 0.12, cabW * 0.5 - 0.12]) {
         for (const cv of [cabV - cabD * 0.5 + 0.10, cabV + cabD * 0.5 - 0.10]) {
           beam(group, [cu, floorY, cv], [cu, floorY + cabH + 0.12, cv], 0.072, bambooMat, 6);
         }
       }
-      box(group, [0.84, 1.66, 0.07], [0, floorY + 0.85, cabV + cabD * 0.5 + 0.03], mats.darkWood);
+      box(group, [1.02, 2.02, 0.07], [0, floorY + 1.04, cabV + cabD * 0.5 + 0.03], mats.darkWood);
       for (const wu of [-1.18, 1.18]) {
         box(group, [0.68, 0.66, 0.05], [wu, floorY + 1.28, cabV + cabD * 0.5 + 0.04], mats.window);
       }
       for (const pu of [-1.98, 1.98]) {
-        beam(group, [pu, floorY, deckFrontV - 0.18], [pu, floorY + cabH, deckFrontV - 0.18], 0.064, bambooMat, 6);
+        beam(group, [pu, floorY, deckFrontV - 0.18], [pu, floorY + cabH - .21, deckFrontV - 0.18], 0.089, timberMat, 8);
       }
-      // 首层四面挑出青黛腰檐
-      for (const sgnZ of [-1, 1]) {
-        const skirtZ = box(group, [cabW + 1.15, 0.09, 0.68], [0, floorY + cabH + 0.04, cabV + sgnZ * (cabD * 0.5 + 0.24)], mats.roof);
-        skirtZ.rotation.x = sgnZ * 0.24;
+      const awning = box(group,[5.53,.108,1.99],[0, floorY+cabH-.067,1.974], mats.roof);
+      awning.rotation.x = .193;
+      box(group,[5.55,.127,.093], [0,floorY+cabH-.276,2.924],mats.darkWood);
+      box(group,[4.86,.137,.16], [0,floorY+cabH-.27,deckFrontV-.18],timberMat);
+      for (let k=-9;k<=9;k++) {
+        const x=k*.278;
+        beam(group,[x,floorY+cabH-.016,1.043],[x,floorY+cabH-.366,2.953],.043, timberMat,6);
+        beam(group,[x,floorY+cabH+.18,1.041],[x,floorY+cabH-.18,2.964],.043, mats.roof,6);
       }
-      for (const sgnX of [-1, 1]) {
-        const skirtX = box(group, [0.68, 0.09, cabD + 0.96], [sgnX * (cabW * 0.5 + 0.24), floorY + cabH + 0.04, cabV], mats.roof);
-        skirtX.rotation.z = -sgnX * 0.24;
+      const rear = box(group,[5.12,.09,.74],[0, floorY+cabH+.04, -1.955],mats.roof);
+      rear.rotation.x=-.24;
+      for (const sign of [-1,1]) {
+        const skirt=box(group,[.68,.09,3.21],[sign*(cabW*.5+.24),floorY+cabH+.04,-.51],mats.roof);
+        skirt.rotation.z=-sign*.24;
       }
-
-      // 二层透空望竹敞轩（宋画林间高士凭栏听竹意境！）
-      const loftY = floorY + cabH + 0.10;
-      const loftW = 3.24, loftD = 2.36, loftH = 1.54;
-      box(group, [loftW + 0.24, 0.10, loftD + 0.24], [0, loftY, cabV], timberMat);
-      for (const lu of [-loftW * 0.5, loftW * 0.5]) {
-        for (const lv of [cabV - loftD * 0.5, cabV + loftD * 0.5]) {
-          beam(group, [lu, loftY, lv], [lu, loftY + loftH, lv], 0.062, mats.darkWood, 6);
-        }
-        beam(group, [lu, loftY + 0.48, cabV - loftD * 0.5], [lu, loftY + 0.48, cabV + loftD * 0.5], 0.028, bambooMat, 5);
-      }
-      for (const lv of [cabV - loftD * 0.5, cabV + loftD * 0.5]) {
-        beam(group, [-loftW * 0.5, loftY + 0.48, lv], [loftW * 0.5, loftY + 0.48, lv], 0.028, bambooMat, 5);
-      }
-      // 二层竹茶案与凭栏隐士
-      box(group, [0.76, 0.34, 0.48], [0, loftY + 0.22, cabV], mats.darkWood);
-      const hermit = buildSongFigure(mats, {
-        role: 'hermit',
-        robeColor: 0x48646a,
-        robeHex: 0x48646a,
-        hat: false,
-        scale: 0.88,
-        seed: seed + 37,
-      });
-      hermit.position.set(0.55, loftY + 0.05, cabV + loftD * 0.36);
-      group.add(hermit);
+      const loftY = floorY+cabH+.17, loftH = 2.34;
+      gallery = viewingGallery(group,{box,beam},mats,loftY,cabV,loftH);
 
       buildAuthenticThatchRoof(
         group,
-        4.68,
-        3.86,
+        5.18,
+        4.35,
         1.18,
         [0, loftY + loftH, cabV],
         mats,
@@ -823,11 +771,11 @@ export function createWoodlandStiltHomes({
         wattleMat,
         { style: idx % 2 === 0 ? 'hip-gable' : 'hip' },
       );
-      addEaveLanternAndHerbs(group, 1.82, floorY + cabH - 0.08, deckFrontV - 0.16, -1);
-      totalCabinH = cabH + loftH + 1.35;
+      addEaveLanternAndHerbs(group,1.82,floorY+cabH-.33,deckFrontV-.16,1);
+      totalCabinH = cabH+loftH+1.79;
     } else {
       // 【形制 C：半坡穿斗式飞檐青瓦吊脚木楼】（露明深色木骨 + 杉木板壁 + 宋式凹曲反宇青瓦屋顶）
-      const cabW = 4.24, cabH = 2.28, cabD = 2.92, cabV = -0.30;
+      const cabW = 4.24, cabH = cabinHeight, cabD = 2.92, cabV = -0.30;
       box(group, [cabW, cabH, cabD], [0, floorY + cabH * 0.5, cabV], timberMat);
       // 穿斗露明深色立柱与横穿枋
       for (const cu of [-cabW * 0.5 + 0.08, -0.72, 0.72, cabW * 0.5 - 0.08]) {
@@ -835,8 +783,8 @@ export function createWoodlandStiltHomes({
           beam(group, [cu, floorY, cv], [cu, floorY + cabH + 0.08, cv], 0.066, mats.darkWood, 6);
         }
       }
-      beam(group, [-cabW * 0.5 - 0.04, floorY + 1.12, cabV + cabD * 0.5 + 0.03], [cabW * 0.5 + 0.04, floorY + 1.12, cabV + cabD * 0.5 + 0.03], 0.042, mats.darkWood, 5);
-      box(group, [0.88, 1.74, 0.07], [0, floorY + 0.89, cabV + cabD * 0.5 + 0.04], mats.darkWood);
+      beam(group, [-cabW * 0.5 - 0.04, floorY + 2.22, cabV + cabD * 0.5 + 0.03], [cabW * 0.5 + 0.04, floorY + 2.22, cabV + cabD * 0.5 + 0.03], 0.042, mats.darkWood, 5);
+      box(group, [1.02, 2.02, 0.07], [0, floorY + 1.04, cabV + cabD * 0.5 + 0.04], mats.darkWood);
       for (const wu of [-1.34, 1.34]) {
         box(group, [0.74, 0.72, 0.05], [wu, floorY + 1.38, cabV + cabD * 0.5 + 0.05], mats.window);
       }
@@ -848,33 +796,21 @@ export function createWoodlandStiltHomes({
       totalCabinH = cabH + 1.55;
     }
 
-    // 高脚前廊凭栏远眺或品茗的宋装山居主人 + 露台小木茶几
     const verandaTeaU = -stairU * 0.85;
-    box(group, [0.72, 0.32, 0.46], [verandaTeaU, floorY + 0.18, 1.85], mats.darkWood);
-    const verandaHost = buildSongFigure(mats, {
-      role: idx % 2 === 0 ? 'scholar' : 'hermit',
-      robeColor: 0x5c756e,
-      robeHex: 0x5c756e,
-      hat: idx % 3 === 0,
-      scale: 0.92,
-      seed: seed + 53,
-    });
-    verandaHost.position.set(verandaTeaU + (stairU > 0 ? 0.52 : -0.52), floorY + 0.02, 2.05);
-    verandaHost.rotation.y = 0.15;
-    group.add(verandaHost);
 
     // 6. 外围不规则林间柴扉竹篱小院
     const fenceStyle = anchor.fence ?? (idx % 2 === 0 ? 'bamboo' : 'branch');
-    buildForestFenceCourtyard(group, yard, fenceStyle, stairFootUV, localGroundY, seed);
-
-    // 7. 登记碰撞盒、建筑台账（含 stiltLift 与 courtyardFootprint）与地标清册
-    const xs = footprint.map(p => p[0]), zs = footprint.map(p => p[1]);
-    colliders.push({
-      type: 'box',
-      min: [Math.min(...xs), bottom, Math.min(...zs)],
-      max: [Math.max(...xs), baseY + (stiltLift + totalCabinH) * size, Math.max(...zs)],
-    });
-
+    const garden = buildForestFenceCourtyard(group,yard,fenceStyle,stairFootUV,localGroundY,seed);
+    const foot = deckFrontV-.04+STAIR_RUN;
+    const [windowX,windowY,windowW,windowH] = [[1.24,1.34,.72,.68],[1.18,1.28,.68,.66],[1.34,1.38,.74,.72]][archetype];
+    const stiltDesign = {
+      floor:floorY, wallHeight:cabinHeight, front, top:stiltLift+totalCabinH,
+      deck:deckFrontV, teaX:verandaTeaU, stairX:stairU, foot, footY: localGroundY(stairU,foot+.46),
+      gallery, garden, lampX:[1.88,1.82,-1.86][archetype],
+      openings:[-1,1].map(s=>({x:windowX*s,y:floorY+windowY,z:front+.08,w:windowW,h:windowH,face:1})),
+    };
+    stiltAccess(group,colliders,stiltDesign);
+    reserveRick(group,colliders,garden.rick);
     const allPts = [...footprint, ...worldYardLoop];
     const allXs = allPts.map(p => p[0]), allZs = allPts.map(p => p[1]);
     occupiedBoxes.push({
@@ -891,6 +827,7 @@ export function createWoodlandStiltHomes({
       courtyardFootprint: worldYardLoop,
       courtyardStyle: fenceStyle,
       isStiltHouse: true,
+      stiltDesign,
       stiltLift,
       archetype,
       baseY,

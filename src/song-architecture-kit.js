@@ -1,6 +1,8 @@
 import * as THREE from 'three/webgpu';
+import { plaqueGlyphs } from './plaque.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createOctagonalCurvedRoofGeometry } from './song-pagoda.js';
+import { getCurvedXieshanRoofGeometries } from './world/xieshan-roof.js';
 import {
   STAIR_AUDIT_LOG,
   resetStairAuditLog,
@@ -93,30 +95,33 @@ export function getSongArchTextures() {
     const v = (164 + chamfer + grain) * (1 - mortarMask) + 64 * mortarMask;
     return [v, v, v, 255];
   }, false);
+  // Eight banks of paired convex covers and shallow concave pans.
+  // Stagger their overlaps so each joint drains into the course below.
+  const tiles=(x,y,height)=>{
+    const a=(x+.5)/64,b=(y+.5)/64;
+    const dist=Math.abs(a%1-.5);
+    const pan=dist>.262;
+    const u=dist/.262;
+    const rib=pan?.106+.171*((.5-dist)/.238)**2:Math.sqrt(Math.max(0,1-u*u))*.67+.256;
+    const col=pan?Math.floor(a+.5)%8:Math.floor(a);
+    const along=b+.093*hash2(col,2)+(pan?.57:.015);
+    const v=along%1, row=Math.floor(along)%4;
+    const grain=hash2(x,y)-.5;
+    const wear=grain*7+4.3*Math.sin(TAU*(a*1.25+b*.75));
+    if(height) {
+      const t=31+rib*182+wear*.36+26*v-(v<.025?11:0);
+      return [t,t,t,255];
+    }
+    const joint=Math.max(0,1-v/.106);
+    const tint=(hash2(col+17*row,pan?73:55)-.5)*29;
+    const lip=Math.max(0,1-(1-v)/.04);
+    const shade=52*Math.max(0,1-Math.abs(dist-.262)/.103);
+    const t=190+40*rib+tint+wear-shade-53*joint+17*lip;
+    return [t-1.4,t+1,t+1.6,255];
+  };
+  const tileMap = makeDataTex(512,256,6,4,(x,y)=>tiles(x,y,false),true);
+  const tileBump = makeDataTex(512,256,6,4,(x,y)=>tiles(x,y,true),false);
 
-  // 2) 256×256 宋式筒瓦板瓦瓦垄纹理（按单瓦片微色差 + 叠瓦灰缝暗影 + 琉璃瓦脊光槽哑独立粗糙度！）
-  const tileMap = makeDataTex(256, 256, 6, 4, (x, y) => {
-    const col = Math.floor(x / 32);
-    const course = Math.floor(y / 64);
-    const ribPhase = (x % 32) / 32;
-    const ridge = Math.pow(Math.sin(ribPhase * Math.PI), 0.82);
-    const coursePhase = (y % 64) / 64;
-    const courseShadow = coursePhase < 0.10 ? -24 * (1 - coursePhase / 0.10) : 0;
-    const tileTint = (hash2(col * 19 + course * 37, 5) - 0.5) * 14;
-    const weather = Math.sin(x * 0.045 + y * 0.035) * 6.5;
-    const grain = (hash2(x, y * 3) - 0.5) * 4.5;
-    const v = 188 + ridge * 54 + courseShadow + tileTint + weather + grain;
-    return [v - 1, v + 2, v + 5, 255];
-  }, true);
-
-  const tileBump = makeDataTex(256, 256, 6, 4, (x, y) => {
-    const ribPhase = (x % 32) / 32;
-    const ridge = Math.sin(ribPhase * Math.PI);
-    const coursePhase = (y % 64) / 64;
-    const courseShadow = coursePhase < 0.10 ? -42 * (1 - coursePhase / 0.10) : 0;
-    const v = 88 + ridge * 148 + courseShadow;
-    return [v, v, v, 255];
-  }, false);
 
   // 3) 256×256 粉白灰泥墙面（多尺度矿物云斑 + 檐下轻雨渍 + 墙脚温润返潮 + 独立非 sRGB 微凹凸，色渍绝不作凹坑！）
   const plasterMap = makeDataTex(256, 256, 3, 3, (x, y) => {
@@ -295,7 +300,7 @@ export function getSongArchKitMaterials() {
   };
   const kitCharMap = { cloud: '雲', sky: '霄', tower: '樓', fly: '飛', rainbow: '虹', pavilion: '閣', wine: '酒' };
   const makeKitPlaqueTex = (keys, bg = [30, 22, 18], fg = [238, 194, 82], vertical = false) => {
-    const ordered = vertical ? keys : [...keys].reverse(); // 横匾严格自右向左！
+    const ordered = plaqueGlyphs(keys, vertical);
     if (typeof document !== 'undefined') {
       const cw = vertical ? 128 : 256, ch = vertical ? 256 : 128;
       const canvas = document.createElement('canvas');
@@ -507,426 +512,9 @@ export function getSongArchKitMaterials() {
   return sharedKitMaterials;
 }
 
-// ============================================================================
-// 1. 宋式《营造法式》九脊歇山顶 / 反宇悬山顶高精度曲面几何缓存
-//    - 含举折凹曲屋面、四角翼角飞檐起翘、瓦垄微起伏，彻底告别呆板平三角屋顶！
-// ============================================================================
-const xieshanRoofCache = new Map();
+export { getCurvedXieshanRoofGeometries };
 
-export function getCurvedXieshanRoofGeometries(width, depth, height) {
-  const key = `${width.toFixed(2)}_${depth.toFixed(2)}_${height.toFixed(2)}`;
-  if (xieshanRoofCache.has(key)) return xieshanRoofCache.get(key);
-
-  const halfW = width * 0.5;
-  const halfD = depth * 0.5;
-  const ridgeHalfZ = Math.max(halfD * 0.42, halfD - Math.min(halfW * 0.62, halfD * 0.54));
-  const gableShoulderY = height * 0.52;
-
-  const positions = [];
-  const uvs = [];
-  const indices = [];
-
-  const pushGrid = (rows, cols, evalPt, flip = false) => {
-    const base = positions.length / 3;
-    for (let r = 0; r <= rows; r++) {
-      const tr = r / rows;
-      for (let c = 0; c <= cols; c++) {
-        const tc = c / cols;
-        const [px, py, pz] = evalPt(tr, tc);
-        positions.push(px, py, pz);
-        uvs.push(tc * 4, tr * 3);
-      }
-    }
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const a = base + r * (cols + 1) + c;
-        const b = a + 1;
-        const d = a + (cols + 1);
-        const e = d + 1;
-        if (!flip) indices.push(a, b, d, b, e, d);
-        else indices.push(a, d, b, b, d, e);
-      }
-    }
-  };
-
-  // 左右两坡主瓦面（自正脊/山花博风下沿凹曲滑向两侧飞檐，四角翼角反宇昂起）
-  for (const sideX of [-1, 1]) {
-    pushGrid(9, 10, (tx, tzRaw) => {
-      const tz = tzRaw * 2 - 1; // -1 .. 1
-      const zSpanAtTop = ridgeHalfZ + (halfD - ridgeHalfZ) * Math.pow(tx, 0.85);
-      const z = tz * (zSpanAtTop + 0.32 * tx);
-      const x = sideX * (halfW + 0.28) * tx;
-      const concave = height * Math.pow(1 - tx, 1.48) + height * 0.15 * Math.pow(tx, 5.2) - 0.03;
-      const cornerFactor = Math.pow(tx, 2.0) * Math.pow(Math.abs(tz), 2.5);
-      const cornerLift = height * 0.22 * cornerFactor;
-      const cornerFlareX = sideX * 0.16 * cornerFactor;
-      const cornerFlareZ = Math.sign(tz) * 0.16 * cornerFactor;
-      const tileRipple = 0.012 * Math.sin(z * 11.5) * tx;
-      return [x + cornerFlareX, concave + cornerLift + tileRipple, z + cornerFlareZ];
-    }, sideX < 0);
-  }
-
-  // 前后两坡歇山抢檐裙坡（自山花底脚 gableShoulderY 凹曲滑向前后檐口与翼角）
-  for (const sideZ of [-1, 1]) {
-    pushGrid(6, 10, (ty, txRaw) => {
-      const tx = txRaw * 2 - 1; // -1 .. 1
-      const topHalfW = halfW * (1 - gableShoulderY / Math.max(0.2, height)) * 1.06;
-      const xAtRow = THREE.MathUtils.lerp(topHalfW, halfW + 0.28, ty) * tx;
-      const zAtRow = sideZ * THREE.MathUtils.lerp(ridgeHalfZ, halfD + 0.32, ty);
-      const concave = gableShoulderY * Math.pow(1 - ty, 1.38) + height * 0.12 * Math.pow(ty, 4.8) - 0.03;
-      const cornerFactor = Math.pow(ty, 2.0) * Math.pow(Math.abs(tx), 2.5);
-      const cornerLift = height * 0.22 * cornerFactor;
-      const flareX = Math.sign(tx) * 0.16 * cornerFactor;
-      const flareZ = sideZ * 0.16 * cornerFactor;
-      const tileRipple = 0.012 * Math.sin(xAtRow * 11.5) * ty;
-      return [xAtRow + flareX, concave + cornerLift + tileRipple, zAtRow + flareZ];
-    }, sideZ > 0);
-  }
-
-  const tileGeom = new THREE.BufferGeometry();
-  tileGeom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  tileGeom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  tileGeom.setIndex(indices);
-  tileGeom.computeVertexNormals();
-
-  // 歇山内凹木雕山花面 + 博风板 + 悬鱼 + 正脊鸱吻 + 弧形垂脊戗脊 + 实体厚檐封板/闭合檐底木望板/飞檐椽头/圆形瓦当！
-  const trimParts = [];
-  const topHalfW = halfW * (1 - gableShoulderY / Math.max(0.2, height)) * 1.04;
-  const eaveThick = clamp(height * 0.085, 0.11, 0.22);
-
-  // 辅助：为屋面四向曲面檐口补齐「实体封檐厚边 + 闭合檐底木望板 + 飞檐椽头 + 圆形瓦当」（源自 threejs-architecture-effects 工艺规范）
-  const evalSideX = (sideX, tx, tz) => {
-    const zSpanAtTop = ridgeHalfZ + (halfD - ridgeHalfZ) * Math.pow(tx, 0.85);
-    const z = tz * (zSpanAtTop + 0.32 * tx);
-    const x = sideX * (halfW + 0.28) * tx;
-    const concave = height * Math.pow(1 - tx, 1.48) + height * 0.15 * Math.pow(tx, 5.2) - 0.03;
-    const cornerFactor = Math.pow(tx, 2.0) * Math.pow(Math.abs(tz), 2.5);
-    return [
-      x + sideX * 0.16 * cornerFactor,
-      concave + height * 0.22 * cornerFactor,
-      z + Math.sign(tz) * 0.16 * cornerFactor,
-    ];
-  };
-  const evalSideZ = (sideZ, ty, tx) => {
-    const topHW = halfW * (1 - gableShoulderY / Math.max(0.2, height)) * 1.06;
-    const xAtRow = THREE.MathUtils.lerp(topHW, halfW + 0.28, ty) * tx;
-    const zAtRow = sideZ * THREE.MathUtils.lerp(ridgeHalfZ, halfD + 0.32, ty);
-    const concave = gableShoulderY * Math.pow(1 - ty, 1.38) + height * 0.12 * Math.pow(ty, 4.8) - 0.03;
-    const cornerFactor = Math.pow(ty, 2.0) * Math.pow(Math.abs(tx), 2.5);
-    return [
-      xAtRow + Math.sign(tx) * 0.16 * cornerFactor,
-      concave + height * 0.22 * cornerFactor,
-      zAtRow + sideZ * 0.16 * cornerFactor,
-    ];
-  };
-  const buildStrip = (rows, cols, evalFn, flip = false) => {
-    const pArr = [], uArr = [], iArr = [];
-    for (let r = 0; r <= rows; r++) {
-      const tr = r / rows;
-      for (let c = 0; c <= cols; c++) {
-        const tc = c / cols;
-        const [px, py, pz] = evalFn(tr, tc);
-        pArr.push(px, py, pz);
-        uArr.push(tc * 3, tr * 2);
-      }
-    }
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const a = r * (cols + 1) + c, b = a + 1, d = a + (cols + 1), e = d + 1;
-        if (!flip) iArr.push(a, b, d, b, e, d);
-        else iArr.push(a, d, b, b, d, e);
-      }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pArr, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uArr, 2));
-    g.setIndex(iArr);
-    return g;
-  };
-
-  // 闭合檐底木望板与厚边封檐板（精简 1×4 曲面条带，保持 100% 实体厚檐观感且零面数膨胀！）
-  const addDetailRafters = width >= 11.5 || depth >= 11.5;
-  for (const sideX of [-1, 1]) {
-    trimParts.push(buildStrip(1, 4, (tr, tc) => {
-      const pt = evalSideX(sideX, 0.55 + tr * 0.45, tc * 2 - 1);
-      return [pt[0], pt[1] - eaveThick, pt[2]];
-    }, sideX > 0));
-    trimParts.push(buildStrip(1, 4, (tr, tc) => {
-      const pt = evalSideX(sideX, 1.0, tc * 2 - 1);
-      return [pt[0], pt[1] - tr * eaveThick, pt[2]];
-    }, sideX > 0));
-    if (addDetailRafters) {
-      const rafterN = clamp(Math.round((halfD * 2) / 2.6), 4, 6);
-      for (let ri = 0; ri < rafterN; ri++) {
-        const tz = ((ri + 0.5) / rafterN) * 2 - 1;
-        if (Math.abs(tz) > 0.90) continue;
-        const pOut = evalSideX(sideX, 1.0, tz);
-        const rTail = new THREE.BoxGeometry(0.42, 0.09, 0.09);
-        rTail.translate(pOut[0] - sideX * 0.22, pOut[1] - eaveThick - 0.04, pOut[2]);
-        trimParts.push(rTail);
-      }
-    }
-  }
-  for (const sideZ of [-1, 1]) {
-    trimParts.push(buildStrip(1, 4, (tr, tc) => {
-      const pt = evalSideZ(sideZ, 0.50 + tr * 0.50, tc * 2 - 1);
-      return [pt[0], pt[1] - eaveThick, pt[2]];
-    }, sideZ < 0));
-    trimParts.push(buildStrip(1, 4, (tr, tc) => {
-      const pt = evalSideZ(sideZ, 1.0, tc * 2 - 1);
-      return [pt[0], pt[1] - tr * eaveThick, pt[2]];
-    }, sideZ < 0));
-    if (addDetailRafters) {
-      const rafterN = clamp(Math.round((halfW * 2) / 2.6), 4, 6);
-      for (let ri = 0; ri < rafterN; ri++) {
-        const tx = ((ri + 0.5) / rafterN) * 2 - 1;
-        if (Math.abs(tx) > 0.90) continue;
-        const pOut = evalSideZ(sideZ, 1.0, tx);
-        const rTail = new THREE.BoxGeometry(0.09, 0.09, 0.42);
-        rTail.translate(pOut[0], pOut[1] - eaveThick - 0.04, pOut[2] - sideZ * 0.22);
-        trimParts.push(rTail);
-      }
-    }
-  }
-
-  // 正脊（微向两端翘起的弧形瓦脊）+ 两端高耸卷尾「鸱吻」
-  const mainRidgeSegs = 6;
-  for (let s = 0; s < mainRidgeSegs; s++) {
-    const t0 = (s / mainRidgeSegs) * 2 - 1;
-    const t1 = ((s + 1) / mainRidgeSegs) * 2 - 1;
-    const tm = (t0 + t1) * 0.5;
-    const segLen = ((t1 - t0) * ridgeHalfZ) + 0.06;
-    const ry = height + 0.06 + 0.08 * tm * tm;
-    const rBox = new THREE.BoxGeometry(0.22, 0.22, segLen);
-    rBox.rotateX(-tm * 0.08);
-    rBox.translate(0, ry, tm * ridgeHalfZ);
-    trimParts.push(rBox);
-  }
-  for (const sz of [-1, 1]) {
-    const chiwenBase = new THREE.BoxGeometry(0.24, 0.46, 0.30);
-    chiwenBase.translate(0, height + 0.31, sz * (ridgeHalfZ + 0.02));
-    trimParts.push(chiwenBase);
-    const chiwenTail = new THREE.BoxGeometry(0.18, 0.42, 0.22);
-    chiwenTail.rotateX(sz * -0.38);
-    chiwenTail.translate(0, height + 0.60, sz * (ridgeHalfZ - 0.09));
-    trimParts.push(chiwenTail);
-    const chiwenFin = new THREE.BoxGeometry(0.12, 0.20, 0.26);
-    chiwenFin.rotateX(sz * 0.42);
-    chiwenFin.translate(0, height + 0.78, sz * (ridgeHalfZ - 0.02));
-    trimParts.push(chiwenFin);
-  }
-
-  // 四条歇山垂脊 + 四条三段曲弧戗脊 + 翼角上卷翘头与仙人走兽
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      const dx1 = sx * topHalfW;
-      const dy1 = gableShoulderY - height;
-      const len1 = Math.hypot(dx1, dy1) + 0.12;
-      const barge = new THREE.BoxGeometry(len1, 0.18, 0.16);
-      barge.rotateZ(Math.atan2(dy1, dx1));
-      barge.translate(dx1 * 0.5, (height + gableShoulderY) * 0.5 - 0.02, sz * (ridgeHalfZ + 0.08));
-      trimParts.push(barge);
-
-      // 曲弧两段戗脊（严格贴合反宇举折曲线，翼角末端优雅上翘！）
-      const hipPts = [0, 0.52, 1.0].map(u => {
-        const pt = evalSideZ(sz, u, sx);
-        return new THREE.Vector3(pt[0], pt[1] + 0.08 + 0.06 * Math.pow(u, 3), pt[2]);
-      });
-      for (let hi = 0; hi < hipPts.length - 1; hi++) {
-        const a = hipPts[hi], b = hipPts[hi + 1];
-        const dir = b.clone().sub(a);
-        const qLen = dir.length() + 0.05;
-        const qiang = new THREE.BoxGeometry(0.14, 0.14, qLen);
-        const qMesh = new THREE.Mesh(qiang);
-        qMesh.position.copy(a).addScaledVector(dir, 0.5);
-        qMesh.lookAt(b);
-        qMesh.updateMatrix();
-        qiang.applyMatrix4(qMesh.matrix);
-        trimParts.push(qiang);
-      }
-      // 翼角挑翘尾饰
-      const tipEnd = hipPts[hipPts.length - 1];
-      const tipUp = new THREE.BoxGeometry(0.11, 0.24, 0.11);
-      tipUp.rotateZ(-sx * 0.36);
-      tipUp.rotateX(sz * 0.36);
-      tipUp.translate(tipEnd.x + sx * 0.04, tipEnd.y + 0.11, tipEnd.z + sz * 0.04);
-      trimParts.push(tipUp);
-
-      // 翼角翘头走兽小脊饰
-      for (const bt of [0.72, 0.92]) {
-        const pt = evalSideZ(sz, bt, sx);
-        const beast = new THREE.ConeGeometry(0.068, 0.20, 4);
-        beast.translate(pt[0], pt[1] + 0.21, pt[2]);
-        trimParts.push(beast);
-      }
-    }
-  }
-
-  // 前后歇山深退暗木「山花板」与雕花「悬鱼」垂饰（取代一切刺眼大黄三角板！）
-  for (const sz of [-1, 1]) {
-    const gz = sz * (ridgeHalfZ - 0.08);
-    const shanhua = new THREE.BufferGeometry();
-    shanhua.setAttribute('position', new THREE.Float32BufferAttribute([
-      -topHalfW, gableShoulderY - 0.04, gz,
-      topHalfW, gableShoulderY - 0.04, gz,
-      0, height - 0.02, gz,
-    ], 3));
-    shanhua.setIndex(sz > 0 ? [0, 1, 2] : [0, 2, 1]);
-    shanhua.computeVertexNormals();
-    trimParts.push(shanhua);
-
-    // 悬鱼雕饰
-    const xuanyu = new THREE.ConeGeometry(0.16, 0.42, 4);
-    xuanyu.rotateX(Math.PI);
-    xuanyu.translate(0, height - 0.26, sz * (ridgeHalfZ + 0.12));
-    trimParts.push(xuanyu);
-  }
-
-  const normalizedTrim = trimParts.map(g => {
-    const nonIdx = g.index ? g.toNonIndexed() : g;
-    if (!nonIdx.attributes.uv) {
-      const cnt = nonIdx.attributes.position.count;
-      nonIdx.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(cnt * 2), 2));
-    }
-    nonIdx.computeVertexNormals();
-    return nonIdx;
-  });
-  const trimGeom = mergeGeometries(normalizedTrim, false);
-
-  const built = { tileGeom, trimGeom };
-  xieshanRoofCache.set(key, built);
-  return built;
-}
-
-const xuanshanRoofCache = new Map();
-
-export function getCurvedXuanshanRoofGeometries(width, depth, height) {
-  const key = `${width.toFixed(2)}_${depth.toFixed(2)}_${height.toFixed(2)}`;
-  if (xuanshanRoofCache.has(key)) return xuanshanRoofCache.get(key);
-
-  const halfW = width * 0.5;
-  const halfD = depth * 0.5;
-  const overhangZ = 0.34;
-  const positions = [];
-  const uvs = [];
-  const indices = [];
-  const segX = 9, segZ = 7;
-
-  for (const side of [-1, 1]) {
-    const offset = positions.length / 3;
-    for (let ix = 0; ix <= segX; ix++) {
-      const tx = ix / segX;
-      const x = side * (halfW + 0.18) * tx;
-      const baseY = height * Math.pow(1 - tx, 1.46) + height * 0.15 * Math.pow(tx, 5.2) - 0.03;
-      for (let iz = 0; iz <= segZ; iz++) {
-        const tz = (iz / segZ) * 2 - 1;
-        const z = tz * (halfD + overhangZ);
-        const cornerLift = height * 0.16 * Math.pow(tx, 2.1) * Math.pow(Math.abs(tz), 2.4);
-        const ripple = 0.01 * Math.sin(z * 12) * tx;
-        positions.push(x, baseY + cornerLift + ripple, z);
-        uvs.push(tx * 2, (tz + 1) * 2);
-      }
-    }
-    for (let ix = 0; ix < segX; ix++) {
-      for (let iz = 0; iz < segZ; iz++) {
-        const a = offset + ix * (segZ + 1) + iz;
-        const b = a + 1;
-        const c = a + segZ + 1;
-        const d = c + 1;
-        if (side === 1) indices.push(a, b, c, b, d, c);
-        else indices.push(a, c, b, b, c, d);
-      }
-    }
-  }
-
-  const tileGeom = new THREE.BufferGeometry();
-  tileGeom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  tileGeom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  tileGeom.setIndex(indices);
-  tileGeom.computeVertexNormals();
-
-  // 正脊 + 两端鸱尾 + 人字博风板 + 悬鱼 + 檐口槫木
-  const trimParts = [];
-  const spanZ = (halfD + overhangZ) * 2;
-  const ridge = new THREE.BoxGeometry(0.20, 0.19, spanZ);
-  ridge.translate(0, height + 0.03, 0);
-  trimParts.push(ridge);
-
-  for (const sz of [-1, 1]) {
-    const tail = new THREE.BoxGeometry(0.18, 0.34, 0.22);
-    tail.rotateX(sz * -0.26);
-    tail.translate(0, height + 0.22, sz * (halfD + overhangZ - 0.08));
-    trimParts.push(tail);
-
-    const xuanyu = new THREE.ConeGeometry(0.13, 0.34, 4);
-    xuanyu.rotateX(Math.PI);
-    xuanyu.translate(0, height - 0.22, sz * (halfD + overhangZ - 0.04));
-    trimParts.push(xuanyu);
-
-    for (const sx of [-1, 1]) {
-      const dx = sx * (halfW + 0.16);
-      const dy = -height;
-      const blen = Math.hypot(dx, dy) + 0.08;
-      const barge = new THREE.BoxGeometry(blen, 0.14, 0.10);
-      barge.rotateZ(Math.atan2(dy, dx));
-      barge.translate(dx * 0.5, height * 0.5 - 0.02, sz * (halfD + overhangZ - 0.03));
-      trimParts.push(barge);
-    }
-  }
-
-  for (const sx of [-1, 1]) {
-    // 悬山连续封檐厚木与檐槫（单盒 12 面即提供立体厚檐，避免千余栋村舍合批膨胀！）
-    const fascia = new THREE.BoxGeometry(0.15, 0.16, spanZ);
-    fascia.translate(sx * (halfW + 0.14), 0.01, 0);
-    trimParts.push(fascia);
-    if (spanZ >= 12.0) {
-      const rCount = clamp(Math.round(spanZ / 2.6), 4, 6);
-      for (let ri = 0; ri < rCount; ri++) {
-        const tz = ((ri + 0.5) / rCount) * 2 - 1;
-        const rz = tz * (halfD + overhangZ - 0.22);
-        const liftY = height * 0.16 * Math.pow(Math.abs(tz), 2.4);
-        const rTail = new THREE.BoxGeometry(0.34, 0.075, 0.075);
-        rTail.translate(sx * (halfW - 0.02), liftY - 0.08, rz);
-        trimParts.push(rTail);
-      }
-    }
-  }
-
-  // 内退阴影山墙三角面
-  const gableTris = [];
-  for (const sz of [-1, 1]) {
-    const gz = sz * (halfD - 0.04);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute([
-      -halfW * 0.96, -0.02, gz,
-      halfW * 0.96, -0.02, gz,
-      0, height - 0.04, gz,
-    ], 3));
-    g.setIndex(sz > 0 ? [0, 1, 2] : [0, 2, 1]);
-    g.computeVertexNormals();
-    const nonIdx = g.toNonIndexed();
-    nonIdx.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(9 * 2 / 3), 2));
-    gableTris.push(nonIdx);
-  }
-
-  const normalizedTrim = trimParts.map(g => {
-    const nonIdx = g.index ? g.toNonIndexed() : g;
-    if (!nonIdx.attributes.uv) {
-      const cnt = nonIdx.attributes.position.count;
-      nonIdx.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(cnt * 2), 2));
-    }
-    nonIdx.computeVertexNormals();
-    return nonIdx;
-  });
-
-  const built = {
-    tileGeom,
-    trimGeom: mergeGeometries(normalizedTrim, false),
-    gableGeom: mergeGeometries(gableTris, false),
-  };
-  xuanshanRoofCache.set(key, built);
-  return built;
-}
+export { getCurvedXuanshanRoofGeometries } from './world/xuanshan-roof.js';
 
 // ============================================================================
 // 2. 精雕北宋镇门蹲狮 & 须弥抱鼓石（3A 圆雕解剖石狮 + 16 螺髻卷鬣 + 束腰莲瓣须弥座，彻底取代粗糙块体！）
@@ -1914,6 +1502,7 @@ export function buildSongSteppedApproach(parent, {
   yEnd = -1.2,
   width = 3.6,
   withSpiritWay = false,
+  followTreads = false,
   fixedSpan = false,
   maxSlopeRatio = 0.52,
   stepMat = null,
@@ -1937,7 +1526,7 @@ export function buildSongSteppedApproach(parent, {
   const g = new THREE.Group();
   g.position.set(x, 0, z);
   g.rotation.y = rotY;
-  g.userData.stairMeta = { zStart, zEnd: effZEnd, drop, run: absRun, slopeDeg, stepCount };
+  g.userData.stairMeta = { width, zStart, zEnd: effZEnd, drop, run: absRun, slopeDeg, stepCount };
   if (STAIR_AUDIT_LOG.length < 2500) {
     STAIR_AUDIT_LOG.push({
       parentName: parent?.name || 'unnamed',
@@ -1948,28 +1537,47 @@ export function buildSongSteppedApproach(parent, {
     });
   }
   parent.add(g);
+  const hasMidLanding = drop > 3.2 && stepCount >= 18;
+  const landingIdx = hasMidLanding ? Math.floor(stepCount * .5) : -1;
+  const treadTop = i=>hasMidLanding && i===landingIdx+1
+    ? yStart-(landingIdx+.5)*stepRise
+    : yStart-(i+.5)*stepRise;
+  const pitch=Math.atan2(drop,absRun)*dirZ;
+  // Let the stairs flank the carved stone. Burying a shallow ramp in a
+  // full-width staircase leaves a sawtooth ridge through the middle.
+  const inlay=followTreads && withSpiritWay && width>=4.2 ? width*.15+.09 : 0;
+  const treadHeight=followTreads?(lx,lz)=>{
+    const dist=(lz-zStart)*dirZ;
+    if(dist<-.03||dist>absRun+.03||Math.abs(lx)>width*.5)return null;
+    const slope=yStart-drop*THREE.MathUtils.clamp(dist/absRun,0,1);
+    if(inlay && Math.abs(lx)<inlay-.00005)return slope;
+    // Take the higher face at a shared edge, including the 60 mm
+    // overlap between steps and the joint with the central ramp.
+    const i=Math.max(0,Math.min(stepCount-1,Math.floor((dist-.03001)/stepDepth)));
+    return inlay&&Math.abs(lx)<=inlay+.00005?Math.max(slope,treadTop(i)):treadTop(i);
+  }:null;
   registerWalkableRamp(g, {
+    treadHeight,
     x: 0,
     width,
     zStart,
     zEnd: effZEnd,
     yStart,
     yEnd,
-    stepPad: 0.06,
+    stepPad: followTreads?0:.06,
   });
 
   const stepParts = [];
-  const hasMidLanding = drop > 3.2 && stepCount >= 18;
-  const landingIdx = hasMidLanding ? Math.floor(stepCount * 0.5) : -1;
   for (let i = 0; i < stepCount; i++) {
-    const topY = hasMidLanding && i === landingIdx + 1
-      ? yStart - (landingIdx + 0.5) * stepRise
-      : yStart - (i + 0.5) * stepRise;
+    const topY = treadTop(i);
     const bodyH = Math.max(0.24, topY - (yEnd - 0.48));
     const sz = zStart + dirZ * (i + 0.5) * stepDepth;
-    const stepBox = new THREE.BoxGeometry(width, bodyH, stepDepth + 0.06);
-    stepBox.translate(0, topY - bodyH * 0.5, sz);
-    stepParts.push(stepBox);
+    const span=inlay?width*.5-inlay:width;
+    for(const side of inlay?[-1,1]:[0]){
+      const stepBox = new THREE.BoxGeometry(span, bodyH, stepDepth + 0.06);
+      stepBox.translate(side*(inlay+span*.5), topY - bodyH * 0.5, sz);
+      stepParts.push(stepBox);
+    }
   }
   const stepMesh = new THREE.Mesh(mergeGeometries(stepParts, false), sMat);
   stepParts.forEach(p => p.dispose());
@@ -1978,7 +1586,6 @@ export function buildSongSteppedApproach(parent, {
   g.add(stepMesh);
 
   // 两侧斜向垂带条石 + 寻杖栏杆 + 起止莲花望柱
-  const pitch = Math.atan2(drop, absRun) * dirZ;
   const diagLen = Math.hypot(drop, absRun) + 0.24;
   const midY = (yStart + yEnd) * 0.5;
   const midZ = (zStart + effZEnd) * 0.5;
@@ -2010,8 +1617,19 @@ export function buildSongSteppedApproach(parent, {
     }
   }
 
-  // 御路螭陛雕石（嵌平于石级之间，配双边压阑石与卷云浮雕，绝不突兀隆起白板！）
-  if (withSpiritWay && width >= 4.2) {
+  // The top plane and both narrow border strips meet the landings flush.
+  if(inlay){
+    const depth=Math.hypot(drop,absRun),thickness=.32;
+    function insert(x,w,mat){
+      const slab=new THREE.Mesh(new THREE.BoxGeometry(w,thickness,depth+.006),mat);
+      slab.position.set(x,midY-.5*thickness*Math.cos(pitch),midZ-.5*thickness*Math.sin(pitch));
+      slab.rotation.x=pitch;
+      slab.receiveShadow=true;
+      g.add(slab);
+    }
+    insert(0,width*.30,km.marbleWarm??rMat);
+    for(const side of [-1,1])insert(side*(inlay-.045),.09,km.ashlarDark??sMat);
+  }else if (withSpiritWay && width >= 4.2) {
     const swW = width * 0.30;
     const ramp = new THREE.Mesh(new THREE.BoxGeometry(swW, 0.10, diagLen - 0.18), km.marbleWarm ?? rMat);
     ramp.position.set(0, midY - 0.01, midZ);
@@ -2121,6 +1739,7 @@ export function buildSongGrandTower({
   depth = 9.0,
   style = 'northern', // 'northern' | 'jiangnan'
   stairDirs = ['+z', '-z', '+x', '-x'],
+  guard = null,
   openSouthEntrance = false,
   roof: _unusedRoof,
   mats,
@@ -2195,6 +1814,23 @@ export function buildSongGrandTower({
         stepMat: km.bluestone,
         railMat: km.marbleLight,
       });
+    }
+  }
+
+  // Reserve each actual flight for pedestrians. The player can climb
+  // between the stone cheeks in either orientation, including the quays.
+  for(const stair of group.children){
+    const st=stair.userData.stairMeta;
+    if(!st)continue;
+    const angle=yaw+stair.rotation.y,cos=Math.cos(angle),sin=Math.sin(angle);
+    const along=(st.zStart+st.zEnd)*.5;
+    const ox=x+sin*along,oz=z+cos*along;
+    guard?.registerObstacle({x:ox,z:oz,yaw:angle,width:st.width+.64,depth:st.run+.28,
+      kind:'tower-steps',blocksRoad:false,ref:{userData:{hasPhysicalWalls:true}}});
+    for(const side of [-1,1]){
+      const across=side*(st.width*.5+.16);
+      colliders?.push({type:'obb',tag:'tower-rail',cx:ox+cos*across,cz:oz-sin*across,
+        cos,sin,hx:.16,hz:st.run*.5+.14,minY:y,maxY:y+plinthH+1.1});
     }
   }
 

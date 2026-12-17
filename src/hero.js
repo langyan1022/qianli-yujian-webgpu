@@ -1,5 +1,12 @@
 import * as THREE from 'three/webgpu';
 import { createSongGLTFLoader, downscaleMaterialTextures } from './gltf-loader-factory.js';
+import {modelBlocks} from './tsl/surface-blocks.js';
+import {supportsModelBlocks} from './tsl/webgpu-core.js';
+import { createHeroMotion } from './hero-motion.js';
+import { bindCapturedGaits } from './hero-walk.js';
+import { HD_HERO, LEGACY_HERO, heroTextures, bindHeroDetail } from './hero-detail.js';
+import { stitchSkin } from './hero-complexion.js';
+import {wadingBoots} from './world/field-wading.js';
 import {
   Fn,
   If,
@@ -1894,7 +1901,7 @@ function buildImmortalLegs(pelvisJoint, pelvisPos, pelvisYaw, materials) {
 // ============================================================================
 // 7. 3D 仙侠御剑谪仙总装与流风衣袂动力学（月白苍青水墨渐变仙袍 + 镂空云肩 + 飞仙流云披帛）
 // ============================================================================
-export function createHero() {
+export function createHero(quality = 'high', renderer, { portrait = false } = {}) {
   const player = new THREE.Group();
   player.name = 'sword-rider';
 
@@ -2589,7 +2596,7 @@ export function createHero() {
 
   const { ponytailJoint, hatGroup } = buildHeadAndImmortalHair(neckJoint, chestJoint, materials, dynamicShells, dynamicRibbons);
 
-  // GPU TSL 骨骼化步行/疾跑/轻功踏水/大氅飘动着色器 Uniforms（零 CPU 分配，WebGPU 原生满帧驱动 3A GLB 双足步跑！）
+  const boots=wadingBoots();
   const glbAnimUniforms = {
     uWalkPhase: uniform(0.0),
     uWalkAmp: uniform(0.0),
@@ -2621,6 +2628,10 @@ export function createHero() {
     bank: 0,
     pitch: 0,
     walkPhase: 0,
+    canGreet: false,
+    gestureActive: false,
+    gestureTime: 0,
+    gestureWeight: 0,
     walkAmp: 0,
     runBlend: 0,
     glideWeight: 0,
@@ -2630,6 +2641,7 @@ export function createHero() {
     glbMixer: null,
     glbBones: null,
     glbAnimUniforms,
+    boots,
     glbLoaded: false,
     glbHeadWorldY: 1.62,
     glbReadyPromise: Promise.resolve(false),
@@ -2646,13 +2658,14 @@ export function createHero() {
     if (!disableGlb) {
       const glbUrl = glbOverride && glbOverride !== '1'
         ? (glbOverride.endsWith('.glb') ? `./assets/${glbOverride}` : `./assets/hero-lixiaoyao-${glbOverride}.glb`)
-        : './assets/hero-lixiaoyao.glb?v=10';
+        : HD_HERO;
       const yawOverrideDeg = params.has('heroYaw') ? Number(params.get('heroYaw')) : null;
       const glbBaseYaw = Number.isFinite(yawOverrideDeg) ? THREE.MathUtils.degToRad(yawOverrideDeg) : Math.PI;
       const loader = createSongGLTFLoader();
+      if(glbUrl===HD_HERO && quality==='high' && supportsModelBlocks(renderer))modelBlocks(loader,'hero');
       player.userData.hero.glbReadyPromise = new Promise(resolve => {
-        loader.load(
-          glbUrl,
+        const loadModel = url => loader.load(
+          url,
           gltf => {
             const rootModel = gltf.scene || gltf.scenes?.[0];
             if (!rootModel) {
@@ -2844,10 +2857,17 @@ export function createHero() {
             const hasSkeleton = Object.keys(detectedBones).length > 0 || (gltf.animations && gltf.animations.length > 0);
 
             (async () => {
-              await downscaleMaterialTextures(rootModel, { mapMax: 1024, normMax: 512, ormMax: 512 });
+              await downscaleMaterialTextures(rootModel, heroTextures(quality));
+              const skin = meshesForUpgrade.find(m => m.isSkinnedMesh);
+              player.userData.hero.selectDetail = await bindHeroDetail(gltf, skin, quality);
+              if (skin) {
+                player.userData.hero.glbSkin = skin;
+                skin.layers.enable(30);
+              }
 
               for (const obj of meshesForUpgrade) {
-                // 434k 高模本体关闭投射阴影，改由下方 140 三角轻量化内嵌剪影代理投射人物实影（阴影三角面暴降 2700×！）
+                // Flight uses the capsule. On foot a separate draw range
+                // reuses the posed body, clothes and ponytail for the sun.
                 const geo = obj.geometry;
                 const triCount = geo?.index ? geo.index.count / 3 : (geo?.attributes?.position?.count || 0) / 3;
                 obj.castShadow = triCount < 12000;
@@ -2884,11 +2904,13 @@ export function createHero() {
                     side: THREE.FrontSide,
                     localPositionNode: localPosNode,
                   });
+                  if(obj.isSkinnedMesh)boots.dress(nodeMat);
                   nodeMat.needsUpdate = true;
                   return nodeMat;
                 });
                 obj.material = Array.isArray(obj.material) ? upgraded : upgraded[0];
               }
+              await stitchSkin(skin);
 
               // 自动旋转朝向、归一化身高至 1.78m 并严丝合缝立于青霜仙剑剑脊之上 (y = 0.044)
               inner.rotation.y = glbBaseYaw;
@@ -2934,12 +2956,16 @@ export function createHero() {
                   Jump: findClip(/^jump$|leap|air/i) || null,
                   SwordFlight: findClip(/sword|flight|fly/i) || null,
                 };
+                if (!portrait) bindCapturedGaits(player.userData.hero, named);
                 glbActions = {};
                 for (const [key, clip] of Object.entries(named)) {
                   if (!clip) continue;
                   const act = mixer.clipAction(clip);
                   act.enabled = true;
-                  act.setLoop(THREE.LoopRepeat, Infinity);
+                  if (key === 'Jump') {
+                    act.setLoop(THREE.LoopOnce, 1);
+                    act.clampWhenFinished = true;
+                  }
                   act.setEffectiveWeight(key === 'Idle' ? 1.0 : 0.0);
                   act.play();
                   glbActions[key] = act;
@@ -2951,8 +2977,10 @@ export function createHero() {
               // 适配 3A 御剑仙姿：略微拓宽青霜仙剑剑身宽度，令双靴稳踏剑脊零悬空！
               sword.scale.set(1.38, 1.05, 1.0);
               player.userData.hero.glbHolder = glbHolder;
+              player.userData.hero.shadowProxy = shadowProxy;
               player.userData.hero.glbMixer = mixer;
               player.userData.hero.glbActions = glbActions;
+              player.userData.hero.motion = glbActions ? createHeroMotion(skin,glbActions.Idle?.getClip()) : null;
               player.userData.hero.glbClipWeights = { Idle: 1, Walk: 0, Run: 0, Jump: 0, SwordFlight: 0 };
               player.userData.hero.activeClipName = glbActions ? 'Idle' : null;
               player.userData.hero.glbBones = Object.keys(detectedBones).length ? detectedBones : null;
@@ -2963,9 +2991,11 @@ export function createHero() {
           },
           undefined,
           () => {
-            resolve(false);
+            if (url === HD_HERO) loadModel(LEGACY_HERO);
+            else resolve(false);
           },
         );
+        loadModel(glbUrl);
       });
     }
   }
@@ -2974,7 +3004,7 @@ export function createHero() {
   return player;
 }
 
-export function updateHero(player, dt, time, state = {}) {
+export function updateHero(player, dt, time, state = {}, walkingShadows = false) {
   const hero = player.userData.hero;
   if (!hero) throw new Error('人物缺少 hero 动画状态');
 
@@ -2982,10 +3012,16 @@ export function updateHero(player, dt, time, state = {}) {
   const velY = state.player?.velocity?.[1] || 0;
   const boosting = Boolean(state.player?.boosting);
   const touringMode = state.touringMode || (hero.sword && !hero.sword.visible ? 'walk' : 'flight');
+  if (hero.glbSkin) hero.glbSkin.castShadow = walkingShadows && touringMode === 'walk';
+  if (dt === 0 && hero.motionMode === touringMode) return;
   const isWalk = touringMode === 'walk';
-  const isWalkJumping = isWalk && Math.abs(velY) > 1.15;
+  const isWalkJumping = isWalk && (state.player?.walkAirborne ?? (Math.abs(velY) > 1.15));
   const isWaterWalk = Boolean(state.waterWalking) && isWalk;
+  // On foot, the ground contact follows the boots every frame. Leaving the
+  // proxy in the cached sun map would show a second shadow at the old position.
+  if (hero.shadowProxy) hero.shadowProxy.visible = !isWalk;
   const isBoat = touringMode === 'boat';
+  const isCarriage = touringMode === 'carriage';
 
   const targetWind = clamp(speed / 34 + (boosting ? 0.26 : 0) + (isWaterWalk ? 0.28 : 0) + (isWalkJumping ? 0.32 : 0), 0, 1.35);
   const blend = dt > 0 ? 1 - Math.exp(-Math.max(0, dt) * 6.5) : 1;
@@ -3044,8 +3080,8 @@ export function updateHero(player, dt, time, state = {}) {
   const glideFloat = isWaterWalk ? (Math.sin(time * 3.8) * 0.024 + (boosting && speed > 4 ? 0.07 : 0)) : 0;
   // 标准骨骼 GLB 在 Blender 端已严格归一化靴底 z=0，落地偏移 -0.044 精确抵消剑脊 +0.044；静态旧模沿用原贴地偏移
   const footGroundOffset = hasSkeletalClips
-    ? (isWalk ? -0.044 : (isBoat ? -0.044 : 0))
-    : (isWalk ? -0.052 : (isBoat ? -0.044 : 0));
+    ? (isWalk || isBoat || isCarriage ? -0.044 : 0)
+    : (isWalk ? -0.052 : (isBoat || isCarriage ? -0.044 : 0));
   hero.rider.position.y = footGroundOffset + (hasSkeletalClips ? 0 : (breath * 0.004 + walkBob)) + glideFloat;
   hero.rider.rotation.z = hero.bank * (isWaterWalk ? 0.48 : 0.32)
     + (hasSkeletalClips ? 0 : (microSway * 0.006 + (isWalk && !isWaterWalk ? walkSin * (0.024 + runB * 0.022) * Math.min(1, hero.walkAmp) : 0)));
@@ -3054,7 +3090,7 @@ export function updateHero(player, dt, time, state = {}) {
     : (isWaterWalk
       ? (-0.06 - clamp(speed / 16, 0, 1) * 0.14 - (boosting ? 0.06 : 0))
       : (isWalk ? (-0.035 * Math.min(1, speed / 2.0) - runB * 0.165) : (isBoat ? -0.015 : -w * 0.078)));
-  hero.rider.rotation.x = walkLean;
+  hero.rider.rotation.x = isCarriage ? 0 : walkLean;
 
   if (hero.swordAura && hero.materials?.swordAura) {
     const auraStrength = clamp(0.05 + w * 0.14 + (boosting ? 0.14 : 0) + Math.sin(time * 5.2) * 0.02, 0.03, 0.36);
@@ -3082,9 +3118,13 @@ export function updateHero(player, dt, time, state = {}) {
       const targets = { Idle: 0, Walk: 0, Run: 0, Jump: 0, SwordFlight: 0 };
       if (touringMode === 'flight') {
         targets[acts.SwordFlight ? 'SwordFlight' : 'Idle'] = 1.0;
-      } else if (isBoat) {
+      } else if (isBoat || isCarriage) {
         targets.Idle = 1.0;
       } else if (isWalkJumping && acts.Jump) {
+        if (!hero.wasAirborne || hero.lastJumpId !== state.player?.walkJumpId) {
+          acts.Jump.reset().play();
+          hero.lastJumpId = state.player?.walkJumpId;
+        }
         targets.Jump = 1.0;
       } else if (isWaterWalk) {
         // 踏水凌波保持仙姿滑行，双足稳立莲光之上绝不迈步或混入奔跑动画！
@@ -3093,8 +3133,9 @@ export function updateHero(player, dt, time, state = {}) {
         const moveFactor = THREE.MathUtils.smoothstep(speed, 0.12, 0.65);
         targets.Idle = 1.0 - moveFactor;
         if (acts.Run && acts.Walk) {
-          targets.Run = moveFactor * runB;
-          targets.Walk = moveFactor * (1.0 - runB);
+          // Mixer 已对权重进行平滑。避免再次过滤导致加速时仍播慢走。
+          targets.Run = moveFactor * targetRunBlend;
+          targets.Walk = moveFactor * (1.0 - targetRunBlend);
         } else if (acts.Walk) {
           targets.Walk = moveFactor;
         } else {
@@ -3102,7 +3143,9 @@ export function updateHero(player, dt, time, state = {}) {
         }
       }
 
-      const clipLerp = dt > 0 ? (1 - Math.exp(-dt * 12.0)) : 1;
+      hero.wasAirborne = isWalkJumping;
+      const clipLerp = isCarriage || dt === 0 ? 1 : 1 - Math.exp(-dt * 12);
+      hero.motionMode = touringMode;
       let wSum = 0;
       for (const k of Object.keys(targets)) {
         if (!acts[k]) {
@@ -3125,19 +3168,40 @@ export function updateHero(player, dt, time, state = {}) {
           bestClip = k;
         }
       }
-      hero.activeClipName = bestClip;
-      if (acts.Walk) acts.Walk.timeScale = clamp(speed / 1.55, 0.60, 1.40);
-      if (acts.Run) acts.Run.timeScale = clamp(speed / 4.25, 0.72, 1.38);
+      hero.activeClipName = isCarriage ? 'Seated' : bestClip;
+      // 共用按实际位移推进的步相。换挡时左右脚仍保持同相，倒退时反向采样。
+      const p = state.player || {};
+      if (dt > 0 && movingWalk && !isWalkJumping && !isWaterWalk) {
+        const along = (p.velocity?.[0] || 0) * Math.sin(p.yaw || 0) - (p.velocity?.[2] || 0) * Math.cos(p.yaw || 0);
+        const walkStride = hero.captureStride ?? 1.65;
+        const runStride = hero.captureRunStride ?? 3.12;
+        // 起步时混有站姿，步幅较小。按当前真实混合权重推算每周期位移。
+        const stride = Math.max(.96, cw.Walk * walkStride + cw.Run * runStride);
+        const nextPhase = (hero.stridePhase ?? 0) + (along < 0 ? -1 : 1) * speed * dt / stride;
+        hero.stridePhase = nextPhase - Math.floor(nextPhase);
+      } else if (isWalk && !movingWalk && cw.Idle > .995) {
+        // 完全收步后回到最近的双腿交会相位，下一步从身下发力。
+        hero.stridePhase = (Math.round((hero.stridePhase ?? 0) * 2) % 2) * .5;
+      }
+      for (const action of [acts.Walk, acts.Run]) {
+        if (!action) continue;
+        const clip = action.getClip();
+        const begin = clip.tracks[0]?.times[0] ?? 0;
+        action.timeScale = 0;
+        action.time = begin + (hero.stridePhase ?? 0) * (clip.duration - begin);
+      }
       if (acts.SwordFlight) acts.SwordFlight.timeScale = clamp(0.85 + w * 0.85, 0.85, 2.20);
       if (acts.Idle) acts.Idle.timeScale = 1.0;
       if (acts.Jump) acts.Jump.timeScale = 1.0;
-      if (dt > 0) hero.glbMixer.update(dt);
+      hero.motion?.restore();
+      hero.glbMixer.update(dt);
 
       const baseYaw = isWalk
         ? (-hero.bank * 0.14)
         : (isBoat ? (0.10 - hero.bank * 0.08) : (0.12 - hero.bank * 0.10));
-      hero.glbHolder.rotation.y = THREE.MathUtils.lerp(hero.glbHolder.rotation.y, baseYaw, dt > 0 ? (1 - Math.exp(-dt * 10.0)) : 1);
+      hero.glbHolder.rotation.y = isCarriage ? 0 : THREE.MathUtils.lerp(hero.glbHolder.rotation.y, baseYaw, dt > 0 ? (1 - Math.exp(-dt * 10.0)) : 0);
       hero.glbHolder.position.y = 0.0;
+      hero.motion?.pose(player, dt, p, touringMode, isWalkJumping, isWaterWalk);
       return;
     }
 
@@ -3167,8 +3231,8 @@ export function updateHero(player, dt, time, state = {}) {
   hero.pelvisJoint.rotation.y = procWalkYaw;
   if (hero.legJoints && hero.legJoints.length >= 2) {
     const strideRad = walkSin * (0.46 + runB * 0.24) * hero.walkAmp;
-    hero.legJoints[0].rotation.x = strideRad;
-    hero.legJoints[1].rotation.x = -strideRad;
+    hero.legJoints[0].rotation.x = isCarriage ? 1.10 : strideRad;
+    hero.legJoints[1].rotation.x = isCarriage ? 1.10 : -strideRad;
   }
   hero.chestJoint.rotation.x = -0.042 - w * 0.060 - runB * 0.12 + breath * 0.011;
   hero.chestJoint.rotation.y = THREE.MathUtils.lerp(-0.22 + w * 0.038 - hero.bank * 0.14, -walkSin * (0.06 + runB * 0.06) * hero.walkAmp, hero.walkModeBlend);

@@ -1274,15 +1274,11 @@ export function buildGrandPassengerLouChuan(scaleOrOpts = 1, seedArg = 1) {
 // ============================================================================
 // C. 江南丝竹雕花画舫（专供「锦溪江南水城」、内湖与沿江游赏的中型弧壳画舫，长 ~13.8m）
 // ============================================================================
-export function buildJiangnanPleasureBarge(scaleOrOpts = 1, seedArg = 1) {
-  const scale = typeof scaleOrOpts === 'object' && scaleOrOpts !== null
-    ? (scaleOrOpts.scale ?? 1)
-    : (scaleOrOpts ?? 1);
-  const seed = typeof scaleOrOpts === 'object' && scaleOrOpts !== null
-    ? (scaleOrOpts.seed ?? seedArg ?? 1)
-    : (seedArg ?? 1);
-  const ship = new THREE.Group();
-  ship.name = 'jiangnan-pleasure-barge';
+// Two glazes, one hull. Only the passengers and the ship transform vary
+// between launches. Never clone the animated group or its callbacks.
+const bargeHulls = [];
+function bargeHull(glaze) {
+  if (bargeHulls[glaze]) return bargeHulls[glaze];
   const items = [];
 
   const evalStation = pushLoftedSongHullItems(items, {
@@ -1312,7 +1308,7 @@ export function buildJiangnanPleasureBarge(scaleOrOpts = 1, seedArg = 1) {
   });
   pushSongCurvedCabinRoof(
     items, 0, deckY + 1.74, -0.2, 3.45, 7.6, 0.68,
-    'celadonRoof', seed % 2 === 0 ? 0x34525a : 0x3b484f,
+    'celadonRoof', glaze === 0 ? 0x34525a : 0x3b484f,
   );
   // 船头敞轩卷棚小茶台与双红灯笼
   for (const sx of [-0.95, 0.95]) {
@@ -1321,7 +1317,29 @@ export function buildJiangnanPleasureBarge(scaleOrOpts = 1, seedArg = 1) {
   }
   pushArchedBambooCanopy(items, 0, deckY + 1.52, 3.85, 2.25, 0.34, 1.85, 4);
 
-  assembleShipBuckets(ship, items, getShipMaterialMap());
+  const parts = assembleShipBuckets(new THREE.Group(), items, getShipMaterialMap());
+  const previous = bargeHulls[1 - glaze];
+  if (previous) {
+    for (const part of parts) {
+      if (part.name === 'song-ship-part-celadonRoof') continue;
+      const shared = previous.parts.find(p => p.name === part.name);
+      if (shared) part.geometry = shared.geometry;
+    }
+  }
+  return bargeHulls[glaze] = {deckY, parts};
+}
+
+export function buildJiangnanPleasureBarge(scaleOrOpts = 1, seedArg = 1) {
+  const scale = typeof scaleOrOpts === 'object' && scaleOrOpts !== null
+    ? (scaleOrOpts.scale ?? 1)
+    : (scaleOrOpts ?? 1);
+  const seed = typeof scaleOrOpts === 'object' && scaleOrOpts !== null
+    ? (scaleOrOpts.seed ?? seedArg ?? 1)
+    : (seedArg ?? 1);
+  const ship = new THREE.Group();
+  ship.name = 'jiangnan-pleasure-barge';
+  const {deckY, parts} = bargeHull(seed % 2 === 0 ? 0 : 1);
+  for (const part of parts) ship.add(part.clone(false));
 
   const crewGroup = new THREE.Group();
   crewGroup.name = 'boat-crew';

@@ -1,7 +1,9 @@
 import * as THREE from 'three/webgpu';
+import { registerWalkablePatch } from './walkable-surfaces.js';
 import { uniform } from 'three/tsl';
+import { orchardTree } from './world/orchard-tree.js';
+import { orchardMaterials } from './tsl/orchard-node.js';
 import {
-  createVignetteCanopyTSLMaterial,
   createTavernBannerTSLMaterial,
   createVignetteCritterTSLMaterial,
 } from './tsl/crowd-fauna-node.js';
@@ -69,281 +71,6 @@ function createTavernBannerGeometry() {
   return geom;
 }
 
-function createPeachBlossomClusterGeometry() {
-  // 宋院体《桃花春禽》点叶簇花法：24 朵五瓣粉红碗状桃花 + 绛红花心 + 10 芽嫩绿桃叶 + 细乌木花枝，彻底告别光滑粉圆球！
-  const positions = [], colors = [], indices = [];
-  const up = new THREE.Vector3(0, 1, 0);
-  const tmpN = new THREE.Vector3();
-  const tmpU = new THREE.Vector3();
-  const tmpV = new THREE.Vector3();
-
-  // 内部细枝骨架（防近看空洞）
-  const addTwig = (x0, y0, z0, x1, y1, z1, r = 0.028) => {
-    const b = positions.length / 3;
-    positions.push(
-      x0 - r, y0, z0, x0 + r, y0, z0,
-      x1 - r * 0.65, y1, z1, x1 + r * 0.65, y1, z1,
-    );
-    for (let k = 0; k < 4; k++) colors.push(0.27, 0.19, 0.15);
-    indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
-  };
-  addTwig(-0.55, -0.18, -0.15, 0.58, 0.26, 0.18);
-  addTwig(-0.22, -0.22, 0.52, 0.28, 0.34, -0.48);
-  addTwig(0.0, -0.32, 0.0, 0.08, 0.52, 0.05);
-
-  // 单朵五瓣碗状山桃花（绛红花萼心 -> 胭脂绯粉花瓣腹 -> 素粉花尖 + 鹅黄花蕊）
-  const addBlossom = (cx, cy, cz, dirX, dirY, dirZ, radius, rotOffset, toneShift) => {
-    tmpN.set(dirX, dirY, dirZ).normalize();
-    if (Math.abs(tmpN.y) > 0.92) tmpU.set(1, 0, 0).cross(tmpN).normalize();
-    else tmpU.copy(up).cross(tmpN).normalize();
-    tmpV.copy(tmpN).cross(tmpU).normalize();
-
-    const heartRGB = [0.74, 0.21 + toneShift * 0.06, 0.31 + toneShift * 0.05];
-    const midRGB = [0.95, 0.58 + toneShift * 0.14, 0.65 + toneShift * 0.12];
-    const tipRGB = [0.99, 0.83 + toneShift * 0.08, 0.86 + toneShift * 0.07];
-
-    for (let p = 0; p < 5; p++) {
-      const a = rotOffset + (p / 5) * TAU;
-      const ca = Math.cos(a), sa = Math.sin(a);
-      const radX = tmpU.x * ca + tmpV.x * sa;
-      const radY = tmpU.y * ca + tmpV.y * sa;
-      const radZ = tmpU.z * ca + tmpV.z * sa;
-      const sideX = -tmpU.x * sa + tmpV.x * ca;
-      const sideY = -tmpU.y * sa + tmpV.y * ca;
-      const sideZ = -tmpU.z * sa + tmpV.z * ca;
-
-      const w = radius * 0.36;
-      const midL = radius * 0.58;
-      const cupMid = radius * 0.12;
-      const cupTip = radius * 0.24;
-      const b = positions.length / 3;
-      positions.push(
-        cx, cy, cz,
-        cx + radX * midL - sideX * w + tmpN.x * cupMid,
-        cy + radY * midL - sideY * w + tmpN.y * cupMid,
-        cz + radZ * midL - sideZ * w + tmpN.z * cupMid,
-        cx + radX * midL + sideX * w + tmpN.x * cupMid,
-        cy + radY * midL + sideY * w + tmpN.y * cupMid,
-        cz + radZ * midL + sideZ * w + tmpN.z * cupMid,
-        cx + radX * radius + tmpN.x * cupTip,
-        cy + radY * radius + tmpN.y * cupTip,
-        cz + radZ * radius + tmpN.z * cupTip,
-      );
-      colors.push(...heartRGB, ...midRGB, ...midRGB, ...tipRGB);
-      indices.push(b, b + 1, b + 3, b, b + 3, b + 2);
-    }
-
-    // 中央鹅黄花蕊点
-    const sb = positions.length / 3;
-    const sr = radius * 0.14;
-    const lift = radius * 0.16;
-    positions.push(
-      cx + tmpN.x * lift + tmpU.x * sr, cy + tmpN.y * lift + tmpU.y * sr, cz + tmpN.z * lift + tmpU.z * sr,
-      cx + tmpN.x * lift - tmpU.x * sr * 0.6 + tmpV.x * sr, cy + tmpN.y * lift - tmpU.y * sr * 0.6 + tmpV.y * sr, cz + tmpN.z * lift - tmpU.z * sr * 0.6 + tmpV.z * sr,
-      cx + tmpN.x * lift - tmpU.x * sr * 0.6 - tmpV.x * sr, cy + tmpN.y * lift - tmpU.y * sr * 0.6 - tmpV.y * sr, cz + tmpN.z * lift - tmpU.z * sr * 0.6 - tmpV.z * sr,
-    );
-    for (let k = 0; k < 3; k++) colors.push(0.95, 0.80, 0.30);
-    indices.push(sb, sb + 1, sb + 2);
-  };
-
-  // 用黄金螺旋在扁球云冠表面疏密有致地排布 24 朵山桃花（外大内小，朝向各异）
-  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-  for (let i = 0; i < 24; i++) {
-    const t = (i + 0.5) / 24;
-    const ny = 1 - 1.58 * t; // y ∈ [-0.58, +0.97]，底部略收，顶部舒展
-    const ringR = Math.sqrt(Math.max(0.05, 1 - ny * ny));
-    const theta = i * goldenAngle;
-    const shell = 0.68 + 0.34 * hash(i, 7);
-    const px = Math.cos(theta) * ringR * shell;
-    const py = ny * (0.76 + 0.24 * hash(i, 11));
-    const pz = Math.sin(theta) * ringR * shell;
-    const flRadius = 0.25 + 0.11 * hash(i, 19);
-    addBlossom(
-      px, py, pz,
-      px + (hash(i, 23) - 0.5) * 0.35,
-      Math.max(0.15, py + 0.45),
-      pz + (hash(i, 29) - 0.5) * 0.35,
-      flRadius,
-      hash(i, 31) * TAU,
-      hash(i, 37),
-    );
-  }
-
-  // 穿插 10 片新绿柳叶形春桃嫩叶芽（桃红柳绿相映成趣）
-  for (let l = 0; l < 10; l++) {
-    const a = (l / 10) * TAU + 0.27;
-    const r = 0.62 + 0.28 * hash(l, 43);
-    const lx = Math.cos(a) * r;
-    const ly = -0.18 + 0.72 * hash(l, 47);
-    const lz = Math.sin(a) * r;
-    const outX = Math.cos(a + 0.2), outZ = Math.sin(a + 0.2);
-    const sideX = -outZ * 0.065, sideZ = outX * 0.065;
-    const len = 0.28 + 0.08 * hash(l, 53);
-    const b = positions.length / 3;
-    positions.push(
-      lx, ly, lz,
-      lx + outX * len * 0.48 - sideX, ly + 0.07, lz + outZ * len * 0.48 - sideZ,
-      lx + outX * len * 0.48 + sideX, ly + 0.07, lz + outZ * len * 0.48 + sideZ,
-      lx + outX * len, ly - 0.03, lz + outZ * len,
-    );
-    colors.push(
-      0.34, 0.54, 0.26,
-      0.46, 0.69, 0.35,
-      0.46, 0.69, 0.35,
-      0.58, 0.79, 0.42,
-    );
-    indices.push(b, b + 1, b + 3, b, b + 3, b + 2);
-  }
-
-  const geom = new THREE.BufferGeometry();
-  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geom.setIndex(indices);
-  geom.computeVertexNormals();
-  return geom;
-}
-
-function createSophoraCanopyClusterGeometry() {
-  // 村口百年国槐疏朗羽状复叶翠冠（0 球体团块！26 簇横斜枝梢 × 7~9 枚尖卵形羽状复叶 + 14 串垂挂素白淡黄槐花穗，见枝见叶、通透自然）
-  const positions = [];
-  const colors = [];
-  const indices = [];
-  const cDeep = new THREE.Color(0x1f452d);
-  const cMid = new THREE.Color(0x366942);
-  const cTip = new THREE.Color(0x619658);
-  const cBaseTmp = new THREE.Color();
-  const cTipTmp = new THREE.Color();
-  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-
-  const pushLeaflet = (ox, oy, oz, dx, dy, dz, sx, sy, sz, len, halfW, shade01) => {
-    cBaseTmp.copy(cDeep).lerp(cMid, shade01 * 0.72);
-    cTipTmp.copy(cMid).lerp(cTip, 0.35 + shade01 * 0.65);
-    const v0 = positions.length / 3;
-    positions.push(
-      ox, oy, oz,
-      ox + dx * len * 0.44 - sx * halfW, oy + dy * len * 0.44 - sy * halfW + 0.014, oz + dz * len * 0.44 - sz * halfW,
-      ox + dx * len * 0.44 + sx * halfW, oy + dy * len * 0.44 + sy * halfW + 0.014, oz + dz * len * 0.44 + sz * halfW,
-      ox + dx * len * 0.82 - sx * halfW * 0.52, oy + dy * len * 0.82 - 0.008, oz + dz * len * 0.82 - sz * halfW * 0.52,
-      ox + dx * len * 0.82 + sx * halfW * 0.52, oy + dy * len * 0.82 - 0.008, oz + dz * len * 0.82 + sz * halfW * 0.52,
-      ox + dx * len, oy + dy * len - 0.024, oz + dz * len,
-    );
-    colors.push(
-      cBaseTmp.r, cBaseTmp.g, cBaseTmp.b,
-      cBaseTmp.r * 1.05, cBaseTmp.g * 1.05, cBaseTmp.b * 1.04,
-      cBaseTmp.r * 1.05, cBaseTmp.g * 1.05, cBaseTmp.b * 1.04,
-      cTipTmp.r * 0.96, cTipTmp.g * 0.96, cTipTmp.b * 0.95,
-      cTipTmp.r * 0.96, cTipTmp.g * 0.96, cTipTmp.b * 0.95,
-      cTipTmp.r, cTipTmp.g, cTipTmp.b,
-    );
-    indices.push(
-      v0, v0 + 1, v0 + 2,
-      v0 + 1, v0 + 3, v0 + 4,
-      v0 + 1, v0 + 4, v0 + 2,
-      v0 + 3, v0 + 5, v0 + 4,
-    );
-  };
-
-  for (let i = 0; i < 28; i++) {
-    const t = (i + 0.5) / 28;
-    const ny = 0.92 - 1.52 * t;
-    const ringR = Math.sqrt(Math.max(0.08, 1 - ny * ny * 0.85));
-    const theta = i * goldenAngle;
-    const rad = 0.62 + 0.42 * hash(i, 13);
-    const hx = Math.cos(theta) * ringR * rad * 1.24;
-    const hy = ny * 0.64 + 0.10;
-    const hz = Math.sin(theta) * ringR * rad * 1.24;
-    const shade = THREE.MathUtils.clamp((ny + 0.68) / 1.62, 0.06, 1.0);
-
-    // 每个复叶冠簇由 5 支放射羽状复叶小枝组成，每支对生 5 枚卵尖小叶 + 1 枚顶生叶
-    for (let s = 0; s < 5; s++) {
-      const sa = theta + (s / 5) * TAU + hash(i * 7 + s, 19) * 0.45;
-      const pitch = 0.24 - 0.36 * (s % 2) + (ny * 0.16);
-      const ca = Math.cos(sa), sn = Math.sin(sa);
-      const cp = Math.cos(pitch), sp = Math.sin(pitch);
-      const axisX = ca * cp, axisY = sp, axisZ = sn * cp;
-      const latX = -sn, latZ = ca;
-      const rachisLen = 0.46 + 0.16 * hash(i + s, 23);
-
-      for (const pairU of [0.28, 0.62]) {
-        const px = hx + axisX * rachisLen * pairU;
-        const py = hy + axisY * rachisLen * pairU;
-        const pz = hz + axisZ * rachisLen * pairU;
-        for (const side of [-1, 1]) {
-          const lx = axisX * 0.52 + latX * side * 0.84;
-          const ly = axisY * 0.35 - 0.12;
-          const lz = axisZ * 0.52 + latZ * side * 0.84;
-          const inv = 1 / Math.hypot(lx, ly, lz);
-          pushLeaflet(
-            px, py, pz,
-            lx * inv, ly * inv, lz * inv,
-            axisX * side * 0.82, 0.18, axisZ * side * 0.82,
-            0.26 + 0.06 * hash(s, i),
-            0.095,
-            shade,
-          );
-        }
-      }
-      // 羽状复叶顶生小叶
-      pushLeaflet(
-        hx + axisX * rachisLen * 0.86,
-        hy + axisY * rachisLen * 0.86,
-        hz + axisZ * rachisLen * 0.86,
-        axisX, axisY - 0.14, axisZ,
-        latX, 0.12, latZ,
-        0.29,
-        0.105,
-        Math.min(1, shade + 0.10),
-      );
-    }
-  }
-
-  // 14 串垂挂素白淡黄国槐圆锥花序穗（由多层小蝶形花瓣十字簇成，告别生硬倒圆锥）
-  for (let f = 0; f < 14; f++) {
-    const a = (f / 14) * TAU + 0.31;
-    const r = 0.72 + 0.34 * hash(f, 29);
-    const fx = Math.cos(a) * r;
-    const fy = -0.06 + 0.44 * hash(f, 31);
-    const fz = Math.sin(a) * r;
-    for (let tier = 0; tier < 4; tier++) {
-      const ty = fy - tier * 0.068;
-      const tr = (4 - tier) * 0.022 + 0.016;
-      for (let p = 0; p < 3; p++) {
-        const pa = a + tier * 0.9 + (p / 3) * Math.PI;
-        const ca = Math.cos(pa) * tr, sa = Math.sin(pa) * tr;
-        const v0 = positions.length / 3;
-        positions.push(
-          fx - ca, ty + 0.028, fz - sa,
-          fx + ca, ty + 0.028, fz + sa,
-          fx + ca * 0.45, ty - 0.036, fz + sa * 0.45,
-          fx - ca * 0.45, ty - 0.036, fz - sa * 0.45,
-        );
-        const warm = 0.92 + tier * 0.018;
-        for (let k = 0; k < 4; k++) {
-          colors.push(warm, warm * 0.99, 0.78 + tier * 0.03);
-        }
-        indices.push(v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3);
-      }
-    }
-  }
-
-  const geom = new THREE.BufferGeometry();
-  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geom.setIndex(indices);
-  geom.computeVertexNormals();
-  const nrm = geom.attributes.normal;
-  const vTmp = new THREE.Vector3();
-  const up = new THREE.Vector3(0, 1, 0);
-  for (let i = 0; i < nrm.count; i++) {
-    vTmp.fromBufferAttribute(nrm, i);
-    if (vTmp.y < 0) vTmp.negate();
-    vTmp.lerp(up, 0.42).normalize();
-    nrm.setXYZ(i, vTmp.x, vTmp.y, vTmp.z);
-  }
-  const nonIdx = geom.toNonIndexed();
-  geom.dispose();
-  return nonIdx;
-}
 
 function createChickenGeometry() {
   // 农家啄米芦花鸡/红冠公鸡轻量雕塑（身体 + 翘尾 + 曲颈 + 朱冠）
@@ -464,6 +191,7 @@ function buildSwimmingGooseMesh(_whiteMat, _billMat, _palmMat, scale = 1) {
 // 主入口：createSongVignettes — 全卷十大北宋风物小景系统
 // ============================================================================
 export function createSongVignettes({
+  settleAnimal,
   root,
   mats,
   plains = [],
@@ -569,7 +297,7 @@ export function createSongVignettes({
   };
 
   // 古画矿物颜料材质（合并进 root，零额外 Draw Call）
-  const barkMat = new THREE.MeshStandardMaterial({ color: 0x4a382c, roughness: 0.93 });
+  const sophora = orchardTree('sophora');
   const jarClayMat = new THREE.MeshStandardMaterial({ color: 0x6e4736, roughness: 0.82 });
   const jarSealMat = new THREE.MeshStandardMaterial({ color: 0xa63c32, roughness: 0.88 });
   const grainGoldMat = new THREE.MeshStandardMaterial({ color: 0xd4ad52, roughness: 0.92 });
@@ -592,39 +320,8 @@ export function createSongVignettes({
   const addPeachBlossomTree = (x, z, scale = 1, seed = 1) => {
     const gy = groundAt(x, z);
     if (gy < 0.88 || isNearBuilding(x, z, 3.6) || isNearRoad(x, z, 2.2)) return false;
-    const leanX = (hash(seed, 1) - 0.5) * 0.42 * scale;
-    const leanZ = (hash(seed, 2) - 0.5) * 0.42 * scale;
-    const trunkTop = [x + leanX, gy + 1.85 * scale, z + leanZ];
-    beam(root, [x, gy - 0.08, z], trunkTop, 0.115 * scale, barkMat, 6);
-
-    // 三至四条斜逸虬枝 + 层叠点叶簇花团
-    const boughCount = 4;
-    for (let b = 0; b < boughCount; b++) {
-      const bYaw = (b / boughCount) * TAU + hash(seed, b + 5) * 0.8;
-      const reach = (0.95 + hash(seed, b + 11) * 0.55) * scale;
-      const tipX = trunkTop[0] + Math.cos(bYaw) * reach;
-      const tipY = trunkTop[1] + (0.65 + hash(seed, b + 17) * 0.48) * scale;
-      const tipZ = trunkTop[2] + Math.sin(bYaw) * reach;
-      beam(root, trunkTop, [tipX, tipY, tipZ], 0.058 * scale, barkMat, 5);
-
-      const hex = PEACH_TONES[(Math.abs(Math.round(seed)) + b) % PEACH_TONES.length];
-      peachBlossomPlacements.push([
-        tipX, tipY + 0.14 * scale, tipZ,
-        (0.82 + hash(seed, b + 23) * 0.28) * scale,
-        (0.56 + hash(seed, b + 29) * 0.18) * scale,
-        bYaw, hex,
-      ]);
-      // 副花簇烘托宋画云霞感
-      peachBlossomPlacements.push([
-        (trunkTop[0] + tipX) * 0.5, tipY - 0.10 * scale, (trunkTop[2] + tipZ) * 0.5,
-        0.64 * scale, 0.46 * scale, bYaw + 1.1,
-        PEACH_TONES[(Math.abs(Math.round(seed)) + b + 1) % PEACH_TONES.length],
-      ]);
-    }
-    peachBlossomPlacements.push([
-      trunkTop[0], trunkTop[1] + 0.92 * scale, trunkTop[2],
-      0.94 * scale, 0.62 * scale, seed, PEACH_TONES[Math.abs(Math.round(seed)) % PEACH_TONES.length],
-    ]);
+    peachBlossomPlacements.push([x, gy-.025, z, 3.45*scale, hash(seed, 5)*TAU,
+      PEACH_TONES[Math.abs(Math.round(seed)) % PEACH_TONES.length]]);
 
     // 树下落英缤纷花瓣点缀
     for (let p = 0; p < 7; p++) {
@@ -632,7 +329,7 @@ export function createSongVignettes({
       const pr = (0.45 + hash(seed + p, 47) * 1.85) * scale;
       const px = x + Math.cos(pa) * pr, pz = z + Math.sin(pa) * pr;
       const py = groundAt(px, pz);
-      if (py > 0.75) fallenPetalPlacements.push([px, py + 0.03, pz, 0.16 + hash(p, seed) * 0.12, pa]);
+      if (py > 0.75) fallenPetalPlacements.push([px, py + 0.014, pz, .016 + hash(p, seed) * .012, pa]);
     }
     return true;
   };
@@ -651,6 +348,7 @@ export function createSongVignettes({
     const timber = mats.timber ?? mats.wood;
     // 敞轩茅草茶酒棚（四柱竹木梁架 + 厚黄茅草顶 + 酒柜酒坛 + 户外茶桌歇脚客）
     box(stall, [3.6, 0.18, 3.0], [0, 0.09, 0], mats.rock);
+    registerWalkablePatch(stall,3.6,3,()=>.18);
     for (const px of [-1.52, 1.52]) for (const pz of [-1.22, 1.22]) {
       beam(stall, [px, 0.15, pz], [px, 2.28, pz], 0.078, timber, 6);
     }
@@ -739,7 +437,8 @@ export function createSongVignettes({
     // 架旁散群啄米农家芦花鸡/公鸡
     for (let c = 0; c < 4; c++) {
       const ca = hash(seed + c, 19) * TAU;
-      const cr = 1.15 + hash(seed + c, 23) * 1.45;
+      // Leave the ground under the drying trays clear.
+      const cr = 2.64 + hash(seed + c, 23) * 1.12;
       const cx = x + Math.cos(ca) * cr, cz = z + Math.sin(ca) * cr;
       const cy = groundAt(cx, cz);
       if (cy > 0.85) chickenPlacements.push([cx, cy, cz, 0.88 + (c % 2) * 0.18, ca + 1.2, c]);
@@ -1379,60 +1078,30 @@ export function createSongVignettes({
     const gy = groundAt(tx, tz);
     const s = scale;
 
-    // 1. 八角青石围树古坛（深扎入地杜绝悬空）
-    const curb = new THREE.Mesh(new THREE.CylinderGeometry(1.58 * s, 1.72 * s, 0.56, 8), mats.rock);
-    curb.position.set(tx, gy + 0.12, tz);
-    root.add(curb);
-    const soilMound = new THREE.Mesh(new THREE.CylinderGeometry(1.38 * s, 1.50 * s, 0.22, 8), mats.mudWall ?? mats.sand);
-    soilMound.position.set(tx, gy + 0.30, tz);
-    root.add(soilMound);
-
-    // 2. 盘根错节粗壮古槐主干 + 五道抓地板根 + 五大虬曲主枝 + 副枝
-    const crownBase = [tx + 0.14 * s, gy + 3.45 * s, tz - 0.10 * s];
-    beam(root, [tx, gy - 0.15, tz], crownBase, 0.44 * s, barkMat, 8);
-    for (let r = 0; r < 5; r++) {
-      const ra = (r / 5) * TAU + seed * 0.4;
-      beam(
-        root,
-        [tx + Math.cos(ra) * 1.18 * s, gy + 0.18, tz + Math.sin(ra) * 1.18 * s],
-        [tx + Math.cos(ra) * 0.28 * s, gy + 1.35 * s, tz + Math.sin(ra) * 0.28 * s],
-        0.16 * s,
-        barkMat,
-        6,
-      );
+    // A shallow earthen bed with separate weathered stones. Roots meet the soil,
+    // and each votive hangs from the same fork as the visible geometry.
+    const soil = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 6), mats.mudWall ?? mats.sand);
+    soil.position.set(tx, gy-.095, tz);
+    soil.scale.set(1.38*s,.28,1.38*s);
+    root.add(soil);
+    for (let i=0; i<17; i++) {
+      const a = i * TAU/17 + seed;
+      const px = tx + Math.cos(a)*1.43*s, pz = tz + Math.sin(a)*1.43*s;
+      const stone = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 0), i%3 ? mats.rock : mats.slate);
+      stone.scale.set((.32+.09*hash(i,seed))*s,.19+hash(i,seed+3)*.125,.25*s);
+      stone.position.set(px,groundAt(px,pz)+.056,pz);
+      stone.rotation.set(.21*hash(i,19),Math.PI*.5-a,.34*hash(i+19,seed));
+      root.add(stone);
     }
-
-    const boughCount = 5;
-    for (let b = 0; b < boughCount; b++) {
-      const ba = (b / boughCount) * TAU + hash(seed, b + 3) * 0.55;
-      const reach = (2.35 + hash(seed, b + 7) * 0.85) * s;
-      const midPt = [
-        crownBase[0] + Math.cos(ba) * reach * 0.52,
-        crownBase[1] + (1.05 + hash(seed, b + 11) * 0.45) * s,
-        crownBase[2] + Math.sin(ba) * reach * 0.52,
-      ];
-      const tipPt = [
-        crownBase[0] + Math.cos(ba) * reach,
-        crownBase[1] + (1.85 + hash(seed, b + 13) * 0.65) * s,
-        crownBase[2] + Math.sin(ba) * reach,
-      ];
-      beam(root, crownBase, midPt, 0.22 * s, barkMat, 7);
-      beam(root, midPt, tipPt, 0.13 * s, barkMat, 6);
-
-      // 主枝浓荫槐冠团 + 外围垂枝冠团
-      sophoraCanopyPlacements.push([tipPt[0], tipPt[1] + 0.42 * s, tipPt[2], 1.65 * s, 1.18 * s, ba]);
-      sophoraCanopyPlacements.push([midPt[0], midPt[1] + 0.68 * s, midPt[2], 1.48 * s, 1.05 * s, ba + 1.2]);
-
-      // 低垂虬枝悬挂村社祈福红绸带
-      if (b < 2) {
-        const ribbon = new THREE.Mesh(new THREE.PlaneGeometry(0.11, 0.92 * s), prayerRibbonMat);
-        ribbon.position.set(midPt[0], midPt[1] - 0.48 * s, midPt[2]);
-        ribbon.rotation.y = ba;
-        root.add(ribbon);
-      }
+    const angle = hash(seed,19)*TAU, height = 6.45*s;
+    sophoraCanopyPlacements.push([tx, gy+.047, tz, height, angle, 0xc5d4b7]);
+    for (const point of sophora.prayers) {
+      const ribbon = new THREE.Mesh(new THREE.PlaneGeometry(.085,.92*s), prayerRibbonMat);
+      ribbon.position.fromArray(point).multiplyScalar(height).applyAxisAngle(new THREE.Vector3(0,1,0),angle);
+      ribbon.position.add(new THREE.Vector3(tx, gy+.047-.46*s, tz));
+      ribbon.rotation.set(-.08,angle*.81,.071);
+      root.add(ribbon);
     }
-    // 顶部浑厚伞盖主冠
-    sophoraCanopyPlacements.push([crownBase[0], crownBase[1] + 2.55 * s, crownBase[2], 2.25 * s, 1.42 * s, seed]);
 
     // 3. 古槐树下石桌对弈老者 + 看家大黄狗 + 飞舞彩蝶
     if (withElders) {
@@ -1646,7 +1315,7 @@ export function createSongVignettes({
       const gy = groundAt(gx, gz);
       if (gy > 0.9 && gy < 28 && !isNearBuilding(gx, gz, 3.5) && !isNearRoad(gx, gz, 2.0)) {
         const kid = i === count - 1;
-        goatPlacements.push([gx, gy, gz, kid ? 0.68 : 0.94 + (i % 2) * 0.10, hash(seed + i, 19) * TAU]);
+        goatPlacements.push([gx, gy, gz, kid ? 0.68 : 0.94 + (i % 2) * 0.10, hash(seed + i, 19) * TAU, (i+seed)%3]);
       }
     }
   };
@@ -1962,33 +1631,31 @@ export function createSongVignettes({
   const yAxis = new THREE.Vector3(0, 1, 0);
   const tmpColor = new THREE.Color();
 
-  // (1) 宋院体点叶簇花春桃树冠与生灵动作 TSL 材质
-  const createVignetteCanopyMat = (ampX = 0.045, ampZ = 0.035, freq = 1.35) =>
-    createVignetteCanopyTSLMaterial(vignetteTime, ampX, ampZ, freq);
 
   const createUnifiedCritterMat = (modeCode) =>
     createVignetteCritterTSLMaterial(vignetteTime, modeCode);
 
-  if (peachBlossomPlacements.length > 0) {
-    const blossomGeom = createPeachBlossomClusterGeometry();
-    const blossomMat = createVignetteCanopyMat(0.045, 0.035, 1.35);
-    const inst = new THREE.InstancedMesh(blossomGeom, blossomMat, peachBlossomPlacements.length);
-    inst.name = 'song-peach-blossoms';
-    inst.castShadow = true;
-    inst.receiveShadow = true;
-    peachBlossomPlacements.forEach(([x, y, z, rxz, ry, yaw, hex], i) => {
-      pos.set(x, y, z);
-      quat.setFromAxisAngle(yAxis, yaw);
-      scl.set(rxz, ry, rxz);
-      dummy.compose(pos, quat, scl);
-      inst.setMatrixAt(i, dummy);
-      inst.setColorAt(i, tmpColor.setHex(hex));
-    });
-    inst.instanceMatrix.needsUpdate = true;
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    inst.computeBoundingSphere();
-    root.add(inst);
+  function plantTrees(list, tree, stemName, foliageName) {
+    if (!list.length) return;
+    const { bark, crown } = orchardMaterials();
+    for (const [geometry, mat, name] of [[tree.trunk,bark,stemName],[tree.crown,crown,foliageName]]) {
+      const inst = new THREE.InstancedMesh(geometry, mat, list.length);
+      inst.name = name;
+      inst.castShadow = true;
+      inst.receiveShadow = true;
+      list.forEach(([x, y, z, height, angle, color], i) => {
+        pos.set(x,y,z);
+        quat.setFromAxisAngle(yAxis, angle);
+        scl.setScalar(height);
+        inst.setMatrixAt(i, dummy.compose(pos, quat, scl));
+        if (mat === crown) inst.setColorAt(i, tmpColor.setHex(color));
+      });
+      inst.computeBoundingSphere();
+      root.add(inst);
+    }
   }
+  plantTrees(peachBlossomPlacements, orchardTree('peach'), 'peach-grove-trunks-bank', 'song-peach-blossoms');
+  plantTrees(sophoraCanopyPlacements, sophora, 'sophora-trunks', 'song-sophora-canopies');
 
   // (2) 树下落英花瓣 InstancedMesh
   if (fallenPetalPlacements.length > 0) {
@@ -2044,6 +1711,14 @@ export function createSongVignettes({
   }
 
   // (6) 农家篱落啄米鸡群 InstancedMesh（统一轻量生灵着色器）
+  if(settleAnimal){
+    for(const [kind,list] of [['chicken',chickenPlacements],['dog',dogPlacements],['cat',catPlacements],['goat',goatPlacements]]){
+      for(const p of list){
+        const site=settleAnimal(kind,p[0],p[1],p[2]);
+        if(site){p[0]=site.x;p[1]=site.y;p[2]=site.z;}
+      }
+    }
+  }
   if (chickenPlacements.length > 0) {
     const chkGeom = createChickenGeometry();
     const chkMat = createUnifiedCritterMat(0);
@@ -2066,40 +1741,24 @@ export function createSongVignettes({
     root.add(inst);
   }
 
-  // (7) 村口百年大槐树翠盖槐花树冠 InstancedMesh（与桃花树冠共享同一着色器）
-  if (sophoraCanopyPlacements.length > 0) {
-    const sophoraGeom = createSophoraCanopyClusterGeometry();
-    const sophoraMat = createVignetteCanopyMat(0.055, 0.042, 1.15);
-    const inst = new THREE.InstancedMesh(sophoraGeom, sophoraMat, sophoraCanopyPlacements.length);
-    inst.name = 'song-sophora-canopies';
-    inst.castShadow = true;
-    inst.receiveShadow = true;
-    sophoraCanopyPlacements.forEach(([x, y, z, rxz, ry, yaw], i) => {
-      pos.set(x, y, z);
-      quat.setFromAxisAngle(yAxis, yaw);
-      scl.set(rxz, ry, rxz);
-      dummy.compose(pos, quat, scl);
-      inst.setMatrixAt(i, dummy);
-      inst.setColorAt(i, tmpColor.setHex(0xffffff));
-    });
-    inst.instanceMatrix.needsUpdate = true;
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    inst.computeBoundingSphere();
-    root.add(inst);
-  }
 
   // (8) 宋画百兽翎毛草虫生灵 InstancedMesh 合批（统一轻量生灵着色器，共享 1 个 GPU Program！）
   const menagerie = createMenagerieGeometries();
-  const animModeCodeMap = { dog: 1, graze: 2, egret: 3, duck: 4 };
+  const animModeCodeMap = { dog: 1, graze: 2, egret: 3, duck: 4, browse: 8 };
   const buildStaticAnimalBatch = (name, geom, list, palette = null, castShadow = true, animMode = null) => {
     if (!list.length) return;
     const mat = animMode
       ? createUnifiedCritterMat(animModeCodeMap[animMode] ?? 4)
       : new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.86 });
-    const inst = new THREE.InstancedMesh(geom, mat, list.length);
+    const batchGeometry = animMode === 'browse' ? geom.clone() : geom;
+    if (animMode === 'browse') {
+      const phases = Float32Array.from(list, ([x,,z]) => hash(x,z) * TAU);
+      batchGeometry.setAttribute('aGraze', new THREE.InstancedBufferAttribute(phases,1));
+    }
+    const inst = new THREE.InstancedMesh(batchGeometry, mat, list.length);
     inst.name = name;
     inst.castShadow = castShadow;
-    inst.receiveShadow = !animMode;
+    inst.receiveShadow = !animMode || animMode === 'browse';
     list.forEach(([x, y, z, s, yaw, variant = 0], i) => {
       pos.set(x, y, z);
       quat.setFromAxisAngle(yAxis, yaw);
@@ -2118,10 +1777,9 @@ export function createSongVignettes({
 
   buildStaticAnimalBatch('song-village-dogs', menagerie.dog, dogPlacements, [0xffffff, 0x8e7252, 0x5c5348, 0xe8dec8], true, 'dog');
   buildStaticAnimalBatch('song-courtyard-cats', menagerie.cat, catPlacements, null, false, null);
-  buildStaticAnimalBatch('song-grazing-goats', menagerie.goat, goatPlacements, [0xffffff, 0xf2ebd9, 0xdfd6c3], true, 'graze');
+  buildStaticAnimalBatch('song-grazing-goats', menagerie.goat, goatPlacements, [0xffffff, 0xf2ebd9, 0xc3af93], true, 'browse');
   buildStaticAnimalBatch('song-wading-egrets', menagerie.egret, egretPlacements, null, true, 'egret');
   buildStaticAnimalBatch('song-mallard-ducks', menagerie.mallard, mallardPlacements, null, false, 'duck');
-  buildStaticAnimalBatch('song-sika-deer', menagerie.deer, deerPlacements, null, true, 'graze');
   buildStaticAnimalBatch('song-basking-turtles', menagerie.turtle, turtlePlacements, null, false, null);
 
   // 荷间游鱼锦鲤（统一轻量生灵着色器 mode=5）
@@ -2192,11 +1850,15 @@ export function createSongVignettes({
   }
 
   const dropDummy = new THREE.Object3D();
-  function update(dt) {
+  function update(dt, viewer=null) {
     if (!(dt > 0)) return;
     vignetteTime.value += dt;
     const tNow = vignetteTime.value;
     for (const wheel of bambooWaterwheels) {
+      const pos=wheel.holder.position;
+      const d2=viewer ? (viewer.x-pos.x)**2+(viewer.z-pos.z)**2 : 0;
+      if(wheel.dropletsMesh)wheel.dropletsMesh.visible=d2<160*160;
+      if(d2>740*740)continue;
       wheel.spinner.rotation.x += dt * wheel.speed;
       if (wheel.basinSplash) {
         const pulse = 0.90 + 0.16 * Math.sin(tNow * 4.4 + (wheel.seed || 0));
@@ -2206,7 +1868,7 @@ export function createSongVignettes({
         const churn = 0.92 + 0.12 * Math.sin(tNow * 3.1 + (wheel.seed || 0) * 1.7);
         wheel.wheelChurn.scale.set(churn, churn, 1);
       }
-      if (wheel.dropletsMesh && wheel.dropletSeeds) {
+      if (wheel.dropletsMesh?.visible && wheel.dropletSeeds) {
         const [bx, by, bz] = wheel.basinOrigin;
         const [tx, ty, tz] = wheel.topOrigin;
         const seeds = wheel.dropletSeeds;
@@ -2276,6 +1938,7 @@ export function createSongVignettes({
 
   return {
     dynamic,
+    deerPlacements,
     update,
     counts: {
       peachBlossoms: peachBlossomPlacements.length,

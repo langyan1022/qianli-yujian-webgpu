@@ -5,7 +5,7 @@ let sharedDracoLoader = null;
 
 /**
  * 创建统一配置的 GLTFLoader，自动挂载本地 public/draco/ WASM 解码器，
- * 同时无缝兼容未压缩与 KHR_draco_mesh_compression 压缩的宋代建筑/人物/车马/生灵 GLB 资产。
+ * 同时无缝兼容未压缩与 KHR_draco_mesh_compression 压缩的宋代人物/车马/生灵 GLB 资产。
  */
 export function createSongGLTFLoader() {
   const loader = new GLTFLoader();
@@ -24,7 +24,7 @@ export function createSongGLTFLoader() {
  * WebGPU 中大量 2048×2048 PBR 贴图会撑爆 GPU 显存（1GB+）并诱发纹理突发上传卡顿，
  * 降为 albedo 768px / normal 512px / ORM 256px 后视觉几乎无损而显存直降 7~60 倍。
  * @param {object|Array} target - GLTF scene、Material、Material[] 或 Texture
- * @param {{ mapMax?: number, normMax?: number, ormMax?: number }} [opts]
+ * @param {{ mapMax?: number, normMax?: number, ormMax?: number, beforeResize?: () => Promise<void> }} [opts]
  */
 export async function downscaleMaterialTextures(target, opts = {}) {
   if (!target || typeof createImageBitmap !== 'function') return;
@@ -37,7 +37,7 @@ export async function downscaleMaterialTextures(target, opts = {}) {
   const seenMats = new Set();
 
   const registerTex = (tex, cap) => {
-    if (!tex || !tex.isTexture || !tex.image) return;
+    if (!tex || !tex.isTexture || !tex.image || tex.isCompressedTexture) return;
     const prev = texCaps.get(tex);
     if (prev === undefined || cap > prev) texCaps.set(tex, cap);
   };
@@ -120,6 +120,7 @@ export async function downscaleMaterialTextures(target, opts = {}) {
     const cacheKey = `${srcId}|${rw}x${rh}|${premul}`;
     let resizedPromise = resizedCache.get(cacheKey);
     if (!resizedPromise) {
+      if (opts.beforeResize) await opts.beforeResize();
       const bitmapOpts = {
         resizeWidth: rw,
         resizeHeight: rh,

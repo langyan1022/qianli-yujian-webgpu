@@ -1,6 +1,15 @@
 import * as THREE from 'three/webgpu';
+import { finishBuild } from './world/build-sections.js';
+import { BAMBOO_VILLAGE } from './config.js';
+import {cultivatedSoil,earthenRidge,fieldGeometry} from './world/field-surfaces.js';
+import {makePlanting,plantCrops} from './world/sown-fields.js';
+import {gourdRows} from './world/garden-plants.js';
+import {part} from './world/painted-part.js';
+import {villageWells} from './world/village-wells.js';
+import {plantMulberries} from './world/riverbank-pool.js';
+import {silkPonds} from './world/silk-ponds.js';
 import { uniform } from 'three/tsl';
-import { createCropWindTSLMaterial } from './tsl/terrain-foliage-node.js';
+import { createCropWindTSLMaterial,createMirrorPaddyTSLMaterial } from './tsl/terrain-foliage-node.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { worldToScrollX } from './scroll-world.js';
 import { buildSongFigure, buildAnimatedSongWalker } from './song-creatures.js';
@@ -33,106 +42,7 @@ function paintGeo(geometry, bottomHex, topHex, yMin = 0, yMax = 1) {
   return g;
 }
 
-// 精雕菱形花瓣面片（2 三角面替代 40 三角面球体，兼顾近景十倍锐利花瓣感与 10× GPU 顶点省耗！）
-function createCrispPetalGeo(len = 0.08, halfW = 0.042, cup = 0.012) {
-  const g = new THREE.BufferGeometry();
-  const pos = new Float32Array([
-    0, 0, 0,
-    len * 0.48, cup, -halfW,
-    len * 0.48, cup, halfW,
-    len, cup * 0.4, 0,
-  ]);
-  const uv = new Float32Array([0.5, 0, 0, 0.5, 1, 0.5, 0.5, 1]);
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  g.setIndex([0, 1, 2, 1, 3, 2]);
-  g.computeVertexNormals();
-  return g;
-}
-
-// ============================================================================
-// 5 种高辨识度北宋精雕农作物 Instanced 原型几何体（全多瓣/垂芒/阔叶建模，0 多面体球块，按 1600m 空间扇区视锥剔除！）
-// ============================================================================
 function createCropGeometries() {
-  // 1) 江南金黄油菜花丛（莲座阔叶 + 6 枝分叉嫩茎 + 四瓣十字金黄油菜花穗簇）
-  const rapeParts = [];
-  for (let b = 0; b < 4; b++) {
-    const ba = (b / 4) * TAU + 0.4;
-    const basal = createCrispPetalGeo(0.28, 0.11, 0.035);
-    basal.rotateZ(0.22);
-    basal.translate(0.06, 0.04, 0);
-    basal.rotateY(ba);
-    rapeParts.push(paintGeo(basal, 0x2f632b, 0x58913c, 0.01, 0.16));
-  }
-  const stalkSpecs = [
-    [0, 0, 0.72, 1.12],
-    [0.14, 0.05, 0.64, 1.00],
-    [-0.14, 0.08, 0.60, 0.96],
-    [0.02, -0.14, 0.62, 0.98],
-  ];
-  for (let s = 0; s < stalkSpecs.length; s++) {
-    const [sx, sz, h, sc] = stalkSpecs[s];
-    const stem = new THREE.CylinderGeometry(0.014, 0.024, h, 3);
-    stem.translate(sx * 0.72, h * 0.5, sz * 0.72);
-    rapeParts.push(paintGeo(stem, 0x3f7431, 0x7ab041, 0, h));
-    // 每穗顶部 2 层错落十字四瓣金黄花朵（锐利花瓣片，大幅降减顶点并保留金色花海观感）
-    for (let tier = 0; tier < 2; tier++) {
-      const fy = h - 0.09 + tier * 0.085;
-      const fx = sx + Math.cos(s * 1.7 + tier * 2.1) * (0.042 - tier * 0.01) * sc;
-      const fz = sz + Math.sin(s * 1.7 + tier * 2.1) * (0.042 - tier * 0.01) * sc;
-      const pR = (0.068 - tier * 0.008) * sc;
-      for (let p = 0; p < 4; p++) {
-        const pa = (p / 4) * TAU + tier * 0.55 + s * 0.3;
-        const petal = createCrispPetalGeo(pR * 1.85, pR * 0.80, pR * 0.24);
-        petal.rotateZ(0.18);
-        petal.rotateY(pa);
-        petal.translate(fx, fy, fz);
-        rapeParts.push(paintGeo(petal, 0xd89b0e, 0xffe53b, fy - 0.03, fy + 0.03));
-      }
-    }
-  }
-  const rapeseedGeo = mergeGeometries(rapeParts, false);
-
-  // 2) 金波麦浪垂芒麦穗丛（9 株自然外倾麦秆 + 剑叶 + 饱满金黄垂芒麦穗）
-  const wheatParts = [];
-  for (let k = 0; k < 9; k++) {
-    const a = (k / 9) * TAU + (k % 2) * 0.14;
-    const r = k === 0 ? 0.01 : (k < 4 ? 0.10 : 0.19);
-    const h = 0.62 + (k % 4) * 0.055;
-    const lean = k === 0 ? 0.05 : 0.11 + (k % 3) * 0.035;
-    const stalkGroup = [];
-
-    const stalk = new THREE.CylinderGeometry(0.012, 0.020, h, 3);
-    stalk.rotateZ(-lean);
-    stalk.translate(Math.sin(lean) * h * 0.46, h * 0.48, 0);
-    stalkGroup.push(paintGeo(stalk, 0x9b7e34, 0xdcba52, 0, h));
-
-    if (k % 2 === 0) {
-      const blade = createCrispPetalGeo(0.26, 0.022, 0.012);
-      blade.rotateZ(-lean - 0.38);
-      blade.translate(Math.sin(lean) * h * 0.52 + 0.03, h * 0.48, 0);
-      stalkGroup.push(paintGeo(blade, 0x8f7a34, 0xc9ab48, h * 0.35, h * 0.68));
-    }
-
-    const earX = Math.sin(lean) * h + 0.036;
-    const earY = h + 0.055;
-    const ear = new THREE.CylinderGeometry(0.015, 0.032, 0.18, 4);
-    ear.rotateZ(-(lean + 0.22));
-    ear.translate(earX, earY, 0);
-    stalkGroup.push(paintGeo(ear, 0xc79226, 0xf7d569, earY - 0.09, earY + 0.09));
-
-    const awn = new THREE.ConeGeometry(0.018, 0.13, 3);
-    awn.rotateZ(-(lean + 0.28));
-    awn.translate(earX + 0.035, earY + 0.095, 0);
-    stalkGroup.push(paintGeo(awn, 0xe2ba4e, 0xfff099, earY + 0.03, earY + 0.16));
-
-    const singleStalk = mergeGeometries(stalkGroup, false);
-    singleStalk.rotateY(a);
-    singleStalk.translate(Math.cos(a) * r, 0, Math.sin(a) * r);
-    wheatParts.push(singleStalk);
-  }
-  const wheatGeo = mergeGeometries(wheatParts, false);
-
   // 折脊阔叶面片构造器：生成带中脉微折角与尖端收束的自然叶片几何体，彻底取代圆球（SphereGeometry）团块
   function createFoldedLeafBladeGeo(len = 0.22, halfW = 0.068, arch = 0.026, fold = 0.016) {
     const g = new THREE.BufferGeometry();
@@ -203,64 +113,7 @@ function createCropGeometries() {
   });
   const teaGeo = mergeGeometries(teaParts, false);
 
-  // 4) 城郊精耕菘菜/青蔬莲座（10 片斜展弧面折脊阔菜叶 + 嫩黄绿卷心菜芽，零球体团块！）
-  const vegParts = [];
-  for (let k = 0; k < 10; k++) {
-    const a = (k / 10) * TAU + (k % 2) * 0.16;
-    const inner = k >= 6;
-    const leaf = createFoldedLeafBladeGeo(inner ? 0.20 : 0.28, inner ? 0.085 : 0.115, 0.038, 0.022);
-    leaf.rotateX(inner ? -0.68 : -0.32);
-    leaf.rotateY(a);
-    leaf.translate(Math.sin(a) * 0.025, inner ? 0.05 : 0.025, Math.cos(a) * 0.025);
-    vegParts.push(
-      paintGeo(
-        leaf,
-        inner ? 0x5fa448 : 0x245c2e,
-        inner ? 0xdaf0b1 : 0x62ab4e,
-        0.01,
-        0.26,
-      ),
-    );
-  }
-  const vegGeo = mergeGeometries(vegParts, false);
-
-  // 5) 江南桑基鱼塘矮干「拳式湖桑树」（苍劲分叉桑拳木干 + 5 枝层叠掌状折脊阔桑叶华盖，通透自然零圆球感！）
-  const mulParts = [];
-  const trunk = new THREE.CylinderGeometry(0.095, 0.155, 1.08, 7);
-  trunk.translate(0, 0.52, 0);
-  mulParts.push(paintGeo(trunk, 0x4a3929, 0x67513c, 0, 1.08));
-  const boughSpecs = [
-    [-0.44, 1.42, 0.18, 0.42],
-    [0.46, 1.46, -0.16, 0.42],
-    [0.08, 1.50, 0.42, 0.39],
-    [-0.10, 1.48, -0.40, 0.39],
-    [0.0, 1.72, 0.02, 0.45],
-  ];
-  boughSpecs.forEach(([bx, by, bz, br], bIdx) => {
-    const bough = new THREE.CylinderGeometry(0.032, 0.064, 0.58, 5);
-    const tiltZ = -bx * 0.68;
-    const tiltX = bz * 0.68;
-    bough.rotateZ(tiltZ);
-    bough.rotateX(tiltX);
-    bough.translate(bx * 0.52, 1.15, bz * 0.52);
-    mulParts.push(paintGeo(bough, 0x54412f, 0x6d563f, 0.92, 1.45));
-    // 每主枝散生 9 片交错掌状折脊阔桑叶扇，形成疏密有致、自然透气的桑树冠幅
-    for (let lf = 0; lf < 9; lf++) {
-      const la = (lf / 9) * TAU + bIdx * 0.91;
-      const tier = lf % 3;
-      const lr = tier === 2 ? br * 0.16 : br * 0.42;
-      const ly = by + tier * 0.085 - 0.06;
-      const spray = createFoldedLeafBladeGeo(0.34 + (lf % 2) * 0.06, 0.145, 0.042, 0.024);
-      spray.rotateX(-0.18 - tier * 0.22);
-      spray.rotateZ(((lf % 2) - 0.5) * 0.24);
-      spray.rotateY(la);
-      spray.translate(bx + Math.sin(la) * lr, ly, bz + Math.cos(la) * lr);
-      mulParts.push(paintGeo(spray, 0x1e4d28, 0x6eb54e, by - 0.18, by + 0.32));
-    }
-  });
-  const mulberryGeo = mergeGeometries(mulParts, false);
-
-  return { rapeseedGeo, wheatGeo, teaGeo, vegGeo, mulberryGeo };
+  return {teaGeo};
 }
 
 // ============================================================================
@@ -268,7 +121,7 @@ function createCropGeometries() {
 // ============================================================================
 export const SUBURBAN_VILLAGE_SPECS = Object.freeze([
   // 清溪县城外围七大近郊村落
-  { id: 'qingxi-west-bamboo-village', name: '清溪西郊簧竹村', cx: -62, cz: 922, targetHouses: 9, region: 'qingxi', cropMix: ['rapeseed', 'wheat', 'vegetable', 'rapeseed', 'wheat', 'vegetable'] },
+  { ...BAMBOO_VILLAGE, targetHouses: 9, region: 'qingxi', cropMix: ['rapeseed', 'wheat', 'vegetable', 'rapeseed', 'wheat', 'vegetable'] },
   { id: 'qingxi-south-garden-village', name: '清溪南郊菜圃村', cx: 242, cz: 1116, targetHouses: 10, region: 'qingxi', cropMix: ['vegetable', 'rapeseed', 'wheat', 'vegetable', 'tea', 'rapeseed'] },
   { id: 'qingxi-se-silk-village', name: '清溪东南桑蚕村', cx: 378, cz: 956, targetHouses: 9, region: 'qingxi', cropMix: ['mulberry-pond', 'rapeseed', 'vegetable', 'mulberry-pond', 'wheat', 'rapeseed'] },
   { id: 'qingxi-sw-paddy-village', name: '清溪西南稻香村', cx: -32, cz: 1084, targetHouses: 8, region: 'qingxi', cropMix: ['rapeseed', 'wheat', 'vegetable', 'tea', 'wheat', 'rapeseed'] },
@@ -302,7 +155,11 @@ export const DIVERSE_FARMLAND_SPECS = Object.freeze(
   })),
 );
 
-export function createSongFarmlandsAndSuburbs({
+export function createSongFarmlandsAndSuburbs(options) {
+  return finishBuild(farmlandSteps(options));
+}
+
+export function* farmlandSteps({
   root: worldRoot,
   mats,
   plains = [],
@@ -326,12 +183,7 @@ export function createSongFarmlandsAndSuburbs({
   const staticFigures = [];
 
   const fmMats = {
-    loamSoil: new THREE.MeshStandardMaterial({ color: 0x5c4b36, roughness: 0.95 }),
-    cultivatedBed: new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      roughness: 0.94,
-    }),
+    cultivatedBed: cultivatedSoil(),
     teaHedge: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,
@@ -342,60 +194,9 @@ export function createSongFarmlandsAndSuburbs({
     threshStone: new THREE.MeshStandardMaterial({ color: 0xb5ab95, roughness: 0.88 }),
     wheatStraw: new THREE.MeshStandardMaterial({ color: 0xd9b355, roughness: 0.88 }),
     bambooPole: new THREE.MeshStandardMaterial({ color: 0x8d824b, roughness: 0.82 }),
-    gourdGreen: new THREE.MeshStandardMaterial({ color: 0x76a34c, roughness: 0.68 }),
-    pondWater: new THREE.MeshStandardMaterial({
-      color: 0x346b63,
-      roughness: 0.14,
-      metalness: 0.16,
-    }),
+    pondWater:createMirrorPaddyTSLMaterial(),
     wellStone: new THREE.MeshStandardMaterial({ color: 0x808682, roughness: 0.88 }),
     cedarWood: new THREE.MeshStandardMaterial({ color: 0x66482e, roughness: 0.82 }),
-  };
-
-  // 贴地耕垄田畴底衬网格：6×12 采样点 100% 贴合缓丘斜坡，带真实犁沟垄脊起伏与顶点色，合并后全图仅 1 个 Draw Call！
-  const addCultivatedPlotCarpet = (toWorld, maxLx, minLx, halfD, furrowHex, ridgeHex, ridgeCount = 9, ridgeAmp = 0.052) => {
-    const nx = 6, nz = 12;
-    const positions = [];
-    const colors = [];
-    const indices = [];
-    const cFurrow = new THREE.Color(furrowHex);
-    const cRidge = new THREE.Color(ridgeHex);
-    const cTmp = new THREE.Color();
-    for (let iz = 0; iz <= nz; iz++) {
-      const vz = iz / nz;
-      const lz = THREE.MathUtils.lerp(-halfD, halfD, vz);
-      const ridgeWave = 0.5 + 0.5 * Math.cos(vz * TAU * ridgeCount);
-      for (let ix = 0; ix <= nx; ix++) {
-        const ux = ix / nx;
-        const lx = THREE.MathUtils.lerp(minLx, maxLx, ux);
-        const [wx, wz] = toWorld(lx, lz);
-        const gy = groundAt(wx, wz);
-        const edgeFade = Math.sin(ux * Math.PI) * Math.sin(vz * Math.PI);
-        const y = gy + 0.030 + ridgeWave * ridgeAmp * (0.35 + 0.65 * edgeFade);
-        positions.push(wx, y, wz);
-        cTmp.copy(cFurrow).lerp(cRidge, ridgeWave * (0.78 + 0.22 * hash2(ix * 7 + wx * 0.1, iz * 11)));
-        colors.push(cTmp.r, cTmp.g, cTmp.b);
-      }
-    }
-    for (let iz = 0; iz < nz; iz++) {
-      for (let ix = 0; ix < nx; ix++) {
-        const a = iz * (nx + 1) + ix;
-        const b = a + 1;
-        const c = a + (nx + 1);
-        const d = c + 1;
-        indices.push(a, c, b, b, c, d);
-      }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    g.setIndex(indices);
-    g.computeVertexNormals();
-    const m = new THREE.Mesh(g, fmMats.cultivatedBed);
-    m.castShadow = false;
-    m.receiveShadow = true;
-    staticGroup.add(m);
-    return m;
   };
 
   const addMesh = (parent, geom, mat, pos, rot = null) => {
@@ -414,7 +215,7 @@ export function createSongFarmlandsAndSuburbs({
       if (i > 0) {
         const [ax, az] = pts2d[i - 1];
         const [bx, bz] = pts2d[i];
-        const segSteps = Math.max(2, Math.ceil(Math.hypot(bx - ax, bz - az) / 3.4));
+        const segSteps = Math.max(2, Math.ceil(Math.hypot(bx - ax, bz - az) / 1.43));
         for (let s = 1; s <= segSteps; s++) {
           const t = s / segSteps;
           const px = THREE.MathUtils.lerp(ax, bx, t);
@@ -426,7 +227,12 @@ export function createSongFarmlandsAndSuburbs({
         sampled.push([px, Math.max(0.85, groundAt(px, pz)) + lift, pz]);
       }
     }
-    return ribbon(staticGroup, sampled, width, mat);
+    if(sampled.length<2)return;
+    const ridge=earthenRidge(sampled,width,lift,groundAt,mat===fmMats.grassyBund);
+    const mesh=new THREE.Mesh(ridge,fmMats.cultivatedBed);
+    mesh.receiveShadow=true;
+    staticGroup.add(mesh);
+    return mesh;
   };
 
   const addFieldLane = (x0, z0, x1, z1, seed = 1) => {
@@ -471,8 +277,11 @@ export function createSongFarmlandsAndSuburbs({
   // ============================================================================
   let totalSuburbanHouses = 0;
   let builtVillageCount = 0;
+  const wellWorks=villageWells(groundAt,colliders,staticGroup);
+  const ponds=silkPonds(groundAt,colliders,staticGroup,fmMats.cultivatedBed);
 
-  SUBURBAN_VILLAGE_SPECS.forEach((vSpec, vIdx) => {
+  for (const [vIdx,vSpec] of SUBURBAN_VILLAGE_SPECS.entries()) {
+    if (vIdx && vIdx%5===0) yield [.45*vIdx/SUBURBAN_VILLAGE_SPECS.length,'正在布置城郊村落与农舍'];
     const { targetHouses, region } = vSpec;
     let cx = vSpec.cx, cz = vSpec.cz;
     const isFlatEnough = (tx, tz) => {
@@ -499,22 +308,11 @@ export function createSongFarmlandsAndSuburbs({
         }
         if (found) break;
       }
-      if (!found) return;
+      if (!found) continue;
     }
-    const gCenter = groundAt(cx, cz);
-
     let housesInVillage = 0;
     groundAt.addPavedZone?.(cx - 8, cx + 8, cz - 8, cz + 8);
-    // 村心小晒场（仅在平坦村心贴地铺设，带 0.9m 入土深裙绝不悬空）
-    const g1 = groundAt(cx - 5, cz - 5), g2 = groundAt(cx + 5, cz + 5);
-    const padTop = Math.max(gCenter, g1, g2) + 0.05;
-    box(staticGroup, [11.2, 0.95, 11.2], [cx, padTop - 0.48, cz], fmMats.threshStone);
-
-    // 村心青石辘轳古井
-    addMesh(staticGroup, new THREE.CylinderGeometry(0.95, 1.05, 0.82, 8), fmMats.wellStone, [cx - 2.4, padTop + 0.38, cz - 1.8]);
-    addMesh(staticGroup, new THREE.CylinderGeometry(0.08, 0.09, 1.85, 6), fmMats.cedarWood, [cx - 3.3, padTop + 0.88, cz - 1.8]);
-    addMesh(staticGroup, new THREE.CylinderGeometry(0.08, 0.09, 1.85, 6), fmMats.cedarWood, [cx - 1.5, padTop + 0.88, cz - 1.8]);
-    box(staticGroup, [2.1, 0.12, 0.12], [cx - 2.4, padTop + 1.78, cz - 1.8], fmMats.cedarWood);
+    wellWorks.build(cx,cz,vIdx);
 
     // 村口石砌「社公土地庙」与风水大树
     const shrineX = cx + 6.8, shrineZ = cz + 5.6;
@@ -561,7 +359,7 @@ export function createSongFarmlandsAndSuburbs({
       }
       if (groundAt.obbOverlapsPaddy?.(hx, hz, 2.65 * hSize, 2.15 * hSize, yaw, 0.85)) continue;
       try {
-        const skipYard = ring % 2 !== 0 || Boolean(groundAt.obbOverlapsPaddy?.(hx, hz, 5.2 * hSize, 4.8 * hSize, yaw, 0.6));
+        const skipYard = Boolean(groundAt.obbOverlapsPaddy?.(hx, hz, 5.2 * hSize, 4.8 * hSize, yaw, 0.6));
         const rec = house(root, hx, hz, hSize, mats, colliders, groundAt, yaw, 1.15, variants[(vIdx + ring) % variants.length], {
           skipCourtyard: skipYard,
           courtyardScale: 0.75,
@@ -629,7 +427,8 @@ export function createSongFarmlandsAndSuburbs({
         cropMix: vSpec.cropMix,
       });
     }
-  });
+  }
+  yield [.45,'正在勘定村落与田地的边界'];
 
   // 汇总全图所有真实冲积平原/山阴河谷村落，让每一座村落周边都拥有成片相连的百亩良田（绝不再出现零碎小块！）
   plains.forEach((pSpec) => {
@@ -690,11 +489,11 @@ export function createSongFarmlandsAndSuburbs({
   // 2) 每片农田区由 4~6 块田埂相连的异色作物田格拼成连绵田畴，彻底消除单调孤块！
   // 3) 逐段贴地采样地形，彻底消除斜坡悬空石板/鱼塘！
   // ============================================================================
-  const rapeseedInstances = [];
-  const wheatInstances = [];
+  const rapeseedInstances = makePlanting('rape',groundAt);
+  const wheatInstances = makePlanting('wheat',groundAt);
   const teaInstances = [];
-  const vegInstances = [];
-  const mulberryInstances = [];
+  const vegInstances = makePlanting('greens',groundAt);
+  const gourdStations=[];
   const countsByType = {
     rapeseed: 0,
     wheat: 0,
@@ -704,7 +503,6 @@ export function createSongFarmlandsAndSuburbs({
   };
   const builtPlots = [];
   const deferredDryPlotQuads = [];
-  void addCultivatedPlotCarpet;
   const allPaddyCenters = plains.flatMap(sp => (sp.resolvedPaddies ?? []).map(p => [p[0], p[1], Math.hypot(p[2], p[3]) * 1.02]));
 
   // 随山等高线连续雕琢茶垅绿篱实体网格（深褐沃土护阶底座 + 圆润梯形深翠—嫩绿渐变修剪茶篱冠，彻底告别孤立绿球与灰纸带！）
@@ -871,9 +669,10 @@ export function createSongFarmlandsAndSuburbs({
       : { key: `${kB}|${kA}|${clusterSeed}`, canonA: pB, canonB: pA, reversed: true };
   };
 
-  const evalSharedCurvedEdge = (pA, pB, t, clusterSeed) => {
+  // Each plot samples the same four boundaries for every crop and vertex.
+  // Resolve direction, normal and deterministic curvature only once per edge.
+  const curvedEdge = (pA,pB,clusterSeed) => {
     const { canonA, canonB, reversed } = getSharedEdgeSpec(pA, pB, clusterSeed);
-    const tc = reversed ? 1 - t : t;
     const dx = canonB[0] - canonA[0], dz = canonB[1] - canonA[1];
     const len = Math.hypot(dx, dz) || 1;
     const nx = -dz / len, nz = dx / len;
@@ -881,33 +680,37 @@ export function createSongFarmlandsAndSuburbs({
     const h2 = hash2(Math.round(canonB[0] * 0.5 + clusterSeed * 11), Math.round(canonA[0] * 0.5 + canonB[1] * 0.5));
     const bowAmp = (h1 - 0.5) * Math.min(4.4, len * 0.22);
     const sWaveAmp = (h2 - 0.5) * Math.min(1.6, len * 0.085);
-    const lateral = Math.sin(tc * Math.PI) * bowAmp + Math.sin(tc * Math.PI * 2) * sWaveAmp;
-    return [
-      THREE.MathUtils.lerp(canonA[0], canonB[0], tc) + nx * lateral,
-      THREE.MathUtils.lerp(canonA[1], canonB[1], tc) + nz * lateral,
-    ];
+    return t => {
+      const tc = reversed ? 1 - t : t;
+      const lateral = Math.sin(tc * Math.PI) * bowAmp + Math.sin(tc * Math.PI * 2) * sWaveAmp;
+      return [
+        THREE.MathUtils.lerp(canonA[0], canonB[0], tc) + nx * lateral,
+        THREE.MathUtils.lerp(canonA[1], canonB[1], tc) + nz * lateral,
+      ];
+    };
   };
 
-  // Coons 曲边不规则四边形插值器：将局部参数 (u,v) ∈ [0,1]² 映射至四条弯曲田埂围合的自然多边形田块内
-  const makeCurvedPlotEvaluator = (p00, p10, p11, p01, clusterSeed) => (u, v) => {
-    const top = evalSharedCurvedEdge(p00, p10, u, clusterSeed);
-    const bottom = evalSharedCurvedEdge(p01, p11, u, clusterSeed);
-    const left = evalSharedCurvedEdge(p00, p01, v, clusterSeed);
-    const right = evalSharedCurvedEdge(p10, p11, v, clusterSeed);
-    const biX = THREE.MathUtils.lerp(
-      THREE.MathUtils.lerp(p00[0], p10[0], u),
-      THREE.MathUtils.lerp(p01[0], p11[0], u),
-      v,
-    );
-    const biZ = THREE.MathUtils.lerp(
-      THREE.MathUtils.lerp(p00[1], p10[1], u),
-      THREE.MathUtils.lerp(p01[1], p11[1], u),
-      v,
-    );
-    return [
-      THREE.MathUtils.lerp(top[0], bottom[0], v) + THREE.MathUtils.lerp(left[0], right[0], u) - biX,
-      THREE.MathUtils.lerp(top[1], bottom[1], v) + THREE.MathUtils.lerp(left[1], right[1], u) - biZ,
-    ];
+  // Coons patch with shared field boundaries.
+  const makeCurvedPlotEvaluator = (p00, p10, p11, p01, clusterSeed) => {
+    const north=curvedEdge(p00,p10,clusterSeed), south=curvedEdge(p01,p11,clusterSeed);
+    const west=curvedEdge(p00,p01,clusterSeed), east=curvedEdge(p10,p11,clusterSeed);
+    return (u,v) => {
+      const top=north(u), bottom=south(u), left=west(v), right=east(v);
+      const biX = THREE.MathUtils.lerp(
+        THREE.MathUtils.lerp(p00[0], p10[0], u),
+        THREE.MathUtils.lerp(p01[0], p11[0], u),
+        v,
+      );
+      const biZ = THREE.MathUtils.lerp(
+        THREE.MathUtils.lerp(p00[1], p10[1], u),
+        THREE.MathUtils.lerp(p01[1], p11[1], u),
+        v,
+      );
+      return [
+        THREE.MathUtils.lerp(top[0], bottom[0], v) + THREE.MathUtils.lerp(left[0], right[0], u) - biX,
+        THREE.MathUtils.lerp(top[1], bottom[1], v) + THREE.MathUtils.lerp(left[1], right[1], u) - biZ,
+      ];
+    };
   };
 
   // 随弯曲边贴地耕垄底衬网格：犁沟顺应田块自然曲率与地形等高线蜿蜒起伏，合并入 staticGroup 仅占极少开销
@@ -920,7 +723,7 @@ export function createSongFarmlandsAndSuburbs({
     seed = 1,
     skipCircle = null,
   ) => {
-    const nu = 8, nv = 12;
+    const nu = 12, nv = ridgeCount*2;
     const positions = [];
     const colors = [];
     const indices = [];
@@ -930,17 +733,19 @@ export function createSongFarmlandsAndSuburbs({
     const cTmp = new THREE.Color();
     const wavePhase = hash2(seed, 31) * TAU;
     for (let iv = 0; iv <= nv; iv++) {
-      const v = 0.008 + (iv / nv) * 0.984;
+      const v = iv/nv;
       for (let iu = 0; iu <= nu; iu++) {
-        const u = 0.008 + (iu / nu) * 0.984;
+        const u = iu/nu;
         const [wx, wz] = evalPlot(u, v);
         const gy = groundAt(wx, wz);
-        const curvedV = v + Math.sin(u * Math.PI * 1.6 + wavePhase) * 0.045;
+        const curvedV = v + Math.sin(u * Math.PI * 1.6 + wavePhase) * .017;
         const ridgeWave = 0.5 + 0.5 * Math.cos(curvedV * TAU * ridgeCount);
-        const edgeFade = Math.sin(((u - 0.008) / 0.984) * Math.PI) * Math.sin(((v - 0.008) / 0.984) * Math.PI);
-        const y = gy + 0.032 + ridgeWave * ridgeAmp * (0.35 + 0.65 * edgeFade);
+        const edgeFade = Math.sin(u*Math.PI)*Math.sin(v*Math.PI);
+        const shoulder=iu===0||iv===0||iu===nu||iv===nv;
+        const y = shoulder ? gy-.006 : gy+.041+ridgeWave*ridgeAmp*(.55+.45*edgeFade);
         positions.push(wx, y, wz);
-        cTmp.copy(cFurrow).lerp(cRidge, ridgeWave * (0.76 + 0.24 * hash2(iu * 7 + wx * 0.1, iv * 11)));
+        cTmp.copy(cFurrow).lerp(cRidge,ridgeWave*(.62+.14*hash2(iu*7+wx*.1,iv*11)))
+          .multiplyScalar(shoulder?.814:.969);
         colors.push(cTmp.r, cTmp.g, cTmp.b);
         validVert.push(!skipCircle || Math.hypot(wx - skipCircle.x, wz - skipCircle.z) > skipCircle.r * 0.82);
       }
@@ -956,11 +761,7 @@ export function createSongFarmlandsAndSuburbs({
       }
     }
     if (!indices.length) return null;
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    g.setIndex(indices);
-    g.computeVertexNormals();
+    const g=fieldGeometry(groundAt,positions,colors,indices);
     const m = new THREE.Mesh(g, fmMats.cultivatedBed);
     m.castShadow = false;
     m.receiveShadow = true;
@@ -1048,7 +849,7 @@ export function createSongFarmlandsAndSuburbs({
 
     if (resolvedType === 'rapeseed') {
       // 随弯耕垄黄绿沃土底衬 + 蜿蜒穿田S形小泥埂 + 疏密有致的春风十字菜花海
-      addCurvedPlotCarpet(evalPlot, 0x524c24, 0x7b8f28, 9, 0.050, seed);
+      addCurvedPlotCarpet(evalPlot, 0x624423, 0x987a4a, 9, 0.050, seed);
       const hasFootpath = effD >= 14.5;
       if (hasFootpath) {
         const pathPts = [];
@@ -1060,22 +861,22 @@ export function createSongFarmlandsAndSuburbs({
         addTerrainBund(pathPts, 0.64, fmMats.dryBund, 0.075);
       }
 
-      const stepsU = Math.max(7, Math.round(effW / 1.65));
-      const stepsV = Math.max(6, Math.round(effD / 1.65));
+      const stepsU=Math.max(8,Math.round(effW/.622));
+      const stepsV=Math.max(7,Math.round(effD/.584));
       for (let iu = 0; iu < stepsU; iu++) {
         for (let iv = 0; iv < stepsV; iv++) {
           const uBase = 0.07 + (iu / Math.max(1, stepsU - 1)) * 0.86;
           const vBase = 0.07 + (iv / Math.max(1, stepsV - 1)) * 0.86;
           const pathV = 0.50 + Math.sin(uBase * Math.PI * 1.5 + seed) * 0.09;
-          if (hasFootpath && Math.abs(vBase - pathV) < 0.055) continue;
+          if (hasFootpath && Math.abs(vBase - pathV) < Math.max(.026,.589/effD)) continue;
           const hA = hash2(seed * 19 + iu * 7, iv * 11);
-          if (hA < 0.05) continue;
-          const u = clamp(uBase + (hA - 0.5) * (0.65 / stepsU), 0.05, 0.95);
-          const v = clamp(vBase + (hash2(iv * 13, seed * 23 + iu) - 0.5) * (0.65 / stepsV), 0.05, 0.95);
+          if (hA < .027) continue;
+          const u = clamp(uBase + (hA - 0.5) * (.463 / stepsU), 0.05, 0.95);
+          const v = clamp(vBase + (hash2(iv * 13, seed * 23 + iu) - 0.5) * (.463 / stepsV), 0.05, 0.95);
           const [wx, wz] = evalPlot(u, v);
           const wy = groundAt(wx, wz);
           if (wy < 1.0) continue;
-          rapeseedInstances.push({
+          rapeseedInstances.plant({
             x: wx,
             y: wy - 0.01,
             z: wz,
@@ -1106,34 +907,31 @@ export function createSongFarmlandsAndSuburbs({
       const yardFlat = (Math.max(...yardSamples) - Math.min(...yardSamples)) <= 0.72 && (seed % 6 === 0) && effW >= 16.5;
       const skipCircle = yardFlat ? { x: tx, z: tz, r: yardR + 0.50 } : null;
 
-      const wheatTone = seed % 3 === 0
-        ? [0x70562b, 0xc79e3b]
-        : seed % 3 === 1
-          ? [0x654f28, 0xb88f32]
-          : [0x755c30, 0xd1ab46];
+      const wheatTone = seed%3===0?[0x664625,0x9e743e]
+        :seed%3===1?[0x5c3e26,0x90663a]:[0x6f4a2d,0xa78554];
       addCurvedPlotCarpet(evalPlot, wheatTone[0], wheatTone[1], 11, 0.050, seed, skipCircle);
 
-      const stepsU = Math.max(8, Math.round(effW / 1.44));
-      const stepsV = Math.max(7, Math.round(effD / 1.40));
+      const stepsU=Math.max(8,Math.round(effW/.528));
+      const stepsV=Math.max(7,Math.round(effD/.569));
       for (let iu = 0; iu < stepsU; iu++) {
         for (let iv = 0; iv < stepsV; iv++) {
           const hA = hash2(seed * 13 + iu * 5, iv * 17);
-          if (hA < 0.03) continue;
+          if (hA < .018) continue;
           const uBase = 0.035 + (iu / Math.max(1, stepsU - 1)) * 0.93;
           const vBase = 0.035 + (iv / Math.max(1, stepsV - 1)) * 0.93;
-          const rowWave = Math.sin(uBase * Math.PI * 1.4 + seed * 0.7) * 0.025;
-          const u = clamp(uBase + (hA - 0.5) * (0.48 / stepsU), 0.02, 0.98);
-          const v = clamp(vBase + rowWave + (hash2(iv, seed * 17 + iu) - 0.5) * (0.48 / stepsV), 0.02, 0.98);
+          const rowWave = Math.sin(uBase * Math.PI * 1.4 + seed * 0.7) * 0.013;
+          const u = clamp(uBase + (hA - 0.5) * (0.301 / stepsU), 0.02, 0.98);
+          const v = clamp(vBase + rowWave + (hash2(iv, seed * 17 + iu) - 0.5) * (0.301 / stepsV), 0.02, 0.98);
           const [wx, wz] = evalPlot(u, v);
           if (skipCircle && Math.hypot(wx - skipCircle.x, wz - skipCircle.z) < skipCircle.r) continue;
           const wy = groundAt(wx, wz);
           if (wy < 1.0) continue;
-          wheatInstances.push({
+          wheatInstances.plant({
             x: wx,
             y: wy - 0.01,
             z: wz,
             scale: 1.20 + hash2(iu * 3, iv) * 0.34,
-            angle: yaw + (hash2(iu, iv) - 0.5) * 0.45,
+            angle: yaw + (hash2(iu, iv) - 0.5) * 1.846,
           });
         }
       }
@@ -1236,7 +1034,7 @@ export function createSongFarmlandsAndSuburbs({
       staticFigures.push(picker);
     } else if (resolvedType === 'vegetable') {
       // 彻底废除方块菜畦盒！改用顺应曲边田块自然蜿蜒的连续沃土高垄带 + 弯竹人字瓜豆棚 + 桔槔汲水井
-      addCurvedPlotCarpet(evalPlot, 0x4b3b29, 0x5c4b36, 6, 0.032, seed);
+      addCurvedPlotCarpet(evalPlot, 0x66452d, 0x906848, 6, 0.032, seed);
       const ridgeCount = clamp(Math.floor(effD / 3.6), 3, 6);
       const stations = clamp(Math.round(effW / 2.2), 6, 12);
       for (let rIdx = 0; rIdx < ridgeCount; rIdx++) {
@@ -1253,22 +1051,11 @@ export function createSongFarmlandsAndSuburbs({
           ridgePts.push([bx, bg + 0.13, bz]);
           stationWorld.push({ u, v: vSway, bx, bz, bg });
         }
-        if (ridgePts.length >= 3) {
-          ribbon(staticGroup, ridgePts, 1.58, fmMats.loamSoil);
+        if (ridgePts.length>=3) {
+          addTerrainBund(ridgePts.map(p=>[p[0],p[2]]),1.38,fmMats.dryBund,.196);
         }
         if (isTrellis && stationWorld.length >= 3) {
-          const canopyPts = stationWorld.map(st => [st.bx, st.bg + 1.88, st.bz]);
-          ribbon(staticGroup, canopyPts, 1.24, fmMats.gourdGreen);
-          for (let s = 0; s < stationWorld.length; s += 2) {
-            const st = stationWorld[s];
-            const [tx1, tz1] = evalPlot(st.u, clamp(st.v - 0.055, 0.05, 0.95));
-            const [tx2, tz2] = evalPlot(st.u, clamp(st.v + 0.055, 0.05, 0.95));
-            if (beam) {
-              beam(staticGroup, [tx1, groundAt(tx1, tz1) - 0.10, tz1], [st.bx, st.bg + 1.92, st.bz], 0.036, fmMats.bambooPole, 5);
-              beam(staticGroup, [tx2, groundAt(tx2, tz2) - 0.10, tz2], [st.bx, st.bg + 1.92, st.bz], 0.036, fmMats.bambooPole, 5);
-            }
-            addMesh(staticGroup, new THREE.SphereGeometry(0.13, 7, 6), fmMats.gourdGreen, [st.bx + 0.15, st.bg + 1.58, st.bz]);
-          }
+          gourdStations.push({stations:stationWorld,seed});
         } else {
           for (let s = 0; s < stationWorld.length - 1; s++) {
             const a = stationWorld[s], b = stationWorld[s + 1];
@@ -1281,7 +1068,7 @@ export function createSongFarmlandsAndSuburbs({
               for (const sideOff of [-0.42, 0.42]) {
                 const vx = mx + nx * sideOff;
                 const vz = mz + nz * sideOff;
-                vegInstances.push({
+                vegInstances.plant({
                   x: vx,
                   y: groundAt(vx, vz) + 0.13,
                   z: vz,
@@ -1301,8 +1088,8 @@ export function createSongFarmlandsAndSuburbs({
         addMesh(staticGroup, new THREE.CylinderGeometry(0.048, 0.065, 4.2, 6), fmMats.bambooPole, [wx + 1.25, wg + 2.85, wz], [0, -yaw, 1.16]);
       }
     } else if (resolvedType === 'mulberry-pond') {
-      // 江南曲岸月牙/莲叶形「桑基鱼塘」（彻底消灭双矩形方盒子！采用 20 段谐波曲岸水面 + 斜坡泥堤护岸 + 环塘拳式湖桑）
-      const pondSegs = 20;
+      // Extend the shared field surface over the sloping banks and landing.
+      const pondSegs=56;
       const phi1 = hash2(seed, 7) * TAU;
       const phi2 = hash2(seed, 19) * TAU;
       const evalPondRadius = theta => (
@@ -1332,32 +1119,27 @@ export function createSongFarmlandsAndSuburbs({
 
       const wPos = [cx, pondWaterY, cz];
       const wUv = [0.5, 0.5];
+      const waterTones=[0,1,.156];
       const wIdx = [];
       for (let k = 0; k < pondSegs; k++) {
         const theta = (k / pondSegs) * TAU;
         wPos.push(innerShore[k][0], pondWaterY, innerShore[k][1]);
+        waterTones.push(0,.559+.117*Math.sin(theta*3+phi2),.338);
         wUv.push(0.5 + Math.cos(theta) * 0.5, 0.5 + Math.sin(theta) * 0.5);
         const curr = 1 + k;
         const next = 1 + ((k + 1) % pondSegs);
-        // 双面索引确保无论 evalPlot 局部坐标系左右手向，水面法线从上方俯视 100% 可见！
-        wIdx.push(0, next, curr, 0, curr, next);
+        wIdx.push(0,next,curr);
       }
-      const waterGeo = new THREE.BufferGeometry();
-      waterGeo.setAttribute('position', new THREE.Float32BufferAttribute(wPos, 3));
-      waterGeo.setAttribute('uv', new THREE.Float32BufferAttribute(wUv, 2));
-      waterGeo.setIndex(wIdx);
-      waterGeo.computeVertexNormals();
-      const waterNorm = waterGeo.attributes.normal;
-      for (let n = 0; n < waterNorm.count; n++) waterNorm.setXYZ(n, 0, 1, 0);
+      const waterGeo=fieldGeometry(groundAt,wPos,waterTones,wIdx,true,.122);
+      waterGeo.setAttribute('uv',new THREE.Float32BufferAttribute(wUv,2));
       const waterMesh = new THREE.Mesh(waterGeo, fmMats.pondWater);
       waterMesh.receiveShadow = true;
       staticGroup.add(waterMesh);
 
       const bPos = [];
-      const bUv = [];
+      const bCol=[];
       const bIdx = [];
       for (let k = 0; k < pondSegs; k++) {
-        const uRing = k / pondSegs;
         const pIn = innerShore[k];
         const pOut = outerToe[k];
         const gOut = groundAt(pOut[0], pOut[1]);
@@ -1366,22 +1148,13 @@ export function createSongFarmlandsAndSuburbs({
           THREE.MathUtils.lerp(pIn[0], pOut[0], 0.35), dikeLipY, THREE.MathUtils.lerp(pIn[1], pOut[1], 0.35),
           pOut[0], gOut - 0.62, pOut[1],
         );
-        bUv.push(uRing, 0, uRing, 0.5, uRing, 1);
+        bCol.push(.072,.046,.021, .197,.169,.066, .112,.093,.036);
         const a = k * 3;
         const d = ((k + 1) % pondSegs) * 3;
-        bIdx.push(
-          a, a + 1, d, d, a + 1, a,
-          a + 1, d + 1, d, d, d + 1, a + 1,
-          a + 1, a + 2, d + 1, d + 1, a + 2, a + 1,
-          a + 2, d + 2, d + 1, d + 1, d + 2, a + 2,
-        );
+        bIdx.push(a,a+1,d,a+1,d+1,d,a+1,a+2,d+1,a+2,d+2,d+1);
       }
-      const bankGeo = new THREE.BufferGeometry();
-      bankGeo.setAttribute('position', new THREE.Float32BufferAttribute(bPos, 3));
-      bankGeo.setAttribute('uv', new THREE.Float32BufferAttribute(bUv, 2));
-      bankGeo.setIndex(bIdx);
-      bankGeo.computeVertexNormals();
-      addMesh(staticGroup, bankGeo, fmMats.dryBund, [0, 0, 0]);
+      const bankGeo=fieldGeometry(groundAt,bPos,bCol,bIdx);
+      addMesh(staticGroup,bankGeo,fmMats.cultivatedBed,[0,0,0]);
 
       const lipRing = innerShore.map((pIn, k) => {
         const pOut = outerToe[k];
@@ -1392,20 +1165,11 @@ export function createSongFarmlandsAndSuburbs({
         ];
       });
       lipRing.push(lipRing[0]);
-      ribbon(staticGroup, lipRing, 0.92, fmMats.grassyBund);
+      const pondRidge=earthenRidge(lipRing,.81,.042,groundAt,true);
+      addMesh(staticGroup,pondRidge,fmMats.cultivatedBed,[0,0,0]);
 
-      const jettyIdx = seed % pondSegs;
-      const jBank = innerShore[jettyIdx];
-      const jTip = [
-        THREE.MathUtils.lerp(jBank[0], cx, 0.34),
-        THREE.MathUtils.lerp(jBank[1], cz, 0.34),
-      ];
-      const jMidX = (jBank[0] + jTip[0]) * 0.5;
-      const jMidZ = (jBank[1] + jTip[1]) * 0.5;
-      const jLen = Math.hypot(jTip[0] - jBank[0], jTip[1] - jBank[1]) + 0.9;
-      const jYaw = Math.atan2(jTip[0] - jBank[0], jTip[1] - jBank[1]);
-      addMesh(staticGroup, new THREE.BoxGeometry(1.22, 0.11, jLen), fmMats.cedarWood, [jMidX, pondWaterY + 0.16, jMidZ], [0, jYaw, 0]);
-
+      const pond={x:cx,z:cz,banks:[innerShore],water:pondWaterY,seed};
+      ponds.add(pond);
       const mulCount = clamp(Math.round((effW + effD) * 0.34), 9, 16);
       for (let m = 0; m < mulCount; m++) {
         const theta = (m / mulCount) * TAU + hash2(seed, m * 5) * 0.24;
@@ -1413,30 +1177,22 @@ export function createSongFarmlandsAndSuburbs({
         const [mx, mz] = evalPlot(0.5 + Math.cos(theta) * rMul, 0.5 + Math.sin(theta) * rMul);
         const my = groundAt(mx, mz);
         if (my < 1.0) continue;
-        mulberryInstances.push({
+        const tree={
           x: mx,
-          y: Math.max(my, dikeLipY - 0.16) - 0.04,
+          y:my,
           z: mz,
-          scale: 0.98 + hash2(mx, mz + seed) * 0.30,
+          scale:.872+hash2(mx,mz+seed)*.262,
           angle: hash2(mz, mx) * TAU,
-        });
-      }
-      if (seed % 3 === 0 && slope <= 0.85) {
-        const [sx, sz] = evalPlot(0.14, 0.14);
-        const sg = groundAt(sx, sz);
-        if (sg > 1.1) {
-          box(staticGroup, [4.8, 1.05, 3.6], [sx, sg - 0.36, sz], fmMats.wellStone);
-          box(staticGroup, [4.3, 2.25, 3.2], [sx, sg + 1.28, sz], mats.wall);
-          roof(staticGroup, 5.4, 4.2, 0.95, [sx, sg + 2.48, sz], mats, mats.tileRoof);
-        }
+        };
+        pond.trees.push(tree);
       }
     }
 
     const perimSample = [];
-    for (let s = 0; s < 4; s++) perimSample.push(evalSharedCurvedEdge(p00, p10, s / 4, clusterSeed));
-    for (let s = 0; s < 4; s++) perimSample.push(evalSharedCurvedEdge(p10, p11, s / 4, clusterSeed));
-    for (let s = 0; s < 4; s++) perimSample.push(evalSharedCurvedEdge(p11, p01, s / 4, clusterSeed));
-    for (let s = 0; s < 4; s++) perimSample.push(evalSharedCurvedEdge(p01, p00, s / 4, clusterSeed));
+    for (const [a,b] of [[p00,p10],[p10,p11],[p11,p01],[p01,p00]]) {
+      const sample=curvedEdge(a,b,clusterSeed);
+      for (let s=0;s<4;s++) perimSample.push(sample(s/4));
+    }
     const area = computePolygonArea(perimSample);
 
     const distToVillage = Math.hypot(cx - anchorVillage.cx, cz - anchorVillage.cz);
@@ -1470,7 +1226,10 @@ export function createSongFarmlandsAndSuburbs({
 
   // 围绕每一座真实村落，因地制宜生成 2~3 片「随山顺水 · 鱼鳞错缝 · 大小交错」的自然曲边农畴！
   let globalSeed = 1;
-  builtVillageAnchors.forEach((vAnchor, aIdx) => {
+  for (const [aIdx,vAnchor] of builtVillageAnchors.entries()) {
+    if (aIdx && aIdx%Math.ceil(builtVillageAnchors.length/5)===0) {
+      yield [.47+.37*aIdx/builtVillageAnchors.length,'正在铺设水田、茶园与麦垄'];
+    }
     const preferredAngles = [
       vAnchor.yaw + 0.14,
       vAnchor.yaw + Math.PI * 0.80,
@@ -1662,14 +1421,13 @@ export function createSongFarmlandsAndSuburbs({
 
       for (const edge of clusterBundEdges.values()) {
         const pts = [];
-        for (let s = 0; s <= 5; s++) {
-          pts.push(evalSharedCurvedEdge(edge.a, edge.b, s / 5, clusterSeed));
-        }
+        const sample=curvedEdge(edge.a,edge.b,clusterSeed);
+        for (let s=0;s<=9;s++) pts.push(sample(s/9));
         addTerrainBund(
           pts,
           edge.isMajor ? 0.78 : 0.56,
           edge.isMajor ? fmMats.grassyBund : fmMats.dryBund,
-          edge.isMajor ? 0.078 : 0.064,
+          edge.isMajor ? .156 : .126,
         );
       }
 
@@ -1678,9 +1436,8 @@ export function createSongFarmlandsAndSuburbs({
       if (lattice[midR] && lattice[midR].length >= 4 && builtInCluster >= 6) {
         const spinePts = [];
         for (let c = 0; c < cols; c++) {
-          for (let s = 0; s < 3; s++) {
-            spinePts.push(evalSharedCurvedEdge(lattice[midR][c], lattice[midR][c + 1], s / 3, clusterSeed));
-          }
+          const sample=curvedEdge(lattice[midR][c],lattice[midR][c+1],clusterSeed);
+          for (let s=0;s<3;s++) spinePts.push(sample(s/3));
         }
         addTerrainBund(spinePts, 1.32, mats.dirtRoad ?? fmMats.dryBund, 0.095);
       }
@@ -1699,11 +1456,10 @@ export function createSongFarmlandsAndSuburbs({
         );
       }
     }
-  });
+  }
+  yield [.84,'正在种植沿岸作物'];
 
-  // ============================================================================
-  // 三、一次性批量生成五大农作物 InstancedMesh + GPU 春风麦浪/菜花翻涌顶点着色器（仅占 5 个 Draw Call！）
-  // ============================================================================
+  const plantings=plantCrops(root,[wheatInstances,rapeseedInstances,vegInstances]);
   const cropGeo = createCropGeometries();
   const cropWindTime = uniform(0);
   const cropMat = createCropWindTSLMaterial(cropWindTime, {
@@ -1754,21 +1510,29 @@ export function createSongFarmlandsAndSuburbs({
     return created;
   }
 
+  const mulberryInstances=ponds.plant();
   const cropMeshes = [
-    ...addCropInstancedMesh('rapeseed-blossom-fields', cropGeo.rapeseedGeo, rapeseedInstances),
-    ...addCropInstancedMesh('golden-wheat-fields', cropGeo.wheatGeo, wheatInstances),
+    ...plantings.meshes,
+    ...gourdRows(part,root,gourdStations),
     ...addCropInstancedMesh('hillside-tea-bushes', cropGeo.teaGeo, teaInstances),
-    ...addCropInstancedMesh('suburban-vegetable-beds', cropGeo.vegGeo, vegInstances),
-    ...addCropInstancedMesh('mulberry-dyke-trees', cropGeo.mulberryGeo, mulberryInstances),
+    ...plantMulberries(root,mulberryInstances),
+    ...ponds.mount(root),
   ];
 
   for (const [q0, q1, q2, q3] of deferredDryPlotQuads) {
     groundAt.addPaddyPlot?.(q0, q1, q2, q3);
   }
 
+  const wells=wellWorks.mount(root);
+  yield [0.89, '正在整理村舍、田埂与灌渠'];
   consolidate(staticGroup);
 
-  function update(dt, viewerPos = null) {
+  let elapsed=0;
+  function update(dt, viewerPos = null,hour=12,hero=null,view=null) {
+    plantings.update(viewerPos,view);
+    ponds.step(viewerPos,dt,hero);
+    elapsed+=Math.max(dt,0);
+    wells.update(elapsed,hour,viewerPos,hero);
     if (!(dt > 0)) return;
     cropWindTime.value += dt;
     const hasViewer = Boolean(viewerPos && Number.isFinite(viewerPos.x) && Number.isFinite(viewerPos.z));
@@ -1786,7 +1550,7 @@ export function createSongFarmlandsAndSuburbs({
       const t = (forward ? w.progress : (cycle - w.progress)) / w.len;
       const wx = THREE.MathUtils.lerp(w.ax, w.bx, t);
       const wz = THREE.MathUtils.lerp(w.az, w.bz, t);
-      w.group.position.set(wx, Math.max(0.85, groundAt(wx, wz)) + 0.02, wz);
+      w.group.position.set(wx, Math.max(.85,groundAt(wx,wz),groundAt.fields?.sample(wx,wz)??-Infinity)+.02,wz);
       w.group.rotation.y = Math.atan2((w.bx - w.ax) * (forward ? 1 : -1), (w.bz - w.az) * (forward ? 1 : -1));
       const swing = Math.sin(w.walkDist * 2.5) * 0.26;
       if (w.legs?.length >= 2) {
@@ -1817,8 +1581,8 @@ export function createSongFarmlandsAndSuburbs({
       vegetable: vegInstances.length,
       mulberry: mulberryInstances.length,
     },
-    placedSites,
-    dynamicExclusions: [...walkers.map(w => w.group), ...staticFigures, ...cropMeshes],
+    placedSites,wells,ponds:ponds.sites,
+    dynamicExclusions: [wells.fixtures,...walkers.map(w => w.group), ...staticFigures, ...cropMeshes],
     update,
   };
 }

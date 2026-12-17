@@ -1,4 +1,6 @@
 import * as THREE from 'three/webgpu';
+import { snowColour } from './snow-cover.js';
+import { SurfaceObserver } from './surface-observer.js';
 import {
   Fn,
   float,
@@ -41,17 +43,36 @@ import {
  */
 export class SongStandardNodeMaterial extends THREE.MeshStandardNodeMaterial {
   constructor(parameters = {}) {
-    const { localPositionNode = null, postDiffuseColorNode = null, ...rest } = parameters;
+    const { localPositionNode = null, postDiffuseColorNode = null, snowProfile = null, ...rest } = parameters;
     super(rest);
     this.localPositionNode = localPositionNode;
     this.postDiffuseColorNode = postDiffuseColorNode;
+    this.snowProfile = snowProfile;
     this.isSongStandardNodeMaterial = true;
+    // Explicit opt-in after assembling the graph. Clones may add their
+    // own time uniforms, so copy() leaves them on Three's normal path.
+    this.sharedSurface = false;
+  }
+
+  customProgramCacheKey() {
+    const key = super.customProgramCacheKey();
+    return this.sharedSurface ? key + ':shared-surface' : key;
+  }
+
+  setupObserver(builder) {
+    if (this.sharedSurface && builder.renderer?.backend?.isWebGPUBackend &&
+        !this.localPositionNode && !this.positionNode && !builder.object.isSkinnedMesh) {
+      return new SurfaceObserver(builder);
+    }
+    return super.setupObserver(builder);
   }
 
   copy(source) {
     super.copy(source);
+    this.sharedSurface = false;
     this.localPositionNode = source.localPositionNode ?? null;
     this.postDiffuseColorNode = source.postDiffuseColorNode ?? null;
+    this.snowProfile = source.snowProfile ?? null;
     return this;
   }
 
@@ -73,6 +94,7 @@ export class SongStandardNodeMaterial extends THREE.MeshStandardNodeMaterial {
         : this.postDiffuseColorNode;
       if (nextRgb) diffuseColor.rgb.assign(nextRgb);
     }
+    if (this.snowProfile) diffuseColor.rgb.assign(snowColour(this.snowProfile));
   }
 }
 
@@ -82,10 +104,11 @@ export class SongStandardNodeMaterial extends THREE.MeshStandardNodeMaterial {
  */
 export class SongLambertNodeMaterial extends THREE.MeshLambertNodeMaterial {
   constructor(parameters = {}) {
-    const { localPositionNode = null, postDiffuseColorNode = null, ...rest } = parameters;
+    const { localPositionNode = null, postDiffuseColorNode = null, snowProfile = null, ...rest } = parameters;
     super(rest);
     this.localPositionNode = localPositionNode;
     this.postDiffuseColorNode = postDiffuseColorNode;
+    this.snowProfile = snowProfile;
     this.isSongLambertNodeMaterial = true;
   }
 
@@ -93,6 +116,7 @@ export class SongLambertNodeMaterial extends THREE.MeshLambertNodeMaterial {
     super.copy(source);
     this.localPositionNode = source.localPositionNode ?? null;
     this.postDiffuseColorNode = source.postDiffuseColorNode ?? null;
+    this.snowProfile = source.snowProfile ?? null;
     return this;
   }
 
@@ -114,6 +138,7 @@ export class SongLambertNodeMaterial extends THREE.MeshLambertNodeMaterial {
         : this.postDiffuseColorNode;
       if (nextRgb) diffuseColor.rgb.assign(nextRgb);
     }
+    if (this.snowProfile) diffuseColor.rgb.assign(snowColour(this.snowProfile));
   }
 }
 

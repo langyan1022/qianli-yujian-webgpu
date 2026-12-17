@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>花果山 · 东海秘境 — 千里江山</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 fill=%22%23e8dfc8%22/%3E%3Cpath d=%22M8 44 L24 20 L34 34 L44 16 L56 44 Z%22 fill=%22%234f7d74%22/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./src/huaguo/island.css">
+  <link rel="stylesheet" href="/assets/gates/inscription.css">
+</head>
+<body>
+  <canvas id="island" aria-label="花果山实景" tabindex="0"></canvas>
+  <section id="loading">
+    <span>东海秘境</span>
+    <h1>花果山</h1>
+    <div id="progress" role="status">初见海上群峰</div>
+    <a href="./" hidden>返回千里江山</a>
+  </section>
+  <main id="hud" hidden>
+    <header>
+      <div id="seal">東海</div>
+      <div><small>花果山<i></i><span id="time"></span></small><h1 id="location"></h1></div>
+    </header>
+    <nav>
+      <button data-key="KeyG">传送阵 <kbd>G</kbd></button>
+      <button data-key="Escape">游山图 <kbd>Esc</kbd></button>
+    </nav>
+    <footer>
+      <span id="status"></span>
+      <span class="help">移动 <kbd>W S</kbd>　转向 <kbd>A D</kbd>　拖动视角　疾行 <kbd>Shift</kbd>　<span id="lift"></span></span>
+      <button data-key="KeyF" id="toggle"></button>
+    </footer>
+    <button id="listen" data-key="KeyX" hidden></button>
+    <p id="toast" role="status"></p>
+    <aside aria-label="触控移动">
+      <button data-hold="KeyW" aria-label="前进">↑</button>
+      <button data-hold="KeyA" aria-label="向左">←</button>
+      <button data-hold="KeyS" aria-label="后退">↓</button>
+      <button data-hold="KeyD" aria-label="向右">→</button>
+      <button data-hold="Space" id="rise">升</button>
+      <button data-hold="KeyQ" id="sink">降</button>
+    </aside>
+  </main>
+  <dialog id="atlas" aria-labelledby="place">
+    <button class="close" aria-label="收起">×</button>
+    <small>东海秘境　/　花果山</small>
+    <h2 id="place">游山图</h2>
+    <section id="visits"></section>
+    <div id="options">
+      <button data-key="KeyT">更换时辰 <kbd>T</kbd></button>
+      <button data-key="KeyG">跨界传送 <kbd>G</kbd></button>
+    </div>
+    <p id="tips">按 V 切换视角，H 隐藏界面。落地后按 Y 招手。</p>
+  </dialog>
+  <script type="module" src="./src/huaguo-realm.js"></script>
+</body>
+</html>

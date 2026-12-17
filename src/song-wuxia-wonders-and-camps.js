@@ -36,12 +36,12 @@ export function createSongWuxiaWondersAndCamps({
   worldRoot.add(dynamicGroup);
 
   const walkZones = [];
-  function walkSurfaceYAt(wx, wz) {
+  function walkSurfaceYAt(wx, wz, feet = Infinity) {
     let best = groundAt(wx, wz);
     for (let i = 0; i < walkZones.length; i++) {
       const z = walkZones[i];
       if (wx >= z.minX && wx <= z.maxX && wz >= z.minZ && wz <= z.maxZ) {
-        if (z.y > best) best = z.y;
+        if (z.y > best && z.y <= feet + .56) best = z.y;
       }
     }
     return best;
@@ -233,7 +233,7 @@ export function createSongWuxiaWondersAndCamps({
       x: s.cx,
       z: s.cz,
     })),
-    { kind: 'wuxiaWonder', name: '东邪桃花岛', scrollX: Math.round(worldToScrollX(6020)), x: 6020, z: 640 },
+    { kind: 'wuxiaWonder', name: '东邪桃花岛', scrollX: Math.round(worldToScrollX(10420)), x: 10420, z: 180 },
     { kind: 'wuxiaWonder', name: '燕子坞·参合庄', scrollX: Math.round(worldToScrollX(3640)), x: 3640, z: 1085 },
     { kind: 'wuxiaWonder', name: '苍云迷踪密林', scrollX: Math.round(worldToScrollX(-620)), x: -620, z: 1210 },
     { kind: 'academy', name: '白鹿松风书院', scrollX: Math.round(worldToScrollX(1320)), x: 1320, z: 952 },
@@ -256,9 +256,22 @@ export function createSongWuxiaWondersAndCamps({
     cullableDynNodes.push({ obj: child, cx: tmpDynCenter.x, cz: tmpDynCenter.z, maxDistSq: cullDist * cullDist });
   }
 
+  const unplaced = [];
+  function checkPlacement(node) {
+    const p = node.position;
+    if (!Number.isFinite(p.x + p.y + p.z)) {
+      node.visible = false;
+      unplaced.push(node);
+    }
+  }
+
   let elapsed = 0;
   let warmedOnce = false;
   function update(dt, time, viewerPos = null) {
+    if (dt > 0) {
+      for (const node of unplaced) node.visible = true;
+      unplaced.length = 0;
+    }
     const vx = viewerPos?.x ?? (Array.isArray(viewerPos) ? viewerPos[0] : null);
     const vz = viewerPos?.z ?? (Array.isArray(viewerPos) ? viewerPos[2] : null);
     if (Number.isFinite(vx) && Number.isFinite(vz)) {
@@ -274,13 +287,16 @@ export function createSongWuxiaWondersAndCamps({
     const hasViewer = warmedOnce && Number.isFinite(vx) && Number.isFinite(vz);
     const nearSite = (sx, sz, maxDist = 1150) => !hasViewer || Math.hypot(vx - sx, vz - sz) <= maxDist;
     for (const c of camps) {
-      if (nearSite(c.x, c.z, 1150)) c.update(dt, elapsed);
+      if (nearSite(c.cx, c.cz, 1150)) c.update(dt, elapsed, vx, vz);
     }
-    if (nearSite(10420, 180, 1450)) peachBlossom.update(dt, elapsed);
+    if (nearSite(10420, 180, 1450)) peachBlossom.update(dt, elapsed, viewerPos);
     if (nearSite(3640, 1085, 1150)) yanziwu.update(dt, elapsed);
     if (nearSite(-620, 1210, 1150)) mistyForest.update(dt, elapsed);
     if (nearSite(1320, 952, 1150)) bailuAcademy.update(dt, elapsed);
     if (nearSite(7932, 844, 1200)) haimenBeacon.update(dt, elapsed);
+    // Hide unplaced descendants for this simulation step, before the colour,
+    // depth or reflection pass can see a non-finite transform.
+    dynamicGroup.traverseVisible(checkPlacement);
     warmedOnce = true;
   }
 

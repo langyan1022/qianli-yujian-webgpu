@@ -1,15 +1,12 @@
 import * as THREE from 'three/webgpu';
 import {
   Fn,
-  If,
   float,
   vec2,
   vec3,
   vec4,
   uniform,
   uv,
-  positionLocal,
-  select,
   sin,
   cos,
   atan,
@@ -25,8 +22,12 @@ import {
 import { createBoat, createBoatMaterials } from './boat.js';
 import { hitsWalkablePlinthWall } from './song-architecture-kit.js';
 import { getGlobalWindState } from './wind-field.js';
+import { deckTop, deckSoffit } from './world/trail-deck.js';
+import {STANDING_CLEARANCE,headLimit,clipBoom,garmentSpace} from './world/hero-clearance.js';
 import { tslNoise2 } from './tsl/material-base.js';
-import { loadRealSongCarriagePack, createSongCarriagePBRMaterial } from './instanced-morph-pipeline.js';
+import { loadRealSongHumanPack, loadRealSongCarriagePack, createSongCarriagePBRMaterial } from './instanced-morph-pipeline.js';
+import { loadRiverHorses } from './world/stable-horses.js';
+import { mountPlayerTeam } from './world/player-coach.js';
 import { precompileObjectAsync } from './tsl/webgpu-core.js';
 
 // ============================================================================
@@ -686,7 +687,7 @@ function buildHeroSongHorse(materials) {
  *  - 十六辐铁箍大木车轮严严实实稳踏路面（零陷地！）+ 曲木朱漆挡泥车轓 + 曲木双辕直锁马颈轭垫
  *  - 主角级精雕解剖双关节奔行骏马 + 端坐执缰执鞭宋代车夫 + 真实弧垂双股牛皮长缰！
  */
-function buildSongRideableCarriage(scene) {
+function buildSongRideableCarriage(scene,surface) {
   const root = new THREE.Group();
   root.name = 'player-song-rideable-carriage';
   root.visible = false;
@@ -750,9 +751,13 @@ function buildSongRideableCarriage(scene) {
   for (const sx of [-1, 1]) {
     addMesh(body, new THREE.BoxGeometry(0.055, 0.24, 0.88), lacquerMat, [sx * 0.65, 0.91, -0.92]);
   }
-  // 宋制车厢低榻锦褥软垫（y ∈ [0.81..0.915]）+ 后壁朱锦靠背（z ∈ [1.28..1.38]），供主角端坐其上零穿座零顶棚！
-  addMesh(body, new THREE.BoxGeometry(1.30, 0.08, 0.96), silkCrimsonMat, [0, 0.85, 0.78]);
-  addMesh(body, new THREE.BoxGeometry(1.26, 0.03, 0.90), silkGoldMat, [0, 0.90, 0.78]);
+  // 榻面高出车板 31cm，前缘给屈膝的乘客留出落脚空间。替换车厢时保留同一张榻。
+  const seat = new THREE.Group();
+  seat.name = 'carriage-passenger-seat';
+  seat.position.set(0, 0.825, 0.43);
+  body.add(seat);
+  addMesh(seat, new THREE.BoxGeometry(1.16, 0.24, 0.56), ebonyMat, [0, 0.12, 0]);
+  addMesh(seat, new THREE.BoxGeometry(1.18, 0.07, 0.58), silkCrimsonMat, [0, 0.275, 0]);
   addMesh(body, new THREE.BoxGeometry(1.28, 0.44, 0.10), silkCrimsonMat, [0, 1.14, 1.33]);
   addMesh(body, new THREE.BoxGeometry(1.42, 0.32, 0.07), lacquerMat, [0, 0.95, -0.46]);
   addMesh(body, new THREE.BoxGeometry(1.46, 0.042, 0.092), bronzeMat, [0, 1.12, -0.46]);
@@ -993,13 +998,13 @@ function buildSongRideableCarriage(scene) {
     lanternMat,
     horseRig,
     sculptedMat: null,
+    seat,
     sculptedWheelR: 0.72,
   };
 
-  // 浏览器端异步升级主角座驾车厢为 Blender 5.2 精雕「青漆鎏金锦盖敞轩车」(carriage-noble-pavilion)，
-  // 保留主角车内端坐视野、精雕奔跑骏马与 GPU 真实车轮滚转，Node 测试环境自动跳过！
+  // Switch the frame, wheels, team and passenger anchor as one unit.
   if (typeof window !== 'undefined') {
-    loadRealSongCarriagePack().then(cPack => {
+    asset.ready = Promise.all([loadRealSongCarriagePack(), loadRiverHorses(), loadRealSongHumanPack()]).then(([cPack,horses,people])=>{
       const cEntry = cPack?.['carriage-noble-pavilion'];
       if (!cEntry?.geometry) return;
       const sc = 1.10;
@@ -1016,31 +1021,39 @@ function buildSongRideableCarriage(scene) {
       mesh.name = 'player-sculpted-song-carriage';
       mesh.rotation.y = Math.PI; // 局部 +Z 车辕翻转对齐主角座驾 -Z 前进方向！
       mesh.scale.setScalar(sc);
-      // 对齐轮轴至 z = +0.46，使双辕前端正好夹住 z = -2.56 处奔跑骏马两侧！
-      mesh.position.set(0, 0, 0.46 + (cEntry.wheelCenterZ ?? 0) * sc);
-      mesh.castShadow = false;
-      mesh.receiveShadow = true;
-      // 异步预编译马车 PBR 管线后再挂入场景，彻底消除唤车瞬间 270ms WebGPU 同步编译卡顿！
-      precompileObjectAsync(mesh).then(() => {
+      mesh.position.set(0,0,.46+(cEntry.wheelCenterZ??0)*sc);
+      mesh.castShadow=mesh.receiveShadow=true;
+      return precompileObjectAsync(mesh).then(() => {
         root.add(mesh);
 
-        // 隐藏旧程序化方块车厢与程序化车轮，保留精雕骏马、车夫与宫灯！
         body.visible = false;
         wheelL.visible = false;
         wheelR.visible = false;
-        // 把车夫与宫灯微移至 root 以便随精雕敞轩车同行
-        if (driverGroup && driverGroup.parent === body) {
-          body.remove(driverGroup);
-          driverGroup.position.set(0, 0.14, -0.58);
-          root.add(driverGroup);
-        }
+        driverGroup.position.set(0,.14,-.58);
+        root.add(driverGroup);
+        mountPlayerTeam(asset,mesh,cEntry,horses,people,surface);
         asset.sculptedMat = cMat;
         asset.sculptedWheelR = (cEntry.wheelRadius ?? 0.66) * sc;
       });
-    });
+    }).catch(error => console.warn('使用备用马车模型', error));
   }
 
   return asset;
+}
+
+// 三个可步行世界共用键位。行走允许后退，御剑时 S 只刹车。
+export function travelKeys(keys, flight) {
+  const up = keys.has('Space') || keys.has('KeyE');
+  const back = keys.has('KeyS');
+  return {
+    forward: Number(keys.has('KeyW')) - Number(!flight && back),
+    brake: back,
+    turn: Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft')),
+    pitch: Number(keys.has('ArrowUp')) - Number(keys.has('ArrowDown')),
+    lift: Number(up) - Number(keys.has('KeyQ') || keys.has('KeyC')),
+    boost: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+    jump: keys.has('Space'),
+  };
 }
 
 export function createXianxiaTouringController({
@@ -1049,6 +1062,7 @@ export function createXianxiaTouringController({
   heroPlayer,
   effects = null,
   surfaceYAt,
+  treadPatchAt = null,
   waterYAt = () => 0,
   isWaterAt,
   isWalkWaterAt = null,
@@ -1331,17 +1345,20 @@ export function createXianxiaTouringController({
         if (!bucket) continue;
         for (let i = 0; i < bucket.length; i++) {
           const b = bucket[i];
-          if (b.isBridgeDeck) continue;
+          if (b.isBridgeDeck && !b.deck) continue;
           if (
             nx > b.min[0] - radius && nx < b.max[0] + radius
             && nz > b.min[2] - radius && nz < b.max[2] + radius
-            && floorY + 1.68 > b.min[1] && floorY + 0.36 < b.max[1]
+            && floorY + STANDING_CLEARANCE > b.min[1] && floorY + 0.36 < b.max[1]
           ) {
             if (b.type === 'obb') {
               const ddx = nx - b.cx, ddz = nz - b.cz;
               const lx = ddx * b.cos - ddz * b.sin;
               const lz = ddx * b.sin + ddz * b.cos;
-              if (Math.abs(lx) < b.hx + radius && Math.abs(lz) < b.hz + radius) return true;
+              if (Math.abs(lx) < b.hx + radius && Math.abs(lz) < b.hz + radius) {
+                if (!b.deck || (floorY + STANDING_CLEARANCE > deckSoffit(b, lz, radius)
+                    && floorY + .36 < deckTop(b, lz))) return true;
+              }
             } else {
               return true;
             }
@@ -1384,12 +1401,13 @@ export function createXianxiaTouringController({
 
   // 第三人称相机防穿模射线拉近（绝不穿进街巷屋壁、城门洞、院墙或桥腹底下！）
   function resolveCameraCollision(anchorX, anchorY, anchorZ, desiredVec) {
+    clipBoom(sim,anchorX,anchorY,anchorZ,desiredVec);
     const dx = desiredVec.x - anchorX;
     const dy = desiredVec.y - anchorY;
     const dz = desiredVec.z - anchorZ;
     const dist = Math.hypot(dx, dy, dz);
     if (dist < 0.8) return desiredVec;
-    const steps = Math.min(14, Math.max(6, Math.ceil(dist / 0.65)));
+    const steps = Math.max(4, Math.ceil(Math.min(32,dist) / .42));
     let safeT = 1.0;
     for (let s = 1; s <= steps; s++) {
       const t = s / steps;
@@ -1397,7 +1415,7 @@ export function createXianxiaTouringController({
       const sy = anchorY + dy * t;
       const sz = anchorZ + dz * t;
       if (hitsSolidWall(sx, sz, sy - 0.92, 0.34, { ignoreDynamic: true })) {
-        safeT = Math.max(0.18, (s - 1) / steps);
+        safeT = Math.max(0, (s - 1) / steps);
         break;
       }
     }
@@ -1408,7 +1426,7 @@ export function createXianxiaTouringController({
     if (desiredVec.y < camSurf + 0.65) {
       desiredVec.y = camSurf + 0.65;
     }
-    return desiredVec;
+    return clipBoom(sim,anchorX,anchorY,anchorZ,desiredVec);
   }
 
   // 查询可供跳跃落脚站立的低矮石阶/池帮/台面顶高（严控 b.max[1] <= refFootY + maxStepUp，绝不瞬移上高墙屋顶！）
@@ -1446,10 +1464,17 @@ export function createXianxiaTouringController({
   }
 
   function effectiveSurfaceYAt(x, z, refFootY = Infinity, maxStepUp = 0.52) {
-    const baseY = surfaceYAt(x, z);
+    const baseY = surfaceYAt(x, z, refFootY);
     if (!Number.isFinite(refFootY)) return baseY;
     const boxTop = sampleStandableBoxY(x, z, refFootY, maxStepUp, 0.22);
     return boxTop > baseY ? boxTop : baseY;
+  }
+  if (heroPlayer?.userData?.hero) {
+    // Match the visible boot, without the movement capsule's contact margin.
+    effectiveSurfaceYAt.sole = (x,z,y,up=.24) => Math.max(
+      surfaceYAt(x,z,y), sampleStandableBoxY(x,z,y,up,0));
+    effectiveSurfaceYAt.treadPatchAt=treadPatchAt;
+    heroPlayer.userData.hero.footSurfaceYAt = effectiveSurfaceYAt;
   }
 
   function isOnWaterSurface(x, z, refFootY = Infinity, maxStepUp = 0.45) {
@@ -1499,12 +1524,43 @@ export function createXianxiaTouringController({
     });
   }
 
-  function setMode(nextMode, { silent = false } = {}) {
+  function ensureCarriage() {
+    return carriageAsset ??= buildSongRideableCarriage(scene,surfaceYAt);
+  }
+
+  // Give the capital a real team for the river and shadow passes without
+  // mounting the player, moving the camera or changing the simulation.
+  async function warmCarriage(x,z,draw) {
+    const asset=ensureCarriage();
+    await asset.ready;
+    const {root}=asset;
+    if(root.visible)return;
+    root.position.set(x,surfaceYAt(x,z),z);
+    root.rotation.set(0,Math.PI,0,'YXZ');
+    root.visible=true;
+    try {
+      asset.syncTeam?.(0,0,0);
+      draw();
+    } finally {
+      root.visible=false;
+    }
+  }
+
+  function setMode(nextMode, { silent = false, relocate = false } = {}) {
     if (nextMode === mode) return true;
     const p = sim.state.player;
     ensureAssets();
 
     if (nextMode === 'flight') {
+      const [x,feet,z] = p.position;
+      const liftBase = Math.max(surfaceYAt(x,z,feet),waterYAt(x,z));
+      const launchY = Math.max(feet+2.4, liftBase+2.8);
+      // 起飞也是一次向上移动。先查全程净空，避免直接把玩家传到栈道或屋檐上。
+      const ceiling = headLimit(sim,x,z,feet,.52)+STANDING_CLEARANCE;
+      if (!relocate && launchY + 2.72 > ceiling) {
+        if (!silent) onToast('上方空间不足，走到开阔处再御剑', 2.2);
+        return false;
+      }
       const prevMode = mode;
       mode = 'flight';
       waterWalking = false;
@@ -1525,11 +1581,11 @@ export function createXianxiaTouringController({
       if (heroPlayer) heroPlayer.scale.set(1, 1, 1);
       clearGlideRibbons();
       setFlightVisualsVisible(true);
-      const liftBase = Math.max(surfaceYAt(p.position[0], p.position[2]), waterYAt(p.position[0], p.position[2]));
-      p.position[1] = Math.max(p.position[1] + 2.4, liftBase + 2.8);
-      p.velocity = [Math.sin(p.yaw) * 12, 1.5, -Math.cos(p.yaw) * 12];
-      p.speed = 12;
-      sim.forwardSpeed = 12;
+      // A warp sets its own position. Keep the old feet and avoid launching
+      // through the roof while the caller saves its return point.
+      if (!relocate) p.position[1] = launchY;
+      p.velocity = relocate ? [0,0,0] : [Math.sin(p.yaw) * 12, 1.5, -Math.cos(p.yaw) * 12];
+      p.speed = sim.forwardSpeed = relocate ? 0 : 12;
       if (!silent) {
         onToast(
           prevMode === 'boat'
@@ -1543,7 +1599,7 @@ export function createXianxiaTouringController({
     }
 
     if (nextMode === 'carriage') {
-      if (!carriageAsset) carriageAsset = buildSongRideableCarriage(scene);
+      ensureCarriage();
       let cx = p.position[0], cz = p.position[2];
       let found = isDrivableRoad(cx, cz, 1.08);
       if (!found) {
@@ -1615,6 +1671,7 @@ export function createXianxiaTouringController({
       carriageAsset.root.visible = true;
       carriageAsset.root.position.set(cx, sy, cz);
       carriageAsset.root.rotation.set(0, -bestYaw, 0, 'YXZ');
+      carriageAsset.syncTeam?.(0,0,carriageSpeed);
 
       if (!silent) {
         onToast('彩棚香车已备 · 坐乘游汴（鼠标拖拽视角 · W/S 策马进退 · A/D 驭缰 · Shift 疾驰 · 空格自动巡城 · V 切视角 · C 下车）', 4.4);
@@ -1639,7 +1696,7 @@ export function createXianxiaTouringController({
           if (shoreFound) break;
         }
       } else {
-        const sy0 = surfaceYAt(lx, lz);
+        const sy0 = surfaceYAt(lx, lz, p.position[1]);
         const wy0 = waterYAt(lx, lz);
         const onW0 = isOnWaterSurface(lx, lz);
         const floor0 = onW0 ? wy0 + 0.12 : sy0;
@@ -1682,8 +1739,9 @@ export function createXianxiaTouringController({
 
       const onW = isOnWaterSurface(lx, lz);
       const wy = waterYAt(lx, lz);
-      const sy = surfaceYAt(lx, lz);
+      const sy = surfaceYAt(lx, lz, p.position[1]);
       waterWalking = onW;
+      p.walkAirborne = false;
       p.position[0] = lx;
       p.position[1] = onW ? wy + 0.12 : sy;
       p.position[2] = lz;
@@ -1892,13 +1950,28 @@ export function createXianxiaTouringController({
       const baseSpeed = waterWalking
         ? (boost ? 11.2 : 5.5)
         : (airborneMove ? (boost ? 5.4 : 3.9) : (boost ? 4.4 : 1.62));
-      const moveSpeed = forward * baseSpeed * THREE.MathUtils.clamp(speedScale, 0.6, 1.4);
+      const goalSpeed = forward * baseSpeed * THREE.MathUtils.clamp(speedScale, 0.6, 1.4);
+      let moveSpeed = goalSpeed;
+      if (!waterWalking && !airborneMove && dt > 0) {
+        // 沿新朝向投影实际速度。撞墙后由零重新发力，反向时先刹停。
+        const previous = (p.velocity?.[0] || 0) * fx + (p.velocity?.[2] || 0) * fz;
+        const braking = previous * goalSpeed <= 0 || Math.abs(previous) > Math.abs(goalSpeed);
+        moveSpeed = THREE.MathUtils.damp(previous, goalSpeed, braking ? 20 : 13, dt);
+        if (Math.abs(moveSpeed - goalSpeed) < .035) moveSpeed = goalSpeed;
+      }
       const dx = fx * moveSpeed * dt;
       const dz = fz * moveSpeed * dt;
 
       // 先积分本帧竖向跳跃位移，再以最新三维脚高判定水平越障（彻底解决低矮台阶、池帮与护栏起跳后仍被地面隐形墙卡住的 Bug！）
       walkVelY -= 19.6 * dt;
-      const nextFootY = p.position[1] + walkVelY * dt;
+      let nextFootY = p.position[1] + walkVelY * dt;
+      if(walkVelY>0){
+        const limit=headLimit(sim,p.position[0],p.position[2],curFootY);
+        if(nextFootY>=limit){
+          nextFootY=Math.max(curFootY,limit);
+          walkVelY=0;
+        }
+      }
       const stepFootY = Math.max(curFootY, nextFootY);
       const inAirForStep = stepFootY > curFloorY + 0.10;
       // 严守高低差边界：平地/水面漫步仅允许自然迈上 <= 0.56m 低台阶与缓坡（彻底禁止在河道水面直接走上高出 2m 的岸堤路面！）；
@@ -1937,7 +2010,9 @@ export function createXianxiaTouringController({
       const totalStep = Math.hypot(dx, dz);
       const subSteps = Math.max(1, Math.min(6, Math.ceil(totalStep / 0.28)));
       const subDx = dx / subSteps, subDz = dz / subSteps;
-      for (let s = 0; s < subSteps; s++) {
+      // Process a stationary separation once, below. A nudge by a passer-by
+      // must not become walk input, advance the stride or interrupt a greeting.
+      for (let s = 0; totalStep > 1e-6 && s < subSteps; s++) {
         let stepMovedX = 0, stepMovedZ = 0;
         if (Math.abs(subDx) > 1e-6 && canStepTo(p.position[0] + subDx, p.position[2])) {
           p.position[0] += subDx;
@@ -1954,8 +2029,12 @@ export function createXianxiaTouringController({
             const sepSafe = !hitsSolidWall(sep.x, sep.z, stepFootY, 0.36)
               && !hitsWalkablePlinthWall(sep.x, sep.z, stepFootY + (inAirForStep ? 0.18 : 0), 0.36);
             if (sepSafe) {
-              stepMovedX += sep.x - p.position[0];
-              stepMovedZ += sep.z - p.position[2];
+              // The part of the requested step that survived a body contact
+              // determines propulsion. The correction itself is positional.
+              const ax=stepMovedX+sep.x-p.position[0];
+              const az=stepMovedZ+sep.z-p.position[2];
+              stepMovedX=THREE.MathUtils.clamp(ax,Math.min(0,stepMovedX),Math.max(0,stepMovedX));
+              stepMovedZ=THREE.MathUtils.clamp(az,Math.min(0,stepMovedZ),Math.max(0,stepMovedZ));
               p.position[0] = sep.x;
               p.position[2] = sep.z;
             } else if (Math.abs(stepMovedX) > 1e-6 || Math.abs(stepMovedZ) > 1e-6) {
@@ -1975,7 +2054,8 @@ export function createXianxiaTouringController({
         const sep = resolveActorCollision(p.position[0], stepFootY, p.position[2], 0.34);
         if (sep && sep.hit) {
           const sepOnWater = !curOnWaterRaw && isOnWaterSurface(sep.x, sep.z, stepFootY, maxStepUp);
-          if (!sepOnWater && !hitsSolidWall(sep.x, sep.z, stepFootY, 0.38)) {
+          if (!sepOnWater && !hitsSolidWall(sep.x, sep.z, stepFootY, 0.38)
+              && !hitsWalkablePlinthWall(sep.x, sep.z, stepFootY + (inAirForStep ? .18 : 0), .36)) {
             p.position[0] = sep.x;
             p.position[2] = sep.z;
           }
@@ -2021,7 +2101,11 @@ export function createXianxiaTouringController({
         emitMode();
       }
 
-      p.position[1] = nextFootY;
+      // Follow a descending tread while grounded. Larger drops and actual
+      // jumps keep their ballistic trajectory, including at the water line.
+      const followStair=isGroundedNow&&!jumpedThisFrame&&!curOnWaterRaw&&!nowOverWater
+        &&walkVelY<=0&&p.position[1]-targetFloor<=.342;
+      p.position[1] = followStair?targetFloor:nextFootY;
       if (p.position[1] <= targetFloor) {
         p.position[1] = targetFloor;
         airJumpsLeft = 1;
@@ -2041,6 +2125,10 @@ export function createXianxiaTouringController({
         walkVelY = 0;
       }
 
+      // 动画使用完成地形碰撞后的接地状态。跳到最高点时竖直速度也接近 0。
+      const drop = p.position[1] - targetFloor;
+      p.walkAirborne = walkVelY > 0 || drop > (p.walkAirborne ? 0.001 : 0.14);
+      if (jumpedThisFrame) p.walkJumpId = (p.walkJumpId ?? 0) + 1;
       p.velocity = [dt > 1e-4 ? movedX / dt : 0, walkVelY, dt > 1e-4 ? movedZ / dt : 0];
       p.speed = hSpeed;
       p.bank = THREE.MathUtils.lerp(p.bank || 0, waterWalking ? -turn * (boost ? 0.28 : 0.20) : 0, 1 - Math.exp(-8 * dt));
@@ -2501,7 +2589,8 @@ export function createXianxiaTouringController({
           carriageAsset.driverGroup.rotation.z = -turn * 0.07;
         }
         // 主角专属高精解剖骏马：真实双关节膝/飞节弯曲对角小跑 + 昂首点头 + 随弯偏头 + 马尾拂摆！
-        if (carriageAsset.horseRig) {
+        if(carriageAsset.syncTeam)carriageAsset.syncTeam(dt,elapsed,carriageSpeed);
+        else if (carriageAsset.horseRig) {
           const hr = carriageAsset.horseRig;
           const ph = carriageTravel * 2.35;
           const gaitAmp = THREE.MathUtils.clamp(moveFactor * (boost ? 1.05 : 0.85), 0, 1.1);
@@ -2542,22 +2631,30 @@ export function createXianxiaTouringController({
       heroPlayer.position.set(p.position[0] + fx * 1.65, p.position[1], p.position[2] + fz * 1.65);
       heroPlayer.rotation.set(0, -p.yaw, (p.bank || 0) * 0.45, 'YXZ');
     } else if (mode === 'carriage') {
-      const fx = Math.sin(p.yaw), fz = -Math.cos(p.yaw);
-      // 乘车外视角下主角端坐车厢低榻锦褥正中（局部 z=+0.52, y=+0.91：靴底严落 0.915m 锦褥面零穿底，后袍止于 z=1.10 零穿后壁，头顶 2.08m 远低于 2.24m 卷棚！）
-      heroPlayer.position.set(p.position[0] - fx * 0.52, p.position[1] + 0.91, p.position[2] - fz * 0.52);
-      heroPlayer.scale.set(0.85, 0.62, 0.85);
-      heroPlayer.rotation.set(carriagePitch * 0.4, -p.yaw, (p.bank || 0) * 0.4, 'YXZ');
+      // 由座榻本地坐标定位，坡面、转弯和车厢颠簸时乘客与车体同步。
+      const seat = carriageAsset.seat;
+      seat.localToWorld(heroPlayer.position.set(0, -0.40, 0));
+      seat.getWorldQuaternion(heroPlayer.quaternion);
     } else {
       heroPlayer.scale.set(1, 1, 1);
       heroPlayer.position.fromArray(p.position);
       heroPlayer.rotation.set(0, -p.yaw, (p.bank || 0) * 0.35, 'YXZ');
+      const hero=heroPlayer.userData?.hero;
+      if(hero)garmentSpace(sim,p,hero.walkSpace??={});
     }
   }
 
   function getCameraParams(cameraMode) {
     if (mode === 'carriage') {
       // 车厢坐乘第一人称视角：端坐锦榻正中，透过雕花门额、金丝束带锦帷、执缰车夫与双股牛皮缰绳直视《五马图》骏马与东京街景！
-      if (cameraMode === 'first') return { eyeOffsetFwd: -0.22, eyeHeight: 1.66, dist: 7.8, height: 3.10, sideOff: 0, lookUp: 1.48, fov: 66 };
+      if (cameraMode === 'first') {
+        // Look past the coachman's shoulder. Keep the eye in the cabin
+        // as it pitches up the approaches to a bridge.
+        const back = carriageAsset.seat.position.z * .716;
+        return { eyeOffsetFwd:-back, eyeSide:.372,
+          eyeHeight:carriageAsset.seat.position.y+1.21-Math.sin(carriagePitch)*back,
+          dist:7.8,height:3.10,sideOff:0,lookUp:1.48,fov:68 };
+      }
       if (cameraMode === 'side') return { dist: 4.8, height: 2.15, sideOff: 5.8, lookUp: 1.35, fov: 58 };
       if (cameraMode === 'aerial') return { dist: 14.0, height: 10.2, sideOff: 0, lookUp: 1.2, fov: 56 };
       return { dist: 7.8, height: 3.10, sideOff: 0, lookUp: 1.48, fov: 60 };
@@ -2587,6 +2684,7 @@ export function createXianxiaTouringController({
     get carriageAutoCruise() { return carriageAutoCruise; },
     getWaterWakeState: () => waterWakeState,
     resolveCameraCollision,
+    warmCarriage,
     setMode,
     toggleWalk() { return setMode(mode === 'walk' ? 'flight' : 'walk'); },
     toggleBoat() { return setMode(mode === 'boat' ? 'flight' : 'boat'); },

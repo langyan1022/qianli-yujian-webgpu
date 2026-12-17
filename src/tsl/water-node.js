@@ -15,7 +15,6 @@ import {
   positionGeometry,
   positionWorld,
   cameraPosition,
-  screenUV,
   reflector,
   sin,
   cos,
@@ -43,6 +42,30 @@ import {
 import { GLOBAL_WIND_UNIFORMS } from '../wind-field.js';
 import { SongStandardNodeMaterial, tslHash21, tslHash22, tslNoise2, tslNoise2Deriv } from './material-base.js';
 import { SONG_TERRAIN_TIME_UNIFORM, SONG_MOUNTAIN_LIGHT_UNIFORMS } from './terrain-foliage-node.js';
+
+// r188dev's reflector normally binds a shared render target until its first
+// capture. Compiling another reflector with a different scale resizes that
+// target, invalidating textures still used by deferred water draws. Keep a
+// tiny private texture alive through first use, resizes and quality toggles.
+export function waterReflection(resolutionScale){
+  const idle=new THREE.DataTexture(new Uint16Array(4),1,1,THREE.RGBAFormat,THREE.HalfFloatType);
+  idle.name='water-before-first-reflection';
+  idle.needsUpdate=true;
+  const node=reflector({resolutionScale,bounces:false,defaultTexture:idle});
+  // A mirror stores the same scene-linear radiance as the main HDR pass.
+  // Tag both consistently so single-sample views share WebGPU pipelines
+  // when the first boats, windows or trees enter the water reflection.
+  idle.colorSpace=THREE.ColorManagement.workingColorSpace;
+  const base=node.reflector;
+  const targetFor=base.getRenderTarget;
+  base.getRenderTarget=function(camera){
+    const target=targetFor.call(this,camera);
+    target.texture.colorSpace=THREE.ColorManagement.workingColorSpace;
+    return target;
+  };
+  node.addEventListener('dispose',()=>idle.dispose());
+  return node;
+}
 
 // ============================================================================
 // Three.js r188dev Native WebGPU + TSL Water Architecture
@@ -94,8 +117,10 @@ const rainRippleRingTSL = Fn(([p, t]) => {
  */
 export function createGreatRiverTSLMaterial({
   waveTexture,
-  wakeTrailArray,
-  activityCentersArray,
+  // Preview materials may be created before a river simulation exists. The
+  // two shader loops still index 16 trail samples and 12 activity centers.
+  wakeTrailArray = Array.from({ length: 16 }, () => new THREE.Vector4(0, 0, .4, 0)),
+  activityCentersArray = Array.from({ length: 12 }, () => new THREE.Vector4(0, 0, 1, 0)),
   sunDirectionVec = new THREE.Vector3(-0.64, 0.60, 0.48).normalize(),
   sunColorHex = 0xfff0c8,
   waterColorHex = 0x29685e,
@@ -120,9 +145,9 @@ export function createGreatRiverTSLMaterial({
   const uWindDir = GLOBAL_WIND_UNIFORMS.uWindDir;
   const uRainIntensity = GLOBAL_WIND_UNIFORMS.uRainIntensity;
 
-  const reflection = usePlanarReflection
-    ? reflector({ resolutionScale: reflectionScale, bounces: false })
-    : null;
+  const reflection = usePlanarReflection ? waterReflection(reflectionScale) : null;
+  const uMirrorVP=uniform(new THREE.Matrix4());
+  const uMirrorMix=uniform(0);
 
   // Vertex gentle surface swell displacement matching sampleRiverSurfaceY
   const vertexPosNode = Fn(() => {
@@ -383,11 +408,16 @@ export function createGreatRiverTSLMaterial({
     const reflColor = analyticSkyRefl.toVar();
 
     if (reflection) {
-      If(distanceToEye.lessThan(1120.0), () => {
-        const baseReflUv = screenUV.flipX();
+      If(distanceToEye.lessThan(772.0), () => {
+        // Reproject the water into the previous capture. Otherwise shadows of
+        // stationary buildings slide with the camera between reflection frames.
+        const past=uMirrorVP.mul(vec4(positionWorld.x,-.06,positionWorld.z,1));
+        const baseReflUv=past.xy.div(max(.001,past.w)).mul(-.5).add(.5);
+        const edge=max(abs(baseReflUv.x.sub(.5)),abs(baseReflUv.y.sub(.5)));
+        const valid=uMirrorMix.mul(float(1).sub(smoothstep(.47,.505,edge))).mul(smoothstep(.01,.34,past.w));
         const distAtten = float(0.14).add(float(0.86).div(float(1.0).add(distanceToEye.mul(0.012))));
-        const waveDistort = vec2(slope.x.mul(0.24), slope.y.mul(float(0.34).add(grazing.mul(0.42)))).mul(distAtten);
-        const smear = clamp(lostSigma.mul(float(0.22).add(grazing.mul(0.55))), 0.0006, 0.016);
+        const waveDistort = vec2(slope.x.mul(.091), slope.y.mul(float(.158).add(grazing.mul(.239)))).mul(distAtten);
+        const smear=clamp(lostSigma.mul(float(.18).add(grazing.mul(.39))),.00052,.012);
 
         const uv0 = clamp(baseReflUv.add(waveDistort), vec2(0.002), vec2(0.998));
         const uv1 = clamp(baseReflUv.add(waveDistort).add(vec2(0.0, smear)), vec2(0.002), vec2(0.998));
@@ -401,8 +431,7 @@ export function createGreatRiverTSLMaterial({
         const gradedR = mix(vec3(reflLuma), mixedR, 1.10).mul(0.94);
         const waveletDash = float(0.92).add(clamp(fft1w.y.mul(keep1).add(fft2w.y.mul(keep2)).mul(14.0), -1.0, 1.0).mul(0.13));
         const mirrorCol = gradedR.mul(mix(1.0, waveletDash, nearDetail.mul(0.65)));
-        // 近景(0~290m)呈现完整实时平面镜面山影船影，中远景(290~1080m)丝滑过渡至解析天光水色，远距跳过 3-tap 采样大幅减负！
-        const mirrorWeight = float(1.0).sub(smoothstep(290.0, 1080.0, distanceToEye));
+        const mirrorWeight = float(1.0).sub(smoothstep(153,770,distanceToEye)).mul(valid);
         reflColor.assign(mix(analyticSkyRefl, mirrorCol, mirrorWeight));
       });
     }
@@ -419,12 +448,17 @@ export function createGreatRiverTSLMaterial({
     const bodyTrough = mix(bodyBase, deepJade.mul(0.56), clamp(wakeTrough, 0.0, 0.92).mul(0.82));
     const facetTilt = clamp(length(slope).mul(9.5), 0.0, 1.0);
     const dayLuma = clamp(dot(uWaterColor, vec3(0.28, 0.52, 0.20)).mul(4.0), 0.10, 1.0);
-    const skySheen = vec3(0.20, 0.30, 0.28).mul(dayLuma).mul(facetTilt).mul(float(0.28).add(grazing.mul(0.42))).mul(nearDetail);
+    const skySheen = vec3(0.111, 0.139, 0.132).mul(dayLuma).mul(facetTilt).mul(float(0.28).add(grazing.mul(0.42))).mul(nearDetail);
     // 中远景水体柔化提亮，消解深绿生硬暗带，呈现北宋青绿画卷「近碧通透 -> 中景黛青微澜 -> 远景烟波青霭」的平滑层次
     const midCalm = smoothstep(260.0, 1350.0, distanceToEye);
     const calmWaterBody = mix(bodyTrough.add(skySheen), mix(warmShallows, uSkyMid.mul(0.68), 0.42), midCalm.mul(0.36).mul(float(1.0).sub(uNight.mul(0.65))));
 
-    const col = mix(calmWaterBody, reflColor, fresnel).toVar();
+    // At dusk, reduce subsurface lighting before adding the reflected sky.
+    // Preserve the actual colour of lanterns and reflected buildings.
+    const dusk=smoothstep(.048,.94,uNight);
+    const nightBody=bodyTrough.mul(vec3(.052,.063,.11)).add(vec3(.001,.004,.009));
+    const body=mix(calmWaterBody,nightBody,dusk);
+    const col=mix(body,reflColor,max(fresnel,mix(.185,.336,dusk))).toVar();
 
     // 8) Crisp sun glitter path + warm silk halo + twinkling micro-facet sparks
     const halfDir = normalize(viewDirection.add(sunDirN));
@@ -434,7 +468,7 @@ export function createGreatRiverTSLMaterial({
     const broadSun = pow(NdotH, 11.0).mul(0.038);
     const sparkAlign = pow(NdotH, 22.0);
     const sparks = sunSparksTSL(p, uTime, sparkAlign, nearDetail).mul(1.55);
-    col.addAssign(uSunColor.mul(tightSun.add(midSun).add(broadSun).add(sparks)));
+    col.addAssign(uSunColor.mul(tightSun.add(midSun).add(broadSun).add(sparks)).mul(float(1.0).sub(dusk.mul(.69))));
 
     // 9) Soft lacy foam on active boat/wheel/sword wakes & wind-gust whitecaps
     const foamThresh = mix(0.068, 0.044, clamp(wStr.sub(0.22).div(0.88), 0.0, 1.0));
@@ -445,10 +479,8 @@ export function createGreatRiverTSLMaterial({
       .mul(float(1.0).sub(clamp(wakeTrough, 0.0, 1.0).mul(0.75)));
     const totalFoam = clamp(wakeFoam.add(crestFoam), 0.0, 0.88);
     const foamTint = mix(vec3(0.79, 0.89, 0.85), vec3(0.95, 0.98, 0.96), smoothstep(0.22, 0.72, totalFoam));
-    col.assign(mix(col, foamTint, totalFoam.mul(0.92)));
-
-    // Night moonlight tint grading
-    col.assign(mix(col, col.mul(vec3(0.30, 0.47, 0.63)), uNight.mul(0.75)));
+    const luminousFoam=mix(foamTint,vec3(.107,.149,.196),dusk);
+    col.assign(mix(col,luminousFoam,totalFoam.mul(.92)));
 
     // 10) 北宋水天一色多段远景过渡：平缓青霭中远过渡 + 丝滑 S 曲线天际水天相融（严守在 camera.far 前 100% 融于熟绢天际！）
     const fogSpan = max(float(320.0), uFogFar.sub(uFogNear));
@@ -491,6 +523,7 @@ export function createGreatRiverTSLMaterial({
     uWakeTrail: { value: wakeTrailArray },
     uActivityCenters: { value: activityCentersArray },
     uWindStrength,
+    uMirrorVP,uMirrorMix,
     uWindDir,
     uRainIntensity,
     tWave: { value: waveTexture },
@@ -558,6 +591,7 @@ export function createBianliangWaterTSLMaterial({
   polygonOffset = true,
   usePlanarReflection = false,
   reflectionScale = 0.45,
+  canal = false,
   waveTexture = null,
 } = {}) {
   const uTime = uniform(0.0);
@@ -565,8 +599,8 @@ export function createBianliangWaterTSLMaterial({
   const uSunColor = uniform(new THREE.Color(0xfff1d2));
   const uSkyTop = uniform(new THREE.Color(0x4b87ad));
   const uSkyHorizon = uniform(new THREE.Color(0xcbe0e3));
-  const uDeepColor = uniform(new THREE.Color(0x144f56));
-  const uShallowColor = uniform(new THREE.Color(0x2d8a82));
+  const uDeepColor = uniform(new THREE.Color(0x233d40));
+  const uShallowColor = uniform(new THREE.Color(0x52746a));
   const uNightFactor = uniform(0.0);
   const uFogColor = uniform(new THREE.Color(0xb6d0d4));
   const uFogDensity = uniform(0.00018);
@@ -581,11 +615,14 @@ export function createBianliangWaterTSLMaterial({
   const uWakeVel = uniform(new THREE.Vector4(0, -1, 0, 0)); // (dirX, dirZ, speed, boost)
   const uWakeTrailNode = uniformArray(wakeTrailArray, 'vec4');
   const uBoatRipplesNode = uniformArray(boatRipplesArray, 'vec4');
+  const boatHeadings=boatRipplesArray.map(()=>new THREE.Vector4(0,1,0,0));
+  const uBoatHeadingsNode=uniformArray(boatHeadings,'vec4');
 
-  const reflection = usePlanarReflection
-    ? reflector({ resolutionScale: reflectionScale, bounces: false })
-    : null;
+  const reflection = usePlanarReflection ? waterReflection(reflectionScale) : null;
 
+  const uMirrorVP=uniform(new THREE.Matrix4());
+  const uMirrorMix=uniform(0);
+  const uMirrorLevel=uniform(0);
   const waveHeight = Fn(([p, t, wStr, wDir]) => {
     const flowRate = float(0.75).add(wStr.mul(1.45));
     const drift1 = vec2(-0.32, 0.06).sub(wDir.mul(float(0.35).add(wStr.mul(0.95))));
@@ -615,7 +652,7 @@ export function createBianliangWaterTSLMaterial({
     const hx = waveHeight(p.add(vec2(eps, 0.0)), t, wStr, wDir);
     const hz = waveHeight(p.add(vec2(0.0, eps)), t, wStr, wDir);
 
-    const chopGain = float(0.88).add(wStr.mul(1.65));
+    const chopGain = canal?float(.35).add(wStr.mul(.78)):float(0.88).add(wStr.mul(1.65));
     const grad = vec2(h0.sub(hx).mul(chopGain), h0.sub(hz).mul(chopGain)).toVar();
 
     // Optional 2D FFT high-frequency capillary ripples for crystal-clear close-up micro-facets
@@ -629,7 +666,7 @@ export function createBianliangWaterTSLMaterial({
       const phB = t.mul(float(2.9).add(wStr.mul(2.1)));
       const slopeA = sA.xy.mul(cos(phA)).add(sA.zw.mul(sin(phA)));
       const slopeB = sB.xy.mul(cos(phB)).add(sB.zw.mul(sin(phB)));
-      const fftWeight = float(0.045).add(wStr.mul(0.055));
+      const fftWeight = float(canal?.016:.045).add(wStr.mul(canal?.026:.055));
       grad.addAssign(slopeA.mul(fftWeight).add(slopeB.mul(fftWeight.mul(0.65))));
     }
 
@@ -652,21 +689,49 @@ export function createBianliangWaterTSLMaterial({
     If(dist.lessThan(280.0), () => {
       const wakeFade = float(1.0).sub(smoothstep(150.0, 280.0, dist));
 
-      // A) Nearby moving NPC boats concentric water ripples
-      Loop(6, ({ i }) => {
-        const bp = uBoatRipplesNode.element(i);
-        If(bp.w.greaterThan(0.01), () => {
-          const dv = p.sub(bp.xy);
-          const maxR = bp.z.mul(2.8);
-          If(abs(dv.x).lessThan(maxR).and(abs(dv.y).lessThan(maxR)), () => {
-            const d = length(dv);
-            If(d.lessThan(maxR).and(d.greaterThan(0.15)), () => {
-              const rDir = dv.div(d);
-              const env = exp(d.negate().div(max(bp.z, 1.4))).mul(smoothstep(0.15, 0.75, d)).mul(bp.w).mul(wakeFade);
-              const ph = d.mul(4.2).sub(t.mul(3.6)).add(float(i).mul(1.3));
-              const ring = cos(ph).add(cos(ph.mul(1.9).add(0.6)).mul(0.40));
-              grad.subAssign(rDir.mul(ring.mul(0.16).mul(env)));
-              wakeFoam.addAssign(max(0.0, sin(ph)).mul(env).mul(float(1.0).sub(smoothstep(0.4, bp.z.mul(1.15), d))).mul(0.24));
+      // Local bow crests, diverging waves, and a narrow turbulent stern.
+      // World-space phase keeps the surface continuous when two hulls
+      // exchange distance ranks. Idle craft make no bow wave.
+      if(!canal)Loop(6, ({i})=>{
+        const bp=uBoatRipplesNode.element(i);
+        If(bp.w.greaterThan(.005),()=>{
+          const d=p.sub(bp.xy).mul(bp.z);
+          If(max(abs(d.x),abs(d.y)).lessThan(16),()=>{
+            const axis=uBoatHeadingsNode.element(i);
+            const forward=axis.xy,across=vec2(axis.y.negate(),axis.x);
+            const aft=dot(d,forward).negate();
+            const bend=max(0,aft.sub(1));
+            const side=dot(d,across).sub(bend.mul(bend).mul(axis.z).mul(.5));
+            const x=abs(side);
+            If(aft.greaterThan(-4.47).and(aft.lessThan(15)).and(x.lessThan(6.4)),()=>{
+              const run=aft.add(3.83);
+              const energy=bp.w.mul(wakeFade).mul(smoothstep(-.388,.391,run))
+                .mul(float(1).sub(smoothstep(4,15,aft)));
+              const curve=clamp(run.div(7.2),0,1);
+              const chine=sin(curve.mul(3.14159)).mul(.764).add(.112);
+              const sideWave=x.sub(chine);
+              const flow=p.add(forward.mul(t.mul(.534)));
+              const noise=tslNoise2(flow.mul(2.39));
+              const porosity=noise.mul(.53).add(tslNoise2(flow.mul(10.67)).mul(.47));
+              const crease=sideWave.add(porosity.sub(.5).mul(.174));
+              const edge=exp(crease.mul(crease).mul(-17.42))
+                .mul(float(1).sub(smoothstep(2.71,3.43,aft)));
+              const arm=x.sub(run.mul(.316)).sub(.134).add(noise.sub(.5).mul(.24));
+              const f=arm.mul(6.92).div(float(1).add(smoothstep(1,15,aft).mul(.71)))
+                .add(sin(aft.mul(1.31).sub(axis.w.mul(1.54))).mul(.467));
+              const wave=cos(f).mul(exp(arm.mul(arm).mul(-1.17))).mul(smoothstep(.3,2.65,run));
+              const stern=smoothstep(2.321,3.91,aft).mul(exp(x.mul(x).mul(-1.63)));
+              const chop=sin(aft.mul(5.49).sub(axis.w.mul(3.66)).add(porosity.mul(4.491)));
+              const bank=across.mul(clamp(side.mul(7),-1,1));
+              grad.addAssign(bank.mul(edge.mul(.25).add(wave.mul(.162))).add(
+                forward.mul(chop.mul(stern).mul(.18).add(wave.mul(.072)))).mul(energy));
+              const shadow=smoothstep(-.338,.084,run).mul(float(1).sub(smoothstep(2.55,3.85,aft)))
+                .mul(float(1).sub(smoothstep(-.154,.522,sideWave)));
+              wakeTrough.assign(max(wakeTrough,shadow.mul(wakeFade).mul(.87)));
+              const lace=smoothstep(.363,.687,porosity);
+              const spume=max(0,wave.sub(.279)).mul(.26).mul(float(1).sub(smoothstep(.18,10,aft)));
+              const froth=edge.mul(.61).add(spume).add(stern.mul(chop.mul(.112).add(.221)));
+              wakeFoam.addAssign(froth.mul(lace).mul(energy));
             });
           });
         });
@@ -681,12 +746,16 @@ export function createBianliangWaterTSLMaterial({
           If(d.lessThan(14.0).and(d.greaterThan(0.06)), () => {
             const rDir = dp.div(d);
             const stillFactor = float(1.0).sub(smoothstep(1.4, 7.5, uWakeVel.z).mul(0.45));
-            const ringEnv = exp(d.mul(-0.22)).mul(smoothstep(0.10, 0.72, d)).mul(hoverInf).mul(stillFactor);
-            const ringWave = cos(d.mul(5.2).sub(t.mul(4.8))).add(cos(d.mul(10.2).sub(t.mul(7.6)).add(0.6)).mul(0.42));
-            const dimple = float(-0.18).mul(d).mul(exp(d.mul(d).mul(-0.34))).mul(hoverInf);
-            grad.subAssign(rDir.mul(dimple.add(ringWave.mul(0.22).mul(ringEnv))));
-            wakeTrough.assign(max(wakeTrough, exp(d.mul(d).mul(-0.32)).mul(hoverInf).mul(0.45)));
-            wakeFoam.addAssign(max(0.0, ringWave.sub(0.18)).mul(ringEnv).mul(float(1.0).sub(smoothstep(0.55, 6.2, d))).mul(0.32));
+            // A stationary hover disturbs the surface but creates little foam.
+            const shear=tslNoise2(p.mul(1.81).sub(wDir.mul(t.mul(.477))));
+            const ringEnv=exp(d.mul(-.31)).mul(smoothstep(.16,.77,d)).mul(hoverInf).mul(stillFactor);
+            const phase=d.mul(5.2).sub(t.mul(4.8)).add(shear.mul(2.543));
+            const ringWave=cos(phase).add(cos(phase.mul(1.927).add(t.mul(.85))).mul(.336));
+            const dimple=float(-.078).mul(d).mul(exp(d.mul(d).mul(-.347))).mul(hoverInf);
+            grad.subAssign(rDir.mul(dimple.add(ringWave.mul(.087).mul(ringEnv))));
+            wakeTrough.assign(max(wakeTrough,exp(d.mul(d).mul(-.32)).mul(hoverInf).mul(.33)));
+            const splash=smoothstep(.43,5.8,uWakeVel.z).mul(.203).add(.038);
+            wakeFoam.addAssign(max(0.0,ringWave.sub(.232)).mul(ringEnv).mul(float(1).sub(smoothstep(.41,4.38,d))).mul(splash));
           });
         });
       });
@@ -802,28 +871,38 @@ export function createBianliangWaterTSLMaterial({
     const reflCol = skyRefl.toVar();
     if (reflection) {
       const distAtten = float(0.22).add(float(0.78).div(float(1.0).add(dist.mul(0.014))));
-      const reflUv = clamp(
-        screenUV.flipX().add(vec2(grad.x.mul(0.055), grad.y.mul(0.075)).mul(distAtten)),
-        vec2(0.002),
-        vec2(0.998),
-      );
+      const mappedSlope = grad.mul(canal?vec2(.047,.112):vec2(.037,.069)).mul(distAtten);
+      const past=uMirrorVP.mul(vec4(positionWorld,1));
+      const projected=past.xy.div(max(.001,past.w)).mul(-.5).add(.5);
+      const border=max(abs(projected.x.sub(.5)),abs(projected.y.sub(.5)));
+      const valid=uMirrorMix.mul(float(1).sub(smoothstep(.468,.508,border))).mul(smoothstep(.0,.21,past.w));
+      const reflUv=clamp(projected.add(mappedSlope),vec2(.002),vec2(.998));
       const mirrorSample = reflection.sample(reflUv).rgb;
-      // Blend real-time building/pagoda/bridge reflections cleanly with sky reflection at far horizon
-      const mirrorWeight = float(1.0).sub(smoothstep(420.0, 1650.0, dist)).mul(0.86);
-      reflCol.assign(mix(skyRefl, mirrorSample.mul(0.94), mirrorWeight));
+      // Keep the low city skyline and the dark contact of boats and piers.
+      // The natural sky gradually takes over as the reflected frustum ends.
+      const atLevel=canal?float(1).sub(smoothstep(.001,.015,abs(positionWorld.y.sub(uMirrorLevel)))):float(1);
+      const mirrorWeight=float(1).sub(smoothstep(127,294,dist)).mul(.978).mul(valid).mul(atLevel);
+      reflCol.assign(mix(skyRefl, mirrorSample.mul(0.942), mirrorWeight));
     }
 
     // Water body color (deep nocturnal ink-jade at night so golden lantern reflections gleam crisply!)
     const shallowMask = smoothstep(0.32, 0.82, h0);
     const stormDeep = mix(uDeepColor, vec3(0.09, 0.25, 0.28), uRainIntensity.mul(0.45));
-    const dayWaterBase = mix(stormDeep, uShallowColor, shallowMask.mul(0.75).add(0.15));
+    const silt = tslNoise2(p.mul(.084).sub(wDir.mul(t.mul(.063))));
+    const dayWaterBase = mix(stormDeep, uShallowColor, shallowMask.mul(.26).add(silt.mul(.39)).add(.08));
     const nightWaterBase = vec3(0.012, 0.028, 0.044).add(vec3(0.014, 0.024, 0.032).mul(shallowMask));
     const waterBaseRaw = mix(dayWaterBase, nightWaterBase, uNightFactor);
     const waterBase = mix(waterBaseRaw, waterBaseRaw.mul(0.58), clamp(wakeTrough, 0.0, 0.90).mul(0.75));
     const nightLanternSheen = vec3(0.055, 0.028, 0.008).mul(uNightFactor).mul(pow(clamp(h0, 0.0, 1.0), 2.8));
 
     const nightReflGain = mix(1.0, 0.82, uNightFactor);
-    const col = mix(waterBase, reflCol.mul(nightReflGain), fresnel).add(nightLanternSheen).toVar();
+    const col = mix(waterBase, reflCol.mul(nightReflGain).mul(canal?.746:1), fresnel).add(nightLanternSheen).toVar();
+    if(canal){
+      const covered=clamp(uv().x.sub(1),0,1);
+      const edge=uv().y.mul(smoothstep(.999,1,uv().x));
+      const shade=max(covered.mul(.595),edge.mul(.373));
+      col.mulAssign(mix(vec3(.938,.962,.935),vec3(.167,.261,.218),shade));
+    }
 
     // Sun / moon specular + micro-facet glitter sparks
     const H = normalize(L.add(V));
@@ -842,14 +921,17 @@ export function createBianliangWaterTSLMaterial({
       .mul(float(1.0).sub(uNightFactor.mul(0.45)));
     const totalFoam = clamp(crest.add(wakeFoam.mul(float(1.0).sub(uNightFactor.mul(0.32)))), 0.0, 0.88);
     const foamCol = mix(vec3(0.82, 0.92, 0.90), vec3(0.96, 0.99, 0.98), smoothstep(0.20, 0.72, totalFoam));
-    col.assign(mix(col, foamCol, totalFoam.mul(0.90)));
+    col.assign(mix(col, foamCol, totalFoam.mul(canal?.47:.90)));
 
     // Exponential distance fog matching scene.fog
     const fd = dist.mul(uFogDensity);
     const fogFactor = float(1.0).sub(exp(fd.mul(fd).negate()));
     col.assign(mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0)));
 
-    return vec4(clamp(col, vec3(0.0), vec3(2.2)), 0.95);
+    const transmission=canal
+      ? mix(.466,.965,clamp(fresnel.mul(.91).add(uv().x.sub(1).max(0).mul(.42)).add(smoothstep(13,53,dist)).add(uRainIntensity.mul(.24)),0,1))
+      : float(.95);
+    return vec4(clamp(col, vec3(0.0), vec3(2.2)),transmission);
   })();
 
   const mat = new THREE.MeshBasicNodeMaterial({
@@ -879,8 +961,10 @@ export function createBianliangWaterTSLMaterial({
     uRainIntensity,
     uWakePos,
     uWakeVel,
+    uMirrorVP,uMirrorMix,uMirrorLevel,
     uWakeTrail: { value: wakeTrailArray },
     uBoatRipples: { value: boatRipplesArray },
+    uBoatHeadings:{value:boatHeadings},
   };
   mat.userData.reflector = reflection;
   return mat;

@@ -1,0 +1,239 @@
+{
+  "joints": 539,
+  "tris": 603494,
+  "droppedWeightMax": {
+    "LizhuBody": 0.10253529250621796,
+    "XiaYa": 0.0,
+    "ShangYa": 0.0,
+    "SheTou": 0.0,
+    "L_Jiemao": 0.0,
+    "R_Jiemao": 0.0,
+    "Lei": 0.0,
+    "LeiFu": 0.0,
+    "MeMao": 0.0,
+    "L_Eye": 0.0,
+    "R_Eye": 0.0,
+    "polySurface3405": 0.0,
+    "polySurface3572": 0.0,
+    "polySurface3570": 0.0,
+    "polySurface3445": 0.0,
+    "polySurface3357": 0.0,
+    "polySurface3359": 0.0,
+    "polySurface3369": 0.0,
+    "polySurface3353": 0.0,
+    "polySurface3362": 0.0,
+    "RiverSilk": 0.0,
+    "FrostVeil": 0.0,
+    "FineGauze": 0.0,
+    "GiltEmbroidery": 0.0,
+    "JadeRice": 0.0,
+    "BrowSign": 0.0,
+    "CloudSleeve": 0.0,
+    "Rivulet": 0.0,
+    "CloudLocks": 0.0,
+    "SilverThreads": 0.0
+  },
+  "meshes": {
+    "Porcelain": {
+      "vertices": 18739,
+      "triangles": 35580,
+      "morphs": [
+        "CloseEyes",
+        "Speak",
+        "Smile"
+      ]
+    },
+    "Neck": {
+      "vertices": 2772,
+      "triangles": 4840,
+      "morphs": []
+    },
+    "Hands": {
+      "vertices": 19428,
+      "triangles": 33472,
+      "morphs": []
+    },
+    "Fingertips": {
+      "vertices": 2864,
+      "triangles": 4456,
+      "morphs": []
+    },
+    "Teeth": {
+      "vertices": 8376,
+      "triangles": 15902,
+      "morphs": []
+    },
+    "Lashes": {
+      "vertices": 29112,
+      "triangles": 24260,
+      "morphs": [
+        "CloseEyes"
+      ]
+    },
+    "Tear": {
+      "vertices": 1860,
+      "triangles": 3712,
+      "morphs": []
+    },
+    "TearLine": {
+      "vertices": 836,
+      "triangles": 1536,
+      "morphs": []
+    },
+    "Brows": {
+      "vertices": 8144,
+      "triangles": 7124,
+      "morphs": []
+    },
+    "Iris": {
+      "vertices": 3844,
+      "triangles": 7360,
+      "morphs": []
+    },
+    "Cornea": {
+      "vertices": 3364,
+      "triangles": 6558,
+      "morphs": []
+    },
+    "Silver": {
+      "vertices": 21256,
+      "triangles": 36726,
+      "morphs": []
+    },
+    "Moonstone": {
+      "vertices": 4828,
+      "triangles": 8784,
+      "morphs": []
+    },
+    "SilkBoots": {
+      "vertices": 11018,
+      "triangles": 20336,
+      "morphs": []
+    },
+    "RiverSilk": {
+      "vertices": 52487,
+      "triangles": 100552,
+      "morphs": []
+    },
+    "FrostVeil": {
+      "vertices": 21100,
+      "triangles": 40288,
+      "morphs": []
+    },
+    "FineGauze": {
+      "vertices": 4770,
+      "triangles": 9152,
+      "morphs": []
+    },
+    "GiltEmbroidery": {
+      "vertices": 24415,
+      "triangles": 47528,
+      "morphs": []
+    },
+    "JadeRice": {
+      "vertices": 18848,
+      "triangles": 32858,
+      "morphs": []
+    },
+    "BrowSign": {
+      "vertices": 1650,
+      "triangles": 2980,
+      "morphs": []
+    },
+    "CloudSleeve": {
+      "vertices": 3600,
+      "triangles": 6728,
+      "morphs": [
+        "Drift0_00",
+        "Drift0_01",
+        "Drift0_02",
+        "Drift0_03",
+        "Drift0_04",
+        "Drift0_05",
+        "Drift0_06",
+        "Drift0_07",
+        "Drift1_00",
+        "Drift1_01",
+        "Drift1_02",
+        "Drift1_03",
+        "Drift1_04",
+        "Drift1_05",
+        "Drift1_06",
+        "Drift1_07",
+        "Drift1_08",
+        "Drift1_09",
+        "Drift1_10",
+        "Drift1_11",
+        "Drift1_12",
+        "Drift1_13",
+        "Drift1_14",
+        "Drift1_15",
+        "Drift1_16",
+        "Drift1_17",
+        "Drift1_18",
+        "Drift1_19",
+        "Drift1_20",
+        "Drift1_21",
+        "Drift1_22",
+        "Drift1_23",
+        "Drift1_24",
+        "Drift1_25",
+        "Drift1_26",
+        "Drift1_27"
+      ]
+    },
+    "Rivulet": {
+      "vertices": 1128,
+      "triangles": 1840,
+      "morphs": [
+        "Drift0_00",
+        "Drift0_01",
+        "Drift0_02",
+        "Drift0_03",
+        "Drift0_04",
+        "Drift0_05",
+        "Drift0_06",
+        "Drift0_07",
+        "Drift1_00",
+        "Drift1_01",
+        "Drift1_02",
+        "Drift1_03",
+        "Drift1_04",
+        "Drift1_05",
+        "Drift1_06",
+        "Drift1_07",
+        "Drift1_08",
+        "Drift1_09",
+        "Drift1_10",
+        "Drift1_11",
+        "Drift1_12",
+        "Drift1_13",
+        "Drift1_14",
+        "Drift1_15",
+        "Drift1_16",
+        "Drift1_17",
+        "Drift1_18",
+        "Drift1_19",
+        "Drift1_20",
+        "Drift1_21",
+        "Drift1_22",
+        "Drift1_23",
+        "Drift1_24",
+        "Drift1_25",
+        "Drift1_26",
+        "Drift1_27"
+      ]
+    },
+    "CloudLocks": {
+      "vertices": 93954,
+      "triangles": 89356,
+      "morphs": []
+    },
+    "SilverThreads": {
+      "vertices": 65696,
+      "triangles": 61566,
+      "morphs": []
+    }
+  },
+  "bytes": 51024384
+}

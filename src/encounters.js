@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { createInstancedParticleSprite } from './tsl/material-base.js';
 import {
   createGoldenMistAuraMaterial,
   createGoldenMistRibbonMaterial,
@@ -115,16 +116,14 @@ export function createEncounters({ scene, world, ui, sim, progression, groundAt,
     gateMotePos[i * 3 + 1] = Math.sin(a) * r;
     gateMotePos[i * 3 + 2] = ((i % 3) - 1) * 0.35;
   }
-  const gateMoteGeo = new THREE.BufferGeometry();
-  gateMoteGeo.setAttribute('position', new THREE.BufferAttribute(gateMotePos, 3));
-  const gateMoteMat = new THREE.PointsMaterial({
-    size: 0.48,
-    map: getGoldenMoteTexture(),
-    color: 0xfff3be,
-    transparent: true,
-    opacity: 0.88,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
+  const {sprite: gateMotes} = createInstancedParticleSprite({
+    name: 'gateMotes',
+    positions: gateMotePos,
+    count: gateMotePos.length / 3,
+    materialOptions: {
+      size: 0.48, map: getGoldenMoteTexture(), color: 0xfff3be,
+      opacity: .88, blending: THREE.AdditiveBlending,
+    },
   });
 
   let active = null;
@@ -163,7 +162,7 @@ export function createEncounters({ scene, world, ui, sim, progression, groundAt,
     halo.add(new THREE.Mesh(gateRibbonGeoA, mistRibbonMat));
     halo.add(new THREE.Mesh(gateRibbonGeoB, mistRibbonMat));
     halo.add(new THREE.Mesh(gateRibbonGeoC, mistRibbonMat));
-    halo.add(new THREE.Points(gateMoteGeo, gateMoteMat));
+    halo.add(gateMotes.clone(false));
     holder.add(halo);
 
     return { holder, halo, veil, kind: 'gate' };

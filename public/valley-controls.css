@@ -1,0 +1,164 @@
+/* A single top line in flight. The film and the frame below it clear
+   completely at rest. Both retain keyboard access to the chapter list. */
+#realm-hud, #realm-flight-guide, #snd, #cr {
+  --ink: #211815;
+  --paper: #fff4d8;
+  --gold: #f3cf8d;
+  --hairline: #fad49470;
+  box-sizing: border-box;
+  position: fixed;
+  color: var(--paper);
+}
+#realm-hud[hidden], #realm-hud [hidden], #realm-flight-guide[hidden] { display: none }
+#realm-hud {
+  inset: 0 0 auto;
+  padding: 18px clamp(16px,2.5vw,48px) 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  z-index: 6;
+  pointer-events: none;
+  background: linear-gradient(#120c09bc, #140d0b7d 39%, transparent);
+  transition: opacity .65s;
+  text-shadow: 0 1px 5px #130b08;
+}
+.realm-id { display: flex; align-items: center; gap: 13px; white-space: nowrap }
+.realm-seal {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 38px;
+  padding-left: 1px;
+  writing-mode: vertical-rl;
+  color: #ffe9bc;
+  border: 1px solid #ffe8bb;
+  outline: 2px solid #8c2b1c;
+  background: #9c3525;
+  border-radius: 3px 1px;
+  font: bold 15px/1 'STKaiti','KaiTi',serif;
+  letter-spacing: .05em;
+  transform: rotate(-3deg);
+}
+.realm-title { font-size: 21px; font-weight: 600; letter-spacing: .17em }
+#realm-clock { display: block; margin-top: 3px; font-size: 12px; letter-spacing: .07em; color: #f6dbaf; font-variant-numeric: tabular-nums }
+.realm-actions {
+  position: relative; pointer-events: auto; display: flex; align-items: center; gap: 6px;
+  border: 1px solid var(--hairline); border-radius: 5px;
+  background: rgb(32 17 14 / 76%); padding: 0 3px; backdrop-filter: blur(6px);
+}
+#realm-hud .realm-actions > button, #realm-index-btn { min-height: 44px; padding-inline: 12px }
+#realm-hud .realm-actions > button { position:relative }
+#realm-hud .realm-actions > button::before {
+  content: ""; position: absolute; left: -3px; top: 30%; bottom: 30%; width: 1px; background: var(--hairline)
+}
+#realm-hud button {
+  appearance: none;
+  background: none;
+  border: 0;
+  color: inherit;
+  white-space: nowrap;
+  font: 600 15px/1.2 'STKaiti','KaiTi','Songti SC',serif;
+  letter-spacing: .07em;
+  padding: 10px clamp(5px,.63vw,15px);
+  cursor: pointer;
+  text-shadow: inherit;
+  transition: color .18s, background .18s;
+}
+#realm-hud button:hover, #realm-hud button[aria-expanded=true] { color: var(--gold); background: #200f0952 }
+#realm-hud button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px }
+#realm-hud button[data-key]::after {
+  content: attr(data-key);
+  font: 11px/1.2 Georgia,serif;
+  margin-left: .5em;
+  color: var(--gold);
+  letter-spacing: .02em;
+}
+#realm-hud #realm-tp-btn.is-near {
+  color: var(--gold);
+  box-shadow: inset 0 -2px currentColor;
+}
+#realm-index-btn::after {
+  content: '';
+  display: inline-block;
+  margin: 0 0 4px 10px;
+  width: 6px;
+  height: 6px;
+  transform: rotate(45deg);
+  border: solid var(--gold);
+  border-width: 0 1px 1px 0;
+}
+#realm-index-btn[aria-expanded=true]::after { transform: translateY(3px) rotate(225deg) }
+#realm-list {
+  position: absolute;
+  z-index: 8;
+  inset: calc(100% + 10px) 0 auto auto;
+  width: min(322px,calc(100vw - 30px));
+  box-sizing: border-box;
+  padding: 11px;
+  background: linear-gradient(135deg,#1e1613f5,#190e0cee);
+  box-shadow: 0 12px 28px #150b0a68, inset 0 0 0 1px var(--hairline), inset 0 0 0 4px #201410;
+  backdrop-filter: blur(10px);
+  border-radius: 2px;
+  max-height: calc(100dvh - 96px);
+  overflow-y: auto;
+}
+#realm-acts, #realm-spots { display: grid; grid-template-columns: 1fr 1fr; column-gap: 7px }
+#realm-list button {
+  position: relative;
+  text-align: left;
+  padding: 13px;
+  color: #f8ead1;
+  font-size: 15px;
+  font-weight: 400;
+}
+#realm-list :is(.realm-act-btn,.realm-spot-btn)::first-letter { color: var(--gold); font-size: .85em; margin-right: .54em }
+#realm-list button.is-active { background: linear-gradient(90deg,#9c382dd1,#9332214d); color: #fff2ce }
+#realm-list button:hover { background: #eabe7e29 }
+#realm-snd-btn.is-active { color: var(--gold) }
+#realm-hud.is-idle:not(:focus-within):not(:has(.realm-actions:hover,.realm-index.is-open)) { opacity: .22 }
+#realm-hud.is-film.is-idle:not(:focus-within):not(:has(.realm-actions:hover,.realm-index.is-open)) { opacity: 0 }
+#realm-list .realm-playback {
+  display: grid; grid-template-columns: repeat(3,1fr); border-top: 1px solid var(--hairline);
+  margin-top: 8px; padding-top: 6px;
+}
+#realm-list .realm-playback button { text-align: center; padding-inline: 5px; min-height: 44px }
+#realm-list #realm-snd-btn[aria-pressed=true] { color: #ffdf9b; background: #ac452345 }
+#realm-list #realm-flight-guide {
+  position: static; color: #d8c6af; font: 12px/1.85 "Microsoft YaHei", sans-serif;
+  border-top: 1px solid #f3cf8d38; margin: 4px 5px 0; padding: 8px 3px 2px;
+}
+#snd, #cr {
+  z-index: 5;
+  pointer-events: none;
+  letter-spacing: .06em;
+  text-shadow: 0 1px 3px #130c09,0 2px 9px #130c09;
+}
+#snd {
+  padding: 11px 18px;
+  bottom: 18px;
+  font-size: 13px;
+  transition: opacity .7s;
+  background: linear-gradient(90deg,#180e0bb3,#180e0b80 80%,transparent);
+}
+#snd { right: 18px; text-align: right; opacity: 0; background: linear-gradient(-90deg,#180e0bb3,#180e0b80 80%,transparent) }
+#cr { left: 21px; bottom: 66px; font-size: 11px; color: #fff1d2df; opacity: 0; transition: opacity 1s }
+
+@media(max-width:830px) {
+  #realm-hud { gap:8px; padding-inline: 14px }
+  .realm-title { font-size:18px; letter-spacing:.06em }
+  #realm-hud .realm-actions > button[data-key]::after { display: none }
+  #realm-hud .realm-actions > button, #realm-index-btn { font-size:14px; padding-inline: 8px }
+}
+@media(max-width:520px) {
+  #realm-hud { flex-wrap:wrap; padding: 12px; gap:10px }
+  .realm-actions { width:100%; justify-content:space-between; gap:0 }
+  #realm-clock { display:inline; margin-left: 7px }
+  #realm-list { max-height:calc(100dvh - 124px) }
+
+  #snd { font-size:12px; max-width:95vw }
+}
+@media(prefers-reduced-motion:reduce) {
+  #realm-hud, #realm-flight-guide, #realm-hud button, #snd, #cr { transition:none }
+}

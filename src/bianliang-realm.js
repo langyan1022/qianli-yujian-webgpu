@@ -1,21 +1,49 @@
 import * as THREE from 'three/webgpu';
-import { createImperialBianliangWorld, BIANLIANG_SPEC } from './song-imperial-bianliang.js';
+import {prepareSurfaceMaps} from './tsl/surface-maps.js';
+import {prepareOutdoor} from './tsl/outdoor-blocks.js';
+import { displayOptions,renderRatio,fitDisplay,watchScreen } from './display-mode.js';
+import { bianliangSteps, BIANLIANG_SPEC } from './song-imperial-bianliang.js';
 import { createBianliangSkySystem } from './bianliang-realism-kit.js';
-import { updateGlobalWind, createWindGustRibbons, createCompactRainSystem } from './wind-field.js';
+import { createWoodlandBelt } from './world/woodland-belt.js';
+import { capitalLand } from './bianliang/capital-woods.js';
+import { commitVisibleMatrices } from './world/visible-matrices.js';
+import { processionBatches } from './bianliang/procession-batches.js';
+import { districtCopies } from './bianliang/district-copies.js';
+import { createTerrainLOD } from './world/terrain-lod.js';
+import { cityView } from './bianliang/city-view.js';
+import { crewDepthSamples } from './bianliang/river-crew.js';
+import {capitalForest} from './bianliang/capital-forest.js';
+import { WIND_BY_SKY, updateGlobalWind, createWindGustRibbons } from './wind-field.js';
+import { createRainfall } from './tsl/rainfall.js';
+import { createAtmosphere } from './weather/atmosphere.js';
+import {clipBoom,insideRider} from './world/hero-clearance.js';
 import { Simulation } from './simulation.js';
 import { createHero, updateHero } from './hero.js';
+import {setCanopyFocus} from './tsl/canopy-sight.js';
+import { greetHero,resetGreeting } from './hero-gesture.js';
 import { FlightEffects } from './effects.js';
 import { BianliangAudioSystem } from './bianliang-audio.js';
+import { createBianliangPortal, createStandalonePortalPicker } from './bianliang/return-portal.js';
+import { createRealmInscription } from './portal/cloud-flight.js';
+import { clearGardenGate } from './bianliang/ward-floorplan.js';
+import { cityGuide, streetVisits } from './bianliang/city-guide.js';
+import * as glyph from './play-glyphs.js';
+import { wellLaneVisit } from './bianliang/corner-courts.js';
+import { playLoongCall } from './loong-call.js';
 import { createBianliangUIKit } from './bianliang-ui-kit.js';
-import { createXianxiaTouringController } from './xianxia-touring-modes.js';
+import { createXianxiaTouringController, travelKeys } from './xianxia-touring-modes.js';
+import { treadPatchAt } from './walkable-surfaces.js';
 import { BianliangTimeSystem } from './bianliang-time-system.js';
 import { createSongInteriorGuide } from './song-interior-guide.js';
 import { createEventScope } from './lifecycle.js';
-import { updateSkinnedShowcaseActors } from './instanced-morph-pipeline.js';
+import { compileReporter } from './boot-display.js';
+import { yieldToPaintFrame as nextPaint } from './world/build-sections.js';
+import { createStreetWarmup,preparePooledContacts,updateSkinnedShowcaseActors } from './instanced-morph-pipeline.js';
 import {
   createSongWebGPURenderer,
   createSongRenderPipeline,
-  bakeSkyPMREM,
+  createSkyBaker,
+  skyReflection,
   mountWebGPUBadge,
   registerActiveWebGPUContext,
   precompileSceneMaterialsAsync,
@@ -30,18 +58,17 @@ const bootEl = document.getElementById('bl-boot');
 const bootFillEl = document.getElementById('bl-boot-fill');
 const bootPctEl = document.getElementById('bl-boot-pct');
 const bootStageEl = document.getElementById('bl-boot-stage');
+const bootDetailEl = document.getElementById('bl-boot-detail');
 
-function setBootProgress(pct, label) {
+function setBootProgress(pct, label, detail) {
   if (!bootEl) return;
   const clamped = Math.max(0, Math.min(100, Math.round(pct)));
   bootEl.setAttribute('aria-valuenow', String(clamped));
   if (bootFillEl) bootFillEl.style.width = `${clamped}%`;
   if (bootPctEl) bootPctEl.textContent = `${clamped}%`;
-  if (bootStageEl && label) bootStageEl.textContent = label;
-}
-
-function nextPaint() {
-  return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  if (bootStageEl) bootStageEl.textContent = label;
+  if (bootDetailEl) bootDetailEl.textContent = detail;
+  bootEl.setAttribute('aria-valuetext', `${label} ${clamped}%`);
 }
 
 // ---------------------------------------------------------------------------
@@ -56,61 +83,67 @@ styleEl.textContent = `
   .bl-hud {
     position: fixed; inset: 0; pointer-events: none; z-index: 20;
     display: flex; flex-direction: column; justify-content: space-between;
-    padding: 16px 20px;
+    padding: max(2.8vh,env(safe-area-inset-top)) max(2.2vw,env(safe-area-inset-right)) 18px max(2.2vw,env(safe-area-inset-left));
     transition: opacity 0.55s ease;
   }
   .bl-hud.is-hidden-intro { opacity: 0; }
+  #bl-market-talk { pointer-events:auto; border-radius:4px; padding:10px 18px; margin-bottom:24px;
+    background:rgba(42,34,24,.92); color:#fff0ca; border:1px solid #b39764; letter-spacing:2px; }
+  .bl-hud .bl-toast { text-align:center; max-width:min(86vw,540px); line-height:1.6; border-radius:4px; }
   .bl-hud.is-hidden-intro * { pointer-events: none !important; }
   .bl-top {
-    display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
   }
   .bl-title-card {
-    pointer-events: auto;
-    background: linear-gradient(135deg, rgba(32, 24, 20, 0.82), rgba(52, 34, 24, 0.72));
-    border: 1px solid rgba(226, 184, 92, 0.58);
-    border-radius: 10px;
-    padding: 10px 16px;
-    color: #f6ead2;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-    backdrop-filter: blur(8px);
+    position: relative; isolation: isolate; min-width: 0;
+    display: grid; grid-template-columns: auto minmax(0,1fr); gap: 4px 13px;
+    align-items: center; text-shadow: 0 1px 3px #24150c, 0 2px 11px #27160ac9;
+    color: #fff9e8;
   }
-  .bl-title-card h1 {
-    font-size: 20px; letter-spacing: 3px; color: #f6d57a; font-weight: 700;
+  .bl-title-card::before {
+    content: ''; position: absolute; z-index: -1; inset: -30px -68px -29px -76px;
+    background: radial-gradient(ellipse closest-side,#281b0ec2 8%,#291d127a 55%, transparent);
   }
-  .bl-title-card p {
-    font-size: 12px; color: rgba(246, 234, 210, 0.85); margin-top: 3px; letter-spacing: 1px;
+  .bl-title-card .bl-seal {
+    grid-row: 1/3; font: 18px/1.02 BianBrush, SimSun, serif;
+    background: #943724; color: #ffebc4; padding: 3px 5px; border: 1px solid #fee0af;
+    outline: 2px solid #943724; border-radius: 3px 2px; transform: rotate(-3deg); text-shadow: none;
   }
+  .bl-title-card h1,.bl-title-card p { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .bl-title-card h1 { font: clamp(26px,2.05vw,37px)/1.1 BianBrush, SimSun, serif; letter-spacing: .06em; }
+  .bl-title-card p { font: 12px/1.36 "Microsoft YaHei",sans-serif; color: #f8eccb; letter-spacing: .05em; }
   .bl-actions {
-    display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; pointer-events: auto;
+    display: flex; align-items: stretch; padding: 0 3px; pointer-events: auto; flex-shrink: 0;
+    color: #fff5df; background: rgb(43 30 21 / 80%); border: 1px solid #f1d89d80; border-radius: 5px;
+    box-shadow: 0 3px 16px #1b100e2e; backdrop-filter: blur(7px);
   }
-  .bl-btn {
-    background: rgba(28, 26, 23, 0.76);
-    color: #f2e5cb;
-    border: 1px solid rgba(224, 186, 102, 0.48);
-    border-radius: 8px;
-    padding: 7px 12px;
-    font-size: 13px;
-    font-family: inherit;
-    cursor: pointer;
-    backdrop-filter: blur(6px);
-    transition: all 0.16s ease;
+  .bl-actions button {
+    position: relative; background: none; color: inherit; border: 0; cursor: pointer;
+    display: flex; justify-content: center; align-items: center; gap: 7px;
+    font: 15px/1.2 'Microsoft YaHei','PingFang SC',sans-serif; letter-spacing: .055em;
+    min-height: 44px; padding: 4px clamp(11px,1.12vw,20px);
   }
-  .bl-btn:hover {
-    background: rgba(138, 44, 32, 0.88);
-    border-color: #f4d06f;
-    color: #fff8e6;
+  .bl-actions button + button::before {
+    content: ''; position: absolute; left: 0; width: 1px; top: 30%; bottom: 30%; background: #efd59b69;
   }
-  .bl-btn-primary {
-    background: linear-gradient(135deg, #8e2c22, #b8422a);
-    border-color: #f2c968;
-    color: #fff6dc;
-    font-weight: 600;
+  .bl-actions :is(button:hover,[aria-expanded=true]) { color: #fff4c5; background: #f3da9124; }
+  .bl-actions button:focus-visible { outline: 2px solid #ffdea5; outline-offset: -3px; }
+  .bl-actions .scroll-icon { color: #eed29a; width: 20px; height: 20px; }
+  #bl-walk-btn.is-active .scroll-icon:first-child,
+  #bl-walk-btn:not(.is-active) .scroll-icon:nth-child(2) { display: none; }
+  body:not(.show-performance) #song-webgpu-badge { display: none !important; }
+  @media (max-width: 660px) {
+    .bl-hud { padding: max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 12px max(12px,env(safe-area-inset-left)); }
+    .bl-top { gap: 8px; }
+    .bl-title-card { column-gap: 8px; }
+    .bl-title-card h1 { font-size: 22px; }
+    .bl-actions button { min-width: 44px; padding-inline: 8px; font-size: 14px; }
+    .bl-actions .scroll-icon { display: none; }
+    .bl-title-card p { font-size: 11px; }
   }
-  .bl-btn.is-active {
-    background: linear-gradient(135deg, rgba(46, 114, 92, 0.92), rgba(34, 86, 70, 0.92));
-    border-color: #9be8cf;
-    color: #ecfff8;
-    font-weight: 600;
+  @media (max-width: 370px) {
+    .bl-title-card .bl-seal { display: none; }
+    .bl-title-card { grid-template-columns: minmax(0,1fr); }
   }
   .bl-bottom {
     display: flex; flex-direction: column; align-items: center; gap: 8px;
@@ -128,17 +161,6 @@ styleEl.textContent = `
     transition: opacity 0.25s ease, transform 0.25s ease;
   }
   .bl-toast.show { opacity: 1; transform: translateY(0); }
-  .bl-hint-bar {
-    pointer-events: auto;
-    background: rgba(22, 20, 18, 0.72);
-    border: 1px solid rgba(216, 178, 96, 0.35);
-    color: rgba(244, 234, 212, 0.9);
-    border-radius: 999px;
-    padding: 6px 16px;
-    font-size: 12px;
-    letter-spacing: 0.6px;
-    backdrop-filter: blur(6px);
-  }
   /* 入京开场电影运镜覆盖层 */
   .bl-cinematic {
     position: fixed; inset: 0; z-index: 30; pointer-events: none;
@@ -198,6 +220,9 @@ styleEl.textContent = `
     display: flex; flex-direction: column; gap: 9px;
     max-height: 90vh; overflow-y: auto;
   }
+  dialog.bl-pause-card { margin: auto; }
+  dialog.bl-pause-card:not([open]) { display: none; }
+  dialog.bl-pause-card::backdrop { background: rgba(16, 27, 35, 0.5); }
   .bl-pause-card h2 {
     text-align: center; font-size: 24px; letter-spacing: 6px; color: #7a241a;
   }
@@ -215,21 +240,7 @@ styleEl.textContent = `
   .bl-pause-btn.primary {
     background: #8a2b20; color: #fff4da; border-color: #c8963c; justify-content: center; font-weight: 700;
   }
-  .bl-portal-banner {
-    pointer-events: auto;
-    background: linear-gradient(135deg, rgba(132, 38, 24, 0.92), rgba(182, 114, 34, 0.88));
-    border: 1.5px solid #ffe08a;
-    color: #fff7e2;
-    padding: 9px 18px;
-    border-radius: 999px;
-    font-size: 14px;
-    cursor: pointer;
-    display: none;
-    box-shadow: 0 0 22px rgba(255, 198, 72, 0.45);
-  }
-  .bl-portal-banner.show { display: inline-flex; align-items: center; gap: 8px; }
 `;
-document.head.appendChild(styleEl);
 
 // ---------------------------------------------------------------------------
 // 2. 五时辰与五天象方案 + 跟随相机像素对齐阴影系统（彻底根除墙面/屋檐/路面锯齿黑三角！）
@@ -242,31 +253,49 @@ const TIME_PRESETS = [
   { name: '破晓晨曦', sky: 0xc2b2b8, skyTop: 0x5c7192, skyHorizon: 0xe2c3b4, cloudTint: 0xffe4d0, cloudOpacity: 0.58, fog: 0xd2c4c0, fogDensity: 0.00056, sunColor: 0xffcf9e, sunInt: 1.75, hemiInt: 0.74, sunPos: [1120, 400, -520], night: 0.25, exposure: 1.06 },
 ];
 const WEATHER_PRESETS = [
-  { name: '晴空微风', fogMul: 1.0, wind: 0.22, rain: 0.0, sunMul: 1.0, windTag: '2级风' },
-  { name: '长风万里', fogMul: 1.05, wind: 0.88, rain: 0.0, sunMul: 0.96, windTag: '6级长风' },
-  { name: '烟岚微雾', fogMul: 1.65, wind: 0.28, rain: 0.0, sunMul: 0.86, windTag: '3级和风' },
-  { name: '汴京烟雨', fogMul: 1.95, wind: 0.62, rain: 0.56, sunMul: 0.68, windTag: '4级清风' },
-  { name: '狂风骤雨', fogMul: 2.35, wind: 1.14, rain: 1.0, sunMul: 0.48, windTag: '8级狂风' },
+  { id:'clear', name: '晴空轻风', fogMul: 1.0, wind: WIND_BY_SKY.clear, rain: 0.0, sunMul: 1.0, windTag: '1级风' },
+  { id:'windy', name: '长风万里', fogMul: 1.05, wind: WIND_BY_SKY.windy, rain: 0.0, sunMul: 0.96, windTag: '5级劲风' },
+  { id:'mist', name: '烟岚微雾', fogMul: 1.65, wind: WIND_BY_SKY.mist, rain: 0.0, sunMul: 0.86, windTag: '1级风' },
+  { id:'cloud', name:'汴河云雾', fogMul:3.31, wind:WIND_BY_SKY.cloud, rain:0, sunMul:.61, windTag:'1级风', cloud:1 },
+  { id:'snow', name:'汴京雪天', fogMul:5.09, wind:WIND_BY_SKY.snow, rain:0, sunMul:.416, windTag:'1级风', snow:1 },
+  { id:'global-light', name: '汴京烟雨', fogMul: 1.95, wind: WIND_BY_SKY['global-light'], rain: 0.56, sunMul: 0.68, windTag: '2级微风' },
+  { id:'global-heavy', name: '汴河骤雨', fogMul: 2.35, wind: WIND_BY_SKY['global-heavy'], rain: 1.0, sunMul: 0.48, windTag: '4级清风' },
 ];
 
 async function initBianliangRealm() {
   let realmDisposed = false;
   let inFlightWarmup = null;
+  let streetWarmup = null;
   let disposeGpuTimer = null;
   let rafId = 0;
   let activeRenderer = null;
   let activePipeline = null;
   let activeScene = null;
+  let visibility = null;
+  let terrainLOD=null;
   let activeUiKit = null;
   let activeInteriorGuide = null;
   let envRT = null;
+  let skyBaker = null;
+  let woods = null;
 
   const finishGpuDispose = () => {
     if (disposeGpuTimer) { clearTimeout(disposeGpuTimer); disposeGpuTimer = null; }
     try {
+      visibility?.dispose();
+      visibility = null;
+      terrainLOD?.dispose();
+      terrainLOD=null;
+      woods?.dispose();
+      woods = null;
+      streetWarmup?.dispose();
+      streetWarmup = null;
+      skyBaker?.dispose();
+      skyBaker = null;
       if (envRT) { envRT.dispose(); envRT = null; }
       if (activeScene) {
         activeScene.environment = null;
+        activeScene.environmentNode = null;
         const seenGeos = new Set();
         const seenMats = new Set();
         const seenTexs = new Set();
@@ -351,7 +380,7 @@ async function initBianliangRealm() {
   if (isPreview && bootEl) {
     bootEl.style.display = 'none';
   } else {
-    setBootProgress(20, '展卷入京 · 正在铺陈三重城郭、紫禁皇城与潘杨御湖…');
+    setBootProgress(3, '展卷入京', '正在准备城郭与水岸的纹理');
     await nextPaint();
     if (realmDisposed) return;
   }
@@ -360,12 +389,14 @@ async function initBianliangRealm() {
     antialias: true,
     powerPreference: 'high-performance',
     maxPixelRatio: isPreview ? 1.5 : 1.25,
+    denseComposite: !isPreview,
     toneMapping: THREE.ACESFilmicToneMapping,
     toneMappingExposure: 1.08,
     shadowMapEnabled: true,
     shadowMapType: THREE.PCFShadowMap,
   });
   activeRenderer = renderer;
+  if (!realmDisposed && !isPreview) await Promise.all([prepareSurfaceMaps(renderer,'capital'),prepareOutdoor(renderer,'capital')]);
   if (realmDisposed) {
     finishGpuDispose();
     return;
@@ -377,39 +408,44 @@ async function initBianliangRealm() {
 
   const scene = new THREE.Scene();
   activeScene = scene;
+  const reflections=skyReflection(scene);
   const camera = new THREE.PerspectiveCamera(62, innerWidth / Math.max(1, innerHeight), isPreview ? 18 : 0.22, 6800);
   if (!isPreview) registerActiveWebGPUContext(renderer, scene, camera);
+  const postProcessing = Boolean(!isPreview && !gpu?.isIntegrated && !gpu?.isSoftware && renderer.backend?.isWebGPUBackend);
   const pipeline = createSongRenderPipeline(renderer, scene, camera, {
     bloomStrength: 0.20,
     bloomRadius: 0.42,
     bloomThreshold: 0.88,
-    enabled: false,
+    available: postProcessing,
+    enabled: postProcessing,
   });
   activePipeline = pipeline;
   const skySystem = createBianliangSkySystem(scene);
+  skyBaker = createSkyBaker(renderer, skySystem.material);
   const windRibbons = createWindGustRibbons(scene);
-  const rainSystem = createCompactRainSystem(scene);
+  const rainSystem = createRainfall(scene,{dropCount:4200,name:'bianliang-rain-streaks'});
 
   // 温润天光与暖石地反光，杜绝阴面城墙与屋檐死黑！
   const hemiLight = new THREE.HemisphereLight(0xdceeff, 0x847a66, 0.88);
   scene.add(hemiLight);
 
-  const SHADOW_HALF = isPreview ? 1150 : 96;
-  const SHADOW_MAP_SIZE = isPreview ? 2048 : 1024;
+  const SHADOW_HALF = isPreview ? 1150 : 58;
+  const SHADOW_MAP_SIZE = 2048;
   const SHADOW_TEXEL = (SHADOW_HALF * 2) / SHADOW_MAP_SIZE;
   const sunLight = new THREE.DirectionalLight(0xfff1d6, 2.25);
   sunLight.position.set(860, 1180, 740);
   sunLight.castShadow = true;
+  sunLight.shadow.camera.layers.enable(29); // Low-poly shop silhouettes, invisible to the player.
   sunLight.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
-  sunLight.shadow.radius = isPreview ? 1.5 : 2.2;
+  sunLight.shadow.radius = isPreview ? 1.5 : 1.86;
   sunLight.shadow.camera.left = -SHADOW_HALF;
   sunLight.shadow.camera.right = SHADOW_HALF;
   sunLight.shadow.camera.top = SHADOW_HALF;
   sunLight.shadow.camera.bottom = -SHADOW_HALF;
   sunLight.shadow.camera.near = isPreview ? 80 : 20;
   sunLight.shadow.camera.far = isPreview ? 4200 : 760;
-  sunLight.shadow.normalBias = isPreview ? 0.35 : 0.065;
-  sunLight.shadow.bias = isPreview ? -0.00025 : -0.00010;
+  sunLight.shadow.normalBias = isPreview ? 0.35 : 0.023;
+  sunLight.shadow.bias = isPreview ? -0.00025 : -0.000055;
   sunLight.shadow.camera.updateProjectionMatrix();
   if (!isPreview) {
     // 静态古建阴影按位移/低频增量重绘，削减 80% WebGPU 阴影通道 GPU 开销！
@@ -464,23 +500,43 @@ async function initBianliangRealm() {
     }
   }
 
-  if (!isPreview) {
-    setBootProgress(48, '引水入汴 · 正在修筑弯曲汴河、铁塔湖与百官禁军防务…');
-    await nextPaint();
-    if (realmDisposed) return;
+  const build = bianliangSteps(scene, {
+    previewMode:isPreview,planarReflection:!isPreview&&!!gpu?.isDiscrete,
+  });
+  let step = build.next();
+  while (!step.done) {
+    if (!isPreview) {
+      const { percent, label, detail } = step.value;
+      setBootProgress(percent, label, detail);
+      await nextPaint();
+      if (realmDisposed) return;
+    }
+    step = build.next();
+  }
+  const world = step.value;
+  if(!isPreview){
+    // The outer ranges share one vertex grid. Preserve the capital,
+    // gardens and all cut shorelines down to the original survey points.
+    const terrain=world.root.getObjectByName('bianliang-terrain');
+    if(terrain)world.terrainLOD=terrainLOD=createTerrainLOD(terrain.children,{protectedHalf:1540});
+    const land=capitalLand(world);
+    land.colliders=world.colliders;
+    land.horizon=(root,index,map)=>capitalForest(root,index,map,world.skyUniforms);
+    woods=createWoodlandBelt(world.root,land,'./assets/woodlands/capital.bin');
+    world.woods=woods;
   }
 
-  // 构建完整 2.8km×2.8km（7.84 km²）+ 1:1 故宫级 760m×620m 紫禁皇城京都汴梁超级大都！
-  const world = createImperialBianliangWorld(scene, { previewMode: isPreview });
-
   if (!isPreview) {
-    setBootProgress(82, '云开日出 · 正在预热东京盛景与水光天色…');
+    setBootProgress(63, '水天相映', '正在铺陈天光与水色');
     await nextPaint();
     if (realmDisposed) return;
   }
 
   const timeSystem = new BianliangTimeSystem({ startDay: 1, startHour: 8.5, realSecondsPerGameHour: 40, timeScale: 1.0 });
   let weatherIndex = 0;
+  let transitionTime = 0;
+  const climate = {...WEATHER_PRESETS[0],cloud:0,snow:0};
+  const skyGrey = new THREE.Color(0xbdcfd8);
   let qualityIdx = (gpu?.isIntegrated || gpu?.isSoftware) ? 1 : 0;
   let lastEnvHour = -99;
   let lastClockHudText = '';
@@ -492,19 +548,22 @@ async function initBianliangRealm() {
 
   function applyAtmosphere(immediateWind = false, forceEnvBake = false) {
     const tp = timeSystem.sampleAtmosphere();
-    const wp = WEATHER_PRESETS[weatherIndex];
+    const wp = climate;
     scene.background.setHex(tp.sky);
     scene.fog.color.setHex(tp.fog);
+    skyGrey.setHex(0xbdcfd8).multiplyScalar(THREE.MathUtils.clamp(1-tp.night*.966,.025,1));
+    scene.fog.color.lerp(skyGrey,wp.snow*.75+wp.cloud*.41);
     scene.fog.density = tp.fogDensity * wp.fogMul;
     sunLight.color.setHex(tp.sunColor);
-    sunLight.intensity = tp.sunInt * wp.sunMul;
+    const clearDay = (1 - tp.night) * wp.sunMul;
+    sunLight.intensity = tp.sunInt * wp.sunMul * (1 + .17 * clearDay);
     refreshSunBasis(tp.sunPos);
     if (isPreview) {
       sunLight.position.set(...tp.sunPos);
       sunLight.target.position.set(0, 0, 0);
       sunLight.target.updateMatrixWorld();
     }
-    hemiLight.intensity = tp.hemiInt * (0.88 + 0.12 * wp.sunMul);
+    hemiLight.intensity = tp.hemiInt * (0.88 + 0.12 * wp.sunMul) * (1 - .19 * clearDay);
     renderer.toneMappingExposure = tp.exposure;
     if (immediateWind) {
       updateGlobalWind(0, { targetStrength: wp.wind, rainIntensity: wp.rain, immediate: true });
@@ -515,30 +574,28 @@ async function initBianliangRealm() {
       sunColor: tp.sunColor,
       sunPos: tp.sunPos,
       night: tp.night,
-      cloudTint: wp.rain > 0.3 ? 0x8ea0aa : tp.cloudTint,
-      cloudOpacity: Math.min(0.86, tp.cloudOpacity * (weatherIndex === 0 ? 1.0 : 1.28)),
+      cloudTint: wp.rain > .3 || wp.snow > .3 ? 0x8ea0aa : tp.cloudTint,
+      cloudOpacity: Math.min(.86, tp.cloudOpacity*(1+(1-wp.sunMul)*.549)),
     });
-    const allowNightBloom = !isPreview && !gpu?.isIntegrated && !gpu?.isSoftware && qualityIdx === 0;
-    pipeline.setEnabled(Boolean(allowNightBloom && tp.night >= 0.25));
     pipeline.setBloom({
-      strength: 0.16 + tp.night * 0.42,
-      radius: 0.40 + tp.night * 0.14,
-      threshold: tp.night > 0.5 ? 0.72 : 0.90,
+      strength: .042 + tp.night * .184,
+      radius: .40 + tp.night * .09,
+      threshold: 1.57 - tp.night * .61,
     });
     const hourDiff = Math.min(
       Math.abs(timeSystem.hour - lastEnvHour),
       24 - Math.abs(timeSystem.hour - lastEnvHour),
     );
     if (forceEnvBake || lastEnvHour < 0 || hourDiff >= 2.5) {
-      const nextEnv = bakeSkyPMREM(renderer, skySystem.material);
+      const nextEnv = skyBaker.bake({ renderTarget: envRT });
       if (nextEnv) {
-        if (envRT) envRT.dispose();
+        if (envRT && envRT !== nextEnv) envRT.dispose();
         envRT = nextEnv;
-        scene.environment = envRT.texture;
+        reflections.setMap(envRT.texture);
         lastEnvHour = timeSystem.hour;
       }
     }
-    scene.environmentIntensity = (0.50 - tp.night * 0.20) * (0.85 + 0.15 * wp.sunMul);
+    reflections.strength.value = (0.50 - tp.night * 0.20 - .105 * clearDay) * (0.85 + 0.15 * wp.sunMul);
     world.syncAtmosphere?.({
       skyTop: tp.skyTop,
       skyHorizon: tp.skyHorizon,
@@ -592,15 +649,34 @@ async function initBianliangRealm() {
   // 4. 完整独立皇都御剑玩法（3A李逍遥 + 入京开场动画 + 零鼠标锁定冲突 + 昼夜夜市！）
   // -------------------------------------------------------------------------
   const sim = new Simulation(world.colliders);
+  const atmosphere = createAtmosphere(scene,sim);
   sim.setOverdriveUnlocked(true);
   sim.state.player.position = [...BIANLIANG_SPEC.startPosition];
   sim.state.player.yaw = BIANLIANG_SPEC.startYaw;
   sim.state.player.pitch = -0.06;
 
+  setBootProgress(64, '御剑入城', '正在准备衣袂、剑光与传送阵');
+  await nextPaint();
+  if (realmDisposed) return;
   const heroPlayer = createHero();
   scene.add(heroPlayer);
+  const portal = createBianliangPortal({
+    scene, position: world.returnPortal, onEnter: openMainTeleportPicker,
+    onInscription: createRealmInscription(document.body, renderer.backend?.device, events.signal),
+    onComplete(targetId) {
+      if (isEmbedded) {
+        window.parent.postMessage({ type: 'complete-realm-teleport', targetId }, location.origin);
+      } else {
+        location.href = targetId === 'bianliang' ? './index.html' : './index.html?arrival=' + encodeURIComponent(targetId);
+      }
+    },
+  });
+  const picker = isEmbedded ? null : createStandalonePortalPicker(startPortalDeparture, events.signal);
 
   // 御剑气流丝带、速度/高度自适应护体罡气罩、破空气浪环与贴水破浪 V-Wake 飞沫特效（与千里江山原生一致！）
+  setBootProgress(66, '御剑入城', '正在准备御剑与游街视角');
+  await nextPaint();
+  if (realmDisposed) return;
   const effects = new FlightEffects(scene, world.groundAt);
 
   // HUD DOM 构建
@@ -609,32 +685,20 @@ async function initBianliangRealm() {
   hudEl.innerHTML = `
     <div class="bl-top">
       <div class="bl-title-card">
-        <h1>京都汴梁 · 东京开封府</h1>
-        <p id="bl-loc-sub">十里御街 · 宣德门五凤楼 · 紫禁皇城 · 樊楼 · 汴河虹桥</p>
+        <span class="bl-seal" aria-hidden="true">汴<br>京</span>
+        <h1 id="bl-location">东京开封府</h1>
+        <button class="teleport-prompt-btn" id="bl-gate-link" type="button" aria-haspopup="dialog" aria-keyshortcuts="G" hidden>再选去处 <kbd aria-hidden="true">G</kbd></button>
+        <p id="bl-loc-sub">宣德门 · 御街</p>
       </div>
-      <div class="bl-actions">
-        <button class="bl-btn" id="bl-map-btn" title="按 Tab 展开宋刻《东京城坊舆图》与风物图鉴（点击即直飞！）">舆图 (Tab)</button>
-        <button class="bl-btn" id="bl-halls-btn" title="按 I 打开「可步入精装殿宇」清单（一键直抵敞开正门并落地漫步，可开关光环与名签）">入殿 (I)</button>
-        <button class="bl-btn" id="bl-walk-btn" title="按 F 切换「收剑入市·落地漫步（遇水自动踏水凌波！）」">漫步：<span>御剑</span></button>
-        <button class="bl-btn" id="bl-carriage-btn" title="按 C 登乘北宋彩棚马车「坐车巡汴（默认车厢内坐乘视角，按 V 切车外/车内，空格自动巡城！）」">乘车 (C)</button>
-        <button class="bl-btn" id="bl-boat-btn" title="按 B 召唤宋式青篷仙舟「泛舟汴河/金明池」">泛舟 (B)</button>
-        <button class="bl-btn" id="bl-photo-btn" title="按 O 进入画卷取景拍照模式（滤镜/焦距/存图）">取景 (O)</button>
-        <button class="bl-btn" id="bl-audio-btn" title="按 M 开启/静音东京汴梁实时空间声景">音效：<span>开</span></button>
-        <button class="bl-btn" id="bl-speed-btn" title="调节御剑速度倍率（0.6× / 1.0× / 1.3×）">倍速：<span>1.0×</span></button>
-        <button class="bl-btn" id="bl-quality-btn" title="切换流畅/高画质档位">画质：<span>高</span></button>
-        <button class="bl-btn" id="bl-cam-btn" title="按 V 切换视角">视角：<span>跟随</span></button>
-        <button class="bl-btn" id="bl-time-btn" title="按 N 跳转下一个十二时辰（破晓/辰巳/正阳/落霞/东京夜市，全城人车按时辰编排！）">时辰：<span>第1日·辰时正 08:30</span></button>
-        <button class="bl-btn" id="bl-clock-btn" title="按 K 切换十二时辰时间流速（常速流转 / 疾流 4× / 定格）">流转：<span>流转</span></button>
-        <button class="bl-btn" id="bl-weather-btn" title="按 T 切换风雨天象（植物/帆船/炊烟/水流实时响应！）">天象：<span>晴空微风 · 2级</span></button>
-        <button class="bl-btn" id="bl-teleport-btn" title="按 G 呼出九天璇玑跨界传送阵（原路返卷 / 直飞主世界各大城池或潜龙秘境）">传送阵 (G)</button>
-        <button class="bl-btn bl-btn-primary" id="bl-return-btn">返回千里江山</button>
-        <button class="bl-btn" id="bl-pause-btn">暂停 (Esc)</button>
-      </div>
+      <nav class="bl-actions" aria-label="游览菜单">
+        <button id="bl-map-btn" title="东京城坊舆图（Tab）" aria-keyshortcuts="Tab">${glyph.map}舆图</button>
+        <button id="bl-walk-btn" title="漫步或御剑（F）" aria-keyshortcuts="F">${glyph.walk}${glyph.air}<span>漫步</span></button>
+        <button id="bl-pause-btn" title="暂停并打开东京游录（Esc）" aria-keyshortcuts="Escape" aria-haspopup="dialog">${glyph.menu}菜单</button>
+      </nav>
     </div>
     <div class="bl-bottom">
-      <button class="bl-portal-banner" id="bl-portal-banner">☯ 已入宣德门返卷太极金阵 · 按 G 选城传送 / 点击返回千里江山</button>
       <div class="bl-toast" id="bl-toast"></div>
-      <div class="bl-hint-bar">鼠标拖拽视角 · W/S 前退 · A/D 转向 · Shift 破空/疾步 · 空格 上升/跳跃/巡航 · Q 下降 · F 漫步/御剑 · C 坐马车 · B 泛舟 · V 切视角 · Tab 舆图 · N 夜市</div>
+      <button id="bl-market-talk" type="button" hidden></button>
     </div>
   `;
   appEl.appendChild(hudEl);
@@ -656,33 +720,7 @@ async function initBianliangRealm() {
   appEl.appendChild(cinematicEl);
 
   const pauseEl = document.createElement('div');
-  pauseEl.className = 'bl-pause-overlay';
-  pauseEl.innerHTML = `
-    <div class="bl-pause-card">
-      <h2>东京歇剑</h2>
-      <p class="bl-pause-sub">京都汴梁 · 三重城郭独立皇都</p>
-      <button class="bl-pause-btn primary" id="bl-resume-btn">继续御剑游览</button>
-      <button class="bl-pause-btn" id="bl-open-halls">可步入精装殿宇 · 直抵敞门步入 <small>樊楼正殿 / 开封府包公正堂 / 教坊司 (I 键)</small></button>
-      <button class="bl-pause-btn" id="bl-jump-fourrivers">九天俯瞰 · 四河贯都全城水网 <small>汴河 / 蔡河 / 金水河 / 五丈河</small></button>
-      <button class="bl-pause-btn" id="bl-jump-market">低空穿行 · 州桥夜市与十里御街御廊 <small>桃李垂柳 / 莲荷御沟 / 行人车马</small></button>
-      <button class="bl-pause-btn" id="bl-jump-commercial-street">直飞商业长街 · 州桥东市十里繁华商街 <small>临街酒楼店铺 / 彩灯长廊 / 古戏台水巷</small></button>
-      <button class="bl-pause-btn" id="bl-jump-procession">直飞御街 · 偶遇「官家与皇后圣驾出巡」 <small>大驾卤簿 / 八抬玉辇 / 六抬凤辇过州桥</small></button>
-      <button class="bl-pause-btn" id="bl-jump-washe">直飞商业街 · 瓦肆勾栏与青楼水巷 <small>桑家瓦子 / 翠红楼 / 小河流画舫</small></button>
-      <button class="bl-pause-btn" id="bl-jump-rainbow">直飞经典《清明上河图》编木大虹桥 <small>桥面彩伞商摊 / 桥下倒桅大漕船</small></button>
-      <button class="bl-pause-btn" id="bl-jump-palace">直飞北宋宫城 · 宣德门五门与大庆殿 <small>御前禁军仪仗 / 内金水河 / 宋宫</small></button>
-      <button class="bl-pause-btn" id="bl-jump-daqing">近赏大庆殿 · 三层须弥座勾栏与三出陛 <small>青灰瓦翠绿脊 / 碾玉青绿斗拱</small></button>
-      <button class="bl-pause-btn" id="bl-jump-genyue">直飞大内后苑 · 延福宫 · 复道与东北艮岳 <small>拱辰门 / 景龙门复道 / 灵鹿锦鸡</small></button>
-      <button class="bl-pause-btn" id="bl-jump-fanlou">直飞东华门外樊楼与大相国寺 <small>竹木彩楼欢门 / 官宦富人区</small></button>
-      <button class="bl-pause-btn" id="bl-jump-jiaofang">直飞内城「大宋教坊司」 <small>梨园正殿 / 霓裳露台歌舞 / 四部回廊</small></button>
-      <button class="bl-pause-btn" id="bl-jump-ironlake">直飞东北开宝寺十三层琉璃铁塔 <small>天下第一塔 / 五丈河与铁塔荷湾</small></button>
-      <button class="bl-pause-btn" id="bl-jump-jinming">直飞西郊金明池 · 皇家水军演武练兵 <small>自然曲湖 / 水心五殿 / 虎翼战船</small></button>
-      <button class="bl-pause-btn" id="bl-jump-poor">直飞东南蔡河 · 繁塔与贫民茅舍区 <small>惠民河漕运 / 茅草农舍 / 柴垛菜园</small></button>
-      <button class="bl-pause-btn" id="bl-jump-nanxun">直飞外城正南 · 南薰门瓮城与绿堤守军 <small>直门两重 / 护龙河桥 / 重兵把守</small></button>
-      <button class="bl-pause-btn" id="bl-jump-night">切换「东京夜市」暮鼓闭门模式 <small>N 键（城门闭扉/火盆夜市璀璨）</small></button>
-      <button class="bl-pause-btn" id="bl-replay-intro">重看入京御剑开场动画 <small>御街鸟瞰入画</small></button>
-      <button class="bl-pause-btn" id="bl-pause-return">返回千里江山大画卷 <small>保留原位</small></button>
-    </div>
-  `;
+  const guide=cityGuide(pauseEl,events.signal,WEATHER_PRESETS);
   appEl.appendChild(pauseEl);
 
   const walkBtnEl = document.getElementById('bl-walk-btn');
@@ -695,14 +733,66 @@ async function initBianliangRealm() {
   const camLabelEl = document.querySelector('#bl-cam-btn span');
   const timeLabelEl = document.querySelector('#bl-time-btn span');
   const clockLabelEl = document.querySelector('#bl-clock-btn span');
-  const weatherLabelEl = document.querySelector('#bl-weather-btn span');
+  const weatherMenu = document.getElementById('bl-weather-btn');
   const locSubEl = document.getElementById('bl-loc-sub');
   const toastEl = document.getElementById('bl-toast');
-  const portalBannerEl = document.getElementById('bl-portal-banner');
+  const gateLink = document.getElementById('bl-gate-link');
   const cinematicCenterEl = document.getElementById('bl-cinematic-center');
 
   // 实时空间程序化 WebAudio 声景系统（风啸/剑鸣/古刹钟声/市井丝竹/四河水声/金明池战鼓/步履声）
   const audio = new BianliangAudioSystem();
+  const talk = document.getElementById('bl-market-talk');
+  const performanceBtn=document.getElementById('bl-performance-btn');
+  const placeEl=document.getElementById('bl-location');
+  function setPerformance(on){
+    document.body.classList.toggle('show-performance',on);
+    performanceBtn.setAttribute('aria-pressed',String(on));
+    performanceBtn.querySelector('span').textContent=on?'开':'关';
+  }
+  try{setPerformance(localStorage.getItem('qianli-performance')==='1');}catch{setPerformance(false);}
+  performanceBtn.addEventListener('click',()=>{
+    const on=!document.body.classList.contains('show-performance');
+    setPerformance(on);
+    try{localStorage.setItem('qianli-performance',on?'1':'0');}catch{ /* Session only. */ }
+  },{signal:events.signal});
+  function tradeSound(stall) {
+    const dir = camera.getWorldDirection(new THREE.Vector3());
+    audio.marketExchange(stall, sim.state.player, Math.atan2(dir.x, -dir.z));
+  }
+  world.eastMarket?.setSound(tradeSound);
+  world.vendors?.setSound(tradeSound);
+  const facingDrum=new THREE.Vector3();
+  function soundDrum(x,y,z,hand,level){
+    if(paused||!audio.unlocked||audio.muted)return;
+    const dir=camera.getWorldDirection(facingDrum);
+    audio.stageDrum(x,y,z,hand,level,sim.state.player,Math.atan2(dir.x,-dir.z));
+  }
+  world.theatres?.setSound(soundDrum);
+  world.palaceStaff?.watch?.setSound(soundDrum);
+  world.ensemble?.setSound((x,y,z,kind,frequency,level)=>{
+    if(paused||!audio.unlocked||audio.muted)return;
+    const dir=camera.getWorldDirection(facingDrum);
+    audio.ritualNote(x,y,z,kind,frequency,level,sim.state.player,Math.atan2(dir.x,-dir.z));
+  });
+  function courtNote(x,y,z,kind,hz,force,duration){
+    if(paused||!audio.unlocked||audio.muted)return;
+    const dir=camera.getWorldDirection(facingDrum);
+    audio.courtNote(x,y,z,kind,hz,force,duration,sim.state.player,Math.atan2(dir.x,-dir.z));
+  }
+  world.palaceStaff?.band?.setSound(courtNote);
+  world.palaceStaff?.plays?.setSound(courtNote);
+  world.palaceStaff?.shops?.trio.setSound(courtNote);
+  world.palaceStaff?.listeners?.setSound(courtNote);
+  world.palaceStaff?.games.setSound((x,y,z,bowl,index)=>{
+    if(paused||!audio.unlocked||audio.muted)return;
+    const dir=camera.getWorldDirection(facingDrum);
+    audio.goStone(x,y,z,bowl,index,sim.state.player,Math.atan2(dir.x,-dir.z));
+  });
+  world.palaceStaff?.inn?.setSound((x,y,z,hz,force)=>{
+    if(paused||!audio.unlocked||audio.muted)return;
+    const dir=camera.getWorldDirection(facingDrum);
+    audio.qinString(x,y,z,hz,force,sim.state.player,Math.atan2(dir.x,-dir.z));
+  });
   function toggleAudioMute() {
     audio.unlock();
     const muted = audio.toggleMute();
@@ -732,7 +822,8 @@ async function initBianliangRealm() {
     sim,
     heroPlayer,
     effects,
-    surfaceYAt: (x, z) => (typeof world.surfaceYAt === 'function' ? world.surfaceYAt(x, z) : world.groundAt(x, z)),
+    surfaceYAt: (x, z, foot) => (typeof world.surfaceYAt === 'function' ? world.surfaceYAt(x, z, foot) : world.groundAt(x, z)),
+    treadPatchAt,
     waterYAt: (x, z) => (typeof world.walkWaterYAt === 'function' ? world.walkWaterYAt(x, z) : (world.groundAt.isInPalaceCanal?.(x, z, 0) ? 3.68 : (world.groundAt.isInUrbanCreek?.(x, z, 0) ? 2.94 : 0.0))),
     isWaterAt: (x, z) => Boolean(world.groundAt.isWater(x, z, 0)),
     isWalkWaterAt: (x, z) => Boolean(typeof world.isWalkWaterAt === 'function' ? world.isWalkWaterAt(x, z) : world.groundAt.isWater(x, z, 0)),
@@ -744,12 +835,12 @@ async function initBianliangRealm() {
       if (info?.mode === 'flight') {
         steerDrag.flightPitch = THREE.MathUtils.clamp(sim.state.player.pitch, PITCH_MIN, PITCH_MAX);
       }
-      if (walkLabelEl) walkLabelEl.textContent = info.mode === 'walk' ? (info.waterWalking ? '踏水' : '漫步') : '御剑';
+      if (walkLabelEl) walkLabelEl.textContent = info.mode === 'walk' ? '御剑' : '漫步';
       walkBtnEl?.classList.toggle('is-active', info.mode === 'walk');
       carriageBtnEl?.classList.toggle('is-active', info.mode === 'carriage');
-      if (carriageBtnEl) carriageBtnEl.textContent = info.mode === 'carriage' ? (info.carriageAutoCruise ? '巡城中 (C)' : '下车 (C)') : '乘车 (C)';
+      if (carriageBtnEl) carriageBtnEl.querySelector('strong').textContent = info.mode === 'carriage' ? '下车' : '乘车';
       boatBtnEl?.classList.toggle('is-active', info.mode === 'boat');
-      if (boatBtnEl) boatBtnEl.textContent = info.mode === 'boat' ? (info.boatAutoCruise ? '自流中 (B)' : '收舟 (B)') : '泛舟 (B)';
+      if (boatBtnEl) boatBtnEl.querySelector('strong').textContent = info.mode === 'boat' ? '收舟' : '泛舟';
       if (camLabelEl) camLabelEl.textContent = cameraModeName(cameraMode);
     },
     flightKeyHint: 'F',
@@ -782,30 +873,33 @@ async function initBianliangRealm() {
   }
 
   const QUALITY_PRESETS = [
-    { key: 'high', label: '高', pixelRatio: 1.25, shadows: true, shadowSize: 1024, bloom: 'night', far: 3600 },
-    { key: 'medium', label: '流畅', pixelRatio: 1.0, shadows: true, shadowSize: 1024, bloom: false, far: 3100 },
-    { key: 'low', label: '极速', pixelRatio: 0.85, shadows: false, shadowSize: 512, bloom: false, far: 2500 },
+    { key: 'high', label: '高', pixelRatio: 1.25, shadows: true, shadowSize: 1024, far: 6800 },
+    { key: 'medium', label: '流畅', pixelRatio: 1.0, shadows: true, shadowSize: 1024, far: 5740 },
+    { key: 'low', label: '极速', pixelRatio: 0.85, shadows: false, shadowSize: 512, far: 4970 },
   ];
+  const nativePixels=displayOptions(location.search).native && gpu.isDiscrete;
   function applyQuality(idx, notify = false) {
     qualityIdx = ((idx % QUALITY_PRESETS.length) + QUALITY_PRESETS.length) % QUALITY_PRESETS.length;
     const qp = QUALITY_PRESETS[qualityIdx];
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, qp.pixelRatio));
+    world.riverMirror?.enable(qualityIdx===0);
+    world.canalMirror?.enable(qualityIdx===0);
+    renderer.setPixelRatio(renderRatio(window.devicePixelRatio||1,qp.pixelRatio,nativePixels&&qualityIdx===0));
     renderer.shadowMap.enabled = qp.shadows;
     sunLight.castShadow = qp.shadows;
     if (qp.shadows) sunLight.shadow.needsUpdate = true;
-    const nightNow = timeSystem.sampleAtmosphere().night;
-    pipeline.setEnabled(Boolean(!isPreview && (qp.bloom === true || (qp.bloom === 'night' && nightNow >= 0.25))));
+    pipeline.setEnabled(postProcessing && qualityIdx === 0);
     if (qp.shadows && sunLight.shadow.mapSize.x !== qp.shadowSize) {
       sunLight.shadow.mapSize.set(qp.shadowSize, qp.shadowSize);
       if (sunLight.shadow.map) { sunLight.shadow.map.dispose(); sunLight.shadow.map = null; }
     }
     camera.far = qp.far;
     camera.updateProjectionMatrix();
-    if (qualityLabelEl) qualityLabelEl.textContent = qp.label;
+    if (qualityLabelEl) qualityLabelEl.textContent = nativePixels&&qualityIdx===0?'高 · 原生':qp.label;
     if (notify) showToast(`渲染画质 · ${qp.label}档`, 2.0);
   }
   function cycleQuality() { applyQuality(qualityIdx + 1, true); }
   if (qualityIdx !== 0) applyQuality(qualityIdx, false);
+  else if(nativePixels&&qualityLabelEl)qualityLabelEl.textContent='高 · 原生';
 
   // 同步千里江山 360° 中键环绕视距与全模式鼠标拖拽视角！
   const PITCH_MIN = -0.85;
@@ -837,7 +931,8 @@ async function initBianliangRealm() {
     if (cameraMode === 'first' && !orbit.active) {
       const eyeFwd = tCam?.eyeOffsetFwd ?? 0.22;
       const eyeY = p.position[1] + (tCam?.eyeHeight ?? 1.66);
-      camera.position.set(p.position[0] + fx * eyeFwd, eyeY, p.position[2] + fz * eyeFwd);
+      const eyeSide=tCam?.eyeSide??0;
+      camera.position.set(p.position[0]+fx*eyeFwd-fz*eyeSide,eyeY,p.position[2]+fz*eyeFwd+fx*eyeSide);
       camera.lookAt(
         camera.position.x + fx * cosP * 42,
         camera.position.y + Math.sin(effPitch) * 42,
@@ -857,6 +952,8 @@ async function initBianliangRealm() {
     if (touring.mode !== 'flight') {
       touring.resolveCameraCollision(p.position[0], p.position[1] + 1.48, p.position[2], camera.position);
     }
+    world.eastMarket?.resolveCamera(p.position,camera.position,touring.mode,cameraMode);
+    if(touring.isWalking&&cameraMode!=='aerial')clearGardenGate(world.lots,p.position,camera.position);
     const lookDist = tCam ? 24 : 32;
     camera.lookAt(
       p.position[0] + fx * cosP * lookDist,
@@ -880,6 +977,33 @@ async function initBianliangRealm() {
   const cameraModeName = m => m === 'first' ? (touring.isCarriage ? '车厢坐乘' : '第一人称') : m === 'side' ? '侧跟' : m === 'aerial' ? '航拍' : '跟随';
   let cameraMode = 'follow';
   let paused = false;
+  const stalls = {
+    tea: ['讨碗茶', '茶博士', '茶刚点好。慢些喝，别把盏里的雪沫吹散了。', '这水是街心石井打的。挑水人天没亮就来了。'],
+    food: ['问蒸笼', '蒸饼娘子', '这一屉才揭盖。趁热掰开，当心馅儿烫。', '等那边茶铺的伙计来，我还得留两个给他。'],
+    cloth: ['看绸料', '布商', '往亮处挪一步。瞧，这匹绢斜着看才显出水纹。', '河上来的青绢，晨间才卸下船。'],
+    fruit: ['尝鲜果', '果贩', '挑筐边这一颗，日头晒得足，甜。', '这筐小的给东头听戏的孩子留着。'],
+  };
+  const visits = new Map();
+  function stallInReach() {
+    if (paused || introActive || !touring.isWalking || uiKit.isMapOpen || uiKit.isPhotoOpen ||
+        uiKit.isUIHidden || interiorGuide.isPanelOpen) return null;
+    return world.eastMarket?.nearby(sim.state.player.position)
+      ?? world.harbor?.life.nearby(sim.state.player) ?? world.courts?.life?.nearby(sim.state.player)
+      ?? world.palaceStaff?.nearby(sim.state.player)
+      ?? world.vendors?.nearby(sim.state.player)
+      ?? world.fieldCrew?.nearby(sim.state.player)
+      ?? world.theatres?.nearby(sim.state.player);
+  }
+  function greetShop() {
+    const s = stallInReach();
+    if(s?.respond){s.respond(showToast);return;}
+    if (!s || !world.eastMarket.greet(s.index)) return;
+    const count = visits.get(s.index) || 0;
+    visits.set(s.index,count+1);
+    const [,person,first,second] = stalls[s.kind];
+    showToast(person+'　「'+(count%2 ? second : first)+'」', 4.5);
+  }
+  talk.addEventListener('click', () => { audio.unlock(); greetShop(); }, { signal:events.signal });
   let introActive = false;
   let introElapsed = 0;
   const INTRO_DURATION = 5.4;
@@ -930,7 +1054,9 @@ async function initBianliangRealm() {
   }
 
   function startOpeningIntro() {
+    resetGreeting(heroPlayer);
     paused = false;
+    guide.sync(false);
     pauseEl.classList.remove('open');
     keys.clear();
     pointer.x = pointer.y = 0;
@@ -952,7 +1078,8 @@ async function initBianliangRealm() {
   function setPaused(next) {
     if (introActive) finishOpeningIntro(true);
     paused = next;
-    pauseEl.classList.toggle('open', paused);
+    pauseEl.classList.toggle('open',paused);
+    guide.sync(paused);
     keys.clear();
     pointer.x = pointer.y = 0;
     if (paused) { endOrbitDrag(); endSteerDrag(); }
@@ -988,12 +1115,24 @@ async function initBianliangRealm() {
     if (clockLabelEl) clockLabelEl.textContent = lbl;
     showToast(`大宋十二时辰 · ${lbl}模式 (K)`, 2.2);
   }
+  function setWeather(id,{immediate=false}={}) {
+    const i = WEATHER_PRESETS.findIndex(p=>p.id===id);
+    if (i < 0) return;
+    weatherIndex = i;
+    const wp = WEATHER_PRESETS[i];
+    weatherMenu.value = wp.id;
+    transitionTime = immediate ? 0 : 9;
+    if (immediate) {
+      for (const key of ['cloud','snow','rain','sunMul','fogMul']) climate[key] = wp[key] ?? 0;
+      atmosphere.change(wp,0,true);
+      applyAtmosphere(false);
+      updateGlobalWind(0,{targetStrength:wp.wind,rainIntensity:wp.rain,immediate:true});
+    }
+    showToast(`天象风候 · ${wp.name}（${wp.windTag}）`,2.6);
+  }
+
   function cycleWeather() {
-    weatherIndex = (weatherIndex + 1) % WEATHER_PRESETS.length;
-    const wp = WEATHER_PRESETS[weatherIndex];
-    applyAtmosphere(false);
-    weatherLabelEl.textContent = `${wp.name} · ${wp.windTag}`;
-    showToast(`天象风候 · ${wp.name}（${wp.windTag}）`, 2.6);
+    setWeather(WEATHER_PRESETS[(weatherIndex+1)%WEATHER_PRESETS.length].id);
   }
   function exitToMainWorld() {
     if (isEmbedded) {
@@ -1003,14 +1142,35 @@ async function initBianliangRealm() {
     }
   }
   function openMainTeleportPicker() {
+    if (portal.active || picker?.open) return;
+    if(paused)setPaused(false);
+    audio.unlock();
+    keys.clear();
+    pointer.x = pointer.y = 0;
+    endOrbitDrag();
+    endSteerDrag();
+    sim.forwardSpeed = 0;
+    sim.state.player.velocity = [0, 0, 0];
     if (isEmbedded) {
-      window.parent.postMessage({ type: 'open-realm-teleport-picker', realmId: 'bianliang' }, '*');
+      window.parent.postMessage({ type: 'open-realm-teleport-picker', realmId: 'bianliang' }, location.origin);
     } else {
-      exitToMainWorld();
+      picker.showModal();
     }
   }
+  function startPortalDeparture(targetId) {
+    if (!portal.start(targetId)) return;
+    if (uiKit.isMapOpen) uiKit.setMapOpen(false);
+    if (uiKit.isPhotoOpen) uiKit.setPhotoOpen(false);
+    if (interiorGuide.isPanelOpen) interiorGuide.closePanel();
+    const [x, y, z] = world.returnPortal;
+    teleportLocal([x, y + 1.55, z], 0, '宣德门 · 乾坤金阵', 0);
+    hudEl.classList.add('is-hidden-intro');
+    audio.unlock();
+    playLoongCall(audio);
+  }
   function teleportLocal(pos, yaw, label, pitch = -0.08) {
-    if (touring.mode !== 'flight') touring.setMode('flight', { silent: true });
+    resetGreeting(heroPlayer);
+    if (touring.mode !== 'flight') touring.setMode('flight', { silent: true, relocate: true });
     if (uiKit?.isPhotoOpen) uiKit.setPhotoOpen(false);
     sim.state.player.position = [...pos];
     sim.state.player.velocity = [0, 0, 0];
@@ -1078,6 +1238,7 @@ async function initBianliangRealm() {
       if (uiKit.isPhotoOpen) uiKit.setPhotoOpen(false);
       const ax = entry.arrivalPos[0], az = entry.arrivalPos[2];
       const groundY = world.surfaceYAt ? world.surfaceYAt(ax, az, entry.arrivalPos[1] + 2.2) : entry.arrivalPos[1];
+      resetGreeting(heroPlayer);
       sim.state.player.position = [ax, groundY + 0.08, az];
       sim.state.player.velocity = [0, 0, 0];
       sim.state.player.yaw = entry.arrivalYaw ?? 0;
@@ -1108,8 +1269,8 @@ async function initBianliangRealm() {
     interiorGuide.openPanel(sim.state.player.position);
   }, { signal: events.signal });
   walkBtnEl.addEventListener('click', () => { audio.unlock(); toggleWalkingMode(); }, { signal: events.signal });
-  carriageBtnEl.addEventListener('click', () => { audio.unlock(); toggleCarriageMode(); }, { signal: events.signal });
-  boatBtnEl.addEventListener('click', () => { audio.unlock(); toggleBoatingMode(); }, { signal: events.signal });
+  carriageBtnEl.addEventListener('click', () => { audio.unlock(); setPaused(false); toggleCarriageMode(); }, { signal: events.signal });
+  boatBtnEl.addEventListener('click', () => { audio.unlock(); setPaused(false); toggleBoatingMode(); }, { signal: events.signal });
   document.getElementById('bl-photo-btn').addEventListener('click', () => {
     audio.unlock();
     if (uiKit.isMapOpen) uiKit.setMapOpen(false);
@@ -1122,18 +1283,72 @@ async function initBianliangRealm() {
   document.getElementById('bl-cam-btn').addEventListener('click', cycleCameraMode, { signal: events.signal });
   document.getElementById('bl-time-btn').addEventListener('click', cycleTimeOfDay, { signal: events.signal });
   document.getElementById('bl-clock-btn').addEventListener('click', cycleTimeFlowSpeed, { signal: events.signal });
-  document.getElementById('bl-weather-btn').addEventListener('click', cycleWeather, { signal: events.signal });
+  weatherMenu.addEventListener('change',()=>{setWeather(weatherMenu.value);weatherMenu.blur();},{signal:events.signal});
   document.getElementById('bl-teleport-btn').addEventListener('click', openMainTeleportPicker, { signal: events.signal });
-  document.getElementById('bl-return-btn').addEventListener('click', exitToMainWorld, { signal: events.signal });
   document.getElementById('bl-pause-btn').addEventListener('click', e => { e.stopPropagation(); setPaused(!paused); }, { signal: events.signal });
   document.getElementById('bl-resume-btn').addEventListener('click', () => setPaused(false), { signal: events.signal });
   document.getElementById('bl-pause-return').addEventListener('click', exitToMainWorld, { signal: events.signal });
   document.getElementById('bl-skip-intro-btn').addEventListener('click', () => finishOpeningIntro(), { signal: events.signal });
   document.getElementById('bl-replay-intro').addEventListener('click', () => startOpeningIntro(), { signal: events.signal });
-  portalBannerEl.addEventListener('click', openMainTeleportPicker, { signal: events.signal });
+  gateLink.addEventListener('click', openMainTeleportPicker, { signal: events.signal });
+  document.getElementById('bl-jump-portal').addEventListener('click', () => {
+    const [x, y, z] = world.returnPortal;
+    teleportLocal([x, y + 2, z + 38], 0, '宣德门 · 按 W 飞入金阵', 0);
+  }, { signal: events.signal });
   document.getElementById('bl-jump-fourrivers').addEventListener('click', () => teleportLocal([0, 980, 2120], 0, '九天俯瞰 · 四河贯都全城水网与五大分区', -0.66), { signal: events.signal });
   document.getElementById('bl-jump-market').addEventListener('click', () => teleportLocal([0, 15, 530], 0, '州桥夜市彩棚食肆与十里御街御廊', -0.10), { signal: events.signal });
-  document.getElementById('bl-jump-commercial-street').addEventListener('click', () => teleportLocal([62, 5.8, 612], Math.PI * 0.5, '州桥东市 · 宋韵繁华商业步行长街', -0.06), { signal: events.signal });
+  function visitEastMarket() {
+    teleportLocal([105, 3.1, 611], .85, '州桥东市', -.06);
+    touring.setMode('walk', {silent:true});
+    measureTopHud();
+    snapCameraNow();
+    showToast(world.eastMarket.stats.open ? '州桥东市　站定按 Y 招手，走到摊前按 X 搭话' : '东市已收摊　按 N 切换时辰', 4);
+  }
+  document.getElementById('bl-jump-commercial-street').addEventListener('click', () => {
+    audio.unlock();
+    visitEastMarket();
+  }, { signal: events.signal });
+  document.getElementById('bl-jump-quay').addEventListener('click',()=>{
+    audio.unlock();
+    if(!world.harbor)return;
+    const {point,yaw}=world.harbor.arrival;
+    teleportLocal(point,yaw,'州桥水埠',-.221);
+    touring.setMode('walk',{silent:true});
+    measureTopHud();
+    snapCameraNow();
+    showToast('州桥水埠　沿石阶下行，过跳板登船。走近船家按 X 搭话。',4);
+  },{signal:events.signal});
+  document.getElementById('bl-jump-well').addEventListener('click',()=>{
+    audio.unlock();
+    const visit=wellLaneVisit(world.courts.sites);
+    if(!visit){showToast('这条井巷暂时无法前往。',3);return;}
+    const {x,z,yaw,site}=visit;
+    teleportLocal([x,world.surfaceYAt(x,z),z],yaw,'银杏井巷',-.041);
+    touring.setMode('walk',{silent:true});
+    measureTopHud();
+    snapCameraNow();
+    const hour=timeSystem.getSnapshot().hour;
+    const open=world.courts.life?.workingHours(site,hour);
+    showToast(!open?'银杏井巷　井边已经歇了，按 N 换到白日再来。':
+      '银杏井巷　从树下往里走，右手边就是井台。按 X 搭话或 Y 招手。',4.8);
+  },{signal:events.signal});
+  for(const [key,x,z,yaw,pitch] of streetVisits){
+    const button=document.getElementById('bl-jump-'+key);
+    button.addEventListener('click',()=>{
+      audio.unlock();
+      const title=button.querySelector('span').textContent;
+      teleportLocal([x,world.surfaceYAt(x,z),z],yaw,title,pitch);
+      touring.setMode('walk',{silent:true});
+      measureTopHud();
+      snapCameraNow();
+      if(key==='story'){
+        const hour=timeSystem.getSnapshot().hour;
+        const open=world.theatres?.isPlaying(x,z,hour);
+        showToast(open?'汴水清音　顺着过道往前走，按 X 听书。':
+          '汴水清音　戏台歇场了，按 N 换到白天再来。',4.16);
+      }else showToast(title+'　'+button.querySelector('small').textContent,3.34);
+    },{signal:events.signal});
+  }
   document.getElementById('bl-jump-procession').addEventListener('click', () => {
     const snapBefore = timeSystem.getSnapshot();
     if (snapBefore.nightFactor >= 0.45 || snapBefore.hour < 8.0 || snapBefore.hour >= 17.0) {
@@ -1141,16 +1356,15 @@ async function initBianliangRealm() {
       applyAtmosphere(false, true);
       syncClockHud(timeSystem.getSnapshot());
     }
-    world.imperialProcession?.summonNearZhouqiao?.();
+    world.imperialProcession?.summonNearZhouqiao?.(timeSystem.getSnapshot());
     teleportLocal([16, 11.5, 492], -0.34, '大驾卤簿 · 官家玉辇与皇后凤辇正巡幸过州桥！', -0.14);
   }, { signal: events.signal });
   document.getElementById('bl-jump-washe').addEventListener('click', () => teleportLocal([512, 28, 378], 0.28, '商业街 · 桑家瓦子勾栏与青楼水巷小河', -0.18), { signal: events.signal });
-  document.getElementById('bl-jump-palace').addEventListener('click', () => teleportLocal([26, 22, 218], -0.36, '北宋宫城 · 宣德门五门禁军与大庆殿', -0.14), { signal: events.signal });
+  document.getElementById('bl-jump-palace').addEventListener('click', () => teleportLocal([15, 15, 201], -0.194, '北宋宫城 · 宣德门五门禁军与大庆殿', -.061), { signal: events.signal });
   document.getElementById('bl-jump-daqing').addEventListener('click', () => teleportLocal([24, 17, 46], -0.36, '大庆殿三层青白石须弥座勾栏与三出陛', -0.10), { signal: events.signal });
   document.getElementById('bl-jump-ironlake').addEventListener('click', () => teleportLocal([540, 56, -910], 0.55, '东北外城 · 开宝寺十三层琉璃铁塔与五丈河', -0.10), { signal: events.signal });
-  document.getElementById('bl-jump-genyue').addEventListener('click', () => teleportLocal([58, 52, -432], -0.16, '大内后苑 · 延福宫 · 景龙门复道与东北艮岳', -0.22), { signal: events.signal });
+  document.getElementById('bl-jump-genyue').addEventListener('click', () => teleportLocal([171, 64, -538], .906, '大内后苑 · 延福宫 · 景龙门复道与东北艮岳', -.243), { signal: events.signal });
   document.getElementById('bl-jump-fanlou').addEventListener('click', () => teleportLocal([335, 26, -62], 0, '东华门外景明坊 · 樊楼五阁与竹木彩楼欢门', -0.14), { signal: events.signal });
-  document.getElementById('bl-jump-jiaofang').addEventListener('click', () => teleportLocal([314, 24, 48], 0.36, '宣徽院教坊司 · 梨园正殿与霓裳露台歌舞', -0.25), { signal: events.signal });
   document.getElementById('bl-jump-rainbow').addEventListener('click', () => teleportLocal([1602, 22, 1118], 0.78, '《清明上河图》经典编木无柱大虹桥与倒桅大漕船', -0.16), { signal: events.signal });
   document.getElementById('bl-jump-jinming').addEventListener('click', () => teleportLocal([-1495, 52, 515], -0.98, '西郊自然曲岸金明池 · 虎翼水军演武练兵', -0.22), { signal: events.signal });
   document.getElementById('bl-jump-poor').addEventListener('click', () => teleportLocal([525, 38, 1410], 0.83, '东南外城蔡河 · 繁塔与贫民茅舍区', -0.20), { signal: events.signal });
@@ -1163,9 +1377,18 @@ async function initBianliangRealm() {
     setPaused(false);
     showToast('戌亥东京夜市 · 暮鼓闭门，州桥樊楼万家灯火璀璨绽放！', 3.2);
   }, { signal: events.signal });
+  document.getElementById('bl-jump-lanterns').addEventListener('click', () => {
+    timeSystem.jumpToKeyframe(4);
+    applyAtmosphere(false, true);
+    syncClockHud(timeSystem.getSnapshot());
+    teleportLocal([-86, 6.8, 448], 1.71, '汴河观灯', .04);
+    measureTopHud();
+  }, { signal: events.signal });
 
   // 键盘与鼠标事件（100% 同步千里江山丝滑手感：零鼠标锁定冲突 + 中键 360° 环绕 + Tab 舆图 + F 漫步踏水 + B 泛舟 + O 取景 + U 隐藏 UI + M 静音！）
   addEventListener('keydown', e => {
+    if (portal.active || picker?.open) return;
+    if (e.target === weatherMenu && e.code !== 'Escape') return;
     audio.unlock();
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) {
       e.preventDefault();
@@ -1225,6 +1448,21 @@ async function initBianliangRealm() {
     }
     if (e.code === 'KeyF' && paused) { setPaused(false); toggleWalkingMode(); return; }
     if (paused || uiKit.isPhotoOpen || interiorGuide.isPanelOpen) return;
+    if (e.code === 'KeyX') { greetShop(); return; }
+    if (e.code === 'KeyY' && !uiKit.isMapOpen) {
+      greetHero(heroPlayer, showToast).then(started => {
+        if (started && !paused && !portal.active && !picker?.open && touring.isWalking) {
+          if(!world.harbor?.life.answerWave(sim.state.player,showToast)&&
+             !world.courts?.life?.answerWave(sim.state.player,showToast)&&
+             !world.palaceStaff?.answerWave(sim.state.player,showToast)&&
+             !world.vendors?.answerWave(sim.state.player,showToast)&&
+             !world.fieldCrew?.answerWave(sim.state.player,showToast)&&
+             !world.theatres?.answerWave(sim.state.player,showToast))
+            world.eastMarket?.answerWave(sim.state.player, camera, showToast);
+        }
+      });
+      return;
+    }
     if (e.code === 'KeyF') { toggleWalkingMode(); return; }
     if (e.code === 'KeyC') { toggleCarriageMode(); return; }
     if (e.code === 'KeyB') { toggleBoatingMode(); return; }
@@ -1240,7 +1478,7 @@ async function initBianliangRealm() {
   addEventListener('blur', () => { keys.clear(); pointer.x = pointer.y = 0; endOrbitDrag(); endSteerDrag(); }, { signal: events.signal });
 
   addEventListener('pointermove', e => {
-    if (paused || introActive || uiKit.isPhotoOpen || interiorGuide.isPanelOpen) {
+    if (paused || introActive || portal.active || picker?.open || uiKit.isPhotoOpen || interiorGuide.isPanelOpen) {
       endOrbitDrag();
       endSteerDrag();
       return;
@@ -1279,7 +1517,7 @@ async function initBianliangRealm() {
     audio.unlock();
     if (e.pointerType === 'touch') return;
     if (e.target !== renderer.domElement || e.target?.closest?.(INTERACTIVE_HUD_SELECTOR)) return;
-    if (paused || introActive || uiKit.isPhotoOpen || interiorGuide.isPanelOpen) return;
+    if (paused || introActive || portal.active || picker?.open || uiKit.isPhotoOpen || interiorGuide.isPanelOpen) return;
     if (orbit.dragging || steerDrag.active) return;
     if (e.button === 1) {
       e.preventDefault();
@@ -1347,10 +1585,7 @@ async function initBianliangRealm() {
         cancelable: true,
       }));
     } else if (d.type === 'start-realm-teleport-ritual') {
-      showToast(`乾坤化虹 · 正在前往 ${d.targetName || '千里江山'}…`, 2.0);
-      setTimeout(() => {
-        window.parent.postMessage({ type: 'complete-realm-teleport', targetId: d.targetId }, '*');
-      }, 650);
+      if (isEmbedded && e.source === window.parent && e.origin === location.origin) startPortalDeparture(d.targetId);
     } else if (d.type === 'cancel-realm-teleport-picker') {
       keys.clear();
       pointer.x = pointer.y = 0;
@@ -1364,36 +1599,36 @@ async function initBianliangRealm() {
     const h = Math.max(1, window.innerHeight || 720);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    renderer.setSize(w, h, false);
+    fitDisplay(renderer,w,h,QUALITY_PRESETS[qualityIdx].pixelRatio,nativePixels&&qualityIdx===0);
     measureTopHud();
   };
-  addEventListener('resize', syncSize, { signal: events.signal });
+  const checkDensity=watchScreen(syncSize,events.signal);
   syncSize();
 
-  // 地标名称实时播报（严格对应孟凡人考古版北宋东京城坐标！）
+  // 舆图保留风物说明。游览时只标注地名和时辰。
   const BL_LANDMARKS = [
-    { name: '北宋宫城 · 大庆殿外朝（「工」字型九间正殿与东西挟殿）', x: 0, z: -18, r: 120 },
-    { name: '北宋宫城 · 文德殿西轴常朝正衙与垂拱/福宁殿', x: -150, z: -120, r: 135 },
-    { name: '北宋宫城 · 宣德门列五门与子母双阙广场', x: 0, z: 165, r: 115 },
-    { name: '宫城西北 · 大内后苑瑶池与拱辰门', x: -60, z: -480, r: 130 },
-    { name: '拱辰门北 · 延福宫（延福五位）与宴春阁', x: -120, z: -640, r: 155 },
-    { name: '跨街天桥 · 景龙门复道', x: 120, z: -630, r: 65 },
-    { name: '内城东北 · 艮岳（万岁山/介亭/大方沼）与上清宝箓宫', x: 310, z: -580, r: 160 },
-    { name: '东华门外景明坊 · 樊楼五阁与竹木彩楼欢门', x: 335, z: -150, r: 90 },
-    { name: '宣徽院教坊司 · 梨园正殿与霓裳露台歌舞', x: 335, z: -10, r: 80 },
-    { name: '州桥之东 · 大相国寺（万人交易大伽蓝）', x: 265, z: 305, r: 115 },
-    { name: '州桥之西 · 开封府署（包拯府衙）', x: -255, z: 305, r: 105 },
-    { name: '潘楼街与青楼水巷 · 桑家瓦子勾栏与翠红楼歌馆', x: 530, z: 205, r: 145 },
-    { name: '东北外城五丈河畔 · 开宝寺十三层琉璃铁塔与铁塔荷湾', x: 640, z: -1040, r: 165 },
-    { name: '东南外城蔡河东岸 · 天清寺六角九层繁塔与贫民茅舍区', x: 645, z: 1310, r: 140 },
-    { name: '龙津桥南 · 太学文庙与九十九米孔子圣像礼乐广场', x: 220, z: 1245, r: 220 },
-    { name: '汴河御轴 · 州桥夜市与十里御街御廊', x: 0, z: 460, r: 125 },
-    { name: '蔡河御轴 · 龙津桥晓市', x: 0, z: 860, r: 110 },
-    { name: '东郊汴河 · 《清明上河图》经典编木无柱大虹桥与倒桅大漕船', x: 1640, z: 1050, r: 165 },
-    { name: '新郑门外道北 · 自然曲岸金明池与虎翼水军演武校场', x: -1680, z: 400, r: 240 },
-    { name: '新郑门外道南 · 琼林苑进士御宴自然曲湖', x: -1690, z: 700, r: 165 },
-    { name: '内城正南 · 朱雀门与东西夜市门洞', x: 0, z: 740, r: 105 },
-    { name: '外城正南 · 南薰门长方形直门两重瓮城', x: 0, z: 1520, r: 135 },
+    { name: '大庆殿', x: 0, z: -18, r: 120 },
+    { name: '文德殿', x: -150, z: -120, r: 135 },
+    { name: '宣德门', x: 0, z: 165, r: 115 },
+    { name: '大内后苑', x: -60, z: -480, r: 130 },
+    { name: '延福宫', x: -120, z: -640, r: 155 },
+    { name: '景龙门复道', x: 120, z: -630, r: 65 },
+    { name: '艮岳', x: 310, z: -580, r: 160 },
+    { name: '樊楼', x: 335, z: -150, r: 90 },
+    { name: '教坊司', x: 335, z: -10, r: 80 },
+    { name: '大相国寺', x: 265, z: 305, r: 115 },
+    { name: '开封府', x: -255, z: 305, r: 105 },
+    { name: '桑家瓦子', x: 530, z: 205, r: 145 },
+    { name: '开宝寺铁塔', x: 640, z: -1040, r: 165 },
+    { name: '繁塔', x: 645, z: 1310, r: 140 },
+    { name: '太学文庙', x: 220, z: 1245, r: 220 },
+    { name: '州桥夜市', x: 0, z: 460, r: 125 },
+    { name: '龙津桥', x: 0, z: 860, r: 110 },
+    { name: '大虹桥', x: 1640, z: 1050, r: 165 },
+    { name: '金明池', x: -1680, z: 400, r: 240 },
+    { name: '琼林苑', x: -1690, z: 700, r: 165 },
+    { name: '朱雀门', x: 0, z: 740, r: 105 },
+    { name: '南薰门', x: 0, z: 1520, r: 135 },
   ];
 
   // 首帧预热渲染（确保帷幕散开瞬间 100% 满帧出画，零黑屏！）
@@ -1406,14 +1641,26 @@ async function initBianliangRealm() {
   syncClockHud(bootSnap);
   world.update(0.016, 0, bootSnap.nightFactor, null, bootSnap);
   skySystem.update(0, 0, camera.position);
+  const court=[world.imperialProcession.group,world.imperialProcession.cordonGroup].map(processionBatches);
   scene.updateMatrixWorld(true);
+  for(const parts of court)parts.update();
   scene.matrixAutoUpdate = false;
-  world.setWaterMirrorWarmupDefer?.(2);
-  setBootProgress(94, '多核并行预热 WebGPU 皇都与御剑管线…');
+  visibility=cityView(world,sunLight);
+  setBootProgress(68, '点染光影', '正在准备屋宇、行人与舟车');
   await nextPaint();
   if (realmDisposed) return;
+  visibility.warmup(camera);
+  streetWarmup=createStreetWarmup();
+  streetWarmup.group.position.copy(heroPlayer.position);
+  scene.add(streetWarmup.group);
   inFlightWarmup = Promise.resolve(precompileSceneMaterialsAsync(renderer, scene, camera, [
-    world.root,
+    // A dawn panorama hides both day/night market inserts and shop signs.
+    // Traverse these explicitly so turning towards the stage never compiles
+    // a new silk, scroll, roof or painted shutter material on the game loop.
+    world.root.getObjectByName('bianliang-instanced-megacity-wards'),
+    portal.root,
+    preparePooledContacts(scene),
+    streetWarmup.group,
     heroPlayer,
     effects?.air,
     effects?.airOuter,
@@ -1424,13 +1671,81 @@ async function initBianliangRealm() {
     effects?.waterWake,
     effects?.sprayWings,
     effects?.mist,
-  ].filter(Boolean))).catch(() => {});
+  ].filter(Boolean), {
+    visibleRoot:world.root,
+    sampleStatic:true,
+    onProgress:compileReporter(({percent,label,detail})=>setBootProgress(percent,label,detail),
+      68,postProcessing?93:98,'点染光影','正在准备屋宇、行人与舟车'),
+  })).finally(()=>{
+    streetWarmup?.group.removeFromParent();
+    visibility?.restore();
+  });
   await inFlightWarmup;
   inFlightWarmup = null;
   if (realmDisposed) return;
-  pipeline.render();
+  visibility.attach(scene,camera);
+  world.viewStats=visibility.stats;
+  // compileAsync skips the reflected street and the moving team's depth
+  // pass. Draw these while the curtain is up, even when the intro is skipped.
+  function drawBootView() {
+    skySystem.update(0,0,camera.position);
+    world.update(0,0,bootSnap.nightFactor,camera.position,bootSnap);
+    for(const parts of court)parts.update();
+    try { pipeline.render(); }
+    finally { visibility.restore(); }
+  }
+  const queue=renderer.backend?.device?.queue;
+  async function firstViews() {
+    if(postProcessing){
+      setBootProgress(94, '车马入市', '正在准备州桥车马');
+      await nextPaint();
+      if(realmDisposed)return;
+      const z=world.groundAt.bianRiverCenterZ(0);
+      await touring.warmCarriage(0,z-41,()=>{
+        if(realmDisposed)return;
+        camera.position.set(5,10,z-55);
+        camera.lookAt(0,5,z-17);
+        updateFollowingSunShadow(0,5,z-34,true);
+        drawBootView();
+      });
+      if(realmDisposed)return;
+      setBootProgress(96, '波光浮金', '正在绘制汴河倒影');
+      await queue?.onSubmittedWorkDone();
+      if(realmDisposed)return;
+      setBootProgress(97, '御街在望', '正在准备御街近景');
+      await nextPaint();
+      if(realmDisposed)return;
+      snapCameraNow();
+      updateFollowingSunShadow(0,20,620,true);
+      drawBootView();
+      await queue?.onSubmittedWorkDone();
+      if(realmDisposed)return;
+    }
+    setBootProgress(99, '城门初启', '正在绘制入京首景');
+    await nextPaint();
+    if(realmDisposed)return;
+    camera.position.copy(introPosCurve.getPoint(0));
+    camera.lookAt(introLookCurve.getPoint(0));
+    camera.fov=54;
+    camera.updateProjectionMatrix();
+    const crew=renderer.shadowMap.enabled?crewDepthSamples(world.root):null;
+    if(crew)scene.add(crew);
+    try { drawBootView(); }
+    finally {
+      if(crew){
+        crew.removeFromParent();
+        sunLight.shadow.needsUpdate=true;
+      }
+    }
+    await queue?.onSubmittedWorkDone();
+  }
+  inFlightWarmup=firstViews();
+  await inFlightWarmup;
+  inFlightWarmup=null;
+  if(realmDisposed)return;
+  const trimDistricts=districtCopies(world.root,renderer,visibility);
 
-  setBootProgress(100, '画卷已展 · 御剑入京！');
+  setBootProgress(100, '画卷已展', '御剑入京');
   await nextPaint();
   if (realmDisposed) return;
   if (bootEl) bootEl.classList.add('is-done');
@@ -1448,17 +1763,19 @@ async function initBianliangRealm() {
   let lastFov = 62;
   let discoveryTimer = 0;
   let lastAnnouncedOutingId = 0;
-  let returnPortalLatched = false;
-  let returnPortalCooldown = 1.2;
 
   function frame(now) {
     if (realmDisposed) return;
     rafId = requestAnimationFrame(frame);
-    const dt = lastT === null ? 0.016 : Math.min(0.05, Math.max(0, (now - lastT) / 1000));
+    checkDensity();
+    const wallDelta = lastT === null ? .016 : Math.max(0, (now - lastT) / 1000);
+    const dt = Math.min(.05, wallDelta);
     lastT = now;
+    // One TSL frame per simulated frame, shared by reflections and the main pass.
+    renderer.updateFrame(paused ? 0 : dt);
 
     fpsCount++;
-    fpsAccum += dt;
+    fpsAccum += wallDelta;
     if (fpsAccum >= 0.5) {
       liveFps = Math.round(fpsCount / Math.max(0.001, fpsAccum));
       fpsCount = 0;
@@ -1471,24 +1788,48 @@ async function initBianliangRealm() {
     if (!paused) {
       elapsed += dt;
       timeSnap = timeSystem.update(dt);
-      if (timeSystem.timeScale > 0) {
-        atmoSyncAccum += dt;
-        if (atmoSyncAccum >= 0.80) {
-          atmoSyncAccum = 0;
-          applyAtmosphere(false, false);
+      atmosphere.change(wpNow,dt);
+      if (transitionTime > 0) {
+        transitionTime = Math.max(0,transitionTime-dt);
+        for (const key of ['cloud','snow','rain','sunMul','fogMul']) {
+          const target = wpNow[key] ?? 0;
+          climate[key] = transitionTime ? THREE.MathUtils.damp(climate[key],target,.85,dt) : target;
         }
+        applyAtmosphere();
+        atmoSyncAccum = 0;
+      } else if (timeSystem.timeScale > 0 && (atmoSyncAccum += dt) >= .8) {
+        atmoSyncAccum = 0;
+        applyAtmosphere();
       }
       syncClockHud(timeSnap);
-      updateGlobalWind(dt, { targetStrength: wpNow.wind, rainIntensity: wpNow.rain });
+      const wind = updateGlobalWind(dt, { targetStrength:wpNow.wind, rainIntensity:climate.rain });
+      portal.update(portal.active ? Math.min(wallDelta, 0.16) : dt, sim.state.player, camera,
+        !introActive && !uiKit.isPhotoOpen && !uiKit.isMapOpen && !interiorGuide.isPanelOpen && !picker?.open);
       const heroPosNow = {
         x: sim.state.player.position[0],
         y: sim.state.player.position[1],
         z: sim.state.player.position[2],
-        active: touring.mode === 'walk',
+        active: touring.mode === 'walk' && !sim.state.player.walkAirborne,
+        onFoot: touring.mode === 'walk',
+        lightDirection: sunDir,
+        sunlight: climate.sunMul * (1 - timeSnap.nightFactor),
       };
+      // Skipping the intro or finding a road for the carriage can move
+      // the rider hundreds of metres. Resolve the new view before culling
+      // and reflections. Normal orbit and follow distances stay below 25 m.
+      if (!introActive && !portal.active && !uiKit.isPhotoOpen &&
+          camera.position.distanceToSquared(heroPosNow)>64*64) snapCameraNow();
       world.update(dt, elapsed, timeSnap.nightFactor, camera.position, timeSnap, heroPosNow);
 
-      if (introActive) {
+      if (portal.active) {
+        const p = sim.state.player;
+        heroPlayer.position.fromArray(p.position);
+        heroPlayer.rotation.set(p.pitch * 0.4, -p.yaw, 0, 'YXZ');
+        if (heroPlayer.userData?.hero?.rider) heroPlayer.userData.hero.rider.visible = true;
+        updateHero(heroPlayer, dt, elapsed, { player: p });
+        effects.update(dt, elapsed, sim.state, { firstPerson: false });
+        updateFollowingSunShadow(...p.position);
+      } else if (introActive) {
         introElapsed += dt;
         const rawT = THREE.MathUtils.clamp(introElapsed / INTRO_DURATION, 0, 1);
         const easeT = rawT < 0.5
@@ -1514,9 +1855,6 @@ async function initBianliangRealm() {
         }
 
         updateFollowingSunShadow(introLookPt.x * 0.4 + introCamPos.x * 0.6, introLookPt.y, introLookPt.z * 0.4 + introCamPos.z * 0.6);
-        skySystem.update(dt, elapsed, camera.position);
-        windRibbons.update(elapsed, camera.position);
-        rainSystem.update(elapsed, camera.position);
 
         if (rawT >= 1.0) finishOpeningIntro();
       } else {
@@ -1524,25 +1862,24 @@ async function initBianliangRealm() {
           orbit.yaw += ((keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0)) * dt;
           orbit.pitch = THREE.MathUtils.clamp(orbit.pitch + ((keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') ? 1 : 0)) * dt * 0.65, -0.3, 1.12);
         }
-        const keyTurn = keys.has('KeyA') || keys.has('ArrowLeft') ? -1 : (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0);
-        const keyPitch = keys.has('ArrowUp') ? 0.65 : (keys.has('ArrowDown') ? -0.65 : 0);
-        const turnInput = orbit.active ? 0 : keyTurn;
-        const pitchInput = orbit.active ? 0 : keyPitch;
+        const key = travelKeys(keys, touring.mode === 'flight');
+        const turnInput = orbit.active ? 0 : key.turn;
+        const pitchInput = orbit.active ? 0 : key.pitch * .65;
 
         if (touring.mode === 'flight') {
           if (!orbit.active) {
-            const keyPitchDir = (keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') ? 1 : 0);
+            const keyPitchDir = key.pitch;
             if (keyPitchDir !== 0) {
               steerDrag.flightPitch = THREE.MathUtils.clamp(steerDrag.flightPitch + keyPitchDir * 1.05 * dt, PITCH_MIN, PITCH_MAX);
             }
           }
           const input = {
-            forward: keys.has('KeyW') ? 1 : 0,
+            forward: key.forward,
             turn: turnInput,
             pitch: THREE.MathUtils.clamp(steerDrag.flightPitch / 0.95, -1, 1),
-            lift: (keys.has('Space') || keys.has('KeyE')) ? 1 : (keys.has('KeyQ') ? -1 : 0),
-            boost: keys.has('ShiftLeft') || keys.has('ShiftRight'),
-            brake: keys.has('KeyS'),
+            lift: key.lift,
+            boost: key.boost,
+            brake: key.brake,
           };
           sim.update(dt, input);
           const p = sim.state.player;
@@ -1552,11 +1889,11 @@ async function initBianliangRealm() {
           touring.update(dt, elapsed, { nightFactor: timeSnap.nightFactor });
         } else {
           touring.update(dt, elapsed, {
-            forward: (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0),
+            forward: key.forward,
             turn: turnInput,
             pitchInput,
-            boost: keys.has('ShiftLeft') || keys.has('ShiftRight'),
-            jump: keys.has('Space'),
+            boost: key.boost,
+            jump: key.jump,
             nightFactor: timeSnap.nightFactor,
             speedScale: sim.speedScale,
           });
@@ -1570,7 +1907,9 @@ async function initBianliangRealm() {
         } else {
           touring.applyHeroPose();
         }
-        if (heroPlayer.userData?.hero?.rider) heroPlayer.userData.hero.rider.visible = !isFirst;
+        const rider=heroPlayer.userData?.hero?.rider;
+        const riderHidden=rider&&!rider.visible;
+        if (rider) rider.visible = !isFirst;
         updateHero(heroPlayer, dt, elapsed, {
           player: p,
           touringMode: touring.mode,
@@ -1605,7 +1944,30 @@ async function initBianliangRealm() {
 
         const fx = Math.sin(p.yaw), fz = -Math.cos(p.yaw);
         const rx = Math.cos(p.yaw), rz = Math.sin(p.yaw);
-        const tCam = touring.getCameraParams(cameraMode);
+        let tCam = touring.getCameraParams(cameraMode);
+        const palaceTalk=touring.isWalking&&cameraMode==='follow'&&!orbit.active&&world.palaceStaff?.nearby(p);
+        // Keep a conversational distance without changing the player's aim.
+        // Turn, move away or switch to first person to recover the normal lens.
+        if(palaceTalk?.kind==='court-notice'){
+          tCam={...tCam,dist:1.021,height:1.589,lookUp:1.457,fov:46,sideOff:palaceTalk.shoulder*1.12,lookDist:1.817};
+        }else if(palaceTalk?.kind==='court-drum'){
+          tCam={...tCam,dist:1.832,height:1.861,lookUp:1.336,fov:48,sideOff:-1.248,lookDist:2.611};
+        }else if(palaceTalk?.board){
+          // Aim along the player's chosen heading, at table distance. The
+          // closer shoulder view leaves both seated silhouettes in frame.
+          const b=palaceTalk.board;
+          const range=THREE.MathUtils.clamp((b.x-p.position[0])*fx+(b.z-p.position[2])*fz,.96,2.293);
+          tCam={...tCam,dist:1.28,height:1.891,lookUp:1.248,fov:49,sideOff:1.312,lookDist:range};
+        }else if(touring.isWalking&&cameraMode==='follow'&&!orbit.active&&
+          ((world.harbor?.life.nearby(p)&&world.harbor.life.nearby(p,true))||
+           (world.courts?.life?.nearby(p)&&world.courts.life.nearby(p,true))||
+           palaceTalk||world.fieldCrew?.nearby(p))){
+          tCam={...tCam,dist:2.57,height:1.579,lookUp:1.44,fov:56,sideOff:1.116};
+        }else if(touring.isWalking&&cameraMode==='follow'&&!orbit.active&&world.vendors?.nearby(p)){
+          tCam={...tCam,dist:1.939,height:1.732,lookUp:1.384,fov:54,sideOff:1.111};
+        }else if(touring.isWalking&&cameraMode==='follow'&&!orbit.active&&world.theatres?.nearby(p,true)){
+          tCam={...tCam,dist:2.469,height:1.716,lookUp:2.219,fov:56,sideOff:1.11};
+        }
         const effPitch = safePitch(p.pitch);
         if (isFirst) {
           const walkBob = touring.isWalking && !touring.isWaterWalking && p.speed > 0.6
@@ -1615,7 +1977,9 @@ async function initBianliangRealm() {
               : Math.sin(elapsed * 2.15) * 0.008);
           const eyeFwd = tCam?.eyeOffsetFwd ?? 0.22;
           const eyeY = p.position[1] + (tCam?.eyeHeight ?? 1.66) + walkBob;
-          camera.position.set(p.position[0] + fx * eyeFwd, eyeY, p.position[2] + fz * eyeFwd);
+          const eyeSide=tCam?.eyeSide??0;
+          camera.position.set(p.position[0]+fx*eyeFwd+rx*eyeSide,eyeY,p.position[2]+fz*eyeFwd+rz*eyeSide);
+          if(touring.isWalking)clipBoom(sim,p.position[0],eyeY,p.position[2],camera.position,.124);
           const effYaw = p.yaw;
           const cosP = Math.cos(effPitch);
           lookTarget.set(
@@ -1676,7 +2040,7 @@ async function initBianliangRealm() {
             if (cameraMode !== 'follow') {
               lookTarget.set(p.position[0], p.position[1] + (tCam?.lookUp ?? 1.15) + Math.sin(effPitch) * 6, p.position[2]);
             } else {
-              const lookDist = tCam ? 24 : 32;
+              const lookDist = tCam?.lookDist ?? (tCam ? 24 : 32);
               const cosP = Math.cos(effPitch);
               lookTarget.set(
                 p.position[0] + fx * cosP * lookDist,
@@ -1686,6 +2050,13 @@ async function initBianliangRealm() {
             }
           }
           camera.position.lerp(desiredCam, 1 - Math.exp(-(steerDrag.active ? 16 : 8.5) * dt));
+          world.eastMarket?.resolveCamera(p.position,camera.position,touring.mode,cameraMode);
+          if(touring.isWalking&&cameraMode!=='aerial')clearGardenGate(world.lots,p.position,camera.position);
+          if(touring.isWalking){
+            const [x,y,z]=p.position;
+            clipBoom(sim,x,y+1.46,z,camera.position);
+            if(rider&&insideRider(camera.position,p.position,riderHidden))rider.visible=false;
+          }
           camera.lookAt(lookTarget);
           camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-3.5 * dt));
         }
@@ -1708,19 +2079,31 @@ async function initBianliangRealm() {
           }
         }
 
-        let nearName = '京都汴梁 · 三重城郭御街坊巷';
+        let nearName = '东京开封府';
         for (const lmItem of BL_LANDMARKS) {
           if (Math.hypot(p.position[0] - lmItem.x, p.position[2] - lmItem.z) <= lmItem.r) {
             nearName = lmItem.name;
             break;
           }
         }
+        if (p.position[0] >= 70 && p.position[0] <= 430 && Math.abs(p.position[2]-612) < 20) nearName = '州桥东市';
+        nearName=world.harbor?.nearName(p.position)??nearName;
+        if(touring.isWalking){
+          const plot=world.lots?.at(p.position[0],p.position[2]);
+          if(plot?.key==='marketPlaza')nearName='汴水清音 · 瓦肆';
+          else if(plot?.key==='commercial')nearName='坊市 · 彩棚街';
+        }
         const modeTag = touring.isBoating
           ? (touring.boatAutoCruise ? '泛舟自流' : '泛舟游汴')
           : (touring.isCarriage
             ? (touring.carriageAutoCruise ? '乘车巡城' : (isFirst ? '车厢坐乘' : '乘车游汴'))
             : (touring.isWaterWalking ? '踏水凌波' : (touring.isWalking ? '落地漫步' : `海拔 ${Math.round(p.position[1])} 丈`)));
-        const hudLine = `${nearName} · ${modeTag} · ${Math.round(p.speed)} m/s · ${liveFps} FPS`;
+        if (portal.inside) nearName = '宣德门';
+        const hideGate = !portal.inside;
+        if (gateLink.hidden !== hideGate) gateLink.hidden = hideGate;
+        if(placeEl.textContent!==nearName)placeEl.textContent=nearName;
+        const detail=document.body.classList.contains('show-performance')?` · ${Math.round(p.speed)} m/s · ${liveFps} FPS · ${renderer.domElement.width}×${renderer.domElement.height}`:'';
+        const hudLine=`${timeSnap.subName} ${timeSnap.clockStr} · ${modeTag}${detail}`;
         if (hudLine !== lastHudText) {
           locSubEl.textContent = hudLine;
           lastHudText = hudLine;
@@ -1730,35 +2113,32 @@ async function initBianliangRealm() {
           uiKit.redrawMap(p, nearName);
         }
 
-        const rp = BIANLIANG_SPEC.returnPortal;
-        const distPortalXZ = Math.hypot(p.position[0] - rp[0], p.position[2] - rp[2]);
-        const distPortalY = Math.abs(p.position[1] - rp[1]);
-        const inPortal = distPortalXZ < 18 && distPortalY < 16;
-        portalBannerEl.classList.toggle('show', inPortal);
-        if (returnPortalCooldown > 0) returnPortalCooldown = Math.max(0, returnPortalCooldown - dt);
-        if (!inPortal && (distPortalXZ > 24 || distPortalY > 20)) {
-          returnPortalLatched = false;
-        } else if (inPortal && !returnPortalLatched && returnPortalCooldown <= 0 && !uiKit.isPhotoOpen) {
-          returnPortalLatched = true;
-          returnPortalCooldown = 1.6;
-          if (isEmbedded) {
-            keys.clear();
-            pointer.x = pointer.y = 0;
-            openMainTeleportPicker();
-          }
-        }
-
-        skySystem.update(dt, elapsed, camera.position);
-        windRibbons.update(elapsed, camera.position);
-        rainSystem.update(elapsed, camera.position);
       }
+      skySystem.update(dt,elapsed,camera.position);
+      atmosphere.update(dt,camera.position,wind,wind.rain,scene.fog.color,sunDir);
+      atmosphere.updateTracks(dt,heroPlayer,touring.isWalking&&!sim.state.player.walkAirborne
+        && !touring.isWaterWalking&&!introActive&&!portal.active);
+      windRibbons.update(elapsed,camera.position);
+      rainSystem.update(dt,wind,wind.rain);
     }
 
     interiorGuide.update(dt, elapsed, camera, sim.state.player.position, {
-      hidden: introActive || uiKit.isPhotoOpen || uiKit.isUIHidden || paused,
+      walking: touring.isWalking,
+      hidden: introActive || portal.active || uiKit.isPhotoOpen || uiKit.isMapOpen || uiKit.isUIHidden || paused,
     });
 
+    const stall=stallInReach();
+    talk.hidden=!stall;
+    if(stall){
+      const label=stall.label??stalls[stall.kind][0];
+      if(talk.dataset.kind!==stall.kind||talk.dataset.label!==label){
+        talk.dataset.kind=stall.kind;
+        talk.dataset.label=label;
+        talk.textContent='X　'+label;
+      }
+    }
     audio.update(dt, sim.state.player, {
+      marketActivity: world.eastMarket.stats.open / world.eastMarket.stats.stalls,
       paused: paused || introActive,
       walking: (touring.isWalking && !touring.isWaterWalking) || touring.isCarriage,
       windStrength: wpNow.wind,
@@ -1766,17 +2146,37 @@ async function initBianliangRealm() {
     });
 
     updateSkinnedShowcaseActors(dt, camera.position, 54);
+    heroPlayer.userData.hero.selectDetail?.(camera, heroPlayer);
+    setCanopyFocus(heroPlayer.position,!introActive && touring.isWalking && heroPlayer.visible);
+    woods?.update(camera, introActive ? null : heroPlayer.position);
+    terrainLOD?.update(camera.position.x,camera.position.z,Math.max(1,camera.projectionMatrix.elements[5]/1.664));
     if (renderer.info?.reset) renderer.info.reset();
-    pipeline.render();
+    // Reflections, sun and main camera share the poses computed this tick.
+    // Avoid walking every hidden neighbourhood again for each camera.
+    const auto=scene.matrixWorldAutoUpdate;
+    if(auto)commitVisibleMatrices(scene);
+    for(const parts of court)parts.update();
+    scene.matrixWorldAutoUpdate=false;
+    try { pipeline.render(); }
+    finally {
+      scene.matrixWorldAutoUpdate=auto;
+      visibility.restore();
+    }
+    trimDistricts(camera);
   }
+  renderer.frameAutoUpdate = false;
   rafId = requestAnimationFrame(frame);
 
   window.__bianliang = {
     sim, world, timeSystem, effects, audio, uiKit, touring, camera, renderer, pipeline, interiorGuide,
     setPaused, cycleCameraMode, cycleTimeOfDay, cycleTimeFlowSpeed, cycleWeather, cycleQuality,
+    setWeather, atmosphere, get weather(){return WEATHER_PRESETS[weatherIndex].id;},
     cycleSpeedScale, toggleAudioMute, toggleWalkingMode, toggleBoatingMode, toggleCarriageMode,
-    teleportLocal, startOpeningIntro, finishOpeningIntro,
+    teleportLocal, startOpeningIntro, finishOpeningIntro, portal, openMainTeleportPicker,
   };
 }
 
-initBianliangRealm();
+if (document.getElementById('bianliang-app')) {
+  document.head.appendChild(styleEl);
+  initBianliangRealm();
+}

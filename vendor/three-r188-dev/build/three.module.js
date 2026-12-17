@@ -153,7 +153,7 @@ function WebGLAttributes( gl ) {
 			// update ranges in-place. This is safe because this method will clear the
 			// update ranges once updated.
 
-			updateRanges.sort( ( a, b ) => a.start - b.start );
+			updateRanges.sort( ascStartSort );
 
 			// To merge the update ranges in-place, we work from left to right in the
 			// existing updateRanges array, merging ranges. This may result in a final
@@ -206,6 +206,12 @@ function WebGLAttributes( gl ) {
 	}
 
 	//
+
+	function ascStartSort( a, b ) {
+
+		return a.start - b.start;
+
+	}
 
 	function get( attribute ) {
 
@@ -2669,7 +2675,7 @@ class WebGLCubeRenderTarget extends WebGLRenderTarget {
 		/**
 		 * Overwritten with a different texture type.
 		 *
-		 * @type {DataArrayTexture}
+		 * @type {CubeTexture}
 		 */
 		this.texture = new CubeTexture( images );
 		this._setTextureOptions( options );
@@ -2945,7 +2951,7 @@ class PMREMGenerator {
 	 * at least 256.
 	 *
 	 * @param {Texture} equirectangular - The equirectangular texture to be converted.
-	 * @param {?WebGLCubeRenderTarget} [renderTarget=null] - The render target to use.
+	 * @param {?WebGLCubeRenderTarget} [renderTarget=null] - A PMREM previously returned by this generator to reuse. Its size must match the PMREM being generated.
 	 * @return {WebGLCubeRenderTarget} The resulting PMREM.
 	 */
 	fromEquirectangular( equirectangular, renderTarget = null ) {
@@ -2959,7 +2965,7 @@ class PMREMGenerator {
 	 * the input, rounded down to a power of two and at least 256.
 	 *
 	 * @param {Texture} cubemap - The cubemap texture to be converted.
-	 * @param {?WebGLCubeRenderTarget} [renderTarget=null] - The render target to use.
+	 * @param {?WebGLCubeRenderTarget} [renderTarget=null] - A PMREM previously returned by this generator to reuse. Its size must match the PMREM being generated.
 	 * @return {WebGLCubeRenderTarget} The resulting PMREM.
 	 */
 	fromCubemap( cubemap, renderTarget = null ) {
@@ -4723,6 +4729,7 @@ function WebGLOutput( type, width, height, antialias, depth, stencil ) {
 
 		if ( targetA !== null ) targetA.dispose();
 		if ( targetB !== null ) targetB.dispose();
+		if ( depthTexture !== null ) depthTexture.dispose();
 
 		geometry.dispose();
 		material.dispose();
@@ -7500,7 +7507,6 @@ function WebGLPrograms( renderer, environments, extensions, capabilities, bindin
 
 			getProgramCacheKeyParameters( array, parameters );
 			getProgramCacheKeyBooleans( array, parameters );
-			array.push( renderer.outputColorSpace );
 
 		}
 
@@ -10893,6 +10899,12 @@ function WebGLTextures( _gl, extensions, state, properties, capabilities, utils,
 
 	function textureNeedsGenerateMipmaps( texture ) {
 
+		if ( texture.type === FloatType && ( extensions.has( 'OES_texture_float_linear' ) === false || extensions.has( 'EXT_color_buffer_float' ) === false ) ) {
+
+			return false;
+
+		}
+
 		return texture.generateMipmaps;
 
 	}
@@ -11507,11 +11519,19 @@ function WebGLTextures( _gl, extensions, state, properties, capabilities, utils,
 
 	function setTextureParameters( textureType, texture ) {
 
-		if ( texture.type === FloatType && extensions.has( 'OES_texture_float_linear' ) === false &&
-			( texture.magFilter === LinearFilter || texture.magFilter === LinearMipmapNearestFilter || texture.magFilter === NearestMipmapLinearFilter || texture.magFilter === LinearMipmapLinearFilter ||
-			texture.minFilter === LinearFilter || texture.minFilter === LinearMipmapNearestFilter || texture.minFilter === NearestMipmapLinearFilter || texture.minFilter === LinearMipmapLinearFilter ) ) {
+		let magFilter = texture.magFilter;
+		let minFilter = texture.minFilter;
 
-			warn( 'WebGLRenderer: Unable to use linear filtering with floating point textures. OES_texture_float_linear not supported on this device.' );
+		if ( texture.type === FloatType && texture.format !== DepthFormat && texture.format !== DepthStencilFormat && extensions.has( 'OES_texture_float_linear' ) === false ) {
+
+			if ( magFilter !== NearestFilter || ( minFilter !== NearestFilter && minFilter !== NearestMipmapNearestFilter ) ) {
+
+				warnOnce( 'WebGLRenderer: Unable to use linear filtering with floating point textures. OES_texture_float_linear not supported on this device. Falling back to nearest filtering.' );
+
+			}
+
+			magFilter = NearestFilter;
+			minFilter = ( minFilter !== NearestFilter && minFilter !== LinearFilter && texture.mipmaps.length > 0 ) ? NearestMipmapNearestFilter : NearestFilter;
 
 		}
 
@@ -11524,8 +11544,8 @@ function WebGLTextures( _gl, extensions, state, properties, capabilities, utils,
 
 		}
 
-		_gl.texParameteri( textureType, _gl.TEXTURE_MAG_FILTER, filterToGL[ texture.magFilter ] );
-		_gl.texParameteri( textureType, _gl.TEXTURE_MIN_FILTER, filterToGL[ texture.minFilter ] );
+		_gl.texParameteri( textureType, _gl.TEXTURE_MAG_FILTER, filterToGL[ magFilter ] );
+		_gl.texParameteri( textureType, _gl.TEXTURE_MIN_FILTER, filterToGL[ minFilter ] );
 
 		if ( texture.compareFunction ) {
 
@@ -13609,7 +13629,8 @@ class WebXRDepthSensing {
 		this.texture = null;
 
 		/**
-		 * A plane mesh for visualizing the depth texture.
+		 * A plane mesh that writes the depth of the user's environment into the
+		 * depth buffer so real-world surfaces occlude virtual objects.
 		 *
 		 * @type {?Mesh}
 		 */
@@ -13657,10 +13678,11 @@ class WebXRDepthSensing {
 	}
 
 	/**
-	 * Returns a plane mesh that visualizes the depth texture.
+	 * Returns a plane mesh that writes the depth of the user's environment into the
+	 * depth buffer so real-world surfaces occlude virtual objects.
 	 *
 	 * @param {ArrayCamera} cameraXR - The XR camera.
-	 * @return {?Mesh} The plane mesh.
+	 * @return {?Mesh} The plane mesh. Returns `null` if no depth texture is available.
 	 */
 	getMesh( cameraXR ) {
 
@@ -13724,7 +13746,7 @@ class WebXRDepthSensing {
 class WebXRManager extends EventDispatcher {
 
 	/**
-	 * Constructs a new WebGL renderer.
+	 * Constructs a new XR manager.
 	 *
 	 * @param {WebGLRenderer} renderer - The renderer.
 	 * @param {WebGL2RenderingContext} gl - The rendering context.
@@ -13835,8 +13857,8 @@ class WebXRManager extends EventDispatcher {
 
 		/**
 		 * Returns a group representing the `grip` space of the XR controller.
-		 * Use this space for visualizing 3D objects that support the user in pointing
-		 * tasks like UI interaction.
+		 * Use this space for visualizing 3D objects held in the user's hand, like
+		 * a model of the controller.
 		 *
 		 * Note: If you want to show something in the user's hand AND offer a
 		 * pointing ray at the same time, you'll want to attached the handheld object
@@ -13865,8 +13887,8 @@ class WebXRManager extends EventDispatcher {
 
 		/**
 		 * Returns a group representing the `hand` space of the XR controller.
-		 * Use this space for visualizing 3D objects that support the user in pointing
-		 * tasks like UI interaction.
+		 * Use this space for visualizing the user's tracked hand. The group's `joints`
+		 * property holds a group for each hand joint.
 		 *
 		 * @param {number} index - The index of the controller.
 		 * @return {Group} A group representing the `hand` space.
@@ -14525,7 +14547,7 @@ class WebXRManager extends EventDispatcher {
 		 *
 		 * See {@link WebXRDepthSensing#getMesh}.
 		 *
-		 * @return {Mesh} The depth sensing mesh.
+		 * @return {?Mesh} The depth sensing mesh. Returns `null` if depth sensing is not available.
 		 */
 		this.getDepthSensingMesh = function () {
 
@@ -14534,7 +14556,7 @@ class WebXRManager extends EventDispatcher {
 		};
 
 		/**
-		 * Retrieves an opaque texture from the view-aligned {@link XRCamera}.
+		 * Retrieves an opaque texture from the view-aligned `XRCamera` (e.g. `view.camera` of an `XRView`).
 		 * Only available during the current animation loop.
 		 *
 		 * @param {XRCamera} xrCamera - The camera to query.
@@ -16060,6 +16082,9 @@ class WebGLRenderer {
 		/**
 		 * The tone mapping technique of the renderer.
 		 *
+		 * Tone mapping is only applied when rendering to the screen or into an XR render target.
+		 * When a custom render target is set, the output is not tone mapped.
+		 *
 		 * @type {(NoToneMapping|LinearToneMapping|ReinhardToneMapping|CineonToneMapping|ACESFilmicToneMapping|CustomToneMapping|AgXToneMapping|NeutralToneMapping)}
 		 * @default NoToneMapping
 		 */
@@ -16429,7 +16454,7 @@ class WebGLRenderer {
 		 */
 		this.setPixelRatio = function ( value ) {
 
-			if ( value === undefined ) return;
+			if ( value === undefined || value === _pixelRatio ) return;
 
 			_pixelRatio = value;
 
@@ -16525,6 +16550,12 @@ class WebGLRenderer {
 			canvas.width = Math.floor( width * pixelRatio );
 			canvas.height = Math.floor( height * pixelRatio );
 
+			if ( output !== null ) {
+
+				output.setSize( canvas.width, canvas.height );
+
+			}
+
 			this.setViewport( 0, 0, width, height );
 
 		};
@@ -16563,10 +16594,10 @@ class WebGLRenderer {
 		};
 
 		/**
-		 * Returns the current viewport definition.
+		 * Returns the current viewport definition in physical pixels.
 		 *
-		 * @param {Vector2} target - The method writes the result in this target object.
-		 * @return {Vector2} The current viewport definition.
+		 * @param {Vector4} target - The method writes the result in this target object.
+		 * @return {Vector4} The current viewport definition.
 		 */
 		this.getCurrentViewport = function ( target ) {
 
@@ -16688,7 +16719,7 @@ class WebGLRenderer {
 		 * Sets a custom transparent sort function for the render lists. Pass `null`
 		 * to use the default `reversePainterSortStable` function.
 		 *
-		 * @param {?Function} method - The opaque sort function.
+		 * @param {?Function} method - The transparent sort function.
 		 */
 		this.setTransparentSort = function ( method ) {
 
@@ -16713,7 +16744,7 @@ class WebGLRenderer {
 		/**
 		 * Sets the clear color and alpha.
 		 *
-		 * @param {Color} color - The clear color.
+		 * @param {(number|Color|string)} color - The clear color.
 		 * @param {number} [alpha=1] - The clear alpha.
 		 */
 		this.setClearColor = function () {
@@ -16879,6 +16910,8 @@ class WebGLRenderer {
 			canvas.removeEventListener( 'webglcontextrestored', onContextRestore, false );
 			canvas.removeEventListener( 'webglcontextcreationerror', onContextCreationError, false );
 
+			if ( output !== null ) output.dispose();
+
 			background.dispose();
 			renderLists.dispose();
 			renderStates.dispose();
@@ -16973,7 +17006,7 @@ class WebGLRenderer {
 
 				} );
 
-				if ( material.isShaderMaterial ) {
+				if ( material.isShaderMaterial || material.isNodeMaterial ) {
 
 					programCache.releaseShaderCache( material );
 
@@ -18932,7 +18965,8 @@ class WebGLRenderer {
 		}
 
 		/**
-		 * Reads the pixel data from the given render target into the given buffer.
+		 * Reads the pixel data from the given render target into the given buffer. The origin
+		 * of the copy region is relative to the lower left corner of the render target.
 		 *
 		 * @param {WebGLRenderTarget} renderTarget - The render target to read from.
 		 * @param {number} x - The `x` coordinate of the copy region's origin.
@@ -19477,6 +19511,9 @@ class WebGLRenderer {
 
 	/**
 	 * Defines the output color space of the renderer.
+	 *
+	 * The output color space is only applied when rendering to the screen or into an XR render
+	 * target. When a custom render target is set, the output is in the working color space.
 	 *
 	 * @type {SRGBColorSpace|LinearSRGBColorSpace}
 	 * @default SRGBColorSpace

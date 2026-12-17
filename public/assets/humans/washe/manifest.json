@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "humans": {
+    "song-ball-player": {
+      "kind": "skinned",
+      "targetHeight": 1.756,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "clothUVRect": [
+        0.5,
+        0,
+        1,
+        0.5
+      ],
+      "rigOnly": true,
+      "walkSource": "CMU 07_01",
+      "strideMeters": 1.3276,
+      "tris": 35876,
+      "lod1Tris": 2898,
+      "bones": 20,
+      "sizeKB": 713.8,
+      "lod1SizeKB": 208.1,
+      "url": "./assets/humans/washe/song-ball-player.glb",
+      "lod1Url": "./assets/humans/washe/song-ball-player-lod1.glb",
+      "tailoring": "courtyard"
+    },
+    "song-ball-partner": {
+      "kind": "skinned",
+      "targetHeight": 1.676,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "clothUVRect": [
+        0.5,
+        0,
+        1,
+        0.5
+      ],
+      "rigOnly": true,
+      "walkSource": "CMU 07_01",
+      "strideMeters": 1.13513,
+      "tris": 36864,
+      "lod1Tris": 2857,
+      "bones": 20,
+      "sizeKB": 731,
+      "lod1SizeKB": 203.6,
+      "url": "./assets/humans/washe/song-ball-partner.glb",
+      "lod1Url": "./assets/humans/washe/song-ball-partner-lod1.glb",
+      "tailoring": "courtyard"
+    },
+    "song-string-master": {
+      "kind": "skinned",
+      "targetHeight": 1.715,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "clothUVRect": [
+        0.5,
+        0,
+        1,
+        0.5
+      ],
+      "rigOnly": true,
+      "walkSource": "CMU 07_01",
+      "strideMeters": 1.2966,
+      "tris": 35876,
+      "lod1Tris": 2897,
+      "bones": 20,
+      "sizeKB": 702.9,
+      "lod1SizeKB": 208.7,
+      "url": "./assets/humans/washe/song-string-master.glb",
+      "lod1Url": "./assets/humans/washe/song-string-master-lod1.glb",
+      "tailoring": "courtyard"
+    },
+    "song-string-apprentice": {
+      "kind": "skinned",
+      "targetHeight": 1.644,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "clothUVRect": [
+        0.5,
+        0,
+        1,
+        0.5
+      ],
+      "rigOnly": true,
+      "walkSource": "CMU 07_01",
+      "strideMeters": 1.11345,
+      "tris": 36864,
+      "lod1Tris": 2865,
+      "bones": 20,
+      "sizeKB": 743.5,
+      "lod1SizeKB": 205.6,
+      "url": "./assets/humans/washe/song-string-apprentice.glb",
+      "lod1Url": "./assets/humans/washe/song-string-apprentice-lod1.glb",
+      "tailoring": "courtyard"
+    }
+  }
+}

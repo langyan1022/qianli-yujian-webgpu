@@ -440,9 +440,9 @@ export function computeConfucianTempleEnterableEntry({ id, name, shortName, regi
     sealShort: '大成殿',
     region,
     desc,
-    doorPos: [doorX, baseG + 1.15 * s, doorZ],
-    labelPos: [labelX, baseG + 10.6 * s, labelZ],
-    arrivalPos: [arrX, baseG + 1.15 * s + 0.14, arrZ],
+    doorPos: wenmiao.doorPos ?? [doorX, baseG + 1.15 * s, doorZ],
+    labelPos: wenmiao.labelPos ?? [labelX, baseG + 10.6 * s, labelZ],
+    arrivalPos: wenmiao.arrivalPos ?? [arrX, baseG + 1.15 * s + 0.14, arrZ],
     arrivalYaw: yaw,
     haloRadius: Math.max(1.75, Math.min(2.85, 1.75 * s)),
   };
@@ -734,7 +734,7 @@ export function createSongInteriorGuide({
 
   const _proj = new THREE.Vector3();
 
-  function update(dt, elapsed, camera, playerPos, { hidden = false } = {}) {
+  function update(dt, elapsed, camera, playerPos, { hidden = false, walking = false } = {}) {
     if (playerPos) lastPlayerPos = playerPos;
     const showWorldGuides = enabled && !hidden && !panelOpen && validEntries.length > 0;
     beaconRoot.visible = showWorldGuides;
@@ -761,7 +761,7 @@ export function createSongInteriorGuide({
       const e = b.entry;
       const dist = Math.hypot(e.doorPos[0] - px, e.doorPos[1] - py, e.doorPos[2] - pz);
       const nearFade = smoothstep(2.2, 4.2, dist);
-      const farFade = 1.0 - smoothstep(190, 275, dist);
+      const farFade = 1.0 - (walking ? smoothstep(19,32,dist) : smoothstep(74,121,dist));
       const vis = nearFade * farFade;
       b.group.visible = vis > 0.01;
       if (!b.group.visible) continue;
@@ -773,7 +773,7 @@ export function createSongInteriorGuide({
       b.veilMat.opacity = 0.34 * vis * pulse;
     }
 
-    // 2) 更新建筑上方中近距宋风名签（12m~290m 柔和淡入淡出；当主角已步入或紧临某座殿门 <20m 时自动隐去更远殿宇，并防远景名签与近景殿宇在屏幕重叠抢镜！）
+    // 徒步时只标注附近可走入的殿门，飞行时留出降落距离。
     let minDoorDist = Infinity;
     for (let i = 0; i < tagNodes.length; i++) {
       const e = tagNodes[i].entry;
@@ -787,7 +787,7 @@ export function createSongInteriorGuide({
       const e = node.entry;
       const dist = Math.hypot(e.doorPos[0] - px, e.doorPos[1] - py, e.doorPos[2] - pz);
       const fadeIn = smoothstep(11, 22, dist);
-      const fadeOut = 1.0 - smoothstep(210, 295, dist);
+      const fadeOut = 1.0 - (walking ? smoothstep(29,49,dist) : smoothstep(92,148,dist));
       let nearPriorityMul = dist > minDoorDist + 14 ? bgSuppress : 1.0;
       if (dist > 95 && minDoorDist < 40) nearPriorityMul *= farOverlapSuppress;
       const alpha = fadeIn * fadeOut * nearPriorityMul;
@@ -801,7 +801,9 @@ export function createSongInteriorGuide({
 
       _proj.set(e.labelPos[0], e.labelPos[1], e.labelPos[2]);
       _proj.project(camera);
-      if (_proj.z > 1 || _proj.z < -1 || _proj.x < -1.06 || _proj.x > 1.06 || _proj.y < -1.06 || _proj.y > 1.06) {
+      const sx = (_proj.x * 0.5 + 0.5) * vw;
+      const sy = (-_proj.y * 0.5 + 0.5) * vh;
+      if (_proj.z>1 || _proj.z< -1 || sx<57 || sx>vw-57 || sy<105 || sy>vh-76) {
         if (node.el.style.visibility !== 'hidden') {
           node.el.style.visibility = 'hidden';
           node.el.style.opacity = '0';
@@ -809,8 +811,6 @@ export function createSongInteriorGuide({
         continue;
       }
 
-      const sx = (_proj.x * 0.5 + 0.5) * vw;
-      const sy = (-_proj.y * 0.5 + 0.5) * vh;
       const dText = `${Math.round(dist)}m`;
       if (node.lastDistText !== dText) {
         node.lastDistText = dText;

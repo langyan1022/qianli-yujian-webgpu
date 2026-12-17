@@ -1,4 +1,10 @@
 import * as THREE from 'three/webgpu';
+import { timberLookout,gateGallery,stableHouse } from './riverside-timber.js';
+import {riverbankTree} from '../world/riverbank-trees.js';
+import {gardenFoliage} from '../world/riverbank-foliage.js';
+import {orchardMaterials} from '../tsl/orchard-node.js';
+import { createStableHerd } from '../world/stable-horses.js';
+import { stableRoute } from '../world/stable-rounds.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { worldToScrollX } from '../scroll-world.js';
 import {
@@ -27,6 +33,8 @@ import {
   addSongBambooClump,
   evalJinxiLongCanalX,
   evalJinxiLongCanalHalfW,
+  evalJinxiCrossCanalZ,
+  evalJinxiCrossCanalHalfW,
   evalJinxiInnerLakePt,
   JINXI_INNER_LAKE_CENTER,
 } from '../plains-and-basins.js';
@@ -43,7 +51,6 @@ import {
   clamp,
   hash2,
   getWonderMaterials,
-  getWonderGeometries,
   getDynamicRigGeometries,
   buildSculptedWarhorse,
   buildSculptedSikaDeer,
@@ -184,6 +191,11 @@ export function buildSongMilitaryCamp({
       maxZ: Math.max(...cCorners.map(p => p[1])),
       y: baseY + 0.14,
     });
+    // Surface transitions at the centre, paved edge, and entrance.
+    for (const [x,z,w,d,y] of [[35.5,40.8,23.6,5.6,.21],[0,30,7.2,38,.15],[-6,-2,50,40,.17],[-6,-2,48,38,.18]]) {
+      const a=toWorld(x-w/2,z-d/2), b=toWorld(x+w/2,z+d/2);
+      walkZones.push({minX:a[0],minZ:a[1],maxX:b[0],maxZ:b[1],y:baseY+y});
+    }
   }
 
   const addBox = (sz, pos, mat, parent = campG, ry = 0) => {
@@ -251,11 +263,11 @@ export function buildSongMilitaryCamp({
       });
     }
   }
-  addBox([halfW * 2 - 0.8, 0.18, halfL * 2 - 0.8], [0, 0.03, 0], wm.paradeSand);
+  addBox([halfW * 2 - 0.8, 0.18, halfL * 2 - 0.8], [0, 0.05, 0], wm.paradeSand);
   // 辕门中轴青石御道 + 中央演武青石压边大操场（52m × 42m）
-  addBox([7.2, 0.20, 38.0], [0, 0.05, 30.0], km.bluestone);
-  addBox([50.0, 0.22, 40.0], [-6.0, 0.06, -2.0], km.bluestone);
-  addBox([48.0, 0.24, 38.0], [-6.0, 0.08, -2.0], wm.paradeSand);
+  addBox([7.2, 0.20, 38.0], [0, 0.05, 30.0], wm.courtyardStone);
+  addBox([50.0, 0.22, 40.0], [-6.0, 0.06, -2.0], wm.courtyardStone);
+  addBox([48.0, 0.20, 38.0], [-6.0, 0.08, -2.0], wm.paradeSand);
 
   // 2) 四周尖桩原木排栅寨墙（正面 +Z 中央留 11.2m 辕门大道，一切营房严格置于排栅之内！）
   const stakeParts = [];
@@ -339,10 +351,7 @@ export function buildSongMilitaryCamp({
   addBox([9.8, 0.38, 2.8], [0, 4.68, halfL], km.cypressDark);
   addBox([9.8, 0.76, 0.14], [0, 5.24, halfL + 1.34], km.vermilion);
   addBox([2.85, 0.72, 0.14], [0, 5.08, halfL + 1.48], wm.plaqueWu);
-  const gateRoof = getCurvedXieshanRoofGeometries(10.6, 4.5, 1.35);
-  const grt = new THREE.Mesh(gateRoof.tileGeom, km.greyTile);
-  grt.position.set(0, 7.12, halfL);
-  campG.add(grt);
+  gateGallery(campG,halfL,km);
 
   // 4) 四角 + 东西两翼共 6 座高耸原木「瞭望哨楼」与动态巡视弓手
   const sentries = [];
@@ -355,22 +364,7 @@ export function buildSongMilitaryCamp({
     [halfW - 2.8, 0],
   ]) {
     const dy = 0.06;
-    for (const ox of [-1.42, 1.42]) {
-      for (const oz of [-1.42, 1.42]) {
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.155, 6.6, 7), km.cypressDark);
-        leg.position.set(cx0 + ox * 0.88, dy + 3.2, cz0 + oz * 0.88);
-        campG.add(leg);
-      }
-    }
-    addBox([3.5, 0.24, 3.5], [cx0, dy + 5.35, cz0], km.cedarWarm);
-    addBox([3.5, 0.84, 0.12], [cx0, dy + 5.86, cz0 + 1.68], wm.palisadeWood);
-    addBox([3.5, 0.84, 0.12], [cx0, dy + 5.86, cz0 - 1.68], wm.palisadeWood);
-    addBox([0.12, 0.84, 3.5], [cx0 + 1.68, dy + 5.86, cz0], wm.palisadeWood);
-    addBox([0.12, 0.84, 3.5], [cx0 - 1.68, dy + 5.86, cz0], wm.palisadeWood);
-    const wtRoof = getCurvedXieshanRoofGeometries(5.0, 5.0, 1.42);
-    const wtm = new THREE.Mesh(wtRoof.tileGeom, km.greyTile);
-    wtm.position.set(cx0, dy + 7.68, cz0);
-    campG.add(wtm);
+    timberLookout(campG,cx0,cz0,dy,km,wm);
 
     const sentry = buildSongFigure({ role: 'soldier', scale: 0.96, seed: Math.round(Math.abs(cx + cx0 + cz0)) });
     const baseYaw = cz0 >= 0 ? 0 : Math.PI;
@@ -418,6 +412,7 @@ export function buildSongMilitaryCamp({
     addMullionedWindowOrDoor(campG, { width: 2.05, height: 1.55, pos: [rx0 + wxOff, hallY + 1.85, rz0 + 2.04], isDoor: false, bays: 3 });
   }
   addDougongBracketRow(campG, { x: rx0, z: rz0 - 1.4, width: 14.8, depth: 7.0, y: hallY + hallH + 0.06, countX: 8, countZ: 4, scale: 0.92 });
+  addBox([14.92,.351,7.52],[rx0,hallY+hallH+.146,rz0-1.4],km.cypressDark);
   const hallRoof = getCurvedXieshanRoofGeometries(17.6, 9.8, 2.25);
   const hrt = new THREE.Mesh(hallRoof.tileGeom, km.greyTile);
   hrt.position.set(rx0, hallY + hallH + 0.24, rz0 - 1.4);
@@ -759,10 +754,9 @@ export function buildSongMilitaryCamp({
     campG.add(ember);
   }
 
-  // 10) 东南隅：木栏围合「御马苑牧马场」+ 七开间披檐战马厩 + 饮马木槽 + 10匹动态北宋战马 + 巡视圉人马夫
-  const stableHorses = [];
-  const paddockHorses = [];
-  let groomWalker = null;
+  // 东南隅留门的牧场、六开间敞厩与巡视的圉人。
+  const herd=createStableHerd(dynCampG,seed=>buildSculptedWarhorse({wm,seed,saddled:false}));
+  const feeding=stableRoute(toWorld,baseY,Math.abs(cx*.0021)%1,yaw);
   {
     const pxMin = 19.5, pxMax = 51.5, pzMin = 21.5, pzMax = 44.5;
     const sx0 = 35.5, sz0 = 40.8;
@@ -783,44 +777,7 @@ export function buildSongMilitaryCamp({
       addBox([0.09, 0.09, pzMax - pzMin], [pxMax, ry, (pzMin + pzMax) * 0.5], wm.ropeBinding);
     }
 
-    // 长廊披檐战马厩
-    addBox([23.6, 0.18, 5.6], [sx0, 0.12, sz0], km.bluestone);
-    for (const px of [-10.8, -7.2, -3.6, 0, 3.6, 7.2, 10.8]) {
-      for (const pz of [-2.4, 2.4]) {
-        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 2.95, 7), km.cypressDark);
-        col.position.set(sx0 + px, 1.56, sz0 + pz);
-        campG.add(col);
-      }
-    }
-    const stableRoof = getCurvedXuanshanRoofGeometries(25.2, 6.8, 1.28);
-    const srt = new THREE.Mesh(stableRoof.tileGeom, km.greyTile);
-    srt.position.set(sx0, 3.08, sz0);
-    campG.add(srt);
-    addBox([19.6, 0.50, 0.72], [sx0, 0.38, sz0 - 1.65], km.cedarWarm);
-    for (let h = 0; h < 6; h++) {
-      const horse = buildSculptedWarhorse({ wm, seed: h + 1, saddled: h % 2 === 0 });
-      horse.position.set(sx0 - 8.8 + h * 3.5, 0.18, sz0 + 0.18);
-      horse.rotation.y = Math.PI + (h % 2 === 0 ? 0.08 : -0.08);
-      dynCampG.add(horse);
-      stableHorses.push({ horse, phase: h * 1.15 });
-    }
-    // 牧场内环绕跑马圈信步小跑的 4 匹骏马 + 往返饲马圉人
-    for (let k = 0; k < 4; k++) {
-      const hsd = 11 + k;
-      const freeHorse = buildSculptedWarhorse({ wm, seed: hsd, saddled: k === 0 });
-      freeHorse.position.set(35.5, 0.14, 29.5);
-      dynCampG.add(freeHorse);
-      paddockHorses.push({
-        horse: freeHorse,
-        phase: (k / 4) * TAU,
-        speed: 0.38 + (k % 2) * 0.06,
-        rx: 10.6 - (k % 2) * 1.8,
-        rz: 3.8 - (k % 2) * 0.6,
-      });
-    }
-    groomWalker = buildAnimatedSongWalker({ role: 'soldier', carrying: false, hat: false, scale: 0.98, seed: 945 });
-    groomWalker.group.position.set(35.5, 0.14, 36.2);
-    dynCampG.add(groomWalker.group);
+    stableHouse(campG,sx0,sz0,km,wm);
   }
 
   const pushLocalCollider = (lx, lz, w, d, minY, maxY) => {
@@ -844,9 +801,9 @@ export function buildSongMilitaryCamp({
   pushLocalCollider(-(halfW + 5.6) * 0.5, halfL, halfW - 5.6, 1.2, -0.5, 3.8);
   pushLocalCollider((halfW + 5.6) * 0.5, halfL, halfW - 5.6, 1.2, -0.5, 3.8);
   // 辕门双阙谯楼与跨门复道（门洞下方留空可通行，两侧阙台与上方城楼阻挡穿模）
-  pushLocalCollider(-6.8, halfL, 4.8, 4.6, -0.5, 8.6);
-  pushLocalCollider(6.8, halfL, 4.8, 4.6, -0.5, 8.6);
-  pushLocalCollider(0, halfL, 10.6, 4.5, 4.4, 8.6);
+  pushLocalCollider(-6.8, halfL, 4.8, 4.6, -0.5, 9.34);
+  pushLocalCollider(6.8, halfL, 4.8, 4.6, -0.5, 9.34);
+  pushLocalCollider(0, halfL, 10.6, 4.5, 4.4, 9.34);
   // 6座四角与两翼瞭望哨楼
   for (const [cx0, cz0] of [
     [-halfW + 2.8, -halfL + 2.8],
@@ -856,7 +813,7 @@ export function buildSongMilitaryCamp({
     [-halfW + 2.8, 0],
     [halfW - 2.8, 0],
   ]) {
-    pushLocalCollider(cx0, cz0, 3.6, 3.6, -0.2, 8.8);
+    pushLocalCollider(cx0, cz0, 3.6, 3.6, -0.2, 9.95);
   }
   // 北端聚义帅厅与点将崇台
   pushLocalCollider(rx0, rz0 - 1.4, 15.2, 7.6, 0, 9.2);
@@ -876,10 +833,29 @@ export function buildSongMilitaryCamp({
     pushLocalCollider(35.8, tz, 4.4, 4.4, -0.2, 3.3);
     pushLocalCollider(47.6, tz, 4.4, 4.4, -0.2, 3.3);
   }
-  // 东南隅战马厩
-  pushLocalCollider(35.5, 40.8, 24.0, 6.0, -0.2, 4.4);
+  // Leave the stable traversable. Block only the rails, mangers, screens,
+  // posts and roof. The animated horses use the same contact test as people.
+  for (const s of [-1,1]) {
+    pushLocalCollider(35.5+s*9.4,21.5,13.2,.13,.14,1.17);
+    pushLocalCollider(35.5+s*16,33,.13,23,.14,1.17);
+  }
+  pushLocalCollider(35.5,44.5,32,.13,.14,1.17);
+  pushLocalCollider(35.5,43.2,21.9,.31,.21,1.75);
+  pushLocalCollider(35.5,40.8,24.87,6.8,2.66,4.7);
+  for (let i=-3;i<=3;i++){
+    const x=35.5+i*3.6;
+    pushLocalCollider(x,38.4,.32,.32,.21,2.7);
+    pushLocalCollider(x,43.2,.32,.32,.21,2.7);
+    pushLocalCollider(x,40.24,.14,3.6,.21,1.59);
+    if(i<3)pushLocalCollider(x+1.8,39.17,3.2,.87,.21,.86);
+  }
+  const [horseX,horseZ]=toWorld(35.5,33);
+  function collectActors(query) {
+    if (Math.abs(query.x-horseX)>24 || Math.abs(query.z-horseZ)>24) return;
+    herd.collect(query,cx,baseY,cz,yaw);
+  }
 
-  function update(_dt, t) {
+  function update(_dt, t, vx, vz) {
     // 1) 旌旗猎猎迎风招展
     for (const b of animatedBanners) {
       b.mesh.rotation.y = b.baseRotY + Math.sin(t * 2.2 + b.phase) * 0.16;
@@ -1020,48 +996,11 @@ export function buildSongMilitaryCamp({
         arrow.mesh.rotation.set(0.05, 0, 0);
       }
     }
-    // 9) 东南御马苑：马厩 6 匹战马低头饮水甩尾 + 牧场 4 匹骏马环场小跑 + 圉人往返巡视
-    for (const sh of stableHorses) {
-      const ud = sh.horse.userData;
-      if (ud?.neckPivot) ud.neckPivot.rotation.x = Math.sin(t * 1.6 + sh.phase) * 0.22 + 0.10;
-      if (ud?.tailPivot) ud.tailPivot.rotation.z = Math.sin(t * 3.4 + sh.phase) * 0.28;
-    }
-    for (const ph of paddockHorses) {
-      const ang = t * ph.speed + ph.phase;
-      const hx = 35.5 + Math.cos(ang) * ph.rx;
-      const hz = 29.8 + Math.sin(ang) * ph.rz;
-      const dx = -Math.sin(ang) * ph.rx * ph.speed;
-      const dz = Math.cos(ang) * ph.rz * ph.speed;
-      const gait = t * 7.8 + ph.phase * 3.0;
-      ph.horse.position.set(hx, 0.14 + Math.abs(Math.sin(gait)) * 0.06, hz);
-      ph.horse.rotation.y = Math.atan2(dx, dz);
-      const ud = ph.horse.userData;
-      if (ud?.legPivots?.length === 4) {
-        const s = Math.sin(gait) * 0.48;
-        ud.legPivots[0].rotation.x = s;
-        ud.legPivots[1].rotation.x = -s;
-        ud.legPivots[2].rotation.x = -s;
-        ud.legPivots[3].rotation.x = s;
-      }
-      if (ud?.neckPivot) ud.neckPivot.rotation.x = Math.cos(gait * 2) * 0.14 - 0.08;
-      if (ud?.tailPivot) {
-        ud.tailPivot.rotation.x = 0.24 + Math.sin(gait * 2) * 0.14;
-        ud.tailPivot.rotation.z = Math.cos(gait) * 0.18;
-      }
-    }
-    if (groomWalker) {
-      const gAng = t * 0.42;
-      groomWalker.group.position.set(35.5 + Math.sin(gAng) * 7.5, 0.14, 36.6);
-      groomWalker.group.rotation.y = Math.cos(gAng) >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
-      const gs = Math.sin(t * 3.8) * 0.32;
-      groomWalker.leftLeg.rotation.x = gs;
-      groomWalker.rightLeg.rotation.x = -gs;
-      groomWalker.leftArm.rotation.x = -gs * 0.5;
-      groomWalker.rightArm.rotation.x = gs * 0.5;
-    }
+    herd.update(t,Number.isFinite(vx) && Number.isFinite(vz)
+      ? Math.hypot(vx-horseX,vz-horseZ) : Infinity);
   }
 
-  return { id, name, cx, cz, halfW, halfL, animatedBanners, update };
+  return { id, name, cx, cz, halfW, halfL, animatedBanners, feeding, update, collectActors };
 }
 
 
@@ -1075,7 +1014,8 @@ export const MILITARY_CAMP_SPECS = Object.freeze([
     cx: 112,
     cz: 1114,
     yaw: 0, // 严格坐北朝南（北中军帅帐、南开辕门），军道顺营东缓坡北接清溪南门御道！
-    roadToCity: [[112, 1176], [176, 1170], [178, 1054], [126.8, 1014]],
+    // 接在望山门南街尽头，避免斜穿清溪廊桥与南水车。
+    roadToCity: [[112, 1176], [176, 1170], [178, 1054], [178, 1037.88]],
   },
   {
     id: 'jinxi-camp',
@@ -1098,8 +1038,7 @@ export const MILITARY_CAMP_SPECS = Object.freeze([
 // ============================================================================
 // 8b. 全卷水岸「江南拂水垂柳」批量实例化系统（环绕扩建后的烟雨翠湖、翠微内湖、燕子坞三岛与书院门庭！）
 // ============================================================================
-export function buildWorldWeepingWillows({ dynamicGroup, groundAt, wm }) {
-  const wg = getWonderGeometries();
+export function buildWorldWeepingWillows({ dynamicGroup, groundAt }) {
   const candidates = [];
 
   // 1) 锦溪州城有机多湾「烟雨翠湖」弧形柳堤外缘 + 双湖心洲 + 中央有机莲叶「水心荡」四隅
@@ -1136,16 +1075,16 @@ export function buildWorldWeepingWillows({ dynamicGroup, groundAt, wm }) {
       }
     }
   }
-  // 3) 清溪县城扩建后「翠微内湖」(83.5..128.5, 902.5..959.5) 环湖石岸与湖心洲 + 穿城清溪两岸垂柳
-  for (const xp of [90, 106, 122]) {
-    candidates.push([xp, 898.8, xp, 908.0, 1.04]);
-    candidates.push([xp, 963.2, xp, 954.0, 1.04]);
+  // Let the willows lean towards the water from the landward edge.
+  // Keep both the nine-span approach and the view to the island open.
+  for(const xp of [89.4,101.27,121.9]){
+    candidates.push([xp,896.131,xp+2.2,902.3,.92]);
+    candidates.push([xp,965.516,xp-1.134,960.34,1.014]);
   }
-  for (const zp of [912, 931, 950]) {
-    candidates.push([79.8, zp, 89.0, zp, 1.02]);
-    candidates.push([132.2, zp, 123.0, zp, 1.02]);
-  }
-  candidates.push([100.2, 929.5, 91.0, 929.5, 0.90], [108.5, 932.5, 118.0, 932.5, 0.90]);
+  for(const zp of [911.2,920.77,941.65,951.89])
+    candidates.push([77.265,zp,82.962,zp+.953,.911]);
+  candidates.push([101.67,925.38,98.92,922.43,.706],[102.449,937.064,101.54,942.85,.739]);
+  candidates.push([92.542,965.532,95.103,959.615,.916],[115.89,965.272,114.5,959.73,.901]);
   for (let xp = 92; xp <= 264; xp += 24) {
     if (Math.abs(xp - 178) < 15 || Math.abs(xp - 122) < 12 || Math.abs(xp - 234) < 12) continue;
     candidates.push([xp, 829.2, xp, 840.0, 0.98]);
@@ -1168,6 +1107,21 @@ export function buildWorldWeepingWillows({ dynamicGroup, groundAt, wm }) {
     candidates.push([wx, wz, tx, tz, 1.06]);
   }
 
+  // 锦溪横涌陆侧，间隔留出开敞的河湾。先照顾各段水岸，再从空隙中补植。
+  const crossStart = candidates.length;
+  for (let n = 0; n < 26; n++) {
+    const section = (n * 7) % 26;
+    for (let k = 0; k < 5; k++) {
+      for (const side of [-1, 1]) {
+        const seed = 2 * (section * 5 + k) + (side > 0 ? 1 : 0);
+        const x = 4146 + section * 17 + side * 3 + (hash2(seed, 53) - .5) * 8;
+        const z = evalJinxiCrossCanalZ(k, x);
+        const setback = evalJinxiCrossCanalHalfW(k, x) + 3.35 + hash2(seed, 79) * 1.45;
+        candidates.push([x, z + side * setback, x + side * 1.5, z, .84 + hash2(seed, 97) * .17]);
+      }
+    }
+  }
+
   const matrices = [];
   const placed = [];
   const tmpM = new THREE.Matrix4();
@@ -1177,11 +1131,13 @@ export function buildWorldWeepingWillows({ dynamicGroup, groundAt, wm }) {
   const up = new THREE.Vector3(0, 1, 0);
 
   candidates.forEach(([wx, wz, waterX, waterZ, baseSc], idx) => {
+    if (placed.length >= 120) return;
     const gy = groundAt(wx, wz);
     if (gy < 1.35 || gy > 24.0) return;
-    if (groundAt.collisionGuard?.pointOnRoad?.(wx, wz, 2.3)) return;
+    if (groundAt.collisionGuard?.pointNearRoad?.(wx, wz, .74)) return;
     if (groundAt.collisionGuard?.pointInObstacle?.(wx, wz, 2.1)) return;
-    if (placed.some(([px, pz]) => Math.hypot(wx - px, wz - pz) < 7.2)) return;
+    const spacing = idx < crossStart ? 7.2 : 11;
+    if (placed.some(([px, pz]) => Math.hypot(wx - px, wz - pz) < spacing)) return;
     placed.push([wx, wz]);
 
     // 令局部 +X 朝向水面方向，使柳干与垂丝柔枝自然拂向碧波！
@@ -1196,8 +1152,9 @@ export function buildWorldWeepingWillows({ dynamicGroup, groundAt, wm }) {
 
   if (!matrices.length) return { count: 0, trunkInst: null, frondInst: null };
 
-  const trunkInst = new THREE.InstancedMesh(wg.willowTrunkGeom, wm.willowBark, matrices.length);
-  const frondInst = new THREE.InstancedMesh(wg.willowCurtainGeom, wm.willowFrond, matrices.length);
+  const {trunk,crown}=riverbankTree('willow',false,'lake');
+  const trunkInst = new THREE.InstancedMesh(trunk,orchardMaterials().bark,matrices.length);
+  const frondInst = new THREE.InstancedMesh(crown,gardenFoliage(),matrices.length);
   trunkInst.name = 'jiangnan-weeping-willow-trunks';
   frondInst.name = 'jiangnan-weeping-willow-fronds';
   matrices.forEach((m, i) => {

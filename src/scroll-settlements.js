@@ -1,4 +1,11 @@
 import * as THREE from 'three/webgpu';
+import { scrollBands } from './world/scroll-bands.js';
+import { finishBuild } from './world/build-sections.js';
+import { plantVegetableBeds } from './world/vegetable-beds.js';
+import { registerMound } from './world/settlement-footing.js';
+import { fishingSites } from './world/fishing-plan.js';
+import { ferryMotion } from './world/river-crossing.js';
+import { planLanding, reserveLanding, surveyGallery } from './world/ferry-plan.js';
 import { SCROLL_SITES } from './scroll-sites.js';
 import { scrollToWorldX, worldToScrollX, scrollDepthToWorldZ, riverCenterAt, riverHalfAt } from './scroll-world.js';
 import { SCROLL_SEGMENTS } from './scroll-profile.js';
@@ -78,7 +85,11 @@ function corridorDistance(x, z) {
   return distance;
 }
 
-export function createScrollSettlements({ root, mats, boatMaterials, groundAt, colliders, roads, buildings, boats, waterfallStreams = groundAt.waterfallStreams ?? [], builders }) {
+export function createScrollSettlements(options) {
+  return finishBuild(settlementSteps(options));
+}
+
+export function* settlementSteps({ root, mats, boatMaterials, groundAt, colliders, roads, buildings, boats, waterfallStreams = groundAt.waterfallStreams ?? [], builders }) {
   const { house, pavilion, ribbon, box, beam, roof, createBoat } = builders;
   const millWheels = [];
   const scrollWaterfalls = [];
@@ -91,9 +102,18 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
     fieldSets: 0, oxen: 0, mills: 0, fishermen: 0, skipped: 0, noCenter: 0, noHouses: 0,
   };
   const placedSites = [];
-  const occupied = buildings.map(building => ({ x: building.group.position.x, z: building.group.position.z, r: 3.9 + 2.7 * (building.group.scale.x || 1) }));
-  const roadSamples = roads.flatMap(road => road.samples);
+  const occupied=[], houseBands=scrollBands(), roadSamples=scrollBands();
+  function recordHouse(x,z,r) {
+    const item={x,z,r};
+    occupied.push(item);
+    houseBands.add(item,x-r,x+r);
+  }
+  function recordRoad(samples) {for(const p of samples)roadSamples.add(p,p[0]);}
+  for(const {group} of buildings)recordHouse(group.position.x,group.position.z,3.9+2.7*(group.scale.x||1));
+  for(const road of roads)recordRoad(road.samples);
   const placedWillows = [];
+  const galleries=[];
+  const fishing=fishingSites(groundAt,colliders,boats);
 
   const nearWaterfallStream = (x, z, pad = 11) => {
     if (groundAt.isNearWaterfall?.(x, z, pad)) return true;
@@ -116,14 +136,14 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
     }
     return false;
   };
-  const nearBuilding = (x, z, pad = 6) => occupied.some(item => Math.hypot(item.x - x, item.z - z) < item.r + pad);
-  const nearRoad = (x, z, pad = 4) => roadSamples.some(point => Math.hypot(point[0] - x, point[2] - z) < pad);
+  const nearBuilding = (x, z, pad = 6) => houseBands.some(x,pad,item => Math.hypot(item.x - x, item.z - z) < item.r + pad);
+  const nearRoad = (x, z, pad = 4) => roadSamples.some(x,pad,point => Math.hypot(point[0] - x, point[2] - z) < pad);
   const nearFixed = (x, z, pad = 0) => FIXED_EXCLUSIONS.some(([fx, fz, radius]) => Math.hypot(fx - x, fz - z) < radius + pad);
   const blocked = (x, z, pad = 0) => nearBuilding(x, z, pad) || nearRoad(x, z, 3) || nearFixed(x, z, pad) || nearWaterfallStream(x, z, Math.max(12, pad + 6)) || corridorDistance(x, z) < 36 || Boolean(groundAt.isInPaddy?.(x, z, Math.max(4.5, pad + 3)));
 
   // 严格校验船体四周都在真实深水中，绝不搁浅在滩涂或岛岸上
   function isOpenWater(x, z, radius = 5.5, maxGround = -.24) {
-    if (groundAt(x, z) > maxGround) return false;
+    if (groundAt(x, z) > maxGround || fishing.occupied(x,z,radius)) return false;
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * TAU;
       if (groundAt(x + Math.cos(a) * radius, z + Math.sin(a) * radius) > maxGround + .04) return false;
@@ -207,7 +227,7 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
         const roadMesh = ribbon(root, clamped, width, roadMat);
         const record = { mesh: roadMesh, samples: clamped, width };
         roads.push(record);
-        roadSamples.push(...clamped);
+        recordRoad(clamped);
         if (!firstRecord) firstRecord = record;
       }
       groundAt.collisionGuard.syncRoads();
@@ -245,7 +265,7 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
     const roadMesh = ribbon(root, samples, width, roadMat);
     const record = { mesh: roadMesh, samples, width };
     roads.push(record);
-    roadSamples.push(...samples);
+    recordRoad(samples);
     return record;
   }
 
@@ -260,7 +280,7 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
     try {
       const record = house(root, x, z, size, mats, colliders, groundAt, angle, 1.35, variantSeed, resolvedOptions);
       buildings.push(record);
-      occupied.push({ x, z, r: 3.9 + 2.7 * size });
+      recordHouse(record.group.position.x,record.group.position.z,record.metrics?.design ? 7.25 : 3.9+2.7*size);
       stats.houses++;
       return record;
     } catch (error) {
@@ -280,7 +300,8 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
       const z = center.z + Math.sin(angle) * offsetX + Math.cos(angle) * offsetZ;
       if (blocked(x, z, 1.8)) continue;
       const vSeed = manorVariants[(column * 2 + row) % manorVariants.length];
-      if (placeHouse(x, z, .92, angle, vSeed, { skipCourtyard: true })) placedList.push({ x, z, ox: offsetX, oz: offsetZ });
+      const facing = -angle + (row ? Math.PI : 0);
+      if (placeHouse(x,z,.92,facing,vSeed,{skipCourtyard:true,fixedSite:true})) placedList.push({x,z,ox:offsetX,oz:offsetZ});
     }
     const placed = placedList.length;
     if (placed < 2) return 0;
@@ -317,10 +338,12 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
 
       const mx = (x0 + x1) * .5, mz = (z0 + z1) * .5;
       const rotY = Math.atan2(-(z1 - z0), x1 - x0);
+      if (groundAt.collisionGuard?.obbOverlapsObstacle(mx,mz,length*.5,.19,rotY,.22,'all')) return false;
       const bottomY = minG - .18, topY = maxG + wallH;
       const bodyH = topY - bottomY;
       const wall = box(root, [length, bodyH, .30], [mx, (bottomY + topY) * .5, mz], mats.wall);
       wall.rotation.y = rotY;
+      wall.userData.physicalWall={w:length,h:bodyH+.14,d:.32,baseY:bottomY};
       // 黛瓦压顶脊线与青石墙基
       const coping = box(root, [length + .18, .14, .44], [mx, topY + .07, mz], mats.roof);
       coping.rotation.y = rotY;
@@ -374,13 +397,14 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
       [center.x + Math.cos(angle) * 22, center.z + Math.sin(angle) * 22],
     ], 1.6);
     let placed = 0;
-    for (let attempt = 0; attempt < want * 28 && placed < want; attempt++) {
+    for (let attempt = 0; attempt < want * 43 && placed < want; attempt++) {
       const ringT = Math.min(1, attempt / Math.max(8, want * 16));
-      const radius = 5.4 + (ringT * .55 + seeded(attempt + seed) * .45) * 23;
+      const radius = 8.5 + (ringT * .55 + seeded(attempt + seed) * .45) * 27;
       const theta = angle + attempt * 2.39996 + (seeded(attempt * 3 + seed) - .5) * .45;
       const x = center.x + Math.cos(theta) * radius, z = center.z + Math.sin(theta) * radius;
       if (blocked(x, z, 1.35)) continue;
-      const houseYaw = angle + (seeded(attempt * 5 + seed) > .5 ? 0 : Math.PI) + (seeded(attempt * 7 + seed) - .5) * .38;
+      const side = -(x-center.x)*Math.sin(angle)+(z-center.z)*Math.cos(angle);
+      const houseYaw = -angle + (side>0 ? Math.PI : 0) + (seeded(attempt*7+seed)-.5)*.29;
       const vSeed = VILLAGE_VARIANT_SEQ[(placed + Math.abs(Math.round(seed))) % VILLAGE_VARIANT_SEQ.length];
       if (placeHouse(x, z, .76 + seeded(attempt + 7) * .26, houseYaw, vSeed)) placed++;
     }
@@ -391,6 +415,10 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
       const hx = center.x + Math.cos(ha) * hr, hz = center.z + Math.sin(ha) * hr;
       const hg = groundAt(hx, hz);
       if (hg > .9 && !nearBuilding(hx, hz, .5)) {
+        if(groundAt.harvestSites){
+          groundAt.harvestSites.push([hx,hz,1]);
+          continue;
+        }
         const hayLight = mats.thatch;
         const hayDark = mats.thatchDark ?? mats.thatch;
         const base = new THREE.Mesh(new THREE.CylinderGeometry(.88, 1.12, 1.18, 9), hayLight);
@@ -431,135 +459,23 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
     return best;
   }
 
-  // 构建精致宋式水上吊脚渔舍（木桩台基、护栏、四角穿斗立柱、板门、花格木窗、厚草脊束与叉手压脊木，彻底杜绝无窗方盒子）
-  function buildDetailedStiltHut(hutX, hutZ, deckY, angle, isThatchHut, hutWallMat, hutRoofMat, postMat) {
-    const grp = new THREE.Group();
-    grp.position.set(hutX, deckY, hutZ);
-    grp.rotation.y = angle;
-    root.add(grp);
-
-    // 1. 临水木平台与水下四立桩 + 斜撑横木
-    box(grp, [4.6, .22, 3.8], [0, 0, 0], mats.woodLight);
-    for (const dx of [-1.95, 1.95]) for (const dz of [-1.55, 1.55]) {
-      beam(grp, [dx, -deckY - 1.25, dz], [dx, .06, dz], .11, mats.darkWood, 6);
-    }
-    beam(grp, [-1.95, -.55, -1.55], [1.95, -.55, -1.55], .06, mats.darkWood, 5);
-    beam(grp, [-1.95, -.55, 1.55], [1.95, -.55, 1.55], .06, mats.darkWood, 5);
-
-    // 2. 平台临水木竹护栏（正面留出登船踏口）
-    for (const sx of [-2.12, 2.12]) {
-      beam(grp, [sx, .08, -1.72], [sx, .78, -1.72], .045, postMat, 5);
-      beam(grp, [sx, .08, 1.72], [sx, .78, 1.72], .045, postMat, 5);
-      beam(grp, [sx, .72, -1.72], [sx, .72, 1.72], .04, mats.woodLight, 5);
-    }
-    beam(grp, [-2.12, .72, -1.72], [2.12, .72, -1.72], .04, mats.woodLight, 5);
-    beam(grp, [-2.12, .72, 1.72], [-.75, .72, 1.72], .04, mats.woodLight, 5);
-    beam(grp, [.75, .72, 1.72], [2.12, .72, 1.72], .04, mats.woodLight, 5);
-
-    // 3. 墙体、外露穿斗木柱、双扇木板门与四面木框支摘窗
-    const w = 3.6, h = 2.12, d = 2.76;
-    box(grp, [w, h, d], [0, .11 + h * .5, 0], hutWallMat);
-    for (const cx of [-w * .49, w * .49]) for (const cz of [-d * .49, d * .49]) {
-      beam(grp, [cx, .10, cz], [cx, .11 + h, cz], .065, postMat, 5);
-    }
-    // 正背双面木门与左右花格木窗
-    for (const faceSign of [1, -1]) {
-      const fz = faceSign * (d * .5 + .025);
-      if (faceSign === 1) {
-        box(grp, [.78, 1.52, .06], [0, .87, fz], postMat);
-        box(grp, [.92, .08, .10], [0, 1.66, fz], mats.woodLight);
-      }
-      for (const wx of [-1.08, 1.08]) {
-        box(grp, [.62, .58, .06], [wx, 1.24, fz], mats.window ?? postMat);
-        box(grp, [.72, .07, .09], [wx, 1.55, fz], postMat);
-        box(grp, [.72, .06, .09], [wx, .93, fz], mats.woodLight);
-      }
-    }
-    // 左右山墙通气木窗与廊下鱼篓
-    for (const sideSign of [-1, 1]) {
-      const sx = sideSign * (w * .5 + .025);
-      box(grp, [.06, .54, .64], [sx, 1.24, 0], mats.window ?? postMat);
-      box(grp, [.09, .07, .74], [sx, 1.53, 0], postMat);
-    }
-    const basket = new THREE.Mesh(new THREE.CylinderGeometry(.22, .28, .42, 7), mats.reed ?? mats.woodLight);
-    basket.position.set(1.45, .32, 1.52);
-    grp.add(basket);
-
-    // 4. 屋顶：茅草渔舍配直檐人字悬山/歇山叠草顶，瓦舍配青黛飞檐
-    if (isThatchHut) {
-      roof(grp, 4.95, 4.05, 1.24, [0, .11 + h, 0], mats, hutRoofMat, hutWallMat);
-    } else {
-      roof(grp, 4.85, 3.92, 1.15, [0, .11 + h, 0], mats, hutRoofMat, hutWallMat);
-    }
-  }
-
   function buildWaterVillage(worldX, zTarget, want, seed) {
-    const shore = findWaterShore(worldX, zTarget);
-    if (!shore) return 0;
-    const toLand = new THREE.Vector3(Math.cos(shore.direction), 0, Math.sin(shore.direction));
-    const along = new THREE.Vector3(-toLand.z, 0, toLand.x);
-    const deckY = 1.18;
-    const count = clamp(want + 2, 4, 7);
-    let placed = 0;
-    const platforms = [];
-    for (let index = 0; index < count; index++) {
-      const shift = (index - (count - 1) / 2) * 8.2;
-      const depth = 5 + seeded(seed + index) * 8.5;
-      const x = shore.x + along.x * shift - toLand.x * depth;
-      const z = shore.z + along.z * shift - toLand.z * depth;
-      if (groundAt(x, z) > -.24) continue;
-      if (platforms.some(point => Math.hypot(point[0] - x, point[1] - z) < 5.2)) continue;
-      const angle = Math.atan2(along.x, along.z) + (seeded(seed + index * 7) - .5) * .18;
-      const isThatchHut = (index + Math.abs(Math.round(seed))) % 3 !== 2;
-      const hutWallMat = isThatchHut
-        ? (index % 2 === 0 ? (mats.mudWall ?? mats.sand) : (mats.wattleWall ?? mats.sand))
-        : mats.wall;
-      const hutRoofMat = isThatchHut
-        ? (index % 2 === 0 ? mats.thatch : (mats.thatchDark ?? mats.thatch))
-        : mats.roof;
-      const postMat = isThatchHut ? (mats.timber ?? mats.darkWood) : mats.darkWood;
-
-      buildDetailedStiltHut(x, z, deckY, angle, isThatchHut, hutWallMat, hutRoofMat, postMat);
-      const halfWidth = 3.7 / 2, halfDepth = 2.8 / 2;
-      const cos = Math.abs(Math.cos(angle)), sin = Math.abs(Math.sin(angle));
-      const extentX = halfWidth * cos + halfDepth * sin, extentZ = halfWidth * sin + halfDepth * cos;
-      colliders.push({ type: 'box', min: [x - extentX, deckY - .1, z - extentZ], max: [x + extentX, deckY + 2.2, z + extentZ] });
-      platforms.push([x, z]);
-      placed++;
+    const houses=clamp(want+2,4,7);
+    const original=findWaterShore(worldX,zTarget);
+    if (!original) return 0;
+    // A bridge or moored boat can occupy an entire inlet. Keep the
+    // settlement in this reach, but try the next beach on either side.
+    for(const dx of [0,-125,125,-230,230]){
+      const shore=dx?findWaterShore(worldX+dx,zTarget,224):original;
+      if(!shore)continue;
+      const p=fishing.add(shore,houses,seed,placedSites);
+      if(!p)continue;
+      stats.houses+=houses;
+      stats.waterVillages++;
+      placedSites.push({kind:'water-village',scrollX:seed,x:p.x,z:p.z,houses});
+      return houses;
     }
-    if (placed === 0) return 0;
-    // 相邻水上吊脚渔舍之间架设穿水木栈连廊，使水村浑然一体
-    for (let k = 1; k < platforms.length; k++) {
-      const [x0, z0] = platforms[k - 1];
-      const [x1, z1] = platforms[k];
-      const dSpan = Math.hypot(x1 - x0, z1 - z0);
-      if (dSpan > 3.8 && dSpan < 14.5) {
-        const mx = (x0 + x1) * .5, mz = (z0 + z1) * .5;
-        const catwalk = box(root, [dSpan - 2.4, .14, 1.05], [mx, deckY - .03, mz], mats.woodLight);
-        catwalk.rotation.y = Math.atan2(-(z1 - z0), x1 - x0);
-        beam(root, [mx, -1.2, mz], [mx, deckY, mz], .08, mats.darkWood, 5);
-      }
-    }
-    const first = platforms[Math.floor(platforms.length / 2)];
-    // 沿从水村向岸边的方向寻找最近干岸水际点，用短促立体木栈桥衔接，绝不横拉长条纸带穿过海滩
-    let edgeDist = shore.distance;
-    for (let d = 6; d <= shore.distance; d += 3) {
-      if (groundAt(shore.x + toLand.x * d, shore.z + toLand.z * d) > .38) { edgeDist = d; break; }
-    }
-    const shorePoint = [shore.x + toLand.x * edgeDist, shore.z + toLand.z * edgeDist];
-    const walkDx = first[0] - shorePoint[0], walkDz = first[1] - shorePoint[1];
-    const walkLen = Math.hypot(walkDx, walkDz);
-    if (walkLen > 1 && walkLen < 24) {
-      const walkMidX = (shorePoint[0] + first[0]) * .5, walkMidZ = (shorePoint[1] + first[1]) * .5;
-      const walkPlank = box(root, [walkLen, .16, 1.55], [walkMidX, deckY - .04, walkMidZ], mats.woodLight);
-      walkPlank.rotation.y = Math.atan2(-walkDz, walkDx);
-      beam(root, [walkMidX, -1.0, walkMidZ], [walkMidX, deckY, walkMidZ], .09, mats.darkWood);
-    }
-    stats.houses += placed;
-    stats.waterVillages++;
-    const center = platforms[Math.floor(platforms.length / 2)];
-    placedSites.push({ kind: 'water-village', scrollX: seed, x: center[0], z: center[1], houses: placed });
-    return placed;
+    return 0;
   }
 
   function placeVillage(site) {
@@ -576,7 +492,7 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
     ];
     const want = site.kind === 'estate'
       ? clamp((site.houses ?? 4) + 3, 5, 12)
-      : clamp(Math.round((site.houses ?? 3) * 2.2 + 3), 7, 13);
+      : clamp(Math.round((site.houses ?? 3) * 2.2 + 4), 8, 14);
     const angle = (site.scrollX * .017) % TAU;
     let candidates = [];
     for (const [zTarget, options] of zones) {
@@ -655,23 +571,16 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
           continue;
         }
       }
-      let shore = null;
-      for (let index = 0; index < 48 && !shore; index++) {
-        const angle = seeded(index + site.scrollX) * TAU, distance = 8 + seeded(index * 5 + site.scrollX) * 32;
-        const x = center.x + Math.cos(angle) * distance, z = center.z + Math.sin(angle) * distance;
-        if (groundAt(x, z) < -.24) shore = { x, z };
+      let p;
+      for(let i=0;i<48&&!p;i++){
+        const a=seeded(i+site.scrollX)*TAU,d=8+seeded(i*5+site.scrollX)*32;
+        const x=center.x+Math.cos(a)*d,z=center.z+Math.sin(a)*d;
+        if(groundAt(x,z)<-.24)p=surveyGallery(center.x,center.z,x,z,groundAt,site.scrollX);
       }
-      if (!shore) continue;
-      const deckY = 1.55;
-      const deck = box(root, [6.4, .22, 6], [shore.x, deckY, shore.z], mats.woodLight);
-      deck.rotation.y = seeded(site.scrollX) * TAU;
-      for (const dx of [-2.6, 2.6]) for (const dz of [-2.4, 2.4]) beam(root, [shore.x + dx, -1.2, shore.z + dz], [shore.x + dx, deckY, shore.z + dz], .13, mats.darkWood);
-      for (const side of [-1, 1]) beam(root, [shore.x - 2.8, deckY + .9, shore.z + side * 2.6], [shore.x + 2.8, deckY + .9, shore.z + side * 2.6], .07, mats.darkWood);
-      roof(root, 7.2, 6.8, 1.8, [shore.x, deckY + 2.6, shore.z], mats);
-      for (const dx of [-2.6, 2.6]) for (const dz of [-2.4, 2.4]) beam(root, [shore.x + dx, deckY, shore.z + dz], [shore.x + dx, deckY + 2.2, shore.z + dz], .12, mats.darkWood);
-      colliders.push({ type: 'box', min: [shore.x - 3.2, deckY - .2, shore.z - 3.1], max: [shore.x + 3.2, deckY + 2.4, shore.z + 3.1] });
-      ribbon(root, [[center.x, Math.max(.45, center.ground) + .1, center.z], [shore.x, deckY - .04, shore.z]], 1.35, mats.woodLight);
-      placedSites.push({ kind: 'pavilion', scrollX: site.scrollX, x: shore.x, z: shore.z, houses: 0 });
+      if(!p)continue;
+      reserveLanding(p,groundAt);
+      galleries.push(p);
+      placedSites.push({kind:'pavilion',scrollX:site.scrollX,...p.end,houses:0});
       stats.pavilions++;
       return;
     }
@@ -1048,7 +957,7 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
         const hx = edgeX - toW.x * setback, hz = edgeZ - toW.z * setback;
         if (nearBuilding(hx, hz, 3.0) || nearRoad(hx, hz, 2.5) || nearFixed(hx, hz, 3.0) || nearWaterfallStream(hx, hz, 10)) continue;
         const angle = Math.atan2(toW.x, toW.z);
-        const millHouse = placeHouse(hx, hz, .92, angle, 0, { skipCourtyard: true });
+        const millHouse = placeHouse(hx, hz, .92, angle, 0, { skipCourtyard: true, fixedPlan: true });
         if (millHouse) {
           millHouse.group.name = `scroll-watermill-hut-${seed}`;
           chosen = {
@@ -1291,62 +1200,39 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
   for (const site of SCROLL_SITES) {
     if (site.kind === 'waterfall') placeWaterfall(site);
   }
+  // The plan is grouped by kind. Most houses occur in its first quarter.
+  const houseSites=SCROLL_SITES.filter(site=>site.kind==='village'||site.kind==='estate').length;
+  let built=0;
   for (const site of SCROLL_SITES) {
-    if (site.kind === 'village' || site.kind === 'estate') placeVillage(site);
+    if (site.kind === 'village' || site.kind === 'estate') {
+      if(built && built%5===0){
+        yield [.405*built/houseSites,'正在修建沿江村舍与庄院　'+built+' / '+houseSites];
+      }
+      placeVillage(site);
+      built++;
+    }
     else if (site.kind === 'pavilion') placePavilion(site);
     else if (site.kind === 'bridge') placeBridge(site);
   }
+  yield [0.43, '正在搭建水碓、堰坝与磨坊'];
   for (const site of WEIR_SITES) placeWeir(site);
   for (const site of FIELD_SITES) placeFields(scrollToWorldX(site.scrollX));
   for (const site of MILL_SITES) placeWaterMill(scrollToWorldX(site.scrollX), site.scrollX);
-  for (const district of WORLD_DISTRICTS) {
+  for (const [index,district] of WORLD_DISTRICTS.entries()) {
+    if (index && index===Math.floor(WORLD_DISTRICTS.length/2)) yield [.53,'正在修造两岸的山脚村落'];
     for (let villageIndex = 0; villageIndex < district.villages; villageIndex++) {
       const worldX = districtSpan(district, villageIndex, district.villages);
       if (paintingDensityAt(worldX) < paintingDensityMedian) continue;
       placeVillage({ kind: 'village', scrollX: worldToScrollX(worldX), houses: 3 + (villageIndex % 3), setting: villageIndex % 2 ? '山脚' : '江岸' });
     }
   }
+  yield [0.62, '正在安排江上舟楫与船埠'];
   const boatSites = SCROLL_SITES.filter(site => site.kind === 'boat').sort((a, b) => a.scrollX - b.scrollX);
   const boatsToPlace = [];
   for (let index = 0; index < boatSites.length; index += 3) boatsToPlace.push(boatSites[index]);
   boatsToPlace.forEach((site, index) => placeBoat(site, index));
 
   let waterfallTime = 0;
-
-  function buildOpenWaterHamlet(x, z, want, seed) {
-    if (!isOpenWater(x, z, 12, -.25)) return 0;
-    const count = clamp(want, 2, 4);
-    let placed = 0;
-    for (let index = 0; index < count; index++) {
-      const angle = seeded(seed + index * 3) * TAU;
-      const hx = x + Math.cos(angle) * (index * 7 + seeded(seed + index) * 6);
-      const hz = z + Math.sin(angle) * (index * 7 + seeded(seed + index * 2) * 6);
-      if (!isOpenWater(hx, hz, 4, -.24)) continue;
-      const heading = seeded(seed + index * 5) * Math.PI;
-      const isThatchHut = (index + Math.abs(Math.round(seed))) % 3 !== 2;
-      const hutWallMat = isThatchHut ? (mats.mudWall ?? mats.sand) : mats.wall;
-      const hutRoofMat = isThatchHut ? (index % 2 === 0 ? mats.thatch : (mats.thatchDark ?? mats.thatch)) : mats.roof;
-      const postMat = isThatchHut ? (mats.timber ?? mats.darkWood) : mats.darkWood;
-      buildDetailedStiltHut(hx, hz, 1.18, heading, isThatchHut, hutWallMat, hutRoofMat, postMat);
-      const halfWidth = 1.85, halfDepth = 1.4, cos = Math.abs(Math.cos(heading)), sin = Math.abs(Math.sin(heading));
-      colliders.push({ type: 'box', min: [hx - (halfWidth * cos + halfDepth * sin), 1.05, hz - (halfWidth * sin + halfDepth * cos)], max: [hx + (halfWidth * cos + halfDepth * sin), 3.35, hz + (halfWidth * sin + halfDepth * cos)] });
-      placed++;
-    }
-    if (placed === 0) return 0;
-    ribbon(root, [[x - 10, 1.13, z], [x + 10, 1.13, z]], 1.1, mats.woodLight);
-    for (let index = 0; index < 2; index++) {
-      const bx = x - 14 - index * 9, bz = z + 8 + index * 6;
-      if (!isOpenWater(bx, bz, 6, -.26)) continue;
-      const boat = createBoat(boatMaterials, { canopy: index === 0, action: index === 0 ? 'pole' : 'row' });
-      boat.position.set(bx, .25, bz);
-      boat.scale.setScalar(.95 + seeded(seed + index) * .2);
-      root.add(boat); boats.push(boat);
-      Object.assign(boat.userData, { origin: boat.position.clone(), phase: seeded(seed + index * 3) * 6.28, speed: .5 + seeded(seed + index * 5) * .3 });
-    }
-    stats.houses += placed; stats.waterVillages++;
-    placedSites.push({ kind: 'water-village', scrollX: seed, x, z, houses: placed });
-    return placed;
-  }
 
   const farVillages = [[-7200, -180, 4], [-5200, 190, 3], [-3800, 210, 4], [2400, 220, 3], [4200, 240, 4], [7600, 160, 3]];
   for (const [worldX, zTarget, want] of farVillages) {
@@ -1374,27 +1260,13 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
     return Math.hypot(gx, gz) <= maxSlope;
   }
 
-  function addTraveler(x, z, angle, seed, surfaceY = null) {
-    const ground = groundAt(x, z);
-    if (!isGentleWalkSpot(x, z, 0.22)) return false;
-    if (groundAt.collisionGuard?.pointInObstacle(x, z, 0.55, 'walker')) return false;
-    const figure = buildSongFigure({
-      role: seed % 4 === 0 ? 'scholar' : 'traveler',
-      carrying: seed % 4 !== 0,
-      hat: seed % 4 !== 0,
-      scale: 1.05,
-      seed,
-    });
-    figure.position.set(x, Number.isFinite(surfaceY) ? Math.max(ground, surfaceY) : ground + 0.04, z);
-    figure.rotation.y = angle;
-    root.add(figure);
-    return true;
-  }
-
-  const ferryRoutes = [];
-  function registerFerry(boat, fromX, fromZ, toX, toZ, phase) {
+  const ferryRoutes = [],piers = [];
+  function registerFerry(boat, fromX, fromZ, toX, toZ, phase, startDock) {
     boat.name = 'ferry-shuttle';
-    ferryRoutes.push({ boat, from: [fromX, fromZ], to: [toX, toZ], phase: phase ?? 0, speed: .06 });
+    ferryRoutes.push({
+      boat, from:[fromX,fromZ], to:[toX,toZ], phase:phase ?? 0,
+      routeLen:Math.hypot(toX-fromX,toZ-fromZ), linearSpeed:1.19, startDock,
+    });
   }
 
   // 建造紧贴真实干岸、栈桥入水、渡船在深水往返的标准宋式渡口（修正旧版 toWater 方向颠倒冲入山体的缺陷）
@@ -1410,54 +1282,15 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
 
     const deckX = shore.x + toLandX * 1.5, deckZ = shore.z + toLandZ * 1.5;
     const deckYaw = Math.atan2(toWaterX, toWaterZ);
-    const ferryGroup = new THREE.Group();
-    ferryGroup.position.set(deckX, 1.08, deckZ);
-    ferryGroup.rotation.y = deckYaw;
-    root.add(ferryGroup);
-
-    // 底层承重纵梁 + 逐块风化横铺木踏板 + 缠绳系船桩 + 叠放竹编鱼篓
-    box(ferryGroup, [3.1, .12, 5.4], [0, -.06, 0], mats.darkWood);
-    box(ferryGroup, [.18, .26, 5.6], [-1.52, -.08, 0], mats.darkWood);
-    box(ferryGroup, [.18, .26, 5.6], [1.52, -.08, 0], mats.darkWood);
-    for (let p = 0; p < 12; p++) {
-      const zLoc = -2.55 + p * .46;
-      const bPlank = box(ferryGroup, [3.46, .075, .39], [(p % 2 - .5) * .04, .035, zLoc], p % 3 === 0 ? mats.wood : mats.woodLight);
-      bPlank.rotation.y = ((p * 7) % 5 - 2) * .008;
-    }
-    ribbon(root, [[landX, landGround + .08, landZ], [deckX, 1.06, deckZ]], 2.2, mats.woodLight);
-
-    for (const dx of [-1.42, 1.42]) for (const dz of [-2.2, 0, 2.3]) {
-      const px = deckX + toWaterX * dz - toWaterZ * dx, pz = deckZ + toWaterZ * dz + toWaterX * dx;
-      if (groundAt(px, pz) > .45) continue;
-      const isHead = dz > 1.5;
-      beam(root, [px, -1.5, pz], [px, isHead ? 1.82 : 1.10, pz], isHead ? .12 : .10, mats.darkWood);
-      beam(root, [px, -.22, pz], [px, .24, pz], .128, mats.foliage ?? mats.darkWood);
-      if (isHead) {
-        for (let r = 0; r < 3; r++) {
-          const coil = new THREE.Mesh(new THREE.TorusGeometry(.13, .024, 6, 11), mats.thatch ?? mats.woodLight);
-          coil.rotation.x = Math.PI * .5;
-          coil.position.set(px, 1.42 + r * .055, pz);
-          root.add(coil);
-        }
+    const plan=planLanding(landX,landZ,deckX,deckZ,groundAt,seed);
+    if(plan.covered){
+      const x=landX+toLandX*4.4,z=landZ+toLandZ*4.4;
+      if(groundAt.collisionGuard?.pointInObstacle(x,z,3.124)){
+        Object.assign(plan,planLanding(landX,landZ,deckX,deckZ,groundAt,seed,false));
       }
     }
-    // 埠头竹编鱼篓
-    const trapBody = new THREE.Mesh(new THREE.CylinderGeometry(.15, .21, .68, 8), mats.thatch ?? mats.woodLight);
-    trapBody.rotation.z = Math.PI * .5;
-    trapBody.position.set(-1.05, .22, .85);
-    ferryGroup.add(trapBody);
-
-    // 渡头弯钩暖光风灯（Swan-neck Ferry Lantern）
-    const lanternX = landX + toLandX * 1.2 - toLandZ * 1.8, lanternZ = landZ + toLandZ * 1.2 + toLandX * 1.8;
-    const lanternG = groundAt(lanternX, lanternZ);
-    if (lanternG > .5) {
-      beam(root, [lanternX, lanternG, lanternZ], [lanternX, lanternG + 2.25, lanternZ], .065, mats.darkWood);
-      beam(root, [lanternX, lanternG + 2.18, lanternZ], [lanternX + toWaterX * .42, lanternG + 2.42, lanternZ + toWaterZ * .42], .028, mats.slate ?? mats.darkWood);
-      box(root, [.28, .38, .28], [lanternX + toWaterX * .42, lanternG + 2.16, lanternZ + toWaterZ * .42], mats.window);
-    }
-    addTraveler(landX + toLandX * 2.4 + toLandZ * 1.6, landZ + toLandZ * 2.4 - toLandX * 1.6, deckYaw, seed);
-    addTraveler(landX + toLandX * 4.2 - toLandZ * 1.2, landZ + toLandZ * 4.2 + toLandX * 1.2, deckYaw, seed + 7);
-
+    reserveLanding(plan,groundAt);
+    piers.push(plan);
     const routeEnd = registerShuttle ? clampWaterSegment(boatStartX, boatStartZ, toWaterX, toWaterZ, 48) : null;
     const ferry = createBoat(boatMaterials, { canopy: true, action: routeEnd ? 'pole' : 'idle' });
     ferry.position.set(boatStartX, .25, boatStartZ);
@@ -1465,10 +1298,11 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
     root.add(ferry);
     boats.push(ferry);
     Object.assign(ferry.userData, { origin: ferry.position.clone(), phase: seeded(seed) * 6.28, speed: 0 });
-    if (routeEnd) registerFerry(ferry, boatStartX, boatStartZ, routeEnd[0], routeEnd[1], seeded(seed) * 6.28);
+    if (routeEnd) registerFerry(ferry, boatStartX, boatStartZ, routeEnd[0], routeEnd[1], seeded(seed) * 6.28,plan);
     return { deckX, deckZ };
   }
 
+  yield [0.67, '正在修造临水人家的吊脚楼'];
   for (const [worldX, zTarget, seed] of [[-6800, 120, 71], [-3400, 170, 131], [200, 150, 191], [3600, 180, 251], [6900, 160, 311]]) {
     const shore = findWaterShore(worldX, zTarget);
     if (!shore) continue;
@@ -1485,7 +1319,6 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
   for (const worldX of [-6100, -2600, 1500, 5200]) placeWeir({ scrollX: worldToScrollX(worldX) });
 
   const roadTravelers = [];
-  let travelerTime = 0;
   function extractSafeTravelerSamples(rawSamples) {
     let best = [];
     let cur = [];
@@ -1510,11 +1343,13 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
     if (cur.length > best.length) best = cur;
     return best;
   }
-  function buildRoadTraveler(safeSamples, startIndex, seed) {
+  function buildRoadTraveler(safeSamples, startIndex, seed, side) {
     if (safeSamples.length < 4) return;
     const clampedIdx = clamp(startIndex, 0, safeSamples.length - 2);
+    const loaded=seed%2===0;
     const walker = buildAnimatedSongWalker({
-      carrying: seed % 2 === 0,
+      role:loaded?'porter':seed%3?'villager':'scholar',
+      carrying:loaded,
       hat: seed % 3 !== 1,
       scale: 1.05,
       seed,
@@ -1523,17 +1358,20 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
     const sample = safeSamples[clampedIdx];
     walker.group.position.set(sample[0], Math.max(groundAt(sample[0], sample[2]), sample[1]), sample[2]);
     root.add(walker.group);
-    roadTravelers.push({ ...walker, samples: safeSamples, index: clampedIdx, dir: 1, seed, speed: 1.35 + seeded(seed) * .45 });
+    const t={...walker,samples:safeSamples,index:clampedIdx,lane:side*.697,seed,loaded,speed:1.168+seeded(seed)*.336};
+    roadTravelers.push(t);
+    return t;
   }
   for (const [index, road] of roads.filter(road => road.samples.length > 20).slice(0, 6).entries()) {
     const safeSamples = extractSafeTravelerSamples(road.samples);
     if (safeSamples.length < 8) continue;
     for (let k = 0; k < 2; k++) {
-      buildRoadTraveler(safeSamples, Math.floor(safeSamples.length * (.22 + (index % 3) * .2 + k * .08)), 53 + index * 19 + k);
+      buildRoadTraveler(safeSamples, Math.floor(safeSamples.length * (.22 + (index % 3) * .2 + k * .08)), 53 + index * 19 + k, k?-1:1);
     }
     if (roadTravelers.length >= 8) break;
   }
 
+  yield [.78,'正在布置水乡的村落与田园'];
   for (const district of WORLD_DISTRICTS) {
     for (let villageIndex = 0; villageIndex < district.waterVillages; villageIndex++) {
       const worldX = districtSpan(district, villageIndex, district.waterVillages);
@@ -1542,6 +1380,7 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
     }
   }
 
+  yield [0.91, '正在铺设村外小路与渡口'];
   let planFerries = 0;
   for (const district of WORLD_DISTRICTS) {
     for (let ferryIndex = 0; ferryIndex < district.ferries; ferryIndex++) {
@@ -1557,59 +1396,38 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
     }
   }
 
-  const travelerRoads = roads.filter(road => road.samples.length > 30).slice(0, 5);
-  travelerRoads.forEach((road, index) => {
-    const safeSamples = extractSafeTravelerSamples(road.samples);
-    if (safeSamples.length < 8) return;
-    const step = Math.floor(safeSamples.length * (.32 + (index % 3) * .17));
-    const [x, sy, z] = safeSamples[Math.min(safeSamples.length - 1, step)];
-    const prev = safeSamples[Math.max(0, step - 2)];
-    const yaw = Math.atan2(x - prev[0], z - prev[2]);
-    for (let k = 0; k < 2; k++) {
-      addTraveler(x - Math.sin(yaw) * k * 2.6, z - Math.cos(yaw) * k * 2.6, yaw, 41 + index * 17 + k, sy);
+  // The first roads are all beside Wangjiang ferry. Spread additional
+  // travellers across the outlying villages after their lanes are built.
+  function outerLanes(){
+    const stops=[];
+    for(const road of roads){
+      if(road.width<1.87||road.samples.length<12||!road.mesh?.material?.userData?.roadKind)continue;
+      const samples=extractSafeTravelerSamples(road.samples);
+      if(samples.length<10)continue;
+      const [x,,z]=samples[samples.length>>1];
+      if(Math.abs(x)+Math.abs(z)<622||
+        x>37&&x<319&&z>760&&z<1005||
+        x>4070&&x<4640&&z>740&&z<1264)continue;
+      const span=Math.hypot(samples.at(-1)[0]-samples[0][0],samples.at(-1)[2]-samples[0][2]);
+      if(span<17.4||stops.some(p=>(x-p.x)**2+(z-p.z)**2<84**2))continue;
+      const i=stops.length;
+      const seed=851+i*31;
+      const index=Math.floor((.231+.513*seeded(seed))*samples.length);
+      const t=buildRoadTraveler(samples,index,seed,i%2?1:-1);
+      t.outlying=true;
+      animated.push(t.group);
+      stops.push({x,z});
+      if(stops.length===32)break;
     }
-  });
+    return stops;
+  }
 
   function update(dt) {
     if (!Number.isFinite(dt) || dt < 0) throw new RangeError('画卷设施动画时间必须是非负有限数值');
     if (dt === 0) return;
     waterfallTime += dt;
     paddyTime.value = waterfallTime;
-    for (const route of ferryRoutes) {
-      const cycle = (Math.sin(travelerTime * .12 + route.phase) + 1) * .5;
-      const x = route.from[0] + (route.to[0] - route.from[0]) * cycle;
-      const z = route.from[1] + (route.to[1] - route.from[1]) * cycle;
-      route.boat.position.set(x, .25, z);
-      route.boat.rotation.y = Math.atan2(route.to[0] - route.from[0], route.to[1] - route.from[1]) + (cycle > .5 ? 0 : Math.PI);
-    }
-    travelerTime += dt;
-    for (const traveler of roadTravelers) {
-      const samples = traveler.samples;
-      const maxIdx = samples.length - 1;
-      if (maxIdx < 1) continue;
-      traveler.index += (traveler.dir ?? 1) * traveler.speed * dt / 2.4;
-      if (traveler.index >= maxIdx) {
-        traveler.index = maxIdx;
-        traveler.dir = -1;
-      } else if (traveler.index <= 0) {
-        traveler.index = 0;
-        traveler.dir = 1;
-      }
-      const step = Math.min(maxIdx - 1, Math.floor(traveler.index));
-      const t = traveler.index - step;
-      const a = samples[step], b = samples[step + 1];
-      const x = a[0] + (b[0] - a[0]) * t, z = a[2] + (b[2] - a[2]) * t;
-      const roadY = a[1] + (b[1] - a[1]) * t;
-      const stride = travelerTime * 4.8 + traveler.seed;
-      traveler.group.position.set(x, Math.max(groundAt(x, z), roadY) + Math.abs(Math.sin(stride)) * .035, z);
-      const dirSign = traveler.dir ?? 1;
-      traveler.group.rotation.y = Math.atan2((b[0] - a[0]) * dirSign, (b[2] - a[2]) * dirSign);
-      const swing = Math.sin(stride) * .42;
-      traveler.leftLeg.rotation.x = swing;
-      traveler.rightLeg.rotation.x = -swing;
-      traveler.leftArm.rotation.x = -.25 - swing * .3;
-      traveler.rightArm.rotation.x = -.25 + swing * .3;
-    }
+    for (const route of ferryRoutes) ferryMotion(route,dt);
     for (const mill of millWheels) mill.spinner.rotation.x += dt * mill.speed;
     for (const waterfall of scrollWaterfalls) {
       if (waterfall.material) waterfall.update(dt);
@@ -1627,6 +1445,9 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
     base.position.set(x, ground + .75, z); root.add(base);
     const cap = new THREE.Mesh(new THREE.ConeGeometry(1.25, 1.4, 9), hayMaterial);
     cap.position.set(x, ground + 2.2, z); root.add(cap);
+    groundAt.collisionGuard?.registerObstacle({x,z,width:2.48,depth:2.48,
+      kind:'haystack',blocksRoad:false,ref:{userData:{hasPhysicalWalls:true}}});
+    colliders.push({type:'box',min:[x-1.09,ground,z-1.09],max:[x+1.09,ground+2.44,z+1.09],tag:'haystack'});
   };
   const buildOx = (x, z, angle) => {
     const ground = groundAt(x, z);
@@ -1679,23 +1500,52 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
     const wellRoof = new THREE.Mesh(new THREE.ConeGeometry(1.7, .85, 4), mats.roof);
     wellRoof.position.set(x, ground + 2.15, z); wellRoof.rotation.y = Math.PI / 4; root.add(wellRoof);
   };
-  const buildMound = (x, z, seed) => {
-    const ground = groundAt(x, z);
-    if (ground < 1.2) return;
+  const mounds=[];
+  const buildMound = (cx, cz, seed) => {
     const radius = 4.5 + seeded(seed) * 4.5, height = 1.0 + seeded(seed + 1) * .8;
+    // A knoll occupies a whole footprint. Find a nearby verge before
+    // making either the grass mesh or the walkable shell. A bank in a
+    // courtyard would otherwise cover the steps up to the front door.
+    let x,z,ground;
+    for (let i=0;i<18;i++) {
+      const angle=seeded(seed+17)*TAU+i*2.39996;
+      const reach=i===0?0:Math.sqrt(i)*5.12;
+      const u=cx+reach*Math.cos(angle),v=cz+reach*Math.sin(angle);
+      const h=groundAt(u,v);
+      if(h<1.2||h>24||nearBuilding(u,v,radius+1.25)||nearFixed(u,v,radius)||
+        mounds.some(p=>Math.hypot(u-p.x,v-p.z)<radius+p.radius+.5)||
+        groundAt.isInPaddy?.(u,v,radius)||groundAt.isInPavedZone?.(u,v,radius)||
+        groundAt.collisionGuard?.pointInObstacle(u,v,radius+.25)||
+        groundAt.collisionGuard?.pointNearRoad(u,v,radius)||nearRoad(u,v,radius+1.6)||
+        nearWaterfallStream(u,v,radius))continue;
+      let fits=true;
+      for(let n=0;n<8;n++){
+        const t=n*TAU/8;
+        if(Math.abs(groundAt(u+Math.cos(t)*radius,v+Math.sin(t)*radius)-h)>height*.78){
+          fits=false;
+          break;
+        }
+      }
+      if(!fits)continue;
+      x=u;z=v;ground=h;
+      break;
+    }
+    if(ground===undefined)return;
+    mounds.push({x,z,radius});
     const mound = new THREE.Mesh(new THREE.SphereGeometry(radius, 10, 6), moundMaterial);
     mound.scale.y = height / radius;
     mound.position.set(x, ground - .35, z);
     mound.rotation.y = seeded(seed + 2) * TAU;
     root.add(mound);
+    const heightAt=registerMound(mound);
     for (let tuft = 0; tuft < 6; tuft++) {
       const tuftAngle = seeded(seed + tuft * 3) * TAU;
       const tuftRadius = radius * (.3 + seeded(seed + tuft * 5) * .5);
-      const lift = Math.sqrt(Math.max(0, 1 - Math.pow(Math.min(1, tuftRadius / radius), 2))) * height;
+      const localAngle=tuftAngle+mound.rotation.y;
+      const lift=heightAt(Math.cos(localAngle)*tuftRadius,Math.sin(localAngle)*tuftRadius);
       const mtx = x + Math.cos(tuftAngle) * tuftRadius, mtz = z + Math.sin(tuftAngle) * tuftRadius;
-      if (!nearRoad(mtx, mtz, 3.2) && !groundAt.isInPaddy?.(mtx, mtz, 1.4)) {
-        meadowTufts.push([mtx, ground - .35 + lift, mtz]);
-      }
+      const y=mound.position.y+lift*mound.scale.y;
+      if(y>=groundAt(mtx,mtz))meadowTufts.push([mtx,y,mtz]);
     }
   };
 
@@ -1755,16 +1605,12 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
     const ground = groundAt(px, pz);
     if (ground < 1) return;
     const plotAngle = seeded(index * 13) * TAU;
-    for (let row = -1; row <= 1; row++) {
-      const ox = Math.cos(plotAngle) * row * 1.5, oz = Math.sin(plotAngle) * row * 1.5;
-      const bed = box(root, [3.6, .2, .9], [px + ox, ground + .15, pz + oz], mats.mudWall ?? mats.sand); bed.rotation.y = plotAngle;
-      const plant = new THREE.Mesh(new THREE.ConeGeometry(.17, .42, 4), mats.foliage);
-      plant.position.set(px + ox, ground + .4, pz + oz); root.add(plant);
-    }
-    for (let post = 0; post < 4; post++) {
-      const postAngle = plotAngle + post * 1.2;
-      const fx = px + Math.cos(postAngle) * 4.2, fz = pz + Math.sin(postAngle) * 4.2;
-      beam(root, [fx, ground, fz], [fx, ground + 1.05, fz], .06, mats.darkWood);
+    if(plantVegetableBeds(root,groundAt,mats.earth,px,pz,plotAngle)){
+      const cos=Math.cos(plotAngle),sin=Math.sin(plotAngle);
+      for(const u of [-1.77,1.77])for(const v of [-1.63,1.63]){
+        const fx=px+cos*u+sin*v,fz=pz-sin*u+cos*v,y=groundAt(fx,fz);
+        beam(root,[fx,y-.06,fz],[fx,y+.48,fz],.034,mats.darkWood);
+      }
     }
     buildHaystack(px + Math.cos(plotAngle + 1.2) * 6.5, pz + Math.sin(plotAngle + 1.2) * 6.5);
     if (index % 4 === 0) buildDryingYard(px + Math.cos(plotAngle + 2.6) * 19, pz + Math.sin(plotAngle + 2.6) * 19, plotAngle);
@@ -1805,5 +1651,5 @@ export function createScrollSettlements({ root, mats, boatMaterials, groundAt, c
     ...scrollWaterfalls.map(w => w.mesh ?? w.group).filter(Boolean),
     ...ferryRoutes.map(r => r.boat),
   ];
-  return { stats, placedSites, occupied, willows: placedWillows, animated, update };
+  return { stats, placedSites, occupied, fishing, piers, galleries, ferryRoutes, roadTravelers, outerLanes, willows: placedWillows, animated, update };
 }

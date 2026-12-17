@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "humans": {
+    "song-copyist": {
+      "kind": "skinned",
+      "targetHeight": 1.735,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "clothUVRect": [
+        0.5,
+        0,
+        1,
+        0.5
+      ],
+      "rigOnly": false,
+      "walkSource": "CMU 07_01",
+      "strideMeters": 1.31172,
+      "tris": 34474,
+      "lod1Tris": 2476,
+      "bones": 20,
+      "sizeKB": 695.8,
+      "lod1SizeKB": 183.0,
+      "url": "./assets/humans/palace/song-copyist.glb",
+      "lod1Url": "./assets/humans/palace/song-copyist-lod1.glb",
+      "tailoring": "courtyard"
+    },
+    "song-reader": {
+      "kind": "skinned",
+      "targetHeight": 1.763,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "clothUVRect": [
+        0.5,
+        0,
+        1,
+        0.5
+      ],
+      "rigOnly": false,
+      "walkSource": "CMU 07_01",
+      "strideMeters": 1.33289,
+      "tris": 34474,
+      "lod1Tris": 2469,
+      "bones": 20,
+      "sizeKB": 688.4,
+      "lod1SizeKB": 182.9,
+      "url": "./assets/humans/palace/song-reader.glb",
+      "lod1Url": "./assets/humans/palace/song-reader-lod1.glb",
+      "tailoring": "courtyard"
+    },
+    "song-registrar": {
+      "kind": "skinned",
+      "targetHeight": 1.782,
+      "walkClip": "Walk",
+      "idleClip": "Idle",
+      "clothUVRect": [
+        0.5,
+        0,
+        1,
+        0.5
+      ],
+      "rigOnly": true,
+      "walkSource": "CMU 07_01",
+      "strideMeters": 1.34726,
+      "tris": 34666,
+      "lod1Tris": 2604,
+      "bones": 20,
+      "sizeKB": 659.3,
+      "lod1SizeKB": 190.4,
+      "url": "./assets/humans/palace/song-registrar.glb",
+      "lod1Url": "./assets/humans/palace/song-registrar-lod1.glb",
+      "tailoring": "courtyard"
+    }
+  }
+}

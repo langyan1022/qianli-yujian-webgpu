@@ -4,12 +4,12 @@ import {
   If,
   Loop,
   float,
-  int,
   vec2,
   vec3,
   vec4,
   uniform,
   materialReference,
+  materialColor,
   attribute,
   varying,
   uv,
@@ -31,10 +31,8 @@ import {
   fract,
   clamp,
   mix,
-  step,
   smoothstep,
   select,
-  sign,
   dot,
   length,
   normalize,
@@ -43,7 +41,6 @@ import {
   tslNoise2,
   tslFbm2,
   tslNoise3,
-  tslEuclidMod,
   createInstancedParticleSprite,
 } from './material-base.js';
 
@@ -687,212 +684,29 @@ export function createGoldenMistRibbonTSLMaterial({
 // 4. Nine-Heaven Taiji-Bagua Teleport Formations (`teleport-formations.js`)
 // ----------------------------------------------------------------------------
 
-const sdPolarBarTSL = (r, dAng, rCenter, halfThick, angStart, angEnd) => {
-  const midA = float(angStart).add(angEnd).mul(0.5);
-  const halfSpanA = float(angEnd).sub(angStart).mul(0.5);
-  const dx = abs(dAng.sub(midA)).sub(halfSpanA).mul(rCenter);
-  const dy = abs(r.sub(rCenter)).sub(halfThick);
-  const q = max(vec2(dx, dy), vec2(0.0));
-  return length(q).add(min(max(dx, dy), 0.0)).sub(0.0032);
-};
-
-const trigramBitTSL = (sector, barIdx) => {
-  const s = tslEuclidMod(sector, float(8.0));
-  const mask = select(
-    s.lessThan(0.5), float(7.0),
-    select(
-      s.lessThan(1.5), float(6.0),
-      select(
-        s.lessThan(2.5), float(2.0),
-        select(
-          s.lessThan(3.5), float(4.0),
-          select(
-            s.lessThan(4.5), float(0.0),
-            select(
-              s.lessThan(5.5), float(1.0),
-              select(s.lessThan(6.5), float(5.0), float(3.0)),
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
-  if (barIdx === 0) return tslEuclidMod(mask, float(2.0));
-  if (barIdx === 1) return tslEuclidMod(floor(mask.div(2.0)), float(2.0));
-  return tslEuclidMod(floor(mask.div(4.0)), float(2.0));
-};
-
-export function createTaijiBaguaPortalTSLMaterial() {
-  const uTime = materialReference('_uTime', 'float');
-  const uSpin = materialReference('_uSpin', 'float');
-  const uResonance = materialReference('_uResonance', 'float');
-
-  const PI = float(3.14159265359);
-  const TAU = float(6.28318530718);
-
-  const rgbaNode = Fn(() => {
-    const p = uv().mul(2.0).sub(1.0);
-    const r = length(p);
-    r.greaterThanEqual(0.992).discard();
-    const ang = atan(p.y, p.x);
-
-    const ivoryCore = vec3(1.08, 1.04, 0.92);
-    const champagne = vec3(1.04, 0.87, 0.50);
-    const warmAmber = vec3(0.95, 0.66, 0.24);
-    const smokyYin = vec3(0.18, 0.13, 0.07);
-
-    const hotCore = float(0.0).toVar();
-    const tightBloom = float(0.0).toVar();
-    const wideBloom = float(0.0).toVar();
-    const yangFill = float(0.0).toVar();
-    const yinVeil = float(0.0).toVar();
-
-    // 1) Central spinning Yin-Yang Taiji Disc
-    const rTaiji = float(0.288);
-    If(r.lessThan(rTaiji.add(0.05)), () => {
-      const aT = ang.sub(uSpin.mul(0.28)).sub(0.32);
-      const pt = vec2(cos(aT), sin(aT)).mul(r.div(rTaiji));
-      const nr = length(pt);
-      If(nr.lessThanEqual(1.02), () => {
-        const dTop = length(pt.sub(vec2(0.0, 0.5)));
-        const dBot = length(pt.sub(vec2(0.0, -0.5)));
-        const inYang = select(dTop.lessThan(0.5), float(1.0), select(dBot.lessThan(0.5), float(0.0), select(pt.x.greaterThanEqual(0.0), float(1.0), float(0.0))));
-
-        const distUpperArc = select(pt.x.lessThanEqual(0.0), abs(dTop.sub(0.5)), min(length(pt.sub(vec2(0.0, 1.0))), nr));
-        const distLowerArc = select(pt.x.greaterThanEqual(0.0), abs(dBot.sub(0.5)), min(length(pt.sub(vec2(0.0, -1.0))), nr));
-        const dSCurve = min(distUpperArc, distLowerArc);
-
-        const signedS = select(inYang.greaterThan(0.5), dSCurve, dSCurve.negate());
-        const yangMask = smoothstep(-0.018, 0.018, signedS);
-        const insideDisk = float(1.0).sub(smoothstep(0.985, 1.015, nr));
-
-        const inYinEye = float(1.0).sub(smoothstep(0.130, 0.170, dTop));
-        const yinEyeRim = exp(abs(dTop.sub(0.150)).mul(-26.0)).mul(0.48);
-
-        const dYangRing = abs(dBot.sub(0.136)).sub(0.028);
-        const yangRingCore = float(1.0).sub(smoothstep(-0.005, 0.016, dYangRing)).mul(insideDisk);
-        const yangRingHalo = exp(max(dYangRing, 0.0).mul(-16.0)).mul(0.85).mul(insideDisk);
-
-        const silk = float(0.90).add(sin(nr.mul(14.0).sub(aT.mul(2.0)).add(uTime.mul(1.2))).mul(0.10));
-        yangFill.assign(yangMask.mul(float(1.0).sub(inYinEye)).mul(insideDisk).mul(silk));
-        yinVeil.assign(float(1.0).sub(yangMask).mul(insideDisk).mul(smoothstep(0.06, 0.24, dBot)));
-
-        const sGlow = exp(dSCurve.mul(-22.0)).mul(0.36).mul(insideDisk);
-        hotCore.assign(max(hotCore, yangRingCore.mul(0.98)));
-        tightBloom.addAssign(yangRingHalo.add(yinEyeRim.mul(insideDisk)).add(sGlow));
-        wideBloom.addAssign(yangFill.mul(0.24).add(yangRingHalo.mul(0.35)));
-      });
-    });
-
-    // 2) Inner twin containment rings
-    const addRing = (rc, w, str, coreMul, tightMul, wideMul) => {
-      const dR = max(abs(r.sub(rc)).sub(w), 0.0);
-      const c = float(1.0).sub(smoothstep(0.0, 0.0032, abs(r.sub(rc)).sub(w))).mul(coreMul).mul(str);
-      hotCore.assign(max(hotCore, c));
-      tightBloom.addAssign(exp(dR.mul(-92.0)).mul(tightMul).mul(str));
-      wideBloom.addAssign(exp(dR.mul(-23.0)).mul(wideMul).mul(str));
-    };
-    addRing(0.292, 0.0028, 1.0, 0.94, 0.52, 0.12);
-    addRing(0.316, 0.0020, 1.0, 0.78, 0.36, 0.12);
-
-    // 3) 8 Rotating Bagua Trigrams
-    If(r.greaterThanEqual(0.320).and(r.lessThanEqual(0.535)), () => {
-      const aB = ang.add(uSpin.mul(0.16));
-      const wrapped = tslEuclidMod(aB.add(PI.div(8.0)), TAU);
-      const sector = floor(wrapped.div(TAU.div(8.0)));
-      const dAng = tslEuclidMod(wrapped, TAU.div(8.0)).sub(PI.div(8.0));
-
-      const minDBar = float(10.0).toVar();
-      for (let b = 0; b < 3; b++) {
-        const rBar = 0.370 + b * 0.052;
-        const isYang = trigramBitTSL(sector, b);
-        const dFull = sdPolarBarTSL(r, dAng, rBar, 0.0145, -0.232, 0.232);
-        const dLeft = sdPolarBarTSL(r, dAng, rBar, 0.0145, -0.232, -0.042);
-        const dRight = sdPolarBarTSL(r, dAng, rBar, 0.0145, 0.042, 0.232);
-        const dB = select(isYang.greaterThan(0.5), dFull, min(dLeft, dRight));
-        minDBar.assign(min(minDBar, dB));
-      }
-      const barCore = float(1.0).sub(smoothstep(-0.0012, 0.0032, minDBar));
-      const dPos = max(minDBar, 0.0);
-      hotCore.assign(max(hotCore, barCore));
-      tightBloom.addAssign(exp(dPos.mul(-82.0)).mul(0.82));
-      wideBloom.addAssign(exp(dPos.mul(-22.0)).mul(0.34));
-    });
-
-    // 4) Outer seal-glyph containment rings
-    addRing(0.538, 0.0028, 0.95, 1.0, 0.55, 0.16);
-    addRing(0.634, 0.0028, 0.95, 1.0, 0.55, 0.16);
-    addRing(0.652, 0.0014, 0.52, 1.0, 0.55, 0.16);
-
-    // 5) 28 Counter-spinning Ancient Daoist Seal Glyphs
-    If(r.greaterThanEqual(0.542).and(r.lessThanEqual(0.630)), () => {
-      const aS = ang.sub(uSpin.mul(0.10));
-      const cellSpan = TAU.div(28.0);
-      const wS = tslEuclidMod(aS, TAU);
-      const cellId = floor(wS.div(cellSpan));
-      const uLocal = tslEuclidMod(wS, cellSpan).div(cellSpan).mul(2.0).sub(1.0);
-      const vLocal = r.sub(0.546).div(0.080).mul(2.0).sub(1.0);
-      const a = abs(vec2(uLocal, vLocal));
-
-      const h1 = fract(sin(cellId.mul(19.37).add(1.7)).mul(43758.5453));
-      const h2 = fract(sin(cellId.mul(47.13).add(5.1)).mul(24634.6345));
-      const dFrameBase = min(abs(a.x.sub(0.68)), abs(a.y.sub(0.66)));
-      const gapTest = select(vLocal.greaterThan(0.0), abs(uLocal), abs(vLocal)).lessThan(0.16);
-      const dFrame = select(gapTest.and(h1.greaterThan(0.35)), float(0.25), dFrameBase);
-      const dStem = max(abs(uLocal.sub(select(h1.greaterThan(0.5), float(0.0), sign(h2.sub(0.5)).mul(0.22)))), a.y.sub(0.56));
-      const yBar1 = select(h1.greaterThan(0.5), float(0.24), float(-0.24));
-      const dBar1 = max(a.x.sub(0.52), abs(vLocal.sub(yBar1)));
-      const dBar2 = max(abs(uLocal.add(sign(h1.sub(0.5)).mul(0.20))).sub(0.34), abs(vLocal));
-      const dInnerHook = max(abs(a.x.sub(0.34)), abs(a.y.sub(0.32)));
-      const dRaw = min(min(dFrame, dStem), min(dBar1, select(h2.greaterThan(0.42), dInnerHook, dBar2))).sub(0.068);
-      const dGlyph = select(a.x.greaterThan(0.80).or(a.y.greaterThan(0.80)), float(1.0), dRaw);
-
-      const glyphCore = float(1.0).sub(smoothstep(-0.02, 0.05, dGlyph));
-      const glyphGlow = exp(max(dGlyph, 0.0).mul(-5.2)).mul(0.55);
-      hotCore.assign(max(hotCore, glyphCore.mul(0.90)));
-      tightBloom.addAssign(glyphGlow.mul(0.68).add(smoothstep(0.90, 0.98, abs(uLocal)).mul(0.22)));
-      wideBloom.addAssign(glyphGlow.mul(0.18));
-    });
-
-    // 6) Swirling Outer Golden Qi Vortex Silk
-    const logR = log(max(r, 0.08));
-    const swirlSpin = uTime.mul(float(0.58).add(uResonance.mul(0.45)));
-    const nA = tslFbm2(vec2(ang.mul(2.0).sub(logR.mul(3.6)).sub(swirlSpin), r.mul(3.8).sub(uTime.mul(0.24))));
-    const nB = tslFbm2(vec2(ang.mul(3.0).sub(logR.mul(4.4)).sub(swirlSpin.mul(0.78)).add(2.1), r.mul(5.2).add(uTime.mul(0.18))));
-    const armWaveA = sin(ang.mul(3.0).sub(logR.mul(6.8)).sub(swirlSpin.mul(1.35)).add(nA.mul(2.6))).mul(0.5).add(0.5);
-    const armWaveB = sin(ang.mul(2.0).sub(logR.mul(5.2)).sub(swirlSpin.mul(0.95)).add(nB.mul(2.8)).add(1.7)).mul(0.5).add(0.5);
-    const windSilk = pow(armWaveA, 3.2).mul(nA).mul(0.82).add(pow(armWaveB, 2.6).mul(nB).mul(0.64));
-    const outerVortexEnv = smoothstep(0.32, 0.60, r).mul(float(1.0).sub(smoothstep(0.68, 0.990, r)));
-    const mistRibbon = windSilk.mul(outerVortexEnv).mul(float(0.88).add(uResonance.mul(0.30)));
-
-    const ambArg = r.sub(0.52).div(0.26);
-    const discAmbientGlow = exp(ambArg.mul(ambArg).negate()).mul(0.24).add(float(1.0).sub(smoothstep(0.0, 0.72, r)).mul(0.09));
-    const boost = float(1.0).add(uResonance.mul(0.22));
-    const glowStrength = clamp(tightBloom.mul(0.72).add(wideBloom.mul(0.64)).add(discAmbientGlow).add(mistRibbon.mul(0.72)).mul(boost), 0.0, 1.35);
-
-    const c0 = mix(warmAmber, champagne, clamp(tightBloom.mul(0.78).add(yangFill.mul(0.72)).add(mistRibbon.mul(0.55)), 0.0, 1.0));
-    const c1 = mix(c0, ivoryCore, clamp(hotCore.mul(0.96).add(yangFill.mul(0.58)).add(pow(tightBloom, 2.2).mul(0.35)), 0.0, 1.0));
-    const col = mix(c1, smokyYin.add(warmAmber.mul(0.32)), yinVeil.mul(0.36).mul(float(1.0).sub(clamp(hotCore.add(tightBloom), 0.0, 1.0))));
-
-    const alphaGlyph = clamp(hotCore.mul(0.97).add(yangFill.mul(0.80)).add(glowStrength.mul(0.78)).add(yinVeil.mul(0.14)), 0.0, 0.98);
-    const finalAlpha = alphaGlyph.mul(float(1.0).sub(smoothstep(0.84, 0.992, r)));
-    finalAlpha.lessThan(0.004).discard();
-    return vec4(col, finalAlpha);
-  })();
-
+// The same engraved rim carries the two travelling glints. The colour
+// node includes the atlas alpha, so even a bright pulse leaves the centre
+// open. MeshBasicNodeMaterial multiplies it by the local reveal opacity.
+export function createTaijiBaguaPortalTSLMaterial(map = null) {
   const mat = new THREE.MeshBasicNodeMaterial({
-    transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    toneMapped: false,
-    fog: false,
+    map, transparent: true, opacity: .61, depthWrite: false,
+    side: THREE.DoubleSide, forceSinglePass: true, toneMapped: false, fog: false,
   });
-  mat._uTime = 0.0;
-  mat._uSpin = 0.0;
-  mat._uResonance = 0.0;
-  mat.customProgramCacheKey = () => 'song-taiji-bagua-portal-v1';
-  mat.colorNode = rgbaNode.rgb;
-  mat.opacityNode = rgbaNode.a;
+  mat._uTime = 0;
+  mat._uSpin = 0;
+  mat._uResonance = 0;
+  const time = materialReference('_uTime', 'float');
+  const spin = materialReference('_uSpin', 'float');
+  const strength = materialReference('_uResonance', 'float');
+  const p = uv().mul(2).sub(1);
+  const theta = spin.mul(.7).add(sin(time.mul(.62)).mul(.25));
+  const sweep = dot(p, vec2(cos(theta), sin(theta)));
+  const sun = smoothstep(.54, .87, sweep);
+  const moon = smoothstep(.54, .87, sweep.negate());
+  const glint = vec3(.57, .29, .065).mul(sun).add(vec3(.06, .32, .28).mul(moon));
+  const light = glint.mul(strength.mul(.65).add(.35));
+  mat.colorNode = vec4(materialColor.rgb.mul(light.mul(2).add(1)).add(light.mul(.18)), materialColor.a);
+  mat.customProgramCacheKey = () => 'song-jade-portal-v1';
   mat.uniforms = {
     uTime: _scalarRef(mat, '_uTime'),
     uSpin: _scalarRef(mat, '_uSpin'),
@@ -1011,7 +825,8 @@ export function createEtherealAstrolabeTSLMaterial(ritualUniforms) {
 
     const c0 = mix(vec3(0.95, 0.66, 0.20), vec3(1.00, 0.86, 0.48), clamp(haloGlow.mul(0.75), 0.0, 1.0));
     const col = mix(c0, vec3(1.06, 1.02, 0.92), clamp(hotCore.mul(0.92), 0.0, 1.0));
-    const alpha = clamp(hotCore.mul(0.82).add(haloGlow.mul(0.58)).mul(float(1.0).sub(smoothstep(0.88, 0.992, r))).mul(uIntensity), 0.0, 0.88);
+    const alpha = clamp(hotCore.mul(.52).add(haloGlow.mul(.28)).mul(float(1.0).sub(smoothstep(0.88, 0.992, r))).mul(uIntensity), 0.0, .64)
+      .mul(mix(.28,1.0,smoothstep(.47,.66,r)));
     alpha.lessThan(0.004).discard();
     return vec4(col, alpha);
   })();
@@ -1030,9 +845,8 @@ export function createEtherealAstrolabeTSLMaterial(ritualUniforms) {
   return mat;
 }
 
-export function createEtherealLoongTSLMaterial(ritualUniforms, isEye = false) {
-  const { uTime, uIntensity } = ritualUniforms;
-
+// 龙首、四肢和鳞甲由 loong-stardust.js 的粒子构成，此处只保留穿行其间的金丝。
+export function createEtherealLoongTSLMaterial({uTime,uIntensity}, part = 'silk') {
   const mat = new THREE.MeshBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
@@ -1041,39 +855,18 @@ export function createEtherealLoongTSLMaterial(ritualUniforms, isEye = false) {
     blending: THREE.AdditiveBlending,
     fog: false,
   });
-
-  if (isEye) {
-    mat.colorNode = vec3(1.1, 1.05, 0.94);
-    mat.opacityNode = clamp(uIntensity.mul(0.95), 0.0, 0.95);
-  } else {
-    const rgbaNode = Fn(() => {
-      const vUv = uv();
-      const ndv = abs(dot(normalize(normalView), normalize(positionView.negate())));
-      const fresnel = pow(float(1.0).sub(ndv), 1.75);
-      const innerMist = float(0.14).add(ndv.mul(0.18));
-
-      const scUv = vec2(vUv.y.mul(28.0), vUv.x.mul(6.0));
-      const row = floor(scUv.x);
-      const cell = fract(vec2(scUv.x, scUv.y.add(tslEuclidMod(row, float(2.0)).mul(0.5)))).sub(0.5);
-      const cellR = length(cell.mul(vec2(1.15, 0.92)));
-      const scaleArc = float(1.0).sub(smoothstep(0.34, 0.46, cellR)).mul(smoothstep(0.18, 0.42, cellR));
-
-      const qiWave = float(0.62).add(sin(vUv.y.mul(14.0).sub(uTime.mul(7.2))).mul(0.38));
-      const mistFlow = tslNoise2(vec2(vUv.y.mul(9.0).sub(uTime.mul(2.4)), vUv.x.mul(4.0).add(uTime.mul(0.8))));
-      const tailDissolve = float(1.0).sub(smoothstep(0.84, 1.0, vUv.y));
-
-      const luminance = innerMist.mul(float(0.7).add(mistFlow.mul(0.5))).add(fresnel.mul(0.86)).add(scaleArc.mul(0.24).mul(qiWave)).mul(tailDissolve);
-      const c0 = mix(vec3(0.96, 0.68, 0.20), vec3(1.00, 0.87, 0.52), clamp(qiWave.mul(0.65).add(mistFlow.mul(0.35)), 0.0, 1.0));
-      const col = mix(c0, vec3(1.06, 1.02, 0.90), clamp(fresnel.mul(0.82).add(scaleArc.mul(0.30)), 0.0, 1.0));
-      const alpha = clamp(luminance.mul(uIntensity).mul(0.78), 0.0, 0.82);
-      alpha.lessThan(0.004).discard();
-      return vec4(col, alpha);
-    })();
-    mat.colorNode = rgbaNode.rgb;
-    mat.opacityNode = rgbaNode.a;
-  }
-
+  mat.forceSinglePass = true;
   mat.uniforms = { uTime, uIntensity };
+  if (part === true) {
+    mat.colorNode = vec3(1.18, .91, .36);
+    mat.opacityNode = clamp(uIntensity, 0, 1);
+    return mat;
+  }
+  const st = uv();
+  const glint = sin(st.x.mul(12).add(st.y.mul(147)).sub(uTime.mul(5.6))).mul(.5).add(.5);
+  const taper = smoothstep(0,.08,st.x).mul(float(1).sub(smoothstep(.57,1,st.x)));
+  mat.colorNode = vec3(1,.44,.056).add(vec3(.09,.31,.24).mul(glint));
+  mat.opacityNode = clamp(taper.mul(glint.mul(.47).add(.17)).mul(uIntensity),0,.73);
   return mat;
 }
 

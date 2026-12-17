@@ -35,6 +35,13 @@ test('低空悬停水面时生成同心镇水涟漪且不误触发高速破浪�
   assert.equal(effects.rippleMode.getX(0), 0, '悬停涟漪应为 360° 同心环模式 (mode=0)');
   assert.equal(effects.sprayWings.visible, false, '静止悬停不应拉出高速破浪水幕');
   assert.equal(effects.waterWake.visible, false, '静止悬停不应拉出长条 V 字尾迹');
+  for(let i=25;i<245;i++){
+    effects.update(.04,i*.04,{player});
+    assert.equal(effects.mist.visible, false, '静水上方悬停不产生悬浮的白色水雾');
+    const alphas=effects.rippleOpacity.array;
+    assert.ok(alphas.reduce((a,b)=>a+b,0)<.21,'悬停波峰叠加后过曝');
+    assert.ok(alphas.filter(x=>x>.001).length<=4);
+  }
 });
 
 test('低空冲刺掠水 (96~130m/s) 保持连续 V 字尾迹、立体双翼水幕与飞沫且不丢段', () => {

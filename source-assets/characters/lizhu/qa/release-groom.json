@@ -1,0 +1,161 @@
+{
+  "ok": true,
+  "pass": true,
+  "errors": [],
+  "warnings": [
+    "G_Porcelain: duplicate verts=866 loose verts=0",
+    "G_CloudLocks: ~100.0% UV overlap (ok only if mirrored/stacked on purpose; bakes break)",
+    "G_SilverThreads: ~100.0% UV overlap (ok only if mirrored/stacked on purpose; bakes break)",
+    "G_Silver: duplicate verts=2346 loose verts=0",
+    "G_Moonstone: duplicate verts=426 loose verts=0",
+    "hidden back-to-back faces: G_Silver<->G_Moonstone (14 pairs) - delete to save tris",
+    "asset lowest point z=130.9026 (not resting on ground plane z=0)"
+  ],
+  "ground_z": 130.9026,
+  "zfighting": [],
+  "floating": [],
+  "back_to_back": [
+    {
+      "where": "G_Silver<->G_Moonstone",
+      "tri_pairs": 14
+    }
+  ],
+  "enclosed": [],
+  "objects": {
+    "G_Porcelain": {
+      "verts": 18739,
+      "faces": 35580,
+      "tris": 35580,
+      "ngons": 0,
+      "boundary_edges": 2940,
+      "nonmanifold_edges": 0,
+      "wire_edges": 0,
+      "loose_verts": 0,
+      "degenerate_faces": 0,
+      "zero_length_edges": 0,
+      "inconsistent_normals_edges": 0,
+      "duplicate_verts": 866,
+      "islands": 5,
+      "inside_out_islands": 0,
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "materials": 1,
+      "uv_maps": 1,
+      "uv_oob_pct": 0.0,
+      "uv_zero_area_faces": 0,
+      "uv_overlap_pct": 0.0,
+      "uv_coverage_pct": 73.5
+    },
+    "G_CloudLocks": {
+      "verts": 93954,
+      "faces": 89356,
+      "tris": 89356,
+      "ngons": 0,
+      "boundary_edges": 93954,
+      "nonmanifold_edges": 0,
+      "wire_edges": 0,
+      "loose_verts": 0,
+      "degenerate_faces": 0,
+      "zero_length_edges": 0,
+      "inconsistent_normals_edges": 0,
+      "duplicate_verts": 0,
+      "islands": 2299,
+      "inside_out_islands": 0,
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "materials": 1,
+      "uv_maps": 1,
+      "uv_oob_pct": 0.0,
+      "uv_zero_area_faces": 0,
+      "uv_overlap_pct": 100.0,
+      "uv_coverage_pct": 80.4
+    },
+    "G_SilverThreads": {
+      "verts": 65696,
+      "faces": 61566,
+      "tris": 61566,
+      "ngons": 0,
+      "boundary_edges": 65696,
+      "nonmanifold_edges": 0,
+      "wire_edges": 0,
+      "loose_verts": 0,
+      "degenerate_faces": 0,
+      "zero_length_edges": 0,
+      "inconsistent_normals_edges": 0,
+      "duplicate_verts": 0,
+      "islands": 2065,
+      "inside_out_islands": 0,
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "materials": 1,
+      "uv_maps": 1,
+      "uv_oob_pct": 0.0,
+      "uv_zero_area_faces": 0,
+      "uv_overlap_pct": 100.0,
+      "uv_coverage_pct": 79.5
+    },
+    "G_Silver": {
+      "verts": 21256,
+      "faces": 36726,
+      "tris": 36726,
+      "ngons": 0,
+      "boundary_edges": 5580,
+      "nonmanifold_edges": 0,
+      "wire_edges": 0,
+      "loose_verts": 0,
+      "degenerate_faces": 0,
+      "zero_length_edges": 0,
+      "inconsistent_normals_edges": 0,
+      "duplicate_verts": 2346,
+      "islands": 103,
+      "inside_out_islands": 0,
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "materials": 1,
+      "uv_maps": 1,
+      "uv_oob_pct": 0.0,
+      "uv_zero_area_faces": 0,
+      "uv_overlap_pct": 0.0,
+      "uv_coverage_pct": 5.5
+    },
+    "G_Moonstone": {
+      "verts": 4828,
+      "faces": 8784,
+      "tris": 8784,
+      "ngons": 0,
+      "boundary_edges": 852,
+      "nonmanifold_edges": 0,
+      "wire_edges": 0,
+      "loose_verts": 0,
+      "degenerate_faces": 0,
+      "zero_length_edges": 0,
+      "inconsistent_normals_edges": 0,
+      "duplicate_verts": 426,
+      "islands": 10,
+      "inside_out_islands": 0,
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "materials": 1,
+      "uv_maps": 1,
+      "uv_oob_pct": 0.0,
+      "uv_zero_area_faces": 0,
+      "uv_overlap_pct": 0.0,
+      "uv_coverage_pct": 1.2
+    }
+  }
+}

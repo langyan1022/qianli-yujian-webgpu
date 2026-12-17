@@ -1,0 +1,7 @@
+# Texture tools (CPython 3.13). Blender uses its own Python.
+pillow==13.0.0
+ispc-texcomp==1.0.1
+numpy==2.5.5
+scipy==1.18.1
+skia-python==144.1
+zstandard==0.26.0

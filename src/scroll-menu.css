@@ -1,0 +1,376 @@
+/* 一方印、三个常驻动作。窄屏照样保留文字，操作区避开屏幕缺口。 */
+#interface {
+  --paper: #f7f4e9;
+  --seal: #983f2b;
+  --night-ink: #142d2b;
+  --hud-x: clamp(16px, 2.2vw, 42px);
+  --hud-y: clamp(16px, 2.8vh, 34px);
+  --hud-left: max(var(--hud-x), env(safe-area-inset-left));
+  --hud-right: max(var(--hud-x), env(safe-area-inset-right));
+  --hud-top: max(var(--hud-y), env(safe-area-inset-top));
+  --hud-base: max(var(--hud-y), env(safe-area-inset-bottom));
+}
+#interface .hud-header, #interface[data-tour] .hud-header {
+  top: var(--hud-top);
+  left: var(--hud-left);
+  right: var(--hud-right);
+  grid-template-columns: minmax(0,1fr) minmax(275px,26vw) minmax(0,1fr);
+  column-gap: 18px;
+  row-gap: 10px;
+  align-items: start;
+}
+#interface .hud-header::before { content:none; }
+.hud-header .location-panel {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr);
+  align-items: center;
+  gap: 4px 13px;
+  width: max-content;
+  max-width: 100%;
+  padding: 0;
+  color: #fffdf0;
+  text-shadow: 0 1px 3px #091e1e, 0 2px 13px #102724a6;
+}
+.hud-header .location-panel::before, #interface .flight-readout::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -32px -55px -26px -70px;
+  background: radial-gradient(ellipse closest-side, #091e1d8f 0%, #091e1d4f 56%, transparent);
+  filter: blur(9px);
+  pointer-events: none;
+}
+.hud-header .game-wordmark {
+  display: block;
+  grid-row: span 2;
+  padding: 4px 3px;
+  font: 17px/1 Brush, SimSun, serif;
+  letter-spacing: 0;
+  text-align: center;
+  border-radius: 3px 2px 4px 2px;
+  color: #fff1d3;
+  background: var(--seal);
+  border: 1px solid #fee5bb;
+  outline: 2px solid var(--seal);
+  box-shadow: 0 3px 9px #102a2133;
+  transform: rotate(-3deg);
+  text-shadow: none;
+  opacity: 1;
+}
+#interface .hud-header .location-name {
+  margin: 0;
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: inherit;
+  font: clamp(26px,2.05vw,37px)/1.1 Brush, SimSun, serif;
+  letter-spacing: .065em;
+}
+.hud-header .scroll-position {
+  display: flex; margin: 0; gap: 9px; color: #f8f4e0; font-size: 12px;
+  letter-spacing: .06em; white-space: nowrap; text-shadow: 0 1px 3px #082721;
+}
+.hud-header .scroll-percent { color: #ffe7ae; }
+
+.map-footer .location-description {
+  display: block; font-size: 12px; line-height: 1.6; margin: 3px 0;
+  max-width: none; color: #435e4c;
+}
+.folio-journey {
+  margin-top: 26px; display: flex; align-items: baseline; flex-wrap: wrap;
+  gap: 10px 30px; border-top: 1px solid var(--edge); padding-top: 10px;
+}
+.folio-journey :is(.seek-progress,.cultivation) { letter-spacing: .02em; color: #77552c; }
+.folio-journey .cultivation { flex-wrap: wrap; }
+#interface .top-controls, #interface .neighbour-actions {
+  display: flex;
+  align-items: stretch;
+  justify-self: end;
+  flex-wrap: nowrap;
+  gap: 0;
+  padding: 0 3px;
+  color: #fff9e9;
+  background: rgb(13 38 36 / 78%);
+  border: 1px solid #f9e5af66;
+  border-radius: 5px;
+  box-shadow: 0 3px 16px #0a1e2429;
+  backdrop-filter: blur(7px);
+  max-width: none;
+}
+#interface .top-controls { grid-area: 1/3; }
+#interface :is(.top-controls,.neighbour-actions) button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  margin: 0;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 4px clamp(11px,1.12vw,20px);
+  gap: 7px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+  font: 15px/1.2 'Microsoft YaHei','PingFang SC',sans-serif;
+  letter-spacing: .055em;
+  white-space: nowrap;
+  box-shadow: none;
+  text-shadow: none;
+  transition: background-color .16s ease;
+}
+#interface .top-controls button span { color: inherit; }
+#interface :is(.top-controls,.neighbour-actions) button+button::before {
+  content: ""; position: absolute; left: 0; width: 1px; top: 30%; bottom: 30%; background: #e4cb9254;
+}
+#interface :is(.top-controls,.neighbour-actions) :is(button:hover,[aria-expanded="true"]) {
+  background: #b8e9d628; color: #fff4c6;
+}
+#interface :is(.top-controls,.neighbour-actions) button:focus-visible {
+  outline-color: #ffdda0; outline-offset: -3px;
+}
+.scroll-icon { width: 20px; height: 20px; color: #eed29a; }
+.walk-mode-button[aria-pressed="true"] .scroll-icon:first-child,
+.walk-mode-button[aria-pressed="false"] .scroll-icon:nth-child(2) { display: none; }
+#interface .neighbour-actions {
+  position: absolute; left: 50%; transform: translateX(-50%); bottom: max(13vh,82px);
+}
+#interface .neighbour-actions kbd, #interface .controls-note kbd {
+  border-color: #ead8ad69; background: transparent; color: #ffdfa3;
+}
+#interface .fps-badge {
+  position: absolute; right: 0; top: 53px; margin: 0;
+  background: #142d2bc7; color: #fbf6e6; border-radius: 2px; font-variant-numeric: tabular-nums;
+}
+body:not(.show-performance) #song-webgpu-badge { display:none !important; }
+#interface .challenge-hud {
+  grid-area: 1/2; display: grid; align-items: baseline;
+  grid-template-columns: minmax(0,1fr) auto; gap: 5px 10px;
+  color: #fff9e9; background: linear-gradient(90deg, transparent,#0b2524b3 12% 88%, transparent);
+  text-shadow: 0 1px 3px #0b2623; padding: 6px 22px 10px;
+}
+#interface .challenge-heading { grid-area: 1/1/2/-1; font-size: 12px; }
+#interface .challenge-title { grid-area: 2/1; margin: 0; font-size: 22px; line-height: 1.1; }
+#interface .challenge-metrics { grid-area: 2/2; margin: 0; color: inherit; gap: 10px; }
+#interface .challenge-metrics strong { font-size: 15px; color: #f7dca1; }
+#interface .challenge-combo.is-active { color: #f7dca1; }
+#interface .challenge-stages { grid-area: 3/1/4/-1; margin: 0; }
+#interface .challenge-tip { display: none; }
+#interface .flight-readout {
+  color: #fff9e9; text-shadow: 0 1px 4px #051e23; left: var(--hud-left); bottom: calc(var(--hud-base) + 44px); gap: 6px;
+}
+#interface.hints-collapsed .flight-readout { bottom: var(--hud-base); }
+#interface .flight-readout::before { inset: -34px -62px -47px -86px; }
+#interface .height-value { opacity: 1; }
+#interface .energy-status { color: #f6eacb; font-size: 11px; }
+#interface .energy-track { background: #091e1e80; }
+#interface .sword-energy:not(.is-low,.is-boosting) i { background: #afe4ce; }
+#interface[data-tour="walk"] .flight-readout:has(.sword-energy[aria-valuenow="100"]),
+#interface[data-tour="walk"] .flight-motion { display: none; }
+#interface .controls-note {
+  min-height: 44px; padding: 6px 12px; gap: clamp(7px,1.7vw,24px);
+  color: #fff9e9; background: #142d2bc7;
+}
+#interface .controls-note button:hover { color:#ffdfa3; }
+#interface .camera-note { display: none; }
+#interface .flight-help {
+  left: var(--hud-left);
+  width: min(293px,100vw - 42px);
+  max-height: calc(100dvh - 265px);
+  background: #f7f4e9f5;
+  border-radius: 4px;
+  box-shadow: 0 3px 20px #05181926;
+}
+#interface .help-heading { font-size: 15px; letter-spacing: .06em; }
+#interface .help-heading button { font-size: 13px; color: #33584f; padding: 6px 0 6px 18px; }
+#interface .flight-help.first-steps { width: 219px; padding-block: 8px 14px; }
+#interface .first-steps .help-steps { margin: 6px 0 0; }
+#interface .first-steps :is(.help-steps li:not(.active),.help-energy,.help-camera,.help-footnote),
+#interface .touch-guide, #interface .ground-guide,
+#interface:is([data-tour="boat"],[data-tour="walk"]) .flight-help :is(.help-steps,.help-camera,.help-energy,.help-footnote),
+body.touch-mode #interface .flight-help :is(.help-steps,.help-energy,.help-camera,.help-footnote,.ground-guide),
+#interface:has(:is(.map-panel,.gallery-panel,.codex-panel):not([hidden])) .flight-help { display: none; }
+body.touch-mode #interface .flight-help .touch-guide,
+#interface:is([data-tour="boat"],[data-tour="walk"]) .ground-guide {
+  display: block; margin: 6px 0 0; line-height: 1.85; font-size: 14px;
+}
+body.touch-mode #interface .flight-help {
+  bottom: auto; top: 47%; left: 50%; transform: translate(-50%,-50%); max-height: calc(100dvh - 158px);
+}
+body.touch-mode #interface .help-heading button { min-height: 42px; min-width: 58px; }
+body.touch-mode #interface .flight-readout { bottom: auto; top: calc(var(--hud-top) + 60px); background: none; padding: 0; }
+body.touch-mode #interface .energy-status,
+.touch-controls:not([data-travel="flight"]) :is(.touch-boost-ring,.touch-boost-sub) { display: none; }
+.touch-controls:not([data-travel="flight"]) .touch-cam { right: calc(101 * var(--u)); bottom: calc(99 * var(--u)); }
+.touch-controls[data-travel="walk"] .touch-lift { bottom: calc(103 * var(--u)); }
+.touch-controls[data-travel="boat"] .touch-thrust { right: calc(12 * var(--u)); bottom: calc(103 * var(--u)); }
+body.touch-mode #interface:has(.flight-help.visible) :is(.neighbour-actions,.toast) { display: none; }
+/* A walking prompt stays put, even when a line of dialogue arrives.
+   On touch screens keep status text clear of both thumbs. */
+body:has(.lizhu-ask:not([hidden])) #interface[data-tour="walk"] .toast,
+#interface[data-tour="walk"]:has(.neighbour-actions:not([hidden])) .toast {
+  bottom: max(26dvh,166px);
+}
+body.touch-mode #interface[data-tour="walk"] .game-hud .toast {
+  top: calc(var(--hud-bottom,88px) + 14px); bottom: auto; height: fit-content;
+  padding: 8px 14px; font-size: 15px;
+}
+body.touch-mode .lizhu-ask { min-height: 46px; }
+body:has(#interface .flight-help.visible) .lizhu-ask { display: none; }
+body.touch-mode #interface .neighbour-actions { z-index: 2; }
+@media (max-width: 670px) and (orientation: portrait) {
+  body.touch-mode #interface .neighbour-actions,
+  body.touch-mode .lizhu-ask { bottom: max(31dvh,211px); }
+  body.touch-mode #interface .flight-help { top: 36%; }
+}
+@media (max-width: 580px) {
+  .touch-controls { --u: clamp(.68px, .236vw, .90px); }
+}
+@media (max-height: 460px) and (orientation: landscape) {
+  .touch-controls { --u: clamp(.67px, .218vh, .91px); }
+  body.touch-mode #interface .flight-help { top: 52%; width: min(310px,49vw); }
+}
+
+/* 歇剑。翻页时保留题头和签条的位置，长页只滚动书页。 */
+#rest-folio {
+  background: rgb(6 25 24 / 52%); backdrop-filter: blur(4px);
+  transition-duration: .16s;
+}
+.scroll-folio {
+  --edge: #1c4b4029;
+  display: flex;
+  flex-direction: column;
+  width: min(805px,calc(100vw - 2 * max(20px,env(safe-area-inset-left),env(safe-area-inset-right))));
+  height: min(552px, calc(100dvh - 2 * max(18px,env(safe-area-inset-top),env(safe-area-inset-bottom))));
+  color: #173e35;
+  background: var(--paper);
+  overflow: hidden;
+}
+.folio-head {
+  display: flex; align-items: center; gap: 19px; flex: 0 0 86px; padding: 0 30px;
+  background: linear-gradient(90deg,#f7f4e9 4%,#f7f4e9dc 28%,#f7f4e928 75%),url('/assets/painting-intro.webp') 33% 52% / auto 148%;
+  border-bottom: 1px solid var(--edge);
+}
+.folio-head h2 { flex-shrink: 0; font: 43px/1.1 Brush,SimSun,serif; letter-spacing: .09em; }
+.folio-head .pause-location { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.folio-head .menu-primary { min-height: 42px; }
+#rest-folio .menu-primary:focus-visible { outline-color: #f8e3ae; outline-offset: -4px; }
+.bookmarks { display: flex; padding: 0 24px; gap: 22px; border-bottom: 1px solid var(--edge); }
+#rest-folio .bookmarks button {
+  padding: 0 9px; min-height: 49px; position: relative; letter-spacing: .14em; background: none;
+  font: 600 16px/1.2 'Songti SC', SimSun, serif;
+}
+#rest-folio .bookmarks button:is([aria-selected="true"],:hover) { color: var(--seal); }
+.bookmarks [aria-selected="true"]::after {
+  content: ""; position: absolute; left: 6px; right: 6px; bottom: -1px; height: 3px; background: currentColor;
+}
+.folio-pages {
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  padding: 0 30px; scrollbar-width: thin; scrollbar-color: #8fa798 transparent;
+  /* The local fades travel with the list and cover the fixed shadow at
+     the beginning or end of a page. No extra prompt on short pages. */
+  background:
+    linear-gradient(var(--paper) 24%,transparent) top/100% 30px no-repeat local,
+    linear-gradient(transparent,var(--paper) 76%) bottom/100% 30px no-repeat local,
+    linear-gradient(#1c423320,transparent) top/100% 9px no-repeat scroll,
+    linear-gradient(transparent,#1c423320) bottom/100% 9px no-repeat scroll;
+}
+.folio-pages [role=tabpanel] { padding: 22px 0 14px; }
+.folio-spread { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 50px; }
+#leaf-visit .folio-spread { grid-template-columns: minmax(0,1.55fr) minmax(0,1fr); gap: 38px; }
+.folio-spread h3 { font: 25px/1.25 Brush,SimSun,serif; margin: 0 0 10px; letter-spacing: .05em; }
+#rest-folio :is(.menu-choice,.camera-setting,.weather-setting) {
+  position: static; display: flex; width: 100%; min-height: 42px; padding: 6px 2px;
+  border: none; border-bottom: 1px solid var(--edge); border-radius: 0;
+  background: none; color: #173e35; font-size: 14px; letter-spacing: .02em;
+  align-items: center; gap: 10px;
+}
+#rest-folio .menu-choice :is(small,span), .rest-weather {
+  margin-left: auto; font: 13px/1.45 'Microsoft YaHei','PingFang SC',sans-serif; color: #4a6d5c;
+}
+#rest-folio .menu-choice[aria-pressed="true"] { color: #175e49; }
+#rest-folio .menu-choice strong { font-weight: inherit; }
+#rest-folio .menu-choice:hover, #rest-folio .walk-stops button:hover { background: #dfe9df; color: #113d30; }
+#rest-folio .camera-setting input { min-width: 44px; cursor: pointer; }
+#rest-folio .camera-setting input[type="checkbox"] { min-width: 17px; }
+#rest-folio .camera-setting span { min-width: 30px; text-align: right; }
+#rest-folio :is(.quality-select,.weather-select) { min-height: 29px; font: inherit; cursor: pointer; }
+#rest-folio .walk-stops {
+  gap: 0; background: none; border: 0; margin: 0;
+  grid-template-columns: repeat(4,minmax(0,1fr));
+}
+#rest-folio .walk-stops button {
+  background: none; min-height: 51px; letter-spacing: .025em; border-bottom: 1px solid var(--edge);
+  color: #204c41; text-align: left; padding: 7px 2px; line-height: 1.5;
+}
+#rest-folio .walk-stops button[data-visit="lizhu"] { color: var(--seal); }
+.folio-note {
+  display: flex; align-items: center; gap: 6px; margin-top: 20px;
+  color: #476658; font-size: 13px; line-height: 1.8;
+}
+.folio-copy { max-width: 21em; line-height: 1.95; margin: 14px 0; color: #416454; }
+.folio-image {
+  height: clamp(64px,17vh,150px); margin: 0 0 15px;
+  background: url('/assets/painting-intro.webp') 46% center / auto 125%;
+}
+@media (max-width: 945px) {
+  #interface .hud-header, #interface[data-tour] .hud-header { grid-template-columns: minmax(0,1fr) auto; }
+  #interface .top-controls { grid-area: 1/2; }
+  #interface .challenge-hud { grid-area: 2/1/3/-1; width: min(100%,340px); justify-self: center; }
+  #interface .top-controls button { padding-inline: 11px; font-size: 14px; }
+  #interface .controls-note { font-size: 12px; }
+  #interface .controls-note span:nth-child(n+6) { display: none; }
+}
+@media (max-width: 740px) {
+  .folio-head { padding: 0 18px; gap: 10px; flex-basis: 68px; }
+  .folio-head h2 { font-size: 32px; }
+  .bookmarks { padding: 0 14px; gap: 15px; }
+  .folio-pages { padding: 0 18px; }
+  .folio-spread, #leaf-visit .folio-spread { gap: 24px; }
+  #rest-folio .walk-stops { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  #rest-folio .walk-stops button { min-height: 43px; }
+}
+@media (max-width: 630px) {
+  .folio-spread, #leaf-visit .folio-spread { grid-template-columns: minmax(0,1fr); }
+  .scroll-folio { width: min(450px,calc(100vw - 20px)); height: calc(100dvh - 28px); max-height: 680px; }
+  .folio-pages [role=tabpanel] { padding-top: 14px; }
+  .folio-head .pause-location { font-size: 13px; }
+  #rest-folio .bookmarks { justify-content: space-between; gap: 1px; }
+  #rest-folio .bookmarks button { min-height: 44px; font-size: 15px; }
+  .folio-note { flex-wrap: wrap; font-size: 12px; }
+  #interface .top-controls button { padding-inline: 8px; gap: 5px; }
+  #interface .top-controls .scroll-icon { width: 16px; height: 16px; }
+  #interface .hud-header, #interface[data-tour] .hud-header { column-gap: 8px; }
+  .hud-header .location-panel { gap: 5px 8px; }
+  .hud-header .game-wordmark { font-size: 14px; }
+  #interface .hud-header .location-name { font-size: 22px; }
+  .hud-header .scroll-position { font-size: 11px; letter-spacing: 0; }
+  .hud-header .scroll-percent { display: none; }
+  #interface .controls-note span:nth-child(n+3) { display: none; }
+}
+@media (max-width: 480px) {
+  #interface .top-controls .scroll-icon { display: none; }
+  #interface .top-controls button { padding-inline: 8px; min-height: 42px; }
+  #interface { --hud-x: 12px; --hud-y: 12px; }
+  .hud-header .scroll-position { overflow: hidden; }
+  .hud-header .scroll-section { overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-width: 370px) {
+  .hud-header .game-wordmark { display:none; }
+  .hud-header .location-panel { grid-template-columns: minmax(0,1fr); }
+  .folio-head { padding: 0 12px; }
+  .folio-pages { padding: 0 12px; }
+}
+@media (max-height: 555px) {
+  #interface { --hud-y: 10px; }
+  #rest-folio .folio-head { flex-basis: 55px; }
+  #rest-folio .folio-head h2 { font-size: 30px; }
+  #rest-folio .bookmarks button { min-height: 42px; }
+  .folio-pages [role=tabpanel] { padding-top: 13px; }
+  #interface .flight-help { bottom: 75px; max-height: calc(100dvh - 154px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #interface :is(.top-controls,.neighbour-actions) button { transition: none; }
+}

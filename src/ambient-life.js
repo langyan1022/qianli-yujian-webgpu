@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { uploadInstances } from './instance-upload.js';
 import { createBoatWakeTSLMaterial } from './tsl/vfx-world-node.js';
 import { createCraneGeometries } from './song-creatures.js';
 import { getGlobalWindState } from './wind-field.js';
@@ -30,7 +31,15 @@ function buildWaterBoxGrid(colliders, cellSize = 64) {
 }
 
 function waterRoute(boat, index, groundAt, colliders, waterBoxIndex = null) {
-  if (boat.userData.precomputedRoute) return boat.userData.precomputedRoute;
+  const preset=boat.userData.precomputedRoute;
+  if(preset){
+    let clear=true;
+    if(groundAt.nearFerry)for(let i=0;i<preset.length;i+=2){
+      const p=preset.curve.getPointAt(i/preset.length);
+      if(groundAt.nearFerry(p.x,p.z,3.874)){clear=false;break;}
+    }
+    if(clear)return preset;
+  }
   const origin = boat.userData.origin;
   const point = new THREE.Vector3();
   const isInland = Boolean(boat.userData.inlandWater);
@@ -38,6 +47,7 @@ function waterRoute(boat, index, groundAt, colliders, waterBoxIndex = null) {
   const colliderPad = isInland ? 3.2 : 5;
   const { grid: boxGrid, cellSize } = waterBoxIndex || buildWaterBoxGrid(colliders);
   const waterClear = (x, z) => {
+    if(groundAt.nearFishingWharf?.(x,z,colliderPad)||groundAt.nearFerry?.(x,z,colliderPad))return false;
     for (let side = 0; side < 9; side++) {
       const angle = side / 8 * TAU, radius = side === 8 ? 0 : bankClearance;
       if (groundAt(x + Math.cos(angle) * radius, z + Math.sin(angle) * radius) > -.08) return false;
@@ -107,7 +117,7 @@ function createWake(count) {
     }
   }
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3).setUsage(THREE.StreamDrawUsage));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geometry.setIndex(indices);
   const material = createBoatWakeTSLMaterial({ colorHex: [0.79, 0.87, 0.75], opacity: 0.38, freq: 58.0, speed: 2.8 });
@@ -168,7 +178,9 @@ function createFlocks(root) {
     for (let i = 0; i < definition.count; i++) {
       const bird = new THREE.Group(); bird.name = `ambient-bird-${index}-${i}`;
       bird.scale.setScalar(.92 + (i % 3) * .09); bird.userData = {flock: index, rank: i, wingAngle: 0};
-      root.add(bird); birds.push(bird); flock.birds.push(bird);
+      // Only the three instanced meshes draw. The simulation already
+      // composes the local body and wing transforms for visible birds.
+      birds.push(bird); flock.birds.push(bird);
     }
     return flock;
   });
@@ -178,17 +190,17 @@ function createFlocks(root) {
   const left = new THREE.InstancedMesh(craneGeoms.leftWing, material, birds.length);
   const right = new THREE.InstancedMesh(craneGeoms.rightWing, material, birds.length);
   for (const [name, object] of [['body', body], ['left-wing', left], ['right-wing', right]]) {
-    object.name = `flock-${name}`; object.frustumCulled = false; object.instanceMatrix.setUsage(THREE.DynamicDrawUsage); root.add(object);
+    object.name = `flock-${name}`; object.frustumCulled = false; object.instanceMatrix.setUsage(THREE.StreamDrawUsage); root.add(object);
   }
   return {flocks, birds, body, left, right};
 }
 
-export function createAmbientLife(parent, boats, groundAt, colliders) {
+export function createAmbientLife(parent, boats, groundAt, colliders, ferries=[]) {
   const root = new THREE.Group(); root.name = 'river-and-sky-life'; parent.add(root);
   const moving = [];
   const routes = [];
   const waterBoxIndex = buildWaterBoxGrid(colliders);
-  boats.filter(boat => boat.userData.speed > 0).forEach((boat, index) => {
+  boats.filter(boat => boat.userData.speed > 0 && !boat.userData.canalShuttle && !boat.userData.isGrandTreasureShip).forEach((boat, index) => {
     const route = waterRoute(boat, index, groundAt, colliders, waterBoxIndex);
     if (!route) {
       boat.userData.speed = 0;
@@ -200,19 +212,19 @@ export function createAmbientLife(parent, boats, groundAt, colliders) {
     moving.push(boat);
     routes.push(route);
   });
-  const wakes = createWake(moving.length); root.add(wakes);
+  const wakes = createWake(moving.length+ferries.length); root.add(wakes);
   const flockSystem = createFlocks(root);
   const point = new THREE.Vector3(), tangent = new THREE.Vector3(), ahead = new THREE.Vector3();
   const rotation = new THREE.Matrix4(), matrix = new THREE.Matrix4();
   const noopBoatMatrix = () => {};
   let elapsed = 0;
 
-  function render(viewer) {
+  function render(viewer,boatRange=720,dt=0) {
     const hasViewer = Boolean(viewer && Number.isFinite(viewer.x) && Number.isFinite(viewer.z));
     const vx = hasViewer ? viewer.x : 0;
     const vz = hasViewer ? viewer.z : 0;
-    const BOAT_CULL_R2 = 960 * 960;
-    const WAKE_CULL_R2 = 680 * 680;
+    const BOAT_CULL_R2 = boatRange * boatRange;
+    const WAKE_CULL_R2 = Math.min(680 * 680, BOAT_CULL_R2);
     const FLOCK_CULL_R2 = 880 * 880;
 
     const wind = getGlobalWindState();
@@ -223,72 +235,91 @@ export function createAmbientLife(parent, boats, groundAt, colliders) {
 
     for (const boat of boats) {
       if (boat.userData?.isGrandTreasureShip) continue;
+      const {route, hasSail, phase = 0} = boat.userData;
+      if (route) {
+        // Integrate the wind over this step only. Scaling the entire journey
+        // by today's gust used to teleport sails and leave their foam behind.
+        const speed = hasSail ? THREE.MathUtils.clamp(1 + (boat.userData.lastTailwind ?? 0) * wStr * .42, .75, 1.48) : 1;
+        const travel = dt ? (boat.userData.travel ?? 0) + route.speed * dt * speed : 0;
+        const progress = modulo(route.phase + travel / route.length);
+        boat.userData.travel = travel;
+        boat.userData.routeDistance = progress * route.length;
+        // A boat outside the radius can sail back in without the camera moving.
+        route.curve.getPointAt(progress, point);
+        boat.position.x = point.x;
+        boat.position.z = point.z;
+      }
       if (hasViewer) {
         const dx = boat.position.x - vx, dz = boat.position.z - vz;
         const inRange = (dx * dx + dz * dz) <= BOAT_CULL_R2;
-        if (boat.visible !== inRange) {
-          boat.visible = inRange;
-          if (!inRange) boat.updateMatrixWorld = noopBoatMatrix;
-          else if (boat.updateMatrixWorld === noopBoatMatrix) {
-            delete boat.updateMatrixWorld;
-            boat.updateMatrixWorld(true);
-          }
+        boat.visible = inRange;
+        if (!inRange) {
+          boat.updateMatrixWorld = noopBoatMatrix;
+          continue;
         }
-        if (!inRange) continue;
-      } else if (!boat.visible) {
+        if (boat.updateMatrixWorld === noopBoatMatrix) {
+          delete boat.updateMatrixWorld;
+          boat.updateMatrixWorld(true);
+        }
+      } else {
         boat.visible = true;
         if (boat.updateMatrixWorld === noopBoatMatrix) delete boat.updateMatrixWorld;
       }
-      const route = boat.userData.route, phase = boat.userData.phase ?? 0;
-      const hasSail = Boolean(boat.userData.hasSail);
       let crossWind = 0;
       if (route) {
-        const sailMul = hasSail ? THREE.MathUtils.clamp(1.0 + (boat.userData.lastTailwind ?? 0) * wStr * 0.42, 0.75, 1.48) : 1.0;
-        const progress = modulo(route.phase + elapsed * route.speed * sailMul / route.length);
-        route.curve.getPointAt(progress, point); route.curve.getTangentAt(progress, tangent);
+        route.curve.getTangentAt(boat.userData.routeDistance / route.length, tangent);
         boat.userData.lastTailwind = tangent.x * wind.dirX + tangent.z * wind.dirZ;
         crossWind = tangent.x * wind.dirZ - tangent.z * wind.dirX;
-        boat.position.copy(point); boat.rotation.y = Math.atan2(-tangent.x, -tangent.z);
-        const distance = progress * route.length, previous = boat.userData.routeDistance;
-        if (previous === undefined) {
-          boat.userData.routeDistance = distance;
-          boat.userData.travel = 0;
-        } else {
-          const delta = distance >= previous ? distance - previous : distance + route.length - previous;
-          boat.userData.travel = (boat.userData.travel ?? 0) + delta;
-          boat.userData.routeDistance = distance;
-        }
+        boat.rotation.y = Math.atan2(-tangent.x, -tangent.z);
       }
       const baseWaterY = boat.userData.baseWaterY ?? .25;
       const heel = hasSail ? crossWind * wStr * 0.14 : 0;
       boat.position.y = baseWaterY + Math.sin(elapsed * (1.4 + wStr * 1.4) + phase) * waveHeave;
       boat.rotation.x = Math.sin(elapsed * (1.1 + wStr * 1.2) + phase) * wavePitch;
       boat.rotation.z = heel + Math.sin(elapsed * (1.5 + wStr * 1.3) + phase) * waveRoll;
-      boat.userData.animate?.(elapsed, viewer);
+      if(!boat.userData.canalShuttle)boat.userData.animate?.(elapsed, viewer);
     }
     const positions = wakes.geometry.attributes.position;
-    let wakesDirty = false;
-    for (let index = 0; index < moving.length; index++) {
-      const boat = moving[index], route = routes[index];
+    // UVs and indices are identical for every pair of ribbons. Pack the
+    // visible pairs first and never submit an old trail from a distant boat.
+    let pairs = 0;
+    for (let index = 0; index < moving.length+ferries.length; index++) {
+      const ferry=ferries[index-moving.length];
+      const boat = ferry?.boat ?? moving[index], route = routes[index];
       if (hasViewer) {
         const dx = boat.position.x - vx, dz = boat.position.z - vz;
         if (dx * dx + dz * dz > WAKE_CULL_R2) continue;
       }
-      wakesDirty = true;
-      const progress = route.phase + elapsed * route.speed / route.length;
+      const slot = pairs++;
+      const progress = ferry ? 0 : boat.userData.routeDistance / route.length;
+      if (ferry) tangent.set(-Math.sin(boat.rotation.y),0,-Math.cos(boat.rotation.y));
       for (let sample = 0; sample <= WAKE_SEGMENTS; sample++) {
         const t = sample / WAKE_SEGMENTS, distance = 3.1 * boat.scale.x + t * 20;
-        const at = modulo(progress - distance / route.length);
-        route.curve.getPointAt(at, point); route.curve.getTangentAt(at, tangent);
-        const spread = boat.scale.x * .7 + t * 4.2, width = .2 + t * .48;
+        if(ferry){
+          // A wake cannot predate departure, run across the jetty or
+          // sweep across the bank as the boat turns on the spot.
+          point.copy(boat.position).addScaledVector(tangent,-Math.min(distance,ferry.covered+2.728));
+        }else{
+          const at = modulo(progress - distance / route.length);
+          route.curve.getPointAt(at, point);
+          route.curve.getTangentAt(at, tangent);
+        }
+        const spread = boat.scale.x * .7 + t * (ferry?2.325:4.2);
+        const width = (.2 + t * .48)*(ferry?ferry.wake*THREE.MathUtils.smoothstep(ferry.covered,distance-3,distance+1):1);
         for (let side = 0; side < 2; side++) for (let edge = 0; edge < 2; edge++) {
           const offset = (side === 0 ? -1 : 1) * (spread + (edge - .5) * width);
-          const vertex = ((index * 2 + side) * (WAKE_SEGMENTS + 1) + sample) * 2 + edge;
+          const vertex = ((slot * 2 + side) * (WAKE_SEGMENTS + 1) + sample) * 2 + edge;
           positions.setXYZ(vertex, point.x - tangent.z * offset, .005, point.z + tangent.x * offset);
         }
       }
     }
-    if (wakesDirty) positions.needsUpdate = true;
+    wakes.visible = pairs > 0;
+    wakes.geometry.setDrawRange(0, pairs * 2 * WAKE_SEGMENTS * 6);
+    if (pairs) {
+      positions.clearUpdateRanges();
+      positions.addUpdateRange(0, pairs * 4 * (WAKE_SEGMENTS + 1) * 3);
+      positions.needsUpdate = true;
+    }
     wakes.material.uniforms.time.value = elapsed;
 
     let activeBirds = 0;
@@ -327,14 +358,14 @@ export function createAmbientLife(parent, boats, groundAt, colliders) {
     for (const object of [flockSystem.body, flockSystem.left, flockSystem.right]) {
       object.count = activeBirds;
       object.visible = activeBirds > 0;
-      if (activeBirds > 0) object.instanceMatrix.needsUpdate = true;
+      if (activeBirds > 0) uploadInstances(object);
     }
   }
 
-  function update(dt, viewer) {
+  function update(dt, viewer, boatRange) {
     if (!Number.isFinite(dt) || dt < 0) throw new RangeError('Ambient animation dt must be finite and nonnegative.');
     if (dt === 0) return;
-    elapsed += dt; render(viewer);
+    elapsed += dt; render(viewer,boatRange,dt);
   }
   render(null);
   return {root, update, boats, birds: flockSystem.birds, routes, wakes, flocks: flockSystem.flocks};

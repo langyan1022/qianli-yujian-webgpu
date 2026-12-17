@@ -1,4 +1,6 @@
 import * as THREE from 'three/webgpu';
+import { uploadInstances } from './instance-upload.js';
+import { riverBamboo } from './world/river-bamboo.js';
 import { createVillagePlantWindTSLMaterial } from './tsl/terrain-foliage-node.js';
 import { createVillagerClothTSLMaterial } from './tsl/crowd-fauna-node.js';
 import { createChimneySmokeSprite } from './tsl/vfx-world-node.js';
@@ -8,12 +10,25 @@ import {
   loadRealSongHumanPack,
   createSongHumanPBRMaterial,
   createInstancedMorphDriver,
+  walkingCrowd,
   createHumanNearSkinnedLODPool,
   yieldMacro,
 } from './instanced-morph-pipeline.js';
 import { computeCitizenParametricDNA } from './song-character-parametric.js';
 import { precompileObjectAsync } from './tsl/webgpu-core.js';
 import { sampleWalkableArchitectureY } from './walkable-surfaces.js';
+import { createGroundShade } from './ground-shade.js';
+import { createVillageTalk } from './village-talk.js';
+import { homeErrands, walkVillagePath } from './world/home-errands.js';
+import { followFieldBanks } from './world/paddy-paths.js';
+import { paddyRounds, waitOnBank } from './world/rice-work.js';
+import { stiltResidents, wayfarers } from './world/stilt-residents.js';
+import { createMillers } from './world/yard-mill.js';
+import { actorContact } from './world/actor-contact.js';
+import { insideCollider } from './simulation.js';
+import { yardChores } from './world/yard-chores.js';
+import { reedBrooms, holdBroom } from './world/yard-broom.js';
+import { roadsideTea, teaStalls } from './world/tea-yard.js';
 
 const TAU=Math.PI*2;
 const tint=(geometry,color)=>{
@@ -58,13 +73,14 @@ function flowersGeometry(){
   const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));geometry.setIndex(indices);geometry.computeVertexNormals();return geometry;
 }
 function forestCrownGeometry(){
-  // 北宋青绿山水「攒针车轮松叶簇」高大古松冠盖（0 圆球/扁饼！7 组横斜松枝叶台 × 多簇放射状五顶点松针扇，疏朗透光、见枝见叶）
+  // 松冠的下层叶片向下垂，顶部的针扇向斜上方生长，远处保留侧面轮廓。
   const positions=[],colors=[],indices=[];
   const hubs=[
     [-.32,.62,.06,.24,0x1e4331,0x55875d],
     [.32,.74,-.07,.25,0x224a36,0x5e9164],
     [-.18,.88,.18,.22,0x1d402f,0x4f8058],
-    [.20,.98,-.14,.21,0x26503a,0x66996a],
+    [.22,.97,.18,.21,0x26503a,0x66996a],
+    [-.22,1.06,-.17,.19,0x1b4031,0x528c61],
     [.01,1.16,-.01,.26,0x29553e,0x6ea271],
   ];
   const subOffsets=[
@@ -79,18 +95,18 @@ function forestCrownGeometry(){
     cTip.setHex(brightHex);
     cMid.copy(cBase).lerp(cTip,.56);
     subOffsets.forEach(([ox,oy,oz,sc],sIdx)=>{
-      const cx=hx+ox*spread,cy=hy+oy,cz=hz+oz*spread;
-      const rFan=spread*.64*sc;
-      const fans=9;
+      const cx=hx+ox*spread,cy=hy+oy*2.2,cz=hz+oz*spread;
+      const rFan=spread*.89*sc;
+      const fans=7;
       for(let f=0;f<fans;f++){
         const a=(f/fans)*TAU+hIdx*.91+sIdx*1.37+(f%2)*.08;
-        const pitch=.18+(f%3)*.13+(sIdx===5?.18:0);
+        const pitch=(sIdx===0?.42:-.21)+(f%3)*.185;
         const ca=Math.cos(a),sa=Math.sin(a);
         const cp=Math.cos(pitch),sp=Math.sin(pitch);
         const dx=ca*cp,dy=sp,dz=sa*cp;
         const px=-sa,pz=ca;
         const len=rFan*(.84+((f*5+sIdx)%3)*.12);
-        const hw=len*.28;
+        const hw=len*.41;
         const start=positions.length/3;
         positions.push(
           cx,cy-.006,cz,
@@ -122,9 +138,35 @@ function forestCrownGeometry(){
     v.lerp(up,.46).normalize();
     nrm.setXYZ(i,v.x,v.y,v.z);
   }
-  const out=geometry.toNonIndexed();
-  geometry.dispose();
-  return out;
+  return geometry;
+}
+
+// Uneven leaf whorls form a low evergreen understory at the base of a pine.
+function copseGeometry(){
+  const positions=[], colors=[], indices=[];
+  const dark=new THREE.Color(0x183628),mid=new THREE.Color(0x41633c),sun=new THREE.Color(0x879653);
+  for(let ring=0;ring<4;ring++){
+    const theta=ring*2.39996, distance=ring===0?0:.32;
+    const ox=Math.cos(theta)*distance, oz=Math.sin(theta)*distance;
+    const y=[1,.68,.59,.78][ring],size=[.53,.44,.42,.33][ring];
+    const start=positions.length/3;
+    positions.push(ox,y,oz, ox*.55,-.15,oz*.55);
+    colors.push(sun.r,sun.g,sun.b,dark.r,dark.g,dark.b);
+    for(let j=0;j<10;j++){
+      const a=theta+j*TAU/10,r=size*(j%2?1:.71);
+      positions.push(ox+Math.sin(a)*r,y*(j%2?.43:.67),oz+Math.cos(a)*r);
+      const c=j%2?dark:mid;
+      colors.push(c.r,c.g,c.b);
+      const v=start+2+j,w=start+2+(j+1)%10;
+      indices.push(start,v,w,start+1,w,v);
+    }
+  }
+  const geometry=new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
 }
 function forestTrunkGeometry(){
   const trunk=new THREE.CylinderGeometry(.016,.052,1.22,7,10).translate(0,.57,0),position=trunk.attributes.position;
@@ -149,20 +191,11 @@ function forestTrunkGeometry(){
   }
   return joined(parts);
 }
-function bambooGeometry(){
-  const pieces=[tint(new THREE.CylinderGeometry(.018,.028,1,6).translate(0,.5,0),0x698154)];
-  const positions=[],indices=[];
-  for(let branch=0;branch<9;branch++){
-    const angle=branch*2.399963,y=.36+branch*.075,dx=Math.cos(angle),dz=Math.sin(angle),start=positions.length/3;
-    positions.push(0,y,0,dx*.31-dz*.025,y+.05,dz*.31+dx*.025,dx*.42,y-.015,dz*.42,dx*.31+dz*.025,y+.05,dz*.31-dx*.025);indices.push(start,start+1,start+2,start,start+2,start+3);
-  }
-  const leaves=new THREE.BufferGeometry();leaves.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));leaves.setIndex(indices);leaves.computeVertexNormals();leaves.setAttribute('uv',new THREE.Float32BufferAttribute(new Float32Array(positions.length/3*2),2));pieces.push(tint(leaves,0x4f784c));return joined(pieces);
-}
 function windMaterial(){
   return createVillagePlantWindTSLMaterial();
 }
 
-export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roads,surfaces,colliders}){
+export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roads,surfaces,colliders,hero=null,passing=null,gateRoutes=[],stableRoutes=[],teaPlots=[],villageLighting=null,clearing=null}){
   const root=new THREE.Group();root.name='living-villages-and-meadows';parent.add(root);
   const sampleSurface=(x,z)=>{
     const base=surfaceYAt?surfaceYAt(x,z):groundAt(x,z);
@@ -184,12 +217,12 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
   const bounds=buildings.map(building=>{
     const pts=building.courtyardFootprint?.length?[...building.footprint,...building.courtyardFootprint]:building.footprint;
     const b={minX:Math.min(...pts.map(p=>p[0])),maxX:Math.max(...pts.map(p=>p[0])),minZ:Math.min(...pts.map(p=>p[1])),maxZ:Math.max(...pts.map(p=>p[1]))};
-    insertGrid(buildingGrid,b,b.minX-1.5,b.maxX+1.5,b.minZ-1.5,b.maxZ+1.5);
+    insertGrid(buildingGrid,b,b.minX-2.5,b.maxX+2.5,b.minZ-2.5,b.maxZ+2.5);
     return b;
   });
   const buildingAt=(x,z,margin=.35)=>{
     if(groundAt.collisionGuard?.pointInObstacle(x,z,margin,'walker'))return true;
-    const list=margin<=1.5?buildingGrid.get(cellKey(Math.floor(x/GRID),Math.floor(z/GRID))):bounds;
+    const list=margin<=2.5?buildingGrid.get(cellKey(Math.floor(x/GRID),Math.floor(z/GRID))):bounds;
     return list?list.some(b=>x>b.minX-margin&&x<b.maxX+margin&&z>b.minZ-margin&&z<b.maxZ+margin):false;
   };
   const roadGrid=new Map();
@@ -217,21 +250,34 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
     const list=roadGrid.get(cellKey(Math.floor(x/GRID),Math.floor(z/GRID)));
     return list?list.some(road=>x>road.minX&&x<road.maxX&&z>road.minZ&&z<road.maxZ&&distToRoadSq(road,x,z)<road.pad*road.pad):false;
   };
-  const boxColliderGrid=new Map();
+  const boxColliderGrid=new Map(), propGrid=new Map();
   for(const c of colliders){
-    if(c.type==='box')insertGrid(boxColliderGrid,c,c.min[0]-.25,c.max[0]+.25,c.min[2]-.25,c.max[2]+.25);
+    if(c.type==='box')insertGrid(boxColliderGrid,c,c.min[0]-.33,c.max[0]+.33,c.min[2]-.33,c.max[2]+.33);
+    if(c.type==='obb') {
+      const dx=Math.abs(c.hx*c.cos)+Math.abs(c.hz*c.sin)+.49;
+      const dz=Math.abs(c.hx*c.sin)+Math.abs(c.hz*c.cos)+.49;
+      insertGrid(propGrid,c,c.cx-dx,c.cx+dx,c.cz-dz,c.cz+dz);
+    }
   }
   const earth=new THREE.Color(0x9b916e),groundColor=new THREE.Color();
+  const emptyCell=[];
   for(const surface of surfaces.filter(item=>!item.components)){
-    const homes=bounds.filter(b=>b.maxX>surface.min[0]&&b.minX<surface.max[0]&&b.maxZ>surface.min[2]&&b.minZ<surface.min[2]+(surface.max[2]-surface.min[2]));
-    const lanes=roadBounds.filter(road=>road.maxX>surface.min[0]&&road.minX<surface.max[0]&&road.maxZ>surface.min[2]&&road.minZ<surface.max[2]);
+    const overlaps=b=>b.maxX>surface.min[0]&&b.minX<surface.max[0]&&b.maxZ>surface.min[2]&&b.minZ<surface.max[2];
+    const homes=new Set(bounds.filter(overlaps)),lanes=new Set(roadBounds.filter(overlaps));
+    if(!homes.size&&!lanes.size)continue;
     const positions=surface.mesh.geometry.attributes.position,colors=surface.mesh.geometry.attributes.color;
     for(let index=0;index<positions.count;index++){
       if(positions.getY(index)<.4)continue;
       const x=positions.getX(index),z=positions.getZ(index);let wear=0;
-      for(const home of homes){const dx=Math.max(home.minX-x,x-home.maxX,0),dz=Math.max(home.minZ-z,z-home.maxZ,0),distance=Math.hypot(dx,dz);if(distance<2.5)wear=Math.max(wear,(1-THREE.MathUtils.smoothstep(distance,.2,2.5))*.38);}
-      for(const lane of lanes){
-        if(x<lane.minX||x>lane.maxX||z<lane.minZ||z>lane.maxZ)continue;
+      const cell=cellKey(Math.floor(x/GRID),Math.floor(z/GRID));
+      for(const home of buildingGrid.get(cell)??emptyCell){
+        if(!homes.has(home))continue;
+        const dx=Math.max(home.minX-x,x-home.maxX,0),dz=Math.max(home.minZ-z,z-home.maxZ,0);
+        const d2=dx*dx+dz*dz;
+        if(d2<6.25)wear=Math.max(wear,(1-THREE.MathUtils.smoothstep(Math.sqrt(d2),.2,2.5))*.38);
+      }
+      for(const lane of roadGrid.get(cell)??emptyCell){
+        if(!lanes.has(lane)||x<lane.minX||x>lane.maxX||z<lane.minZ||z>lane.maxZ)continue;
         const distance=Math.sqrt(distToRoadSq(lane,x,z));
         if(distance<lane.pad+.8)wear=Math.max(wear,(1-THREE.MathUtils.smoothstep(distance,lane.pad*.45,lane.pad+.8))*.42);
       }
@@ -297,11 +343,29 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
       }
     }
   }
+  // Filter *after* scattering so clearing a river doesn't reseed other
+  // villages or alter the appearance and timing of their inhabitants.
+  if(clearing)for(const list of [forest,bamboo,grass,flowers,reeds]){
+    for(let i=list.length-1;i>=0;i--)if(clearing(list[i].x,list[i].z))list.splice(i,1);
+  }
   const vegetation={grass:plant('windy-meadow-grasses',vegetationGeometry(),grass),reeds:plant('shore-reed-clusters',vegetationGeometry(true),reeds),flowers:plant('meadow-wildflowers',flowersGeometry(),flowers)};
   vegetation.forest=plant('mountain-pine-crowns',forestCrownGeometry(),forest);
+  const copse=[];
+  // Use the placement index so adding understory never shifts actor seeds.
+  for(let i=0;i<forest.length;i++){
+    const tree=forest[i];
+    for(let j=0;j<3;j++){
+      const a=tree.angle+2.4*j, r=1.65+(i*7+j*3)%13*.37;
+      const x=tree.x+Math.sin(a)*r,z=tree.z+Math.cos(a)*r;
+      const y=gardenGround(x,z);
+      if(y===null || clearing?.(x,z) || y<3 || Math.abs(y-tree.y)>.72*r || groundAt.isInPavedZone?.(x,z,2.4)) continue;
+      copse.push({x,y,z,angle:a,scale:tree.scale*(.15+.016*((i+7*j)%9))});
+    }
+  }
+  vegetation.copse=plant('mountain-pine-copse',copseGeometry(),copse);
   const trunkMaterial=new THREE.MeshStandardMaterial({color:0x4b3a2b,roughness:.92});
   vegetation.trunks=plant('mountain-pine-trunks',forestTrunkGeometry(),forest,trunkMaterial);
-  vegetation.bamboo=plant('mountain-bamboo-groves',bambooGeometry(),bamboo);
+  vegetation.bamboo=plant('mountain-bamboo-groves',riverBamboo(true),bamboo);
 
   const segmentBlocked=(x0,z0,x1,z1)=>{
     if(groundAt.collisionGuard?.segmentHitsObstacle(x0,z0,x1,z1,.45,'walker'))return true;
@@ -312,13 +376,13 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
     }
     return false;
   };
-  const paths=[];
+  const roadPaths=[];
   for(const road of roads){
     let chain=[];
     const finish=()=>{
       if(chain.length<2){chain=[];return;}
       const distances=[0];for(let i=1;i<chain.length;i++)distances.push(distances.at(-1)+Math.hypot(chain[i][0]-chain[i-1][0],chain[i][2]-chain[i-1][2]));
-      if(distances.at(-1)>10)paths.push({points:chain,distances,length:distances.at(-1),heightAt:road.heightAt});chain=[];
+      if(distances.at(-1)>10)roadPaths.push({points:chain,distances,length:distances.at(-1),heightAt:road.heightAt});chain=[];
     };
     const sampleH=road.heightAt??groundAt;
     for(const point of road.samples){
@@ -346,22 +410,115 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
     }
     finish();
   }
+  const paths=followFieldBanks(roadPaths,groundAt);
   if(paths.length===0)throw new Error('Villagers require connected dry roads.');
+  // Actor transforms feed instanced meshes. Empty anchors need no scene traversal.
   const villagers=[];
   for(let index=0;index<paths.length;index++){
     const path=paths[index];
     const countOnPath=Math.max(index<8?2:1,Math.min(5,Math.round(path.length/38)));
     for(let companion=0;companion<countOnPath;companion++){
-      const actor=new THREE.Group();actor.name='walking-villager';actor.userData={path,speed:.44+random()*.16,phase:random(),carrying:(index+companion)%3===0,working:false,heading:0};root.add(actor);villagers.push(actor);
+      const actor=new THREE.Group();actor.name='walking-villager';actor.userData={path,speed:.44+random()*.16,phase:random(),carrying:(index+companion)%3===0,working:false,heading:0};villagers.push(actor);
     }
   }
   const workers=[];
-  for(const building of buildings.filter((_,index)=>index%3===0)){
-    const angle=building.group.rotation.y,front=building.group.scale.x*2.1+1.75,x=building.group.position.x+Math.sin(angle)*front,z=building.group.position.z+Math.cos(angle)*front;
-    const ground=sampleSurface(x,z);
-    if(ground<.5||buildingAt(x,z,.75)||onRoad(x,z))continue;
-    const actor=new THREE.Group();actor.name='courtyard-basket-worker';actor.position.set(x,ground,z);actor.userData={working:true,carrying:false,phase:random(),heading:Math.PI*.5};root.add(actor);villagers.push(actor);workers.push(actor);
+  let teaVisit=null;
+  function sorter(x,y,z,heading,table,phase){
+    const actor=new THREE.Group();
+    actor.name='courtyard-basket-worker';
+    actor.position.set(x,y,z);
+    actor.userData={working:true,carrying:false,phase,heading,table};
+    villagers.push(actor);
+    workers.push(actor);
+    return actor;
   }
+  for(const {worker,heading,visit,table} of teaPlots){
+    const [x,y,z]=worker;
+    const actor=sorter(x,Math.max(sampleSurface(x,z),y),z,heading,table,Math.abs(Math.sin(x+z)));
+    if(visit)teaVisit={...visit,actor};
+  }
+  const teaOptions={groundAt,sampleSurface,onRoad,buildingAt,clearProps,colliders};
+  for(let i=0;i<buildings.length;i+=3){
+    const stall=roadsideTea(buildings[i],teaOptions);
+    if(!stall)continue;
+    const {x,y,z,heading,table,ob}=stall;
+    if(ob){
+      const [tx,,tz]=table;
+      insertGrid(ob.type==='obb'?propGrid:boxColliderGrid,ob,tx-1.13,tx+1.13,tz-1.13,tz+1.13);
+    }
+    sorter(x,y,z,heading,table,random());
+  }
+  function clearProps(x,y,z) {
+    const nearby=propGrid.get(cellKey(Math.floor(x/GRID),Math.floor(z/GRID)));
+    if(nearby?.some(p=>insideCollider([x,y+.845,z],p,.312)))return false;
+    const boxes=boxColliderGrid.get(cellKey(Math.floor(x/GRID),Math.floor(z/GRID)));
+    return !boxes?.some(c=>c.max[1]>y+.25 && c.min[1]<y+1.6
+      && x>c.min[0]-.32 && x<c.max[0]+.32 && z>c.min[2]-.32 && z<c.max[2]+.32);
+  }
+  const housekeepers=[];
+  for (const path of yardChores(buildings,groundAt,clearProps)) {
+    const actor=new THREE.Group();
+    actor.name=path.purpose;
+    actor.userData={working:true,carrying:false,chore:path.purpose,path,phase:path.phase,speed:path.speed,heading:path.turn};
+    walkVillagePath(actor,0,0,sampleSurface);
+    villagers.push(actor);
+    workers.push(actor);
+    housekeepers.push(actor);
+  }
+  const errands=homeErrands(buildings,{
+    groundAt, surfaceAt:sampleSurface, occupied:workers,
+    nearbyRoads(x,z) {
+      const nearby=new Set(), cx=Math.floor(x/GRID),cz=Math.floor(z/GRID);
+      for (let i=-1;i<=1;i++) for (let j=-1;j<=1;j++) {
+        const cell=roadGrid.get(cellKey(cx+i,cz+j));
+        if (cell) for (const road of cell) nearby.add(road);
+      }
+      return nearby;
+    },
+    clear(x,y,z) {
+      return !buildingAt(x,z,.36) && clearProps(x,y,z);
+    },
+  });
+  const neighbours=[];
+  for(const path of errands){
+    const actor=new THREE.Group();
+    actor.name='household-errand';
+    actor.userData={path,speed:path.speed,phase:path.phase,carrying:path.carrying,
+      working:false,heading:0,errand:path.purpose};
+    villagers.push(actor);
+    neighbours.push(actor);
+  }
+  function resident(path){
+    const actor=new THREE.Group();
+    actor.name=path.purpose;
+    actor.userData={working:true,carrying:false,chore:path.purpose,path,phase:path.phase,
+      speed:path.speed,heading:path.turn,seat:path.seat};
+    walkVillagePath(actor,0,0,sampleSurface);
+    villagers.push(actor);
+    return actor;
+  }
+  const hosts=stiltResidents(buildings,groundAt).map(resident);
+  const grooms=stableRoutes.map(resident);
+  const mills=createMillers(root,buildings,
+    parent.getObjectByName('village-craft-yard-mill')?.material,sampleSurface,clearProps);
+  villagers.push(...mills.millers);
+  const travellers=wayfarers(groundAt.villagePavilions).map(resident);
+  const gateWalkers=gateRoutes.map(path=>{
+    const actor=new THREE.Group();
+    actor.name='jinxi-gate-walker';
+    actor.userData={path,speed:path.speed,phase:path.phase,carrying:path.carrying,
+      working:false,heading:0,errand:path.purpose};
+    walkVillagePath(actor,0,0,sampleSurface);
+    villagers.push(actor);
+    return actor;
+  });
+  const fieldWorkers=paddyRounds(groundAt,sampleSurface).map(path=>{
+    const actor=resident(path);
+    actor.userData.field=true;
+    return actor;
+  });
+  const scheduled=[...housekeepers,...neighbours,...hosts,...grooms,...mills.millers,...travellers,...gateWalkers,...fieldWorkers];
+  const conversation=createVillageTalk(villagers);
   const villagerParts=createVillagerGeometries();
   const clothMaterial=createVillagerClothTSLMaterial();
   const detailMaterial=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.86,side:THREE.DoubleSide});
@@ -377,12 +534,16 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
   const feet=instances(root,'villager-walking-feet',villagerParts.foot,multiToneMaterial,villagers.length*2);
   const baskets=instances(root,'villager-carrying-baskets',villagerParts.basket,multiToneMaterial,villagers.length*2);
   const poles=instances(root,'villager-shoulder-poles',villagerParts.pole,poleMaterial,villagers.length);
+  if(typeof window!=='undefined')teaStalls(parent,workers,villageLighting);
+  const brooms=typeof window!=='undefined' && housekeepers.length ? reedBrooms(housekeepers.length) : null;
+  if(brooms)root.add(brooms);
+  const contact = typeof window !== 'undefined' ? createGroundShade(root,202,'village-contact',{opacity:.74,walker:true,boots:true}) : null;
   const actorMeshes=[body,head,hats,sleeves,hands,feet,baskets,poles],palette=[0x4c6e69,0x897859,0x455f6b,0x6e806d,0x8e866d,0x5c6f58,0x7a6955];
   villagers.forEach((actor,index)=>{const color=new THREE.Color(palette[index%palette.length]);body.setColorAt(index,color);sleeves.setColorAt(index*2,color);sleeves.setColorAt(index*2+1,color);});
   const bodyBaseCol=body.instanceColor?new Float32Array(body.instanceColor.array):null;
   const sleevesBaseCol=sleeves.instanceColor?new Float32Array(sleeves.instanceColor.array):null;
   let actorsCompacted=false;
-  actorMeshes.forEach(mesh=>mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage));
+  actorMeshes.forEach(mesh=>mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage));
 
   // 浏览器端将乡村行走村民与庭院劳作村妇全量升级为 Blender 5.2 全精雕骨骼北宋乡野人物（12 套原型 + 发丝胡须/体型微雕 + 近景真骨骼 LOD！）
   const VILLAGE_ARCHETYPES=[
@@ -412,8 +573,14 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
         const actor=villagers[i],data=actor.userData;
         let pickSpec;
         if(data.carrying){
-          const pPool=avail.filter(s=>s.id==='song-porter'||s.id==='song-laborer');
-          pickSpec=(pPool.length?pPool:avail)[i%(pPool.length||avail.length)];
+          // The porter GLB already includes the yoke and both baskets.
+          pickSpec=avail.find(s=>s.id==='song-porter') || avail.find(s=>s.id==='song-laborer') || avail[0];
+        }else if(data.seat){
+          pickSpec=avail.find(s=>s.id===(data.seat.guest>0?'song-commoner':'song-laborer'))||avail[0];
+        }else if(data.field||data.chore==='mill-grain'){
+          pickSpec=avail.find(s=>s.id===(i%2?'song-peasant-woman':'song-laborer')) || avail[0];
+        }else if(data.chore==='feed-horses'){
+          pickSpec=avail.find(s=>s.id==='song-laborer') || avail[0];
         }else if(data.working){
           const wPool=avail.filter(s=>s.id==='song-woman'||s.id==='song-woman-tan'||s.id==='song-peasant-woman'||s.id==='song-elder-woman'||s.id==='song-elder-matron'||s.id==='song-commoner');
           pickSpec=(wPool.length?wPool:avail)[i%(wPool.length||avail.length)];
@@ -421,6 +588,7 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
           pickSpec=avail[i%avail.length];
         }
         const dna=computeCitizenParametricDNA(i+701,pickSpec.role,pickSpec.id);
+        if(data.working||data.carrying)dna.propType='none';
         data._dna=dna;
         data._archId=pickSpec.id;
         grouped.get(pickSpec.id).items.push({index:i,actor,data,dna});
@@ -434,17 +602,17 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
           tintStrength:spec.ts,
           archetypeKey:spec.id,
         });
-        const inst=new THREE.InstancedMesh(hEntry.geometry.clone(),mat,items.length);
+        const inst=walkingCrowd(hEntry.geometry,mat,items.length);
         inst.name=`village-blender-human-${spec.id}`;
         inst.frustumCulled=false;
         inst.receiveShadow=true;
-        inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        inst.instanceMatrix.setUsage(THREE.StreamDrawUsage);
         for(let j=0;j<items.length;j++){
           vColor.setHex(items[j].dna.primaryTint);
           inst.setColorAt(j,vColor);
         }
         if(inst.instanceColor){
-          inst.instanceColor.setUsage(THREE.DynamicDrawUsage);
+          inst.instanceColor.setUsage(THREE.StreamDrawUsage);
           inst.instanceColor.needsUpdate=true;
         }
         const driver=createInstancedMorphDriver(inst);
@@ -466,8 +634,12 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
   const chimneys=[],smokeSources=[];
   for(let index=0;index<buildings.length;index+=3){
     const building=buildings[index],scale=building.group.scale.x,angle=building.group.rotation.y,lift=building.stiltLift??0;
-    const x=building.group.position.x+Math.cos(angle)*.8*scale-Math.sin(angle)*.45*scale,z=building.group.position.z-Math.sin(angle)*.8*scale-Math.cos(angle)*.45*scale;
-    chimneys.push({x,y:building.baseY+(lift+3.72)*scale,z,scale,angle});smokeSources.push(new THREE.Vector3(x,building.baseY+(lift+4.38)*scale,z));
+    const d=building.metrics?.design;
+    const u=d?d.half*.59:.8*scale,v=d?d.rz-.79:-.45*scale;
+    const x=building.group.position.x+Math.cos(angle)*u+Math.sin(angle)*v,z=building.group.position.z-Math.sin(angle)*u+Math.cos(angle)*v;
+    const gallery=building.stiltDesign?.gallery;
+    const y=building.baseY+(d?d.top+d.roofRise-.08:(gallery?gallery.cap+1.13:lift+3.72)*scale);
+    chimneys.push({x,y,z,scale,angle});smokeSources.push(new THREE.Vector3(x,y+.66*scale,z));
   }
   const chimneyMesh=instances(root,'village-roof-chimneys',new THREE.BoxGeometry(.35,1.3,.38),new THREE.MeshStandardMaterial({color:0x747762,roughness:1}),chimneys.length);
   chimneys.forEach((point,index)=>{transform.position.set(point.x,point.y,point.z);transform.rotation.set(0,point.angle,0);transform.scale.setScalar(point.scale);transform.updateMatrix();chimneyMesh.setMatrixAt(index,transform.matrix);});
@@ -487,17 +659,32 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
     part.position.set(x,y,z);part.rotation.set(rx,0,rz);part.scale.set(sx,sy,sz);part.updateMatrix();
     matrix.multiplyMatrices(actor.matrix,part.matrix);mesh.setMatrixAt(index,matrix);
   }
-  let lastVillageVx=Infinity,lastVillageVz=Infinity;
+  let lastVillageVx=Infinity,lastVillageVz=Infinity,visitor=null;
+  function followPath(actor,dt){
+    const a=actor.userData;
+    if(a.field)waitOnBank(actor,visitor,dt);
+    const walking=walkVillagePath(actor,elapsed,dt,sampleSurface);
+    if(a.field)return a.waiting?0:walking;
+    if(passing&&!a.seat&&(!a.working||walking)){
+      const {x,y,z}=actor.position;
+      const step=passing.pass(a,x,y-.015,z,a.heading,a.carrying);
+      if(step)actor.position.set(step.x,step.y+.015,step.z);
+    }
+    return walking;
+  }
   function render(dt,viewerPos=null){
+    const view=parent.userData.actorView;
     const hasViewer=Boolean(viewerPos&&Number.isFinite(viewerPos.x)&&Number.isFinite(viewerPos.z));
     const vx=hasViewer?viewerPos.x:0,vz=hasViewer?viewerPos.z:0;
     const estSpd=hasViewer&&Number.isFinite(lastVillageVx)&&dt>1e-4?(Math.hypot(vx-lastVillageVx,vz-lastVillageVz)/dt):0;
-    const isFastVillageFlight=hasViewer&&((viewerPos.y??0)>24||estSpd>26);
+    const isFastVillageFlight=hasViewer&&(estSpd>26||
+      ((viewerPos.y??0)>24 && viewerPos.y-sampleSurface(vx,vz)>24));
     if(hasViewer){lastVillageVx=vx;lastVillageVz=vz;}
     let villageLazyPoolsThisFrame=0;
     const VILLAGER_R2=sculptedVillagerBuckets?(180*180):(145*145),SMOKE_R2=520*520;
     if(sculptedVillagerBuckets){
       vMorphTick++;
+      let basketCount=0, poleCount=0, broomCount=0;
       const NEAR_R2=38*38;
       for(let bi=0;bi<sculptedVillagerBuckets.length;bi++){
         const bk=sculptedVillagerBuckets[bi];
@@ -506,36 +693,57 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
         let act=0;
         for(let j=0;j<bk.items.length;j++){
           const {index,actor,data,dna}=bk.items[j];
+          if(data.indoors)continue;
           const px=actor.position.x,pz=actor.position.z;
           const dx=px-vx,dz=pz-vz,d2=dx*dx+dz*dz;
-          if(hasViewer&&d2>VILLAGER_R2)continue;
+          if(hasViewer&&d2>VILLAGER_R2 && (data.working ||
+            d2>(180+data.path.length)**2))continue;
           let walking=0;
-          if(!data.working){
-            const travel=data.path.length/data.speed,cycle=travel*2+3,t=(elapsed+data.phase*cycle)%cycle;
-            const distance=t<travel?t*data.speed:t<travel+1.5?data.path.length:t<travel*2+1.5?(travel*2+1.5-t)*data.speed:0;
-            const forward=t<travel||t>=travel*2+1.5;walking=t<travel||t>travel+1.5&&t<travel*2+1.5?1:0;
-            let segment=1;while(segment<data.path.distances.length-1&&data.path.distances[segment]<distance)segment++;
-            const a=data.path.points[segment-1],b=data.path.points[segment],span=data.path.distances[segment]-data.path.distances[segment-1],mix=span>0?(distance-data.path.distances[segment-1])/span:0;
-            const x=THREE.MathUtils.lerp(a[0],b[0],mix),z=THREE.MathUtils.lerp(a[2],b[2],mix),direction=forward?1:-1,target=Math.atan2((b[0]-a[0])*direction,(b[2]-a[2])*direction);
-            const roadHeight=data.path.heightAt?data.path.heightAt(x,z):-16;
-            const lerpY=data.path.heightAt?THREE.MathUtils.lerp(a[1],b[1],mix):-16;
-            actor.position.set(x,Math.max(sampleSurface(x,z),roadHeight,lerpY)+.015,z);
-            data.heading+=Math.atan2(Math.sin(target-data.heading),Math.cos(target-data.heading))*(dt>0?1-Math.exp(-dt*4):1);
+          if(data.path&&!conversation.isTalking(actor)){
+            walking=followPath(actor,dt);
           }
           actor.rotation.y=data.heading;
           const ax=actor.position.x,ay=actor.position.y,az=actor.position.z;
           const nd2=(ax-vx)*(ax-vx)+(az-vz)*(az-vz);
+          if(hasViewer && nd2>VILLAGER_R2)continue;
+          if(hasViewer && view && !view.sees(ax,ay+.9,az,2.53))continue;
+          if(nd2<45*45){
+            const step=data.seat ? .436 : 0;
+            contact?.person(ax+step*Math.sin(data.heading),ay,az+step*Math.cos(data.heading),dna.heightScale,sampleSurface);
+          }
+          let brush=null;
+          const effort=conversation.isTalking(actor)?0:data.effort;
+          if (data.chore==='sweep-yard' && brooms && nd2<55*55) {
+            brush=holdBroom(brooms,broomCount++,actor,dna.heightScale,elapsed,effort,sampleSurface);
+          }else if(data.carrying && bk.id!=='song-porter' && nd2<85*85){
+            actor.updateMatrix();
+            const tilt=Math.sin(elapsed*2.45+index)*walking*.022;
+            const shoulder=1.34*dna.heightScale;
+            pose(poles,poleCount++,actor,0,shoulder,-.10,0,tilt);
+            for(const sign of [-1,1])pose(baskets,basketCount++,actor,sign*.72,shoulder-.72+sign*.72*Math.sin(tilt),-.10);
+          }
+          const strideMetres=bk.hEntry.strideMeters;
+          const gait=strideMetres?(data.stride??0)*1.24/(strideMetres*.98*dna.heightScale):data.stride;
           if(hasViewer&&nd2<=NEAR_R2){
+            const waveTime = conversation.waveTime(actor);
+            if(data.seat)data.seat.greets=waveTime;
             bk.nearCands.push({
-              ref:actor,x:ax,y:ay,z:az,yaw:data.heading,scale:0.98,
+              ref:actor,x:ax,y:ay,z:az,yaw:data.heading,scale:1,
+              seat:data.seat,
+              choreography:data.seat?'rest-on-bench':waveTime!==null ? (data.carrying?'porter-nod':'wave-back')
+                : brush?'sweep-yard':data.working&&!conversation.isTalking(actor)?(data.chore?data.pose:'sort-tea'):null,
+              effort,brush:brush??data.grip,
+              elapsed:data.seat?elapsed:waveTime??elapsed,
               tint:dna.primaryTint,tintStrength:bk.ts,dna,
-              isMoving:walking>0.5,phase:data.phase*TAU,animSpeed:walking>0.5?0.92:0.84,d2:nd2,
+              isMoving:walking>0.5,phase:data.phase*TAU,metresPerSecond:data.speed,
+              gait,animSpeed:walking>0.5?data.speed/1.24:.84,d2:nd2,
             });
           }
-          if(bk.occupied.has(actor))continue;
+          // A standing walk-cycle impostor would put the visitor through the rail.
+          if(data.seat || !isFastVillageFlight&&bk.occupied.has(actor))continue;
           vDummy.position.set(ax,ay,az);
           vDummy.rotation.set(0,data.heading,0);
-          vDummy.scale.set(0.98*dna.shoulderScale,0.98*dna.heightScale,0.98*dna.torsoDepth);
+          vDummy.scale.set(.98*dna.shoulderScale,.98*dna.heightScale,.98*(strideMetres?dna.heightScale:dna.torsoDepth));
           vDummy.updateMatrix();
           bk.inst.setMatrixAt(act,vDummy.matrix);
           if(colArr){
@@ -543,16 +751,15 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
             colArr[act*3]=vColor.r;colArr[act*3+1]=vColor.g;colArr[act*3+2]=vColor.b;
           }
           if(bk.driver){
-            bk.driver.setPhase(act,walking>0.5?(elapsed*0.92+index*0.37):0,walking>0.5?1.0:0.0);
+            bk.driver.setPhase(act,walking>0.5?gait:0,walking>0.5?1.0:0.0);
           }
           act++;
         }
         bk.inst.count=act;
         bk.inst.visible=act>0;
         if(act>0){
-          bk.inst.instanceMatrix.needsUpdate=true;
-          if(bk.inst.instanceColor)bk.inst.instanceColor.needsUpdate=true;
-          if(bk.driver&&((bi%3)===(vMorphTick%3)||vMorphTick<4))bk.driver.commit();
+          uploadInstances(bk.inst);
+          if(bk.driver&&(bk.inst.walkCycle||view?.changed||(bi%3)===(vMorphTick%3)||vMorphTick<4))bk.driver.commit();
         }
         if(hasViewer&&!isFastVillageFlight&&bk.nearCands.length>0&&!bk.nearPool&&villageLazyPoolsThisFrame<1&&bk.hEntry?.sourceScene){
           villageLazyPoolsThisFrame++;
@@ -562,18 +769,23 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
             srcMaterial:bk.hEntry.srcMaterial,
             walkClip:bk.hEntry.walkClip,
             idleClip:bk.hEntry.idleClip,
-            maxSlots:2,
+            maxSlots:bk.hEntry.strideMeters?4:2,
             baseScale:0.98,
             yOffset:bk.hEntry.yOffset??0,
             rotY:0,
-            maxDist:38,
+            maxDist:bk.hEntry.strideMeters?28:38,
             tintStrength:bk.ts,
             name:`village-human-skinned-${bk.id}`,
           });
         }
-        bk.occupied=(hasViewer&&!isFastVillageFlight&&bk.nearPool)?bk.nearPool.update(dt,bk.nearCands):new Set();
+        if(bk.nearPool)bk.occupied=bk.nearPool.update(dt,isFastVillageFlight?[]:bk.nearCands,parent.userData.walkingShadows);
       }
-      actorMeshes.forEach(mesh=>{mesh.visible=false;});
+      for(const [mesh,count] of [[baskets,basketCount],[poles,poleCount],[brooms,broomCount]]){
+        if(!mesh)continue;
+        mesh.count=count;
+        mesh.visible=count>0;
+        if(count)uploadInstances(mesh);
+      }
     }else{
     if(!hasViewer&&actorsCompacted){
       actorsCompacted=false;
@@ -589,6 +801,7 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
     let actorsDirty=false;
     for(let index=0;index<villagers.length;index++){
       const actor=villagers[index],data=actor.userData;
+      if(data.indoors || (data.seat&&hasViewer))continue;
       if(hasViewer){
         const dx=actor.position.x-vx,dz=actor.position.z-vz;
         if(dx*dx+dz*dz>VILLAGER_R2)continue;
@@ -601,31 +814,28 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
       }
       actorsDirty=true;
       let walking=0;
-      if(!data.working){
-        const travel=data.path.length/data.speed,cycle=travel*2+3,t=(elapsed+data.phase*cycle)%cycle;
-        const distance=t<travel?t*data.speed:t<travel+1.5?data.path.length:t<travel*2+1.5?(travel*2+1.5-t)*data.speed:0;
-        const forward=t<travel||t>=travel*2+1.5;walking=t<travel||t>travel+1.5&&t<travel*2+1.5?1:0;
-        let segment=1;while(segment<data.path.distances.length-1&&data.path.distances[segment]<distance)segment++;
-        const a=data.path.points[segment-1],b=data.path.points[segment],span=data.path.distances[segment]-data.path.distances[segment-1],mix=span>0?(distance-data.path.distances[segment-1])/span:0;
-        const x=THREE.MathUtils.lerp(a[0],b[0],mix),z=THREE.MathUtils.lerp(a[2],b[2],mix),direction=forward?1:-1,target=Math.atan2((b[0]-a[0])*direction,(b[2]-a[2])*direction);
-        const roadHeight=data.path.heightAt?data.path.heightAt(x,z):-16;
-        const lerpY=data.path.heightAt?THREE.MathUtils.lerp(a[1],b[1],mix):-16;
-        actor.position.set(x,Math.max(sampleSurface(x,z),roadHeight,lerpY)+.025,z);data.heading+=Math.atan2(Math.sin(target-data.heading),Math.cos(target-data.heading))*(dt>0?1-Math.exp(-dt*4):1);
+      if(data.path&&!conversation.isTalking(actor)){
+        walking=followPath(actor,dt);
       }
       actor.rotation.y=data.heading;actor.updateMatrix();
-      const gait=Math.sin(elapsed*2.45+index)*walking,bob=Math.abs(gait)*.018,w=data.working?(.24+.14*Math.sin(elapsed*1.1+data.phase*TAU)):0;
+      if(hasViewer&&(actor.position.x-vx)**2+(actor.position.z-vz)**2<45*45){
+        contact?.person(actor.position.x,actor.position.y,actor.position.z,1,sampleSurface);
+      }
+      const gait=Math.sin(elapsed*2.45+index)*walking,bob=Math.abs(gait)*.018;
+      const working=data.working&&!conversation.isTalking(actor)&&!walking;
+      const w=working?(.24+.14*Math.sin(elapsed*1.1+data.phase*TAU))*(data.effort??1):0;
       const hipOffsetY=bob+.78*(1-Math.cos(w)),hipOffsetZ=-.78*Math.sin(w);
       pose(body,slot,actor,0,hipOffsetY,hipOffsetZ,w);
       pose(head,slot,actor,0,hipOffsetY,hipOffsetZ,w);
       pose(hats,slot,actor,0,hipOffsetY,hipOffsetZ,w,0,index%2===0?1:0);
       const sy=bob+.78+.44*Math.cos(w),sz=.44*Math.sin(w),poleTilt=Math.sin(elapsed*2.45+index)*walking*.022;
       for(let side=0;side<2;side++){
-        const sign=side===0?-1:1,arm=data.working?-.64-w*.55:data.carrying?-.58:gait*sign*.20;
+        const sign=side===0?-1:1,arm=working?-.64-w*.55:data.carrying?-.58:gait*sign*.20;
         const rzArm=sign*.09,sx=sign*.188,L=.448,cz=.028,y1=-L*Math.cos(rzArm);
         pose(sleeves,slot*2+side,actor,sx,sy,sz,arm,rzArm);
         pose(hands,slot*2+side,actor,sx+L*Math.sin(rzArm),sy+y1*Math.cos(arm)-cz*Math.sin(arm),sz+y1*Math.sin(arm)+cz*Math.cos(arm),arm,rzArm);
         pose(feet,slot*2+side,actor,sign*.102,.76+bob,0,gait*sign*.23);
-        const hasBasket=data.carrying||data.working&&side===0;
+        const hasBasket=data.carrying;
         pose(baskets,slot*2+side,actor,data.working?0:sign*.72,data.working?.17:.59+bob+sign*.72*Math.sin(poleTilt),data.working?.62:.02,0,0,hasBasket?1:0);
       }
       pose(poles,slot,actor,0,1.31+bob,.02,0,poleTilt,data.carrying?1:0);
@@ -636,15 +846,12 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
       sleeves.count=hands.count=feet.count=baskets.count=active*2;
       const anyVisible=active>0;
       actorMeshes.forEach(mesh=>{mesh.visible=anyVisible;});
-      if(anyVisible){
-        actorMeshes.forEach(mesh=>{mesh.instanceMatrix.needsUpdate=true;});
-        if(dstBodyCol&&body.instanceColor)body.instanceColor.needsUpdate=true;
-        if(dstSleeveCol&&sleeves.instanceColor)sleeves.instanceColor.needsUpdate=true;
-      }
+      if(anyVisible)actorMeshes.forEach(uploadInstances);
     }else if(actorsDirty){
-      actorMeshes.forEach(mesh=>{mesh.instanceMatrix.needsUpdate=true;});
+      actorMeshes.forEach(uploadInstances);
     }
     }
+    contact?.commit();
     const sFactor=Number.isFinite(currentSmokeFactor)?Math.max(0,Math.min(1,currentSmokeFactor)):1;
     smoke.visible=sFactor>0.01;
     if(smoke.visible){
@@ -665,30 +872,53 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
     }
   }
   let currentSmokeFactor=1;
-  function update(dt,viewerPos=null,smokeFactor=1){
+  let lastMinute=null,lastFrost=false;
+  function update(dt,viewerPos=null,smokeFactor=1,lightDirection=null,sunlight=1,walkingHero=null,hour=12,snow=0){
     if(!Number.isFinite(dt)||dt<0)throw new RangeError('Village animation dt must be finite and nonnegative.');
     const nextSmoke=Number.isFinite(smokeFactor)?Math.max(0,Math.min(1,smokeFactor)):1;
     const smokeChanged=Math.abs(nextSmoke-currentSmokeFactor)>0.01;
     currentSmokeFactor=nextSmoke;
     smoke.visible=currentSmokeFactor>0.01;
-    if(dt===0&&!smokeChanged)return;
+    const minute=viewerPos?Math.floor(hour*60):null;
+    const frost=snow>.235;
+    visitor=walkingHero;
+    const scheduleChanged=minute!==lastMinute||frost!==lastFrost;
+    if(dt===0&&!smokeChanged&&!scheduleChanged&&!parent.userData.actorView?.changed)return;
+    if(scheduleChanged){
+      for(const actor of scheduled){
+        const data=actor.userData;
+        data.indoors=Boolean(viewerPos && !conversation.isTalking(actor)
+          && (hour<data.path.opens || hour>=data.path.closes || (frost&&data.chore==='plant-rice')));
+      }
+      lastFrost=frost;
+      lastMinute=minute;
+    }
+    contact?.setSun(lightDirection,parent.userData.walkingShadows ? 0 : sunlight);
+    conversation.update(dt,walkingHero);
+    mills.update(dt,viewerPos,conversation.isTalking);
+    contact?.boots(walkingHero ? hero?.motion?.soles : null,hero?.footSurfaceYAt??surfaceYAt);
+    if(walkingHero)contact?.person(walkingHero.x,walkingHero.y,walkingHero.z,1.08,surfaceYAt);
     elapsed+=dt;windTime.value=elapsed;render(dt,viewerPos);
   }
-  const resolveActorCollision=(x,y,z,heroRadius=0.34)=>{
-    let cx=x,cz=z,hit=false;
-    const minD=heroRadius+0.32,minD2=minD*minD;
-    for(let i=0;i<villagers.length;i++){
-      const p=villagers[i].position;
-      if(Math.abs(p.y-y)>1.55)continue;
-      const dx=cx-p.x,dz=cz-p.z,d2=dx*dx+dz*dz;
-      if(d2>=minD2)continue;
-      hit=true;
-      if(d2>1e-6){const d=Math.sqrt(d2),push=(minD-d)+0.008;cx+=(dx/d)*push;cz+=(dz/d)*push;}
-      else cx+=minD;
+  function collectActors(query) {
+    for(const actor of villagers){
+      const p=actor.position;
+      if (Math.abs(p.x-query.x)>4 || Math.abs(p.z-query.z)>4 || actor.userData.indoors) continue;
+      query.add(p.x,p.y,p.z,.32);
+      const {chore,effort,heading}=actor.userData;
+      if(chore==='plant-rice' && effort>.35&&!conversation.isTalking(actor)){
+        const reach=.442*effort;
+        query.add(p.x+Math.sin(heading)*reach,p.y,p.z+Math.cos(heading)*reach,.303,1.27);
+      }
     }
-    return {hit,x:cx,z:cz};
-  };
+  }
+  function resolveActorCollision(x,y,z,heroRadius) {
+    const query=actorContact(x,y,z,heroRadius);
+    collectActors(query);
+    return query.solve();
+  }
   render(0,null);
-  return {root,update,resolveActorCollision,villagers,workers,paths,grass,reeds,flowers,forest,bamboo,vegetation,smoke,smokeSources,windTime,actorMeshes};
+  const dynamicMeshes=[...actorMeshes,brooms,contact?.mesh].filter(Boolean);
+  return {root,update,talk:conversation.talk,answerWave:conversation.answerWave,collectActors,resolveActorCollision,villagers,workers,fieldWorkers,teaVisit,travellers,hosts,neighbours,paths,grass,reeds,flowers,forest,copse,bamboo,vegetation,smoke,smokeSources,windTime,actorMeshes,dynamicMeshes};
 }
 

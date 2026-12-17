@@ -1,5 +1,7 @@
 import * as THREE from 'three/webgpu';
 
+import {registerWalkablePatch} from './walkable-surfaces.js';
+
 const lerp=THREE.MathUtils.lerp;
 const HOUSE_SITES=[
   {id:'monastery-hamlet',name:'山寺邻舍',sites:[[1104,-238,.94,-.08],[1116,-238,1.02,.12],[1113,-232,.91,-.16],[1131,-223,1.06,.06]]},
@@ -145,6 +147,8 @@ export function createMountainHamlets({root:parent,mats,groundAt,surfaces,collid
       const xs=samples.map(p=>p[0]),zs=samples.map(p=>p[2]);
       record.collider={type:'heightfield',min:[Math.min(...xs)-width,-16,Math.min(...zs)-width],max:[Math.max(...xs)+width,Math.max(...stepRecords.map(s=>s.top))+.01,Math.max(...zs)+width],heightAt};colliders.push(record.collider);
       stairs.push(...stepRecords);record.heightAt=heightAt;
+      const {min,max}=record.collider;
+      registerWalkablePatch(root,max[0]-min[0],max[2]-min[2],heightAt,(min[0]+max[0])*.5,(min[2]+max[2])*.5);
       for(const point of samples)point[1]=Math.max(point[1],heightAt(point[0],point[2]));
     }
     return record;

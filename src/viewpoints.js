@@ -20,22 +20,23 @@ function labelSprite(text) {
   canvas.height = 96;
   const context = canvas.getContext('2d');
   context.clearRect(0, 0, canvas.width, canvas.height);
-  context.fillStyle = 'rgba(12,26,30,.62)';
-  context.fillRect(0, 18, canvas.width, 60);
-  context.strokeStyle = 'rgba(245,227,189,.55)';
-  context.lineWidth = 2;
-  context.strokeRect(1, 19, canvas.width - 2, 58);
-  context.fillStyle = '#f5e3bd';
-  context.font = '34px "Noto Serif SC", "Songti SC", serif';
+  context.strokeStyle = 'rgba(12,36,36,.68)';
+  context.lineJoin = 'round';
+  context.lineWidth = 5;
+  context.shadowColor = '#103435';
+  context.shadowBlur = 8;
+  context.fillStyle = '#f6f5df';
+  context.font = '46px "Noto Serif SC", "Songti SC", serif';
   context.textAlign = 'center';
   context.textBaseline = 'middle';
+  context.strokeText(text, canvas.width / 2, 50);
   context.fillText(text, canvas.width / 2, 50);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.needsUpdate = true;
   const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false, depthTest: true });
   const sprite = new THREE.Sprite(material);
-  sprite.scale.set(14, 2.7, 1);
+  sprite.scale.set(9, 1.688, 1);
   return sprite;
 }
 
@@ -45,23 +46,24 @@ export function createViewpoints({ scene }) {
   group.visible = false;
   scene.add(group);
 
-  // 半透明流金烟霞光晕盘 + 三维环绕金雾丝带（彻底取代 15m 粗壮金镯子 TorusGeometry）
+  // Nearby photo markers use short wisps of jade. Reserve the large gold
+  // circles for functional portals.
   const auraPlaneGeo = new THREE.PlaneGeometry(22.0, 22.0);
   auraPlaneGeo.rotateX(-Math.PI * 0.5);
 
   const ribbonGeoA = buildSwirlingMistRibbonGeo({
-    radius: 7.4,
-    heightSpan: 2.2,
-    turns: 1.25,
+    radius: 4.7,
+    heightSpan: 5.1,
+    turns: .61,
     phase: 0,
     tiltX: 0.14,
     tiltZ: -0.10,
     halfWidth: 0.92,
   });
   const ribbonGeoB = buildSwirlingMistRibbonGeo({
-    radius: 6.8,
-    heightSpan: 1.9,
-    turns: 1.15,
+    radius: 4.33,
+    heightSpan: 4.61,
+    turns: .55,
     phase: Math.PI,
     tiltX: -0.12,
     tiltZ: 0.13,
@@ -75,21 +77,22 @@ export function createViewpoints({ scene }) {
     if (!landmark) continue;
 
     const auraMat = createGoldenMistAuraMaterial({
-      coreHex: 0xfff8de,
-      mistHex: 0xf4b946,
+      coreHex: 0xe7fff8,
+      mistHex: 0x76d4d2,
       opacity: 0.76,
       seed: idx * 1.37,
       innerClear: 0.28,
     });
     const ribbonMat = createGoldenMistRibbonMaterial({
-      coreHex: 0xfff6d2,
-      mistHex: 0xf0b23c,
+      coreHex: 0xe7fff8,
+      mistHex: 0x76d4d2,
       opacity: 0.58,
       seed: idx * 1.37,
     });
 
     const ring = new THREE.Group();
     ring.position.set(landmark.position[0], landmark.position[1] + 1.5, landmark.position[2]);
+    ring.scale.setScalar(.57);
     const auraMesh = new THREE.Mesh(auraPlaneGeo, auraMat);
     const mistRibbonA = new THREE.Mesh(ribbonGeoA, ribbonMat);
     const mistRibbonB = new THREE.Mesh(ribbonGeoB, ribbonMat);
@@ -98,7 +101,7 @@ export function createViewpoints({ scene }) {
 
     const label = labelSprite(`取景 · ${landmark.name}`);
     if (label) {
-      label.position.set(landmark.position[0], landmark.position[1] + 8.4, landmark.position[2]);
+      label.position.set(landmark.position[0], landmark.position[1] + 5.35, landmark.position[2]);
       group.add(label);
     }
     items.push({
@@ -115,7 +118,7 @@ export function createViewpoints({ scene }) {
     });
   }
 
-  let time = 0;
+  let time = 0, active = false;
   return {
     group,
     items,
@@ -123,34 +126,45 @@ export function createViewpoints({ scene }) {
       const list = Array.isArray(ids) ? ids : [];
       for (const item of items) {
         item.visited = list.includes(item.id);
-        item.auraMat.uniforms.uCoreColor.value.setHex(item.visited ? 0xe8fff2 : 0xfff8de);
-        item.auraMat.uniforms.uMistColor.value.setHex(item.visited ? 0x79dba8 : 0xf4b946);
+        item.auraMat.uniforms.uCoreColor.value.setHex(item.visited ? 0xe8fff2 : 0xe7fff8);
+        item.auraMat.uniforms.uMistColor.value.setHex(item.visited ? 0x79dba8 : 0x76d4d2);
         item.auraMat.uniforms.uOpacity.value = item.visited ? 0.86 : 0.76;
-        item.ribbonMat.uniforms.uCoreColor.value.setHex(item.visited ? 0xe8fff2 : 0xfff6d2);
-        item.ribbonMat.uniforms.uMistColor.value.setHex(item.visited ? 0x79dba8 : 0xf0b23c);
+        item.ribbonMat.uniforms.uCoreColor.value.setHex(item.visited ? 0xe8fff2 : 0xe7fff8);
+        item.ribbonMat.uniforms.uMistColor.value.setHex(item.visited ? 0x79dba8 : 0x76d4d2);
       }
     },
-    setVisible(visible) {
-      group.visible = Boolean(visible);
-      if (!group.visible) for (const item of items) { item.found = false; }
+    setVisible(enabled, showMarkers = true) {
+      // Hiding the HUD or opening the camera must not reset a discovery.
+      if (active && !enabled) for (const item of items) item.found = false;
+      active = Boolean(enabled);
+      group.visible = active && showMarkers;
     },
     update(dt, playerPosition, onEnter) {
-      if (!group.visible) return null;
+      if (!active) return null;
       time += dt;
       let entered = null;
       for (const item of items) {
-        item.auraMat.uniforms.uTime.value = time;
-        item.ribbonMat.uniforms.uTime.value = time;
-        item.ring.position.y = item.position[1] + 1.5 + Math.sin(time * 1.3 + item.position[0] * .01) * .5;
-        item.ring.rotation.y = time * .28;
-        if (item.label) item.label.position.y = item.position[1] + 8.4 + Math.sin(time * .9 + item.position[2] * .01) * .35;
-        if (item.found) continue;
-        const dx = playerPosition[0] - item.position[0], dz = playerPosition[2] - item.position[2];
-        if (Math.hypot(dx, dz) < item.radius * .42) {
+        const dx=playerPosition[0]-item.position[0],dz=playerPosition[2]-item.position[2];
+        const d2=dx*dx+dz*dz;
+        if (!item.found && d2 < (item.radius*.42)**2) {
           item.found = true;
           entered = item;
           onEnter?.(item);
         }
+        if (!group.visible) continue;
+        const dy=playerPosition[1]-item.position[1],distance2=d2+dy*dy;
+        item.ring.visible=distance2<165**2;
+        if(item.label)item.label.visible=distance2<98**2;
+        if(!item.ring.visible)continue;
+        const fade=1-THREE.MathUtils.smoothstep(distance2,99**2,165**2);
+        item.auraMat.uniforms.uOpacity.value=fade*(item.visited?.86:.76);
+        item.ribbonMat.uniforms.uOpacity.value=fade*.58;
+        if(item.label)item.label.material.opacity=1-THREE.MathUtils.smoothstep(distance2,69**2,98**2);
+        item.auraMat.uniforms.uTime.value = time;
+        item.ribbonMat.uniforms.uTime.value = time;
+        item.ring.position.y = item.position[1] + 1.5 + Math.sin(time * 1.3 + item.position[0] * .01) * .5;
+        item.ring.rotation.y = time * .28;
+        if (item.label) item.label.position.y = item.position[1] + 5.35 + Math.sin(time * .9 + item.position[2] * .01) * .35;
       }
       return entered;
     },

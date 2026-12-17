@@ -175,7 +175,7 @@ export function createRiver({ usePlanarReflection = true } = {}) {
     activityCentersArray,
     sunDirectionVec: new THREE.Vector3(-0.64, 0.60, 0.48).normalize(),
     sunColorHex: 0xfff0c8,
-    waterColorHex: 0x29685e,
+    waterColorHex: 0x316856,
     usePlanarReflection,
     reflectionScale: 0.28,
   });

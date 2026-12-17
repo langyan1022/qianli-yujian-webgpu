@@ -27,6 +27,7 @@ import struct
 import sys
 
 import bpy
+import bmesh
 import numpy as np
 from bpy_extras import anim_utils
 from mathutils import Euler, Matrix, Quaternion, Vector
@@ -48,10 +49,51 @@ def parse_args():
     p.add_argument("--out", dest="out", required=True)
     p.add_argument("--blend", dest="blend_out", default=None)
     p.add_argument("--review-dir", dest="review_dir", default=None)
+    p.add_argument("--restore-hd", action="store_true",
+                   help="Weld the archived 434k sculpt before binding and keep its 4K textures")
     return p.parse_args(argv)
 
 
-def import_and_normalize_hero(glb_path):
+def restore_sculpt(hero):
+    # Weld *only* identical positions. UV coordinates live on face corners,
+    # so seams can still sample different regions of the source texture.
+    mesh = hero.data
+    if len(mesh.vertices) != 292365:
+        raise ValueError("--restore-hd expects the original 292365-vertex static model")
+    if mesh.has_custom_normals:
+        with bpy.context.temp_override(object=hero, active_object=hero):
+            bpy.ops.mesh.customdata_custom_splitnormals_clear()
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=4e-7)
+    # 51 redundant two-sided slivers on clothing have only one attached
+    # edge after welding. Three pairs of cloth folds also touch at an edge.
+    tabs = [f for f in bm.faces if sum(e.is_boundary for e in f.edges) == 2
+            and any(len(e.link_faces) > 2 for e in f.edges)]
+    bmesh.ops.delete(bm, geom=tabs, context="FACES")
+    contacts = [e for e in bm.edges if len(e.link_faces) == 4]
+    bmesh.ops.split_edges(bm, edges=contacts)
+    bm.normal_update()
+    if len(bm.faces) != 434388 or any(not e.is_contiguous for e in bm.edges):
+        raise ValueError("Unexpected open or inconsistently wound surface on the archival model")
+    # Separate coincident fold tips by less than 0.05 mm. Do not allow a
+    # position-based LOD pass to stitch those separate layers back together.
+    seen = set()
+    for v in bm.verts:
+        key = tuple(v.co)
+        if key in seen:
+            v.co -= v.normal * 0.000025
+        seen.add(key)
+    for e in bm.edges:
+        e.smooth = True
+    for f in bm.faces:
+        f.smooth = True
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.update()
+
+
+def import_and_normalize_hero(glb_path, restore_hd=False):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.render.fps = FPS
@@ -72,6 +114,8 @@ def import_and_normalize_hero(glb_path):
     hero.vertex_groups.clear()
     hero.name = "Hero_LiXiaoyao"
     hero.data.name = "Hero_LiXiaoyao_Mesh"
+    if restore_hd:
+        restore_sculpt(hero)
 
     # Apply existing transform and normalize to exact 1.78m standing at Z=0, X=0, facing -Y
     bpy.context.view_layer.update()
@@ -94,6 +138,22 @@ def import_and_normalize_hero(glb_path):
     pts[:, 0] = (pts[:, 0] - xcen) * scale
     pts[:, 1] = pts[:, 1] * scale
     pts[:, 2] = (pts[:, 2] - zmin) * scale
+    if restore_hd:
+        # Three tight folds (tunic, sash, sleeve) in the archived sculpt
+        # have coplanar tips. Offset only the inner triangle by 0.2 mm.
+        faces = np.empty(len(hero.data.polygons) * 3, dtype=np.int32)
+        hero.data.loops.foreach_get("vertex_index", faces)
+        faces = faces.reshape(-1, 3)
+        centers = pts[faces].mean(axis=1)
+        for point in ((0.037739, 0.019790, 0.740413), (-0.13206, 0.001485, 1.053281),
+                      (-0.24451, -0.07088, 1.132822)):
+            distance = np.linalg.norm(centers - point, axis=1)
+            if distance.min() > 0.00001:
+                raise ValueError("Unexpected fold layout in the source mesh")
+            tri = faces[distance.argmin()]
+            a, b, c = pts[tri]
+            n = np.cross(b-a, c-a)
+            pts[tri] -= n * (0.0002 / np.linalg.norm(n))
     if flip_y:
         pts[:, 0] = -pts[:, 0]
         pts[:, 1] = -pts[:, 1]
@@ -176,7 +236,35 @@ def build_hero_armature():
     return arm_obj
 
 
-def assign_anatomical_skin_weights(hero_obj, arm_obj, pts):
+def connected_region(edges, region, stack):
+    neighbours = {}
+    for a, b in edges[region[edges].all(axis=1)]:
+        neighbours.setdefault(a, []).append(b)
+        neighbours.setdefault(b, []).append(a)
+    found = np.zeros(len(region), dtype=bool)
+    while stack:
+        i = stack.pop()
+        if not found[i]:
+            found[i] = True
+            stack.extend(neighbours.get(i, ()))
+    return found
+
+
+def garment_components(mesh, pts):
+    # The arms below the armpits, and the tunic below the hips, are separate
+    # components in these slices. Seed them at the hands and trailing edge.
+    edges = np.empty((len(mesh.edges), 2), dtype=np.int32)
+    mesh.edges.foreach_get("vertices", edges.ravel())
+    x, back, height = pts.T
+    region = (np.abs(x) > 0.13) & (height > 0.58) & (height < 1.23)
+    sleeves = connected_region(edges, region, [x.argmax(), x.argmin()])
+    hem = connected_region(edges, height < 0.74, [np.where(height < 0.74, back, -1).argmax()])
+    if not (55000 < sleeves.sum() < 68000 and 7500 < hem.sum() < 8000):
+        raise ValueError("Could not separate the sleeves, belt, hem and boots")
+    return sleeves, hem
+
+
+def assign_anatomical_skin_weights(hero_obj, arm_obj, pts, restore_hd=False):
     """
     Assign anatomically isolated, C1-smooth vertex weights directly in numpy,
     guaranteeing zero coat-hem bleed onto forearms, zero finger stretch,
@@ -191,9 +279,25 @@ def assign_anatomical_skin_weights(hero_obj, arm_obj, pts):
     abs_x = np.abs(x)
     y_fwd = -y  # +y_fwd = front, -y_fwd = back (matches earlier verified cross-sections!)
 
-    # 1) Back cloak mask (+Y side behind torso & coat; strictly starts ABOVE boots h>=0.12 and behind coat y_fwd < -0.108!)
+    # 1) Behind the boots the trailing tip of the cloak descends to 0.17 m.
     cloak_y = 1.0 - smoothstep_np(-0.162, -0.110, y_fwd)
-    cloak_h = smoothstep_np(0.118, 0.168, h) * (1.0 - smoothstep_np(0.71, 0.80, h))
+    if restore_hd:
+        sleeves, hem = garment_components(hero_obj.data, pts)
+        # The outer panel wraps around the knee into the cape. Spread
+        # its transition across the whole fold instead of one row of edges.
+        upper = smoothstep_np(0.56, 0.88, z)
+        edge = -0.18 - 0.072 * smoothstep_np(0.32, 0.465, z)
+        tail = 1.0 - smoothstep_np(edge, 0.14, y_fwd)
+        waist = 1.0 - smoothstep_np(-0.165, -0.024, y_fwd)
+        panel = (tail * (1.0 - upper) + waist * upper) * (hem | (z >= 0.74))
+        # Keep the fingertips and the rear of the thighs out of the cape
+        # where the previously separate surfaces meet above the slit.
+        contact = smoothstep_np(0.63, 0.74, z) * (1.0 - smoothstep_np(0.77, 0.87, z))
+        thigh = (1.0 - smoothstep_np(0.105, 0.185, abs_x)) * smoothstep_np(-0.094, -0.04, y_fwd)
+        panel *= (~sleeves) * (1.0 - contact * thigh)
+        belt = smoothstep_np(0.86, 1.08, z)
+        cloak_y = panel * (1.0 - belt) + cloak_y * belt
+    cloak_h = 1.0 - smoothstep_np(0.71, 0.80, h)
     cloak_mask = cloak_y * cloak_h
 
     # 2) Arms mask (verified exact cross-section envelope: isolates thumb/palm while excluding coat hem & back cloak!)
@@ -203,6 +307,14 @@ def assign_anatomical_skin_weights(hero_obj, arm_obj, pts):
     arm_y = smoothstep_np(-0.066, 0.010, y_fwd)
     arm_h = smoothstep_np(0.365, 0.398, h) * (1.0 - smoothstep_np(0.740, 0.790, h))
     arm_mask = arm_x * arm_y * arm_h * (1.0 - cloak_mask)
+    if restore_hd:
+        # Blend to the shoulder over the last 13.7 cm before the sleeve
+        # touches the chest. Keep the fabric behind the shoulder on the cloak.
+        blend = smoothstep_np(1.093, 1.23, z)
+        cap = (smoothstep_np(0.11, 0.25, abs_x + 0.12 * (1.25 - z))
+               * smoothstep_np(-0.103, -0.022, y_fwd)
+               * (1.0 - smoothstep_np(1.28, 1.43, z)))
+        arm_mask = (sleeves * (1.0 - blend) + cap * blend) * (1.0 - cloak_mask)
 
     # 3) Legs mask (below waist, front of back cloak, excluding arms)
     not_cloak = 1.0 - cloak_mask
@@ -217,6 +329,15 @@ def assign_anatomical_skin_weights(hero_obj, arm_obj, pts):
     )
     front_skirt = smoothstep_np(0.098, 0.168, y_fwd) * smoothstep_np(0.14, 0.26, h)
     skirt_hips_share = np.clip(np.maximum(robe_outer * 0.58, front_skirt * 0.54), 0.0, 0.62)
+    if restore_hd:
+        # Only the outer panel should lag behind the knee. The trouser
+        # cuff and the top of the boot must bend together.
+        skirt_hips_share = smoothstep_np(0.60, 0.79, z)
+        # Front edges travel with the thigh so the raised knee stays
+        # behind the tunic. Keep the train and the center fold free.
+        carry = (0.125 + 0.66 * smoothstep_np(-0.07, 0.105, y_fwd)
+                 * smoothstep_np(0.03, 0.108, abs_x) * smoothstep_np(0.28, 0.57, z))
+        skirt_hips_share[hem] = 1.0 - carry[hem] * (1.0 - skirt_hips_share[hem])
 
     # 4) Torso / Neck / Head remainder
     core_mask = np.clip(1.0 - cloak_mask - arm_mask - leg_mask, 0.0, 1.0)
@@ -239,8 +360,11 @@ def assign_anatomical_skin_weights(hero_obj, arm_obj, pts):
     is_left = (x >= 0.0).astype(np.float32)
     is_right = 1.0 - is_left
 
-    w_hand = 1.0 - smoothstep_np(0.462, 0.496, h)
-    w_forearm = smoothstep_np(0.462, 0.496, h) * (1.0 - smoothstep_np(0.578, 0.632, h))
+    # The wrist is oblique in the source pose. Follow the cuff, not a
+    # horizontal section through the knuckles and thumb.
+    wrist = smoothstep_np(0.829, 0.956, z - 0.26 * (y_fwd - 0.09))
+    w_hand = 1.0 - wrist
+    w_forearm = wrist * (1.0 - smoothstep_np(0.578, 0.632, h))
     w_upper = smoothstep_np(0.578, 0.632, h) * (1.0 - smoothstep_np(0.725, 0.775, h))
     w_shld = smoothstep_np(0.725, 0.775, h)
     arm_sum = np.maximum(1e-6, w_hand + w_forearm + w_upper + w_shld)
@@ -258,18 +382,24 @@ def assign_anatomical_skin_weights(hero_obj, arm_obj, pts):
 
     # --- Leg chain weights (smooth left/right split at groin, rigid boots below ankle!) ---
     left_leg_share = smoothstep_np(-0.026, 0.026, x)
+    if restore_hd:
+        left_leg_share[hem] = smoothstep_np(-0.065, 0.065, x[hem])
     right_leg_share = 1.0 - left_leg_share
     # Groin bridge near x=0 blends into Hips so inner trousers don't shear
     leg_lr_purity = np.abs(left_leg_share * 2.0 - 1.0)
     groin_hips = (1.0 - leg_lr_purity) * smoothstep_np(0.28, 0.44, h)
 
-    hips_from_leg = np.clip(skirt_hips_share + groin_hips * (1.0 - skirt_hips_share), 0.0, 0.85)
+    hips_from_leg = np.clip(skirt_hips_share + groin_hips * (1.0 - skirt_hips_share), 0.0, 1.0 if restore_hd else 0.85)
     active_leg = leg_mask * (1.0 - hips_from_leg)
     W["Hips"] += leg_mask * hips_from_leg
 
     w_foot = 1.0 - smoothstep_np(0.062, 0.102, h)
     w_shin = smoothstep_np(0.062, 0.102, h) * (1.0 - smoothstep_np(0.218, 0.292, h))
     w_thigh = smoothstep_np(0.218, 0.292, h)
+    if restore_hd:
+        w_shin[hem] = 0.0
+        w_foot[hem] = 0.0
+        w_thigh[hem] = 1.0
     leg_sum = np.maximum(1e-6, w_foot + w_shin + w_thigh)
     w_foot /= leg_sum
     w_shin /= leg_sum
@@ -303,6 +433,22 @@ def assign_anatomical_skin_weights(hero_obj, arm_obj, pts):
     W["Spine2"] += core_eff * (b_spine2 / core_sum)
     W["Neck"] += core_eff * (b_neck / core_sum)
     W["Head"] += core_eff * (b_head / core_sum)
+
+    # A lowered jaw sits behind the front of the chin. A horizontal neck
+    # gradient shears it when the head turns. Tilt the transition up towards
+    # the nape, keeping the face rigid without pinning the collar to the skull.
+    skull = smoothstep_np(1.432, 1.525, z + np.maximum(0, y_fwd - 0.060) * 0.49)
+    throat = W["Neck"] + W["Head"]
+    W["Neck"] = throat * (1.0 - skull)
+    W["Head"] = throat * skull
+
+    # The right-hand sash falls inside the forearm envelope in the bind pose.
+    # Prevent the sleeve from pulling this piece outward during the greeting.
+    sash = ((x >= -0.22) & (x <= -0.14) & (z >= 0.97) & (z <= 1.08)
+            & (y_fwd >= 0.08) & (y_fwd <= 0.14))
+    for arm in ("RightArm", "RightForeArm"):
+        W["Spine"][sash] += W[arm][sash]
+        W[arm][sash] = 0.0
 
     # Top-4 influence limit + exact normalization in numpy (100x faster than Blender ops!)
     mat_w = np.stack([W[name] for name in deform_names], axis=1)  # (N, B)
@@ -732,8 +878,10 @@ def export_rigged_glb(hero_obj, arm_obj, out_path):
         export_normals=True,
         export_tangents=False,
         export_materials="EXPORT",
-        export_image_format="WEBP",
-        export_image_quality=88,
+        # Retain the source textures. The original 4K colour and normal maps
+        # should not be downscaled and recompressed on each rig export.
+        export_image_format="AUTO",
+        export_image_quality=96,
         export_skins=True,
         export_all_influences=False,
         export_def_bones=True,
@@ -750,9 +898,9 @@ def export_rigged_glb(hero_obj, arm_obj, out_path):
 
 def main():
     args = parse_args()
-    hero_obj, pts = import_and_normalize_hero(args.inp)
+    hero_obj, pts = import_and_normalize_hero(args.inp, args.restore_hd)
     arm_obj = build_hero_armature()
-    skin_report = assign_anatomical_skin_weights(hero_obj, arm_obj, pts)
+    skin_report = assign_anatomical_skin_weights(hero_obj, arm_obj, pts, args.restore_hd)
     clips = build_all_clips(arm_obj)
     loop_report = verify_loops(arm_obj, clips)
 

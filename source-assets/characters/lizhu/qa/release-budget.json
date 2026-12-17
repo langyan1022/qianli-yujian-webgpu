@@ -1,0 +1,423 @@
+{
+  "ok": true,
+  "objects": {
+    "G_Porcelain": {
+      "role": "render",
+      "tris": 35580,
+      "verts": 18739,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 4
+    },
+    "G_Neck": {
+      "role": "render",
+      "tris": 4840,
+      "verts": 2772,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 0
+    },
+    "G_Hands": {
+      "role": "render",
+      "tris": 33472,
+      "verts": 19428,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 0
+    },
+    "G_Fingertips": {
+      "role": "render",
+      "tris": 4456,
+      "verts": 2864,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 0
+    },
+    "G_Teeth": {
+      "role": "render",
+      "tris": 15902,
+      "verts": 8376,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 0
+    },
+    "G_Lashes": {
+      "role": "render",
+      "tris": 24260,
+      "verts": 29112,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 2
+    },
+    "G_Tear": {
+      "role": "render",
+      "tris": 3712,
+      "verts": 1860,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 0
+    },
+    "G_TearLine": {
+      "role": "render",
+      "tris": 1536,
+      "verts": 836,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 0
+    },
+    "G_Brows": {
+      "role": "render",
+      "tris": 7124,
+      "verts": 8144,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 0
+    },
+    "G_Iris": {
+      "role": "render",
+      "tris": 7360,
+      "verts": 3844,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 0
+    },
+    "G_Cornea": {
+      "role": "render",
+      "tris": 6558,
+      "verts": 3364,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 0
+    },
+    "G_Silver": {
+      "role": "render",
+      "tris": 36726,
+      "verts": 21256,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 0
+    },
+    "G_Moonstone": {
+      "role": "render",
+      "tris": 8784,
+      "verts": 4828,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 0
+    },
+    "G_SilkBoots": {
+      "role": "render",
+      "tris": 20336,
+      "verts": 11018,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 0
+    },
+    "G_RiverSilk": {
+      "role": "render",
+      "tris": 100552,
+      "verts": 52487,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 0
+    },
+    "G_FrostVeil": {
+      "role": "render",
+      "tris": 40288,
+      "verts": 21100,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 0
+    },
+    "G_FineGauze": {
+      "role": "render",
+      "tris": 9152,
+      "verts": 4770,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 0
+    },
+    "G_GiltEmbroidery": {
+      "role": "render",
+      "tris": 47528,
+      "verts": 24415,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 0
+    },
+    "G_JadeRice": {
+      "role": "render",
+      "tris": 32858,
+      "verts": 18848,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 0
+    },
+    "G_BrowSign": {
+      "role": "render",
+      "tris": 2980,
+      "verts": 1650,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 0
+    },
+    "G_CloudSleeve": {
+      "role": "render",
+      "tris": 6728,
+      "verts": 3600,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 37
+    },
+    "G_Rivulet": {
+      "role": "render",
+      "tris": 1840,
+      "verts": 1128,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 37
+    },
+    "G_CloudLocks": {
+      "role": "render",
+      "tris": 89356,
+      "verts": 93954,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 0
+    },
+    "G_SilverThreads": {
+      "role": "render",
+      "tris": 61566,
+      "verts": 65696,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 0
+    }
+  },
+  "total_tris": 603494,
+  "total_verts": 424089,
+  "draw_calls_est": 24,
+  "excluded_tris": 0,
+  "unique_materials": 24,
+  "textures": [
+    {
+      "name": "face-arm",
+      "size": [
+        1024,
+        1024
+      ],
+      "mb": 5.3
+    },
+    {
+      "name": "skin3",
+      "size": [
+        1024,
+        1024
+      ],
+      "mb": 5.3
+    },
+    {
+      "name": "skin2",
+      "size": [
+        512,
+        512
+      ],
+      "mb": 1.3
+    },
+    {
+      "name": "skin5",
+      "size": [
+        512,
+        512
+      ],
+      "mb": 1.3
+    },
+    {
+      "name": "iris",
+      "size": [
+        1024,
+        1024
+      ],
+      "mb": 5.3
+    },
+    {
+      "name": "silver-normal",
+      "size": [
+        512,
+        512
+      ],
+      "mb": 1.3
+    },
+    {
+      "name": "face",
+      "size": [
+        4096,
+        4096
+      ],
+      "mb": 85.3
+    },
+    {
+      "name": "face-normal",
+      "size": [
+        1536,
+        1536
+      ],
+      "mb": 12.0
+    },
+    {
+      "name": "mouth",
+      "size": [
+        256,
+        256
+      ],
+      "mb": 0.3
+    },
+    {
+      "name": "silver",
+      "size": [
+        1024,
+        1024
+      ],
+      "mb": 5.3
+    },
+    {
+      "name": "silver-orm",
+      "size": [
+        512,
+        512
+      ],
+      "mb": 1.3
+    },
+    {
+      "name": "shoes",
+      "size": [
+        1024,
+        1024
+      ],
+      "mb": 5.3
+    },
+    {
+      "name": "shoes-orm",
+      "size": [
+        512,
+        512
+      ],
+      "mb": 1.3
+    },
+    {
+      "name": "shoes-normal",
+      "size": [
+        512,
+        512
+      ],
+      "mb": 1.3
+    },
+    {
+      "name": "moon-4k",
+      "size": [
+        4096,
+        4096
+      ],
+      "mb": 85.3
+    },
+    {
+      "name": "cloud-4k",
+      "size": [
+        4096,
+        4096
+      ],
+      "mb": 85.3
+    }
+  ],
+  "texture_vram_mb_uncompressed": 303.0,
+  "bones": 539,
+  "kind": "character",
+  "budget": {
+    "name": "pc",
+    "limits": {
+      "char_tris": 150000,
+      "prop_tris": 50000,
+      "materials": 6,
+      "tex": 4096,
+      "bones": 300
+    },
+    "over": [
+      "tris 603494 > 150000",
+      "materials 24 > 6 (merge/atlas)",
+      "bones 539 > 300"
+    ],
+    "pass": false
+  }
+}

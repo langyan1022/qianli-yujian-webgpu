@@ -1,6 +1,9 @@
 import * as THREE from 'three/webgpu';
-import { updateGlobalWind, createWindGustRibbons, getGlobalWindState } from './wind-field.js';
-import { createWeatherRainTSLMaterial, createWeatherSplashTSLMaterial } from './tsl/vfx-world-node.js';
+import { WIND_BY_SKY, updateGlobalWind, createWindGustRibbons, getGlobalWindState } from './wind-field.js';
+import { createWeatherSplashTSLMaterial } from './tsl/vfx-world-node.js';
+import { createRainfall } from './tsl/rainfall.js';
+import { roofs } from './tsl/weather-field.js';
+import { createAtmosphere } from './weather/atmosphere.js';
 import { SONG_MOUNTAIN_LIGHT_UNIFORMS } from './song-shaders.js';
 
 const TAU = Math.PI * 2;
@@ -13,12 +16,12 @@ const smoothstep = (e0, e1, x) => {
 export const WEATHER_PRESETS = Object.freeze({
   clear: {
     id: 'clear',
-    label: '晴空微风 · 朗日和风',
+    label: '晴空轻风 · 朗日和风',
     scope: 'none',
     globalRain: 0,
     localCellPeak: 0,
     mistFactor: 0,
-    windStrength: 0.22,
+    windStrength: WIND_BY_SKY.clear,
     fogHex: 0xdcd3b6,
     fogNearScale: 1.0,
     fogFarScale: 1.0,
@@ -33,7 +36,7 @@ export const WEATHER_PRESETS = Object.freeze({
     globalRain: 0,
     localCellPeak: 0,
     mistFactor: 0.05,
-    windStrength: 0.88,
+    windStrength: WIND_BY_SKY.windy,
     fogHex: 0xd7d6c0,
     fogNearScale: 0.96,
     fogFarScale: 0.98,
@@ -48,13 +51,25 @@ export const WEATHER_PRESETS = Object.freeze({
     globalRain: 0,
     localCellPeak: 0,
     mistFactor: 0.55,
-    windStrength: 0.28,
+    windStrength: WIND_BY_SKY.mist,
     fogHex: 0xd2dcd4,
     fogNearScale: 0.72,
     fogFarScale: 0.78,
     sunScale: 0.84,
     hemiScale: 1.04,
     durationRange: [40, 68],
+  },
+  cloud: {
+    id:'cloud', label:'云雾 · 江岚绕山', scope:'global',
+    globalRain:0, localCellPeak:0, cloud:1, mistFactor:.876, windStrength:WIND_BY_SKY.cloud,
+    fogHex:0xc2d4d1, fogNearScale:.164, fogFarScale:.661,
+    sunScale:.547, hemiScale:1.06, durationRange:[48,82],
+  },
+  snow: {
+    id:'snow', label:'雪天 · 江山暮雪', scope:'global',
+    globalRain:0, localCellPeak:0, snow:1, mistFactor:.966, windStrength:WIND_BY_SKY.snow,
+    fogHex:0xc3d3e1, fogNearScale:.086, fogFarScale:.337,
+    sunScale:.347, hemiScale:1.031, durationRange:[74,116],
   },
   'localized-light': {
     id: 'localized-light',
@@ -63,7 +78,7 @@ export const WEATHER_PRESETS = Object.freeze({
     globalRain: 0,
     localCellPeak: 0.48,
     mistFactor: 0.25,
-    windStrength: 0.48,
+    windStrength: WIND_BY_SKY['localized-light'],
     fogHex: 0xcbd7d1,
     fogNearScale: 0.88,
     fogFarScale: 0.90,
@@ -78,7 +93,7 @@ export const WEATHER_PRESETS = Object.freeze({
     globalRain: 0,
     localCellPeak: 0.96,
     mistFactor: 0.42,
-    windStrength: 0.86,
+    windStrength: WIND_BY_SKY['localized-heavy'],
     fogHex: 0xbecbce,
     fogNearScale: 0.80,
     fogFarScale: 0.84,
@@ -93,7 +108,7 @@ export const WEATHER_PRESETS = Object.freeze({
     globalRain: 0.46,
     localCellPeak: 0.18,
     mistFactor: 0.62,
-    windStrength: 0.52,
+    windStrength: WIND_BY_SKY['global-light'],
     fogHex: 0xc2d1cf,
     fogNearScale: 0.62,
     fogFarScale: 0.68,
@@ -108,7 +123,7 @@ export const WEATHER_PRESETS = Object.freeze({
     globalRain: 0.98,
     localCellPeak: 0.35,
     mistFactor: 0.88,
-    windStrength: 1.0,
+    windStrength: WIND_BY_SKY['global-heavy'],
     fogHex: 0xaabcc2,
     fogNearScale: 0.44,
     fogFarScale: 0.52,
@@ -122,21 +137,19 @@ export const WEATHER_MODE_ORDER = Object.freeze([
   'clear',
   'windy',
   'mist',
+  'cloud',
+  'snow',
   'localized-light',
   'localized-heavy',
   'global-light',
   'global-heavy',
 ]);
 
-// 随机权重表：晴朗、长风万里与局部阵雨/烟雨交替出现，兼顾明丽青绿山水与风雨意境
+// A deliberate strong wind is still available with T. In automatic play
+// leave longer quiet periods for the trees, river, washing and banners.
 const RANDOM_WEIGHTS = [
-  ['clear', 0.24],
-  ['windy', 0.16],
-  ['localized-light', 0.18],
-  ['global-light', 0.14],
-  ['localized-heavy', 0.11],
-  ['mist', 0.09],
-  ['global-heavy', 0.08],
+  ['clear',.33],['windy',.038],['localized-light',.169],['global-light',.107],
+  ['localized-heavy',.064],['mist',.104],['cloud',.095],['snow',.047],['global-heavy',.046],
 ];
 
 function createNimbusCloudTexture() {
@@ -201,7 +214,9 @@ function createSoftRainVeilTexture() {
 
 export function createWeatherSystem({
   scene,
+  sim = null,
   groundAt,
+  surfaceYAt = groundAt,
   rendering = null,
   waterfalls = [],
   onWeatherChange = null,
@@ -334,50 +349,10 @@ export function createWeatherSystem({
   // ==========================================================================
   // 2. 近景环绕镜头三维迎风斜雨丝（GPU 顶点循环包裹，零每帧粒子遍历开销！）
   // ==========================================================================
-  const RAIN_DROP_COUNT = 3400;
-  const rainPositions = new Float32Array(RAIN_DROP_COUNT * 4 * 3);
-  const rainCorners = new Float32Array(RAIN_DROP_COUNT * 4 * 2);
-  const rainSeeds = new Float32Array(RAIN_DROP_COUNT * 4 * 2); // [threshold, speedScale]
-  const rainIndices = [];
-
-  for (let i = 0; i < RAIN_DROP_COUNT; i++) {
-    const ox = (nextRand() - 0.5) * 136;
-    const oy = (nextRand() - 0.5) * 76;
-    const oz = (nextRand() - 0.5) * 136;
-    const threshold = nextRand();
-    const speedVar = 0.82 + nextRand() * 0.38;
-    const base = i * 4;
-    const corners = [[-1, 0], [1, 0], [-1, 1], [1, 1]];
-    for (let c = 0; c < 4; c++) {
-      const v3 = (base + c) * 3;
-      const v2 = (base + c) * 2;
-      rainPositions[v3] = ox;
-      rainPositions[v3 + 1] = oy;
-      rainPositions[v3 + 2] = oz;
-      rainCorners[v2] = corners[c][0];
-      rainCorners[v2 + 1] = corners[c][1];
-      rainSeeds[v2] = threshold;
-      rainSeeds[v2 + 1] = speedVar;
-    }
-    rainIndices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
-  }
-
-  const rainGeom = new THREE.BufferGeometry();
-  rainGeom.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
-  rainGeom.setAttribute('aCorner', new THREE.BufferAttribute(rainCorners, 2));
-  rainGeom.setAttribute('aSeed', new THREE.BufferAttribute(rainSeeds, 2));
-  rainGeom.setIndex(rainIndices);
-
+  const atmosphere = createAtmosphere(root,sim);
   const focusCenter = new THREE.Vector3();
-  const rainWindVec = new THREE.Vector2(3.6, 1.4);
-
-  const rainMat = createWeatherRainTSLMaterial(focusCenter, rainWindVec);
-  const rainMesh = new THREE.Mesh(rainGeom, rainMat);
-  rainMesh.name = 'weather-rain-streaks';
-  rainMesh.frustumCulled = false;
-  rainMesh.visible = false;
-  rainMesh.renderOrder = 8;
-  root.add(rainMesh);
+  const rain = createRainfall(root);
+  const rainMesh = rain.mesh;
 
   // 长风丝缕流线（晴空劲风「长风万里」与暴风雨中清晰展现风向风力！）
   const windRibbons = createWindGustRibbons(root);
@@ -412,7 +387,13 @@ export function createWeatherSystem({
   // ==========================================================================
   let currentMode = WEATHER_PRESETS[initialMode] ? initialMode : 'clear';
   let autoCycle = true;
-  let stateTimer = 28; // 开局晴好片刻后即可自然迎来第一场烟雨/局部微雨！
+  const sky = {fogNearScale:1,fogFarScale:1,sunScale:1,hemiScale:1};
+  function blendSky(preset,blend) {
+    for (const key in sky) sky[key] += (preset[key]-sky[key])*blend;
+  }
+  blendSky(WEATHER_PRESETS[currentMode],1);
+  atmosphere.change(WEATHER_PRESETS[currentMode],0,true);
+  let stateTimer = 83;
 
   let smoothGlobalRain = WEATHER_PRESETS[currentMode].globalRain;
   let smoothCellPeak = WEATHER_PRESETS[currentMode].localCellPeak;
@@ -443,6 +424,8 @@ export function createWeatherSystem({
     stateTimer = dMin + nextRand() * (dMax - dMin);
     targetFogTint.setHex(preset.fogHex);
     if (immediate) {
+      blendSky(preset,1);
+      atmosphere.change(preset,0,true);
       smoothGlobalRain = preset.globalRain;
       smoothCellPeak = preset.localCellPeak;
       smoothMist = preset.mistFactor;
@@ -471,8 +454,10 @@ export function createWeatherSystem({
   function setWeather(mode, options = {}) {
     if (mode === 'auto') {
       autoCycle = true;
+      onWeatherChange?.(getState());
       return getState();
     }
+    if (!Object.hasOwn(WEATHER_PRESETS,mode)) return getState();
     if (options.lockAuto !== undefined) autoCycle = !options.lockAuto;
     applyModeTarget(mode, options);
     return getState();
@@ -481,7 +466,6 @@ export function createWeatherSystem({
   function cycleWeather() {
     const idx = WEATHER_MODE_ORDER.indexOf(currentMode);
     const next = WEATHER_MODE_ORDER[(idx + 1) % WEATHER_MODE_ORDER.length];
-    autoCycle = true;
     applyModeTarget(next, { immediate: false });
     return getState();
   }
@@ -497,9 +481,11 @@ export function createWeatherSystem({
       const sx = centerX + Math.cos(ang) * rad;
       const sz = centerZ + Math.sin(ang) * rad;
       const gy = groundAt(sx, sz);
-      const isWater = gy < 0.04 || Boolean(groundAt.isInPaddy?.(sx, sz, 0));
+      const surface = surfaceYAt === groundAt ? gy : surfaceYAt(sx,sz,gy+1.85);
+      const isWater = surface <= gy+.083 && (gy < 0.04 || Boolean(groundAt.isInPaddy?.(sx, sz, 0)));
       attr.setX(slot, isWater ? 1 : 0);
-      splashDummy.position.set(sx, isWater ? Math.max(0.035, gy + 0.025) : gy + 0.035, sz);
+      const y = isWater ? Math.max(.035,gy+.025) : surface+.035;
+      splashDummy.position.set(sx, roofs.heightAt(sx,sz)>y+.067 ? -80 : y, sz);
       splashDummy.updateMatrix();
       splashMesh.setMatrixAt(slot, splashDummy.matrix);
     }
@@ -521,6 +507,12 @@ export function createWeatherSystem({
       scope: preset.scope,
       globalIntensity: Number(smoothGlobalRain.toFixed(3)),
       intensityAtFocus: Number(lastFocusIntensity.toFixed(3)),
+      rain: Number(lastFocusIntensity.toFixed(3)),
+      cloud: Number(atmosphere.cloud.toFixed(3)),
+      snow: Number(atmosphere.snow.toFixed(3)),
+      snowCover: Number(atmosphere.snowCover.toFixed(3)),
+      sheltered: atmosphere.sheltered,
+      footprints: atmosphere.footprints,
       windStrength: Number(wind.strength.toFixed(3)),
       windDir: [Number(wind.dirX.toFixed(3)), Number(wind.dirZ.toFixed(3))],
       beaufort: wind.beaufort,
@@ -532,8 +524,7 @@ export function createWeatherSystem({
     };
   }
 
-  // 初始化水花矩阵
-  refreshSplashBatch(-250, 200, SPLASH_COUNT);
+  let splashX = Infinity, splashZ = Infinity;
 
   function update(dt, focusPosition = [0, 20, 0], { photoMode = false } = {}) {
     const step = Math.max(0, Math.min(dt, 0.1));
@@ -565,6 +556,8 @@ export function createWeatherSystem({
     smoothMist = THREE.MathUtils.lerp(smoothMist, preset.mistFactor, blend);
     smoothWind = THREE.MathUtils.lerp(smoothWind, preset.windStrength, blend);
     currentFogTint.lerp(targetFogTint, blend);
+    blendSky(preset,blend);
+    atmosphere.change(preset,step);
 
     const fx = Array.isArray(focusPosition) ? focusPosition[0] : (focusPosition?.x ?? 0);
     const fy = Array.isArray(focusPosition) ? focusPosition[1] : (focusPosition?.y ?? 20);
@@ -575,7 +568,7 @@ export function createWeatherSystem({
 
     // 驱动全局物理风场（植物、帆船、宝船、大江波浪、旌旗、云层同步响应风向与风速！）
     const wind = updateGlobalWind(step, {
-      targetStrength: smoothWind + (lastFocusIntensity > 0.6 ? 0.14 : 0),
+      targetStrength: smoothWind + Math.max(0,lastFocusIntensity-.65)*.103,
       rainIntensity: lastFocusIntensity,
     });
     windRibbons.update(elapsedClock, focusCenter);
@@ -589,19 +582,7 @@ export function createWeatherSystem({
       item.mat.opacity = clamp(smoothCellPeak * distMask * altFade * 0.34, 0, 0.32);
     }
 
-    // 环绕镜头三维斜雨丝与水花涟漪（雨丝倾角严格与风向/风速一致！）
-    const showRain = lastFocusIntensity > 0.015;
-    rainMesh.visible = showRain;
-    splashMesh.visible = showRain && fy < 95;
-    if (showRain) {
-      const rainSpeed = 2.4 + wind.strength * 10.5;
-      rainWindVec.set(wind.dirX * rainSpeed, wind.dirZ * rainSpeed);
-      rainMat.uniforms.uTime.value = elapsedClock;
-      rainMat.uniforms.uIntensity.value = lastFocusIntensity;
-      splashMat.uniforms.uTime.value = elapsedClock;
-      splashMat.uniforms.uIntensity.value = lastFocusIntensity;
-      if (step > 0) refreshSplashBatch(fx, fz, 26);
-    }
+    rain.update(step,wind,lastFocusIntensity);
 
     // 暴雨偶发柔和远天云间电光微闪
     if (lastFocusIntensity > 0.82 && step > 0 && nextRand() < step * 0.09) {
@@ -618,9 +599,9 @@ export function createWeatherSystem({
 
     // 大气雾效与天光柔和耦合（拍照滤镜开启时不抢占滤镜设置，夜间按当前雾色亮度自适应烟雨暗度）
     if (!photoMode && scene.fog) {
-      const localAtmosphereWeight = clamp(Math.max(smoothMist * 0.7, lastFocusIntensity * 0.92), 0, 1);
+      const localAtmosphereWeight = clamp(Math.max(atmosphere.snow,atmosphere.cloud,smoothMist * 0.7, lastFocusIntensity * 0.92), 0, 1);
       const baseLuma = baseFog.color.r * 0.299 + baseFog.color.g * 0.587 + baseFog.color.b * 0.114;
-      const lumaScale = clamp(baseLuma / 0.78, 0.12, 1.0);
+      const lumaScale = clamp(baseLuma / 0.78, 0.021, 1.0);
       scene.fog.color.setRGB(
         THREE.MathUtils.lerp(baseFog.color.r, currentFogTint.r * lumaScale, clamp(localAtmosphereWeight + smoothMist * 0.35, 0, 1)),
         THREE.MathUtils.lerp(baseFog.color.g, currentFogTint.g * lumaScale, clamp(localAtmosphereWeight + smoothMist * 0.35, 0, 1)),
@@ -629,8 +610,8 @@ export function createWeatherSystem({
       if (lightningFlash > 0.01) {
         scene.fog.color.offsetHSL(0, 0, lightningFlash * 0.18);
       }
-      const nearMul = THREE.MathUtils.lerp(1.0, preset.fogNearScale, localAtmosphereWeight);
-      const farMul = THREE.MathUtils.lerp(1.0, preset.fogFarScale, Math.max(localAtmosphereWeight, smoothMist * 0.5));
+      const nearMul = THREE.MathUtils.lerp(1.0, sky.fogNearScale, localAtmosphereWeight);
+      const farMul = THREE.MathUtils.lerp(1.0, sky.fogFarScale, Math.max(localAtmosphereWeight, smoothMist * 0.5));
       scene.fog.near = baseFog.near * nearMul;
       scene.fog.far = baseFog.far * farMul;
       SONG_MOUNTAIN_LIGHT_UNIFORMS.uFogColor.value.copy(scene.fog.color);
@@ -643,19 +624,31 @@ export function createWeatherSystem({
         wu.uFogFar.value = scene.fog.far;
       }
     }
+    const dimming = Math.max(atmosphere.snow,atmosphere.cloud);
     if (rendering?.sun) {
-      const sunMul = THREE.MathUtils.lerp(1.0, preset.sunScale, clamp(lastFocusIntensity * 0.85 + smoothMist * 0.35, 0, 1));
+      const sunMul = THREE.MathUtils.lerp(1.0, sky.sunScale, clamp(Math.max(dimming,lastFocusIntensity * 0.85 + smoothMist * 0.35), 0, 1));
       rendering.sun.intensity = baseSunIntensity * sunMul + lightningFlash * 0.9;
     }
     if (hemiLight && baseHemiIntensity !== null) {
-      const hemiMul = THREE.MathUtils.lerp(1.0, preset.hemiScale, clamp(lastFocusIntensity * 0.75 + smoothMist * 0.3, 0, 1));
+      const hemiMul = THREE.MathUtils.lerp(1.0, sky.hemiScale, clamp(Math.max(dimming,lastFocusIntensity * 0.75 + smoothMist * 0.3), 0, 1));
       hemiLight.intensity = baseHemiIntensity * hemiMul + lightningFlash * 0.35;
     }
+    atmosphere.update(step,focusCenter,wind,lastFocusIntensity,scene.fog?.color,SONG_MOUNTAIN_LIGHT_UNIFORMS.uSunDir.value);
+    splashMesh.visible = rainMesh.visible && fy < 95;
+    if (splashMesh.visible) {
+      splashMat.uniforms.uTime.value = elapsedClock;
+      splashMat.uniforms.uIntensity.value = lastFocusIntensity;
+      const reset = Math.hypot(fx-splashX,fz-splashZ) > 27;
+      if (reset || step > 0) refreshSplashBatch(fx,fz,reset ? SPLASH_COUNT : 26);
+      splashX = fx; splashZ = fz;
+    } else splashX = Infinity;
   }
 
   return {
     root,
     rainMesh,
+    snowMesh: atmosphere.mesh,
+    updateTracks: atmosphere.updateTracks,
     splashMesh,
     rainCells,
     getState,

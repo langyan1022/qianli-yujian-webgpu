@@ -1,7 +1,38 @@
+import {CrowdSlots} from './bianliang/crowd-slots.js';
+import {carriageDetail} from './world/carriage-detail.js';
+import {besideTianqing,moveOffSteps} from './bianliang/pagoda-visitors.js';
+import {waterHabitat} from './bianliang/water-habitat.js';
+import {poolCarp} from './bianliang/court-pool-plan.js';
+import {gardenCarp,carpStep} from './bianliang/garden-carp.js';
+import {mallards} from './world/pond-mallards.js';
+import {fishingEgrets} from './world/fishing-egrets.js';
+import {lakeDuty,lakeVisitors,walkLake} from './bianliang/lake-visitors.js';
+import {dock,wharfPiers} from './bianliang/western-lakes.js';
+import { roadGates } from './bianliang/gate-transit.js';
+import { createGroundShade, commitWalkerShadows } from './ground-shade.js';
+import { createWardLife } from './bianliang/ward-life.js';
+import { wardVendors } from './bianliang/market-vendors.js';
+import { fieldHands } from './bianliang/field-hands.js';
+import { createEastMarketSchedule, eastMarketAlley } from './bianliang/east-market-layout.js';
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { uniform } from 'three/tsl';
-import { BIANLIANG_SPEC, createBianliangBridgeSpecs } from './bianliang-terrain-water.js';
+import { BIANLIANG_SPEC } from './bianliang-terrain-water.js';
+import { horseTraffic } from './world/road-horses.js';
+import { stallSites } from './bianliang/stable-plan.js';
+import { podium,tiers,terraceFlags } from './bianliang/race-podium.js';
+import { stableHerd, stableContacts } from './world/stable-herd.js';
+import { innStalls } from './world/inn-stalls.js';
+import { sikaHerd } from './world/garden-sika.js';
+import { pheasantFlock } from './world/golden-pheasant.js';
+import { buffaloHerd } from './world/lake-buffalo.js';
+import { createAnimalEncounters } from './world/doorstep-animals.js';
+import { sampleAnimalPath } from './world/home-animals.js';
+import { gardenWildlife,grazingLoop } from './bianliang/garden-wildlife.js';
+import { roadClock, gateApproaches } from './bianliang/road-clock.js';
+import { cityPace, nearbyWalker, clearToReverse } from './bianliang/traffic-yield.js';
+import {advanceAxle} from './world/coach-dimensions.js';
+import { createBianliangWaterGuard, createSurfaceYResolver } from './bianliang/traffic-surfaces.js';
 import {
   createUrbanCrowdGeometries,
   createUrbanDynamicAssetGeometries,
@@ -16,10 +47,24 @@ import {
   createBirdFlockTSLMaterial,
 } from './tsl/crowd-fauna-node.js';
 import { createBianliangTrafficGraph, sampleArcPolyline } from './bianliang-traffic-graph.js';
+import {walkVisit} from './bianliang/academy-visitors.js';
+import {estateVisitors} from './bianliang/estate-visitors.js';
+import {dyerVisitors} from './bianliang/dyer-visitors.js';
+import {riverVisitors} from './bianliang/river-visitors.js';
+import {playhouseVisitors} from './bianliang/washe-visitors.js';
+import {musicVisitors,pondVisitors} from './bianliang/music-visitors.js';
+import {courtDuty,courtRoster} from './bianliang/court-procession.js';
+import {palaceWorkers} from './bianliang/palace-rounds.js';
+import {gardenGuests} from './bianliang/garden-circuits.js';
+import {wineVisitors} from './bianliang/wine-visitors.js';
+import {prefectureVisitors} from './bianliang/prefecture-visitors.js';
+import {deliveryAnimals} from './bianliang/prefecture-deliveries.js';
+import {cityStreetPatrols,jinmingPatrol,palacePatrols,patrolLoop,patrolSample} from './bianliang/patrol-paths.js';
 import { getClassScheduleForPhase, getSchedulePhaseForHour } from './bianliang-time-system.js';
 import {
   createSongCrowdPBRTextures,
   createInstancedMorphDriver,
+  walkingCrowd,
   createMorphInstancedPBRMaterial,
   createNearSkinnedLODPool,
   createSongHumanPBRMaterial,
@@ -27,7 +72,7 @@ import {
   createHumanNearSkinnedLODPool,
   createSongCarriagePBRMaterial,
   loadRealCreatureAssetPack,
-  loadRealSongHumanPack,
+  loadRealSongHumanPack, palaceHumanManifest,
   loadRealSongCarriagePack,
 } from './instanced-morph-pipeline.js';
 import { computeCitizenParametricDNA } from './song-character-parametric.js';
@@ -75,211 +120,22 @@ function createUrbanCrowdMaterial(timeUniform) {
   });
 }
 
-// 全城水系、莲荷双御沟、内金水河、三条小河流、54 座名桥与宫苑桥精确门禁校验器
-export function createBianliangWaterGuard(groundAt, solidGrounder = null) {
-  const bridges = createBianliangBridgeSpecs(groundAt).map(b => ({
-    bx: b.bx,
-    bz: b.bz,
-    span: b.span,
-    halfSpan: b.span * 0.5,
-    halfW: b.width * 0.5,
-    rise: b.archRise,
-    alongZ: b.alongZ,
-  }));
-
-  // 同步 song-imperial-bianliang.js 东西横街跨双御沟白玉平拱桥: [[199, 40], [412, 20], [520, 20], [1140, 18]]
-  const ditchCrossBridges = [
-    [199, 20.0],
-    [412, 10.0],
-    [520, 10.0],
-    [1140, 9.0],
-  ];
-
-  const isOnMainBridge = (x, z, margin = 0.6) => {
-    for (let i = 0; i < bridges.length; i++) {
-      const b = bridges[i];
-      const along = b.alongZ ? (z - b.bz) : (x - b.bx);
-      const across = b.alongZ ? Math.abs(x - b.bx) : Math.abs(z - b.bz);
-      if (Math.abs(along) <= b.halfSpan + 0.6 && across <= b.halfW - margin) return true;
-    }
-    return false;
-  };
-
-  const isOnDitchCrossBridge = (x, z, margin = 0.5) => {
-    if (Math.abs(x) > 15.8) return false;
-    for (let i = 0; i < ditchCrossBridges.length; i++) {
-      const [cz, halfW] = ditchCrossBridges[i];
-      if (Math.abs(z - cz) <= halfW - margin) return true;
-    }
-    return false;
-  };
-
-  // 十里御街莲荷双御沟 (x = ±11.2, 半宽 2.45m)：z ∈ [152..430], [490..836], [884..1516]
-  const isInYujieDitch = (x, z, pad = 0.35) => {
-    const inZ =
-      (z >= 151.6 && z <= 430.6)
-      || (z >= 489.4 && z <= 836.6)
-      || (z >= 883.4 && z <= 1516.6);
-    if (!inZ) return false;
-    if (Math.abs(Math.abs(x) - 11.2) > 2.45 + pad) return false;
-    // 排除州桥 (z∈[424..496]) 与龙津桥 (z∈[830..890]) 主桥拱坡范围，彻底根除桥坡两端禁军/行人陷入桥面！
-    if (isOnMainBridge(x, z, 0)) return false;
-    if (isOnDitchCrossBridge(x, z, Math.max(0.2, pad * 0.4))) return false;
-    return true;
-  };
-
-  const isOnGardenBridge = (x, z) => {
-    if (Math.abs(x - (-165)) <= 2.8 && z >= -508 && z <= -428) return true;
-    if (Math.abs(z - (-650)) <= 2.6 && x >= -216 && x <= -140) return true;
-    if ((Math.abs(z - (-638)) <= 2.4 || Math.abs(z - (-536)) <= 2.4) && x >= 234 && x <= 302) return true;
-    // 皇城内金水河十座汉白玉御桥
-    if (Math.abs(z - 112) <= 7.0) {
-      for (const bx of [-150, -48, 0, 48, 150]) if (Math.abs(x - bx) <= 4.0) return true;
-    }
-    if (Math.abs(x - (-214)) <= 7.0) {
-      for (const bz of [-310, -162, -90, -18, 58]) if (Math.abs(z - bz) <= 4.0) return true;
-    }
-    // 城内三条小河流人行石拱桥
-    if (Math.abs(x - 530) <= 8.5) {
-      for (const bz of [42, 110, 295, 472]) if (Math.abs(z - bz) <= 2.2) return true;
-    }
-    if (Math.abs(x - (-560)) <= 8.5) {
-      for (const bz of [85, 290]) if (Math.abs(z - bz) <= 2.2) return true;
-    }
-    if (Math.abs(z - 985) <= 8.5) {
-      for (const bx of [-310, -160, 165, 325]) if (Math.abs(x - bx) <= 2.2) return true;
-    }
-    return false;
-  };
-
-  const isOnForbiddenWater = (x, z, pad = 0.4) => {
-    if (isInYujieDitch(x, z, pad)) return true;
-    if (groundAt.isInPalaceCanal?.(x, z, pad)) {
-      if (isOnGardenBridge(x, z)) return false;
-      return true;
-    }
-    if (groundAt.isInUrbanCreek?.(x, z, pad)) {
-      if (isOnMainBridge(x, z, Math.max(0.4, pad * 0.7)) || isOnGardenBridge(x, z)) return false;
-      return true;
-    }
-    if (groundAt.isWater(x, z, pad)) {
-      if (isOnMainBridge(x, z, Math.max(0.4, pad * 0.7))) return false;
-      if (isOnGardenBridge(x, z)) return false;
-      return true;
-    }
-    // 全域河岸/湖岸浅滩水际门禁：凡非桥面且实际渲染地形低于 0.48m（水际浅滩与河床斜坡），除非上方有实心石驳岸/石纤道承托，
-    // 否则严禁行人/陆生动物进入，彻底根除河边、湖边涉水站人与斜坡穿模！
-    if (groundAt.meshGroundAt && !isOnMainBridge(x, z, 0.3) && !isOnGardenBridge(x, z)) {
-      const meshY = groundAt.meshGroundAt(x, z);
-      if (meshY < 0.48) {
-        if (solidGrounder) {
-          const quayY = solidGrounder.sampleSolidFloorY(x, z, 2.74, { maxClimbUp: 0.85, maxDropDown: 1.25 });
-          if (quayY === null || quayY < 1.65) return true;
-        } else if (x < -1440) {
-          return true;
-        }
-      }
-    }
-    return false;
-  };
-
-  return {
-    bridges,
-    ditchCrossBridges,
-    isOnMainBridge,
-    isOnDitchCrossBridge,
-    isInYujieDitch,
-    isOnForbiddenWater,
-  };
-}
-
-function createSurfaceYResolver(groundAt, waterGuard, sampleWalkableArchitectureY = null, sampleCanalFootbridgeY = null, solidGrounder = null) {
-  const baseCityY = BIANLIANG_SPEC.cityGroundY + 0.14;
-  const basePalaceY = BIANLIANG_SPEC.palaceGroundY + 0.14;
-  const { bridges, ditchCrossBridges } = waterGuard;
-  const BR_CELL = 64;
-  const bridgeGrid = new Map();
-  for (let i = 0; i < bridges.length; i++) {
-    const b = bridges[i];
-    const rx = (b.alongZ ? b.halfW + 2 : b.halfSpan + 2);
-    const rz = (b.alongZ ? b.halfSpan + 2 : b.halfW + 2);
-    const gx0 = Math.floor((b.bx - rx) / BR_CELL), gx1 = Math.floor((b.bx + rx) / BR_CELL);
-    const gz0 = Math.floor((b.bz - rz) / BR_CELL), gz1 = Math.floor((b.bz + rz) / BR_CELL);
-    for (let gx = gx0; gx <= gx1; gx++) for (let gz = gz0; gz <= gz1; gz++) {
-      const k = ((gx + 256) << 10) | (gz + 256);
-      let list = bridgeGrid.get(k);
-      if (!list) { list = []; bridgeGrid.set(k, list); }
-      list.push(b);
-    }
-  }
-  const meshSampler = groundAt.meshGroundAt ?? groundAt;
-
-  return (x, z) => {
-    const canalY = sampleCanalFootbridgeY ? sampleCanalFootbridgeY(x, z) : -Infinity;
-    const archY = sampleWalkableArchitectureY ? sampleWalkableArchitectureY(x, z) : null;
-    const lift = y => {
-      const base = Math.max(y, canalY, archY ?? -Infinity);
-      // 若已落入显式注册的建筑台基/大殿可步入地面，则直接采信精准建筑地坪，绝不误攀殿内公案/香案桌面！
-      if ((archY !== null && archY > 0.5) || !solidGrounder) return base;
-      // 当脚下为河岸斜坡/退挖河床/湖底 (base < 2.55) 时，允许探测 3.68m 以内的实心青石驳岸、石纤道与宫苑曲桥顶面，杜绝钻进驳岸或曲桥下方；
-      // 平坦街面仍严守 maxClimbUp=1.65m，绝不误攀高屋檐！
-      const climbUp = base < 2.55 ? Math.max(1.65, 3.68 - base) : 1.65;
-      const solidY = solidGrounder.sampleSolidFloorY(x, z, base, { maxClimbUp: climbUp, maxDropDown: 0.35 });
-      if (solidY !== null && solidY > base + 0.05) {
-        if (base < 2.55 && solidY > 3.72) return base;
-        return solidY + 0.015;
-      }
-      return base;
-    };
-    const nearBridges = bridgeGrid.get(((Math.floor(x / BR_CELL) + 256) << 10) | (Math.floor(z / BR_CELL) + 256));
-    if (nearBridges) {
-      for (let i = 0; i < nearBridges.length; i++) {
-        const b = nearBridges[i];
-        const along = b.alongZ ? (z - b.bz) : (x - b.bx);
-        const across = b.alongZ ? Math.abs(x - b.bx) : Math.abs(z - b.bz);
-        if (across <= b.halfW - 0.05 && Math.abs(along) <= b.halfSpan) {
-          const t = (along + b.halfSpan) / b.span;
-          const deckY = baseCityY + Math.sin(t * Math.PI) * b.rise + 0.035;
-          // 州桥/龙津桥等御街主桥与 2.885m 御石路面平顺接轨，彻底消除桥脚 2.885 -> 2.775m 洼陷！
-          if (b.bx === 0 && b.alongZ) return lift(Math.max(2.885, deckY));
-          return lift(deckY);
-        }
-      }
-    }
-    if (Math.abs(x) <= 15.45 && z > 150 && z < 1520) {
-      for (let i = 0; i < ditchCrossBridges.length; i++) {
-        const [cz, ch] = ditchCrossBridges[i];
-        if (Math.abs(z - cz) <= ch) {
-          const ax = Math.abs(x);
-          if (ax <= 13.85) return lift(3.28);
-          const rampT = Math.max(0, 1 - (ax - 13.85) / 1.60);
-          return lift(baseCityY + rampT * (3.28 - baseCityY));
-        }
-      }
-    }
-    // 中央十里御道御石铺装顶面位于 y = 2.74 + 0.14 = 2.88（确保主角双靴、马车轮蹄与禁军严丝合缝立于石板之上，绝不陷地！）
-    if (Math.abs(x) <= 8.85 && ((z >= 151.5 && z <= 430.5) || (z >= 489.5 && z <= 836.5) || (z >= 883.5 && z <= 1516.5))) {
-      return lift(2.885);
-    }
-    const meshY = meshSampler(x, z);
-    const inPalace = x >= BIANLIANG_SPEC.palaceMinX && x <= BIANLIANG_SPEC.palaceMaxX && z >= BIANLIANG_SPEC.palaceMinZ && z <= BIANLIANG_SPEC.palaceMaxZ;
-    if (inPalace && meshY >= BIANLIANG_SPEC.palaceGroundY - 0.12) return lift(basePalaceY);
-    // 城内平坦街区仅在实景地形确为平地 (2.52m~2.72m) 时直出 2.74m；
-    // 凡艮岳、延福宫北山、东南繁台与全部河边/湖边斜坡，一律 100% 精准贴合实际渲染的 3D 地形网格 meshY + 0.02（零钻地、零浮空、零 0.5m 跳变！）
-    if (x > -1385 && x < 1385 && z > -1505 && z < 1505 && meshY >= 2.52 && meshY <= 2.72) {
-      return lift(baseCityY);
-    }
-    return lift(meshY + 0.02);
-  };
-}
+export { createBianliangWaterGuard };
 
 export function createBianliangLivingCrowd({
+  wards = [],
+  inns = [],
+  courts = [],
+  palaceHalls = [],
+  events = [],
   parent,
   groundAt,
   previewMode = false,
   roadCorridorGuard = null,
   sampleWalkableArchitectureY = null,
   sampleCanalFootbridgeY = null,
+  planting = null,
+  bridgeYAt = null,
   solidGrounder = null,
 }) {
   const rng = createRng(1112026);
@@ -288,7 +144,7 @@ export function createBianliangLivingCrowd({
   parent.add(crowdRoot);
 
   const timeUniform = uniform(0);
-  const waterGuard = createBianliangWaterGuard(groundAt, solidGrounder);
+  const waterGuard = createBianliangWaterGuard(groundAt, solidGrounder, bridgeYAt);
   const surfaceYAt = createSurfaceYResolver(groundAt, waterGuard, sampleWalkableArchitectureY, sampleCanalFootbridgeY, solidGrounder);
   const resolveSolidSpot = (x, z, approxY, opts = {}) => {
     if (!solidGrounder) return { ok: true, x, y: approxY, z };
@@ -296,9 +152,10 @@ export function createBianliangLivingCrowd({
   };
   const trafficGraph = createBianliangTrafficGraph(waterGuard);
   const sampleScratch = { x: 0, z: 0, ux: 0, uz: 1, yaw: 0, segIdx: 0 };
+  const forecast = { ...sampleScratch };
 
   const roleToSocialClass = role => {
-    if (role === 'courtOfficial') return 'official';
+    if (role === 'courtOfficial'||role === 'courtClerk') return 'official';
     if (role === 'porter' || role === 'hawker') return 'porter';
     if (role === 'scholar') return 'scholar';
     if (role === 'lady' || role === 'parasolLady') return 'lady';
@@ -394,7 +251,7 @@ export function createBianliangLivingCrowd({
   // 1. 全城十二类宋代人物、严格单向分道人行道、坊巷小街与三重城防重兵驻守！
   // =========================================================================
   const civilianRoles = ['scholar', 'parasolLady', 'merchant', 'lady', 'townsfolk', 'porter', 'hawker', 'child'];
-  const crowdRoles = [...civilianRoles, 'imperialGuard', 'citySoldier', 'courtOfficial', 'palaceAttendant'];
+  const crowdRoles = [...civilianRoles, 'imperialGuard', 'citySoldier', 'courtOfficial', 'palaceAttendant', 'courtClerk'];
   const roleBuckets = Object.fromEntries(crowdRoles.map(k => [k, []]));
 
   const PALACE_ATTENDANT_PALETTE = [0xd6b0a6, 0xa8c2b4, 0xd8c89c, 0xb8a8c2, 0xc8b298];
@@ -493,26 +350,30 @@ export function createBianliangLivingCrowd({
   // 大宋教坊司门前乐舞广场与东西回廊游人步道 (避开中庭莲池露台！)
   addPedLane(284, 43.0, 386, 43.0, 11, { speed: 1.70, socialClass: 'lady' });
   addPedLane(386, 48.0, 284, 48.0, 11, { speed: 1.70, socialClass: 'scholar' });
-  addPedLane(299.5, 22, 299.5, -26, 7, { speed: 1.55, socialClass: 'scholar' });
-  addPedLane(370.5, -26, 370.5, 22, 7, { speed: 1.55, socialClass: 'lady' });
+  for(const side of [-1,1]){
+    const x=335+side*38;
+    addPedLane(x,15,x,-27,7,{kind:'music'});
+  }
   // 州桥东市「宋韵繁华商业步行长街」(z=612, x∈[76..428]) 与北向「临河茶肆水巷」(x=248, z∈[536..608]) 摩肩接踵双向人潮！
-  addPedLane(76, 610.0, 426, 610.0, 18, { speed: 1.44, socialClass: 'scholar' });
-  addPedLane(426, 614.0, 76, 614.0, 18, { speed: 1.40, socialClass: 'lady' });
-  addPedLane(96, 611.8, 382, 611.8, 12, { speed: 1.32, socialClass: 'porter' });
-  addPedLane(246.4, 608, 246.4, 536, 9, { speed: 1.38, socialClass: 'scholar' });
-  addPedLane(249.6, 536, 249.6, 608, 9, { speed: 1.36, socialClass: 'lady' });
+  addPedLane(76, 610.0, 426, 610.0, 18, { kind: 'eastMarket', speed: 1.44, socialClass: 'scholar' });
+  addPedLane(426, 614.0, 76, 614.0, 18, { kind: 'eastMarket', speed: 1.40, socialClass: 'lady' });
+  addPedLane(96, 611.8, 382, 611.8, 12, { kind: 'eastMarket', speed: 1.32, socialClass: 'porter' });
+  addPedLane(246.4, 608, 246.4, 536, 9, { kind: 'eastMarket', speed: 1.38, socialClass: 'scholar' });
+  addPedLane(249.6, 536, 249.6, 608, 9, { kind: 'eastMarket', speed: 1.36, socialClass: 'lady' });
   // 景龙门大街 (+120) 与青楼水巷小河两岸 (x=530±8.5) + 蔡河龙津桥两岸 + 金明池东岸观赛步道！
   addPedLane(113.5, -552, 113.5, -1440, 7, { speed: 1.48 });
   addPedLane(126.5, -1440, 126.5, -552, 7, { speed: 1.48 });
-  addPedLane(521.5, 496, 521.5, -52, 10, { speed: 1.38, socialClass: 'lady' });
-  addPedLane(538.5, -52, 538.5, 496, 10, { speed: 1.38, socialClass: 'scholar' });
+  // Stay outside all seven approaches, including the longer covered
+  // bridges. A porter also needs space for the basket behind him.
+  addPedLane(518.5, 496, 518.5, -52, 10, { speed: 1.38, socialClass: 'lady' });
+  addPedLane(541.5, -52, 541.5, 496, 10, { speed: 1.38, socialClass: 'scholar' });
   addPedLane(-410, 835, -42, 835, 8, { speed: 1.40, socialClass: 'porter' });
   addPedLane(42, 835, 420, 835, 8, { speed: 1.40, socialClass: 'porter' });
   addPedLane(-410, 885, -42, 885, 8, { speed: 1.40, socialClass: 'porter' });
   addPedLane(42, 885, 420, 885, 8, { speed: 1.40, socialClass: 'porter' });
   // 金明池东岸观赛步道（严守西护龙河外岸与金明池东岸之间的干爽绿坪，彻底避开 z=300..332 引水渠与浅水斜岸！）
-  addPedLane(-1526, 438, -1526, 358, 7, { speed: 1.42 });
-  addPedLane(-1530, 358, -1530, 438, 7, { speed: 1.42 });
+  addPedLane(-1522.618, 438, -1522.618, 358, 7, { speed: 1.42 });
+  addPedLane(-1524.318, 358, -1524.318, 438, 7, { speed: 1.42 });
 
   // 汴河南北曲岸石堤亲水漫步道（与 hw + 7.6 岸堤烟柳保持 > 2.2m 净空，行人零擦树干！）
   for (const [qx0, qx1] of [[-756, -582], [-538, -474], [-406, -44], [44, 424], [554, 756]]) {
@@ -540,19 +401,22 @@ export function createBianliangLivingCrowd({
     const dx = lane.x1 - lane.x0, dz = lane.z1 - lane.z0;
     const len = Math.hypot(dx, dz) || 1;
     const desired = Math.max(3, Math.round((lane.weight / totalPedWeight) * localScenicWalkers));
-    const maxSafeCount = Math.max(3, Math.floor(len / 4.2));
+    const maxSafeCount = lane.kind==='music'?11:Math.max(3, Math.floor(len / 4.2));
     const count = Math.min(desired, maxSafeCount);
+    const listeners=lane.kind==='music'?musicVisitors(Math.sign(lane.x0-335),count):null;
     const ux = dx / len, uz = dz / len;
     const baseYaw = Math.atan2(dx, dz);
 
     for (let k = 0; k < count; k++) {
-      const role = civilianRoles[(globalPedIdx++) % civilianRoles.length];
+      const pedestrianRole=civilianRoles[(globalPedIdx++)%civilianRoles.length];
+      const role=listeners?.[k].role??pedestrianRole;
       const t = (k + 0.18 + rng() * 0.64) / count;
       roleBuckets[role].push({
         id: walkerIdSeq++,
         mode: 'walk',
         loop: false, // 严格端头自然掉头，彻底消除半道瞬移消失！
         socialClass: lane.socialClass ?? roleToSocialClass(role),
+        eastMarket: lane.kind === 'eastMarket',
         x0: lane.x0, z0: lane.z0, x1: lane.x1, z1: lane.z1,
         len, ux, uz, baseYaw, t, dir: k % 2 === 0 ? 1 : -1,
         speed: (lane.speed * 1.42) / len,
@@ -562,6 +426,7 @@ export function createBianliangLivingCrowd({
         riverSide: lane.kind === 'riverQuay' ? lane.riverSide : 0,
         riverOffset: lane.kind === 'riverQuay' ? lane.riverOffset : 0,
         carryLantern: globalPedIdx % 3 === 0,
+        ...listeners?.[k],
       });
     }
   }
@@ -594,7 +459,9 @@ export function createBianliangLivingCrowd({
   };
   for (let gx = -1282; gx <= 1280; gx += 84) {
     const ax = gx + 21;
-    for (let gz = -1360; gz <= 1320; gz += 152) tryAddAlleySeg(ax, gz + 19, ax, gz + 133);
+    for (let gz = -1360; gz <= 1320; gz += 152) {
+      tryAddAlleySeg(...(besideTianqing(ax,gz+19,gz+133)??[ax,gz+19,ax,gz+133]));
+    }
   }
   for (let gz = -1380; gz <= 1360; gz += 76) {
     const az = gz + 19;
@@ -647,6 +514,7 @@ export function createBianliangLivingCrowd({
           mode: 'walk', loop: false,
           socialClass: roleToSocialClass(role),
           x0: sx0, z0: sz0, x1: sx1, z1: sz1,
+          eastMarket: eastMarketAlley(sx0, sz0) && eastMarketAlley(sx1, sz1),
           len: seg.len, ux: forward ? ux : -ux, uz: forward ? uz : -uz,
           baseYaw: Math.atan2(sx1 - sx0, sz1 - sz0),
           t: Math.min(0.96, t), dir: 1, speed: 1.24 / seg.len,
@@ -671,7 +539,7 @@ export function createBianliangLivingCrowd({
       roleBuckets[role].push({
         mode: 'idle', x: safe.x, z: safe.z, y: safe.y, yaw: rng() * TAU,
         scale: role === 'child' ? 1.14 : (1.24 + rng() * 0.12),
-        tint: pickRoleTint(role), phase: rng() * TAU, carryLantern: i % 2 === 0,
+        tint: pickRoleTint(role), phase: rng() * TAU, carryLantern: i % 2 === 0, eastMarket: eastMarketAlley(safe.x, safe.z),
       });
     }
   }
@@ -686,16 +554,16 @@ export function createBianliangLivingCrowd({
     { cx: 552, cz: 105, rx: 14, rz: 24 },    // 青楼水巷「翠红楼 / 碧桃轩」门前雅客
     { cx: -335, cz: 552, rx: 32, rz: 10 },   // 汴河畔「水调歌头乐楼」雅客
     { cx: 595, cz: 332, rx: 36, rz: 14 },    // 桑家瓦子勾栏戏场看戏人群！
-    { cx: 156, cz: 612, rx: 46, rz: 4.2 },   // 州桥东市商业长街西段挑货逛店百姓！
-    { cx: 248, cz: 612, rx: 14, rz: 6.5 },   // 商业长街中段古井水巷茶市客流！
-    { cx: 398, cz: 611, rx: 14, rz: 7.5 },   // 商业长街东端古戏台听戏茶客！
+    { cx: 156, cz: 612, rx: 46, rz: 4.2, eastMarket: 'shops' },
+    { cx: 248, cz: 612, rx: 14, rz: 6.5, eastMarket: 'well' },
+    { cx: 398, cz: 611, rx: 14, rz: 7.5, eastMarket: 'stage' },
     { cx: -595, cz: 672, rx: 34, rz: 12 },   // 中瓦子勾栏看戏人群！
     { cx: -315, cz: 1318, rx: 30, rz: 10 },  // 南城大瓦肆看戏人群（同步移至迁建后的南城瓦肆前！）
     { cx: -612, cz: 314, rx: 28, rz: 10 },   // 大染坊晒布大院染工与布商
     { cx: 620, cz: -978, rx: 38, rz: 12 },   // 开宝寺十三层铁塔香客与游人
-    { cx: 1618, cz: 1010, rx: 24, rz: 12 },  // 东郊大虹桥北桥头「十千脚店」市集
-    { cx: 1704, cz: 1112, rx: 24, rz: 12 },  // 东郊大虹桥南桥头市集
-    { cx: -1506, cz: 424, rx: 6, rz: 18 },   // 金明池宝津楼东岸干爽绿坪观龙舟演武百姓！
+    { cx: 1618, cz: 1010, rx: 24, rz: 12, inn:true },  // 东郊大虹桥北桥头「十千脚店」市集
+    { cx: 1704, cz: 1112, rx: 24, rz: 12, inn:true },  // 东郊大虹桥南桥头市集
+    { cx: -1543.028, cz: 468.554, rx: 3.638, rz: 6.443, drum:true },
     { cx: -165, cz: groundAt.bianRiverCenterZ(-165) - 34, rx: 24, rz: 8 }, // 州桥西漕运码头脚夫
     { cx: 645, cz: groundAt.bianRiverCenterZ(645) + 34, rx: 24, rz: 8 },   // 东角门漕运码头脚夫
   ];
@@ -710,64 +578,22 @@ export function createBianliangLivingCrowd({
     if (!safe.ok) continue;
     if (!tryReserveStaticSpot(safe.x, safe.z, 1.25)) continue;
     roleBuckets[role].push({
-      mode: 'idle', x: safe.x, z: safe.z, y: safe.y, yaw: rng() * TAU,
+      mode: 'idle', x: safe.x, z: safe.z, y: safe.y, yaw: hub.drum?-Math.PI*.5+.511*(rng()-.5):rng()*TAU,
       scale: role === 'child' ? 1.14 : (1.26 + rng() * 0.12),
-      tint: pickRoleTint(role), phase: rng() * TAU, carryLantern: m % 2 === 0,
+      tint: pickRoleTint(role), phase: rng() * TAU, carryLantern: m % 2 === 0, eastMarket: hub.eastMarket, wayside:hub.inn,
     });
   }
 
-  // ★ 《清明上河图》经典大虹桥桥面两栏「凭栏观舟百姓 + 伞下摊主」（内收至 ±8.1m 净空处，彻底避免嵌入栏杆！）
-  {
-    const rbz = groundAt.bianRiverCenterZ(1660);
-    for (let si = -6; si <= 6; si++) {
-      const bz = rbz + si * 5.2;
-      for (const side of [-1, 1]) {
-        const bx = 1660 + side * 8.1;
-        const safe = resolveSolidSpot(bx, bz, surfaceYAt(bx, bz), { radius: 0.32, maxSearchR: 2.2, snapDownIfFloating: false });
-        if (!safe.ok) continue;
-        const role = si % 2 === 0 ? 'merchant' : civilianRoles[Math.abs(si * 3 + (side > 0 ? 1 : 0)) % civilianRoles.length];
-        roleBuckets[role].push({
-          mode: 'idle', x: safe.x, z: safe.z, y: safe.y,
-          yaw: side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5,
-          scale: 1.28, tint: pickRoleTint(role), phase: rng() * TAU, carryLantern: Math.abs(si) % 2 === 0,
-        });
-      }
-    }
+
+  for(const role of civilianRoles){
+    roleBuckets[role]=roleBuckets[role].filter(person=>person.mode!=='idle'||
+      // The inns, yards and horse keepers now have measured day/night
+      // routes. Keep their old stationary spectators off the approaches.
+      !person.wayside&&moveOffSteps(person,resolveSolidSpot,tryReserveStaticSpot,surfaceYAt));
   }
 
-  // 州桥夜市与东郊大虹桥每个彩棚食肆配齐摊主与食客
-  const stallXs = [];
-  for (let bx = -360; bx <= 360; bx += 24) { if (Math.abs(bx) >= 44) stallXs.push(bx); }
-  for (let bx = 1550; bx <= 1770; bx += 22) { if (Math.abs(bx - 1660) >= 26) stallXs.push(bx); }
-  for (const bx of stallXs) {
-    const cz = groundAt.bianRiverCenterZ(bx);
-    const hw = groundAt.bianRiverHalfWAt(bx);
-    for (const side of [-1, 1]) {
-      const sz = cz + side * (hw + 9.4);
-      if (waterGuard.isOnForbiddenWater(bx, sz, 2.5)) continue;
-      if (Math.abs(sz - 412) < 16 || Math.abs(sz - 520) < 16) continue;
-      const mSafe = resolveSolidSpot(bx - 0.4, sz + side * 0.2, surfaceYAt(bx - 0.4, sz + side * 0.2), { radius: 0.30, maxSearchR: 2.2 });
-      if (mSafe.ok) {
-        roleBuckets.merchant.push({
-          mode: 'idle', x: mSafe.x, z: mSafe.z, y: mSafe.y,
-          yaw: side > 0 ? Math.PI : 0, scale: 1.28, tint: pickRoleTint('merchant'), phase: rng() * TAU, carryLantern: false,
-        });
-      }
-      for (let c = 0; c < 3; c++) {
-        const cRole = civilianRoles[Math.floor(rng() * civilianRoles.length)];
-        const cx = bx + (c - 1) * 1.5;
-        const czPos = sz - side * 2.3;
-        if (waterGuard.isOnForbiddenWater(cx, czPos, 2.0)) continue;
-        const cSafe = resolveSolidSpot(cx, czPos, surfaceYAt(cx, czPos), { radius: 0.30, maxSearchR: 2.2 });
-        if (!cSafe.ok) continue;
-        roleBuckets[cRole].push({
-          mode: 'idle', x: cSafe.x, z: cSafe.z, y: cSafe.y,
-          yaw: side > 0 ? 0 : Math.PI, scale: cRole === 'child' ? 1.12 : 1.26,
-          tint: pickRoleTint(cRole), phase: rng() * TAU, carryLantern: c === 0,
-        });
-      }
-    }
-  }
+  // Riverbank vendors and visitors use the surveyed stalls in wardLife.
+  // Separate idle people at the old centres would block the quay steps.
 
   // =========================================================================
   // (1c) 三重城墙高密度站岗卫兵 + 列队巡逻甲士 + 全部 29 座城门/瓮城明岗重兵 + 金明池水军演武大阵！
@@ -789,6 +615,7 @@ export function createBianliangLivingCrowd({
       mode: 'idle', x: safe.x, z: safe.z, y: safe.y, yaw, scale, tint, phase, carryLantern: false,
     });
   };
+  const paradePoint={};
   const addPatrolSquad = (role, x0, z0, x1, z1, { fixedY = null, squadSize = 4, speed = 1.48, scale = 1.38 } = {}) => {
     const len = Math.hypot(x1 - x0, z1 - z0);
     if (len < 14) return;
@@ -798,19 +625,15 @@ export function createBianliangLivingCrowd({
       const san = solidGrounder.sanitizeSegmentLane(x0, z0, x1, z1, null, { radius: 0.32, waterGuard });
       if (san.ok) { sx0 = san.x0; sz0 = san.z0; sx1 = san.x1; sz1 = san.z1; }
     }
-    const laneHalfW = fixedY != null ? 0.52 : 0.88;
-    const turnArcLen = Math.PI * laneHalfW;
-    const loopLen = len * 2 + turnArcLen * 2;
+    const loop=patrolLoop(sx0,sz0,sx1,sz1,fixedY!=null?.52:.88);
+    const {loopLen}=loop;
     const baseDist = (0.18 + rng() * 0.60) * len;
     const tint = pickRoleTint(role);
-    const ux = (sx1 - sx0) / len, uz = (sz1 - sz0) / len;
-    // 右侧法向 (rx, rz) = (-uz, ux)：去程沿 +laneHalfW，端头做平滑 180° 半圆弧调头，回程沿 -laneHalfW，绝无瞬间后转与同队互穿！
-    const rx = -uz, rz = ux;
     for (let m = 0; m < squadSize; m++) {
       const loopDist = ((baseDist - m * 2.55) % loopLen + loopLen) % loopLen;
       roleBuckets[role].push({
         id: walkerIdSeq++, mode: 'walk', loop: false, isPatrol: true,
-        x0: sx0, z0: sz0, x1: sx1, z1: sz1, len, ux, uz, rx, rz, laneHalfW, turnArcLen, loopLen, loopDist,
+        ...loop,loopDist,
         baseYaw: Math.atan2(sx1 - sx0, sz1 - sz0),
         t: THREE.MathUtils.clamp(loopDist / len, 0.02, 0.98), dir: 1,
         speed: speed / len, patrolSpeedMps: speed, fixedY, scale, tint, phase: m * 0.65,
@@ -839,12 +662,15 @@ export function createBianliangLivingCrowd({
       }
     }
     // 宣德门城台与东西双阙顶部仪仗金甲禁军（俯瞰御街一眼可见！）
-    const xWalkY = BIANLIANG_SPEC.cityGroundY + 13.5 + 2.4 + 0.08;
-    for (const sx of [-42, -34, -26, -18, -10, 10, 18, 26, 34, 42]) addSentry('imperialGuard', sx, xWalkY, 156, 0, 1.42);
+    const xWalkY = BIANLIANG_SPEC.cityGroundY + 13.5 + 2.4;
     for (const side of [-1, 1]) {
-      addSentry('imperialGuard', side * 56 - 5, xWalkY, 186, 0, 1.42);
-      addSentry('imperialGuard', side * 56 + 5, xWalkY, 186, 0, 1.42);
-      addSentry('imperialGuard', side * 56, xWalkY, 168, side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5, 1.40);
+      // Stand outside both the upper gallery and the parapet. Each slab
+      // has a different finish height at the junction between the towers.
+      for(const x of [29.526,32.863,36.135,39.766,43.079])
+        addSentry('imperialGuard',side*x,xWalkY+.11,155.168,0,1.42);
+      for(const dx of [-4.58,4.58])
+        addSentry('imperialGuard',side*56+dx,xWalkY+.11,187.173,0,1.42);
+      addSentry('imperialGuard',side*59.715,xWalkY+.091,166.914,side*Math.PI*.5,1.40);
     }
   }
 
@@ -921,7 +747,7 @@ export function createBianliangLivingCrowd({
       { gx: -340, gz: -90, halfGap: 7.4, alongX: false },
       { gx: 230, gz: -90, halfGap: 7.4, alongX: false },
       { gx: 230, gz: -310, halfGap: 6.0, alongX: false },
-      { gx: 155, gz: -512, halfGap: 5.8, alongX: false },
+      { gx: 155, gz: -581, halfGap: 5.95, alongX: false },
     ];
     for (const pg of palaceGateGuards) {
       for (const side of [-1, 1]) {
@@ -1013,7 +839,7 @@ export function createBianliangLivingCrowd({
       addSentry('citySoldier', 1660 + side * 11.4, surfaceYAt(1660 + side * 11.4, 1105), 1105, Math.PI, 1.38);
     }
 
-    // 4) ★ 金明池「神卫虎翼水军演武练兵方阵」（点将台主将与亲卫稳立台内 + 24 名列阵甲士稳立石台，全由 surfaceYAt 自动着地，零手猜 +Y！）
+    // 金明池鼓亭，正中留出上下层的通道。
     addSentry('imperialGuard', -1562.0, surfaceYAt(-1562.0, 469.2), 469.2, 0, 1.44);
     addSentry('imperialGuard', -1564.8, surfaceYAt(-1564.8, 469.2), 469.2, 0, 1.40);
     addSentry('imperialGuard', -1559.2, surfaceYAt(-1559.2, 469.2), 469.2, 0, 1.40);
@@ -1024,76 +850,37 @@ export function createBianliangLivingCrowd({
         addSentry(row === 0 ? 'imperialGuard' : 'citySoldier', sx, surfaceYAt(sx, sz), sz, Math.PI, 1.38);
       }
     }
-    // 水军弓箭兵对靶演练队 + 奥屋战船坞守卫！
+    // 竞渡岸与奥屋。
     for (let ti = 0; ti < 6; ti++) {
       const sx = -1625 - ti * 14, sz = 496;
       addSentry('citySoldier', sx, surfaceYAt(sx, sz), sz, Math.PI, 1.38);
     }
-    for (let bi = -2; bi <= 2; bi++) {
-      const ox = -1710 + bi * 18;
-      addSentry('citySoldier', ox, surfaceYAt(ox, 268), 268, 0, 1.38);
+    for(const p of wharfPiers){
+      const x=dock.x+p.x,z=dock.front-1.632;
+      addSentry('citySoldier',x,dock.y,z,-Math.sign(p.x)*.318,1.315);
     }
-    addPatrolSquad('citySoldier', -1526, 280, -1526, 460, { squadSize: 5, speed: 1.55, scale: 1.40 });
+    addPatrolSquad('citySoldier', ...jinmingPatrol, { squadSize: 5, speed: 1.55, scale: 1.40 });
   }
 
   // --- E. 城内主干道、宣德门广场与护龙河城堤巡城兵队（昼夜巡弋！） ---
-  const cityStreetPatrols = [
-    [-26.6, 214, -26.6, 400], [26.6, 400, 26.6, 214],
-    [-26.6, 540, -26.6, 710], [26.6, 710, 26.6, 540],
-    [-26.6, 900, -26.6, 1110], [26.6, 1110, 26.6, 900],
-    [-26.6, 1170, -26.6, 1480], [26.6, 1480, 26.6, 1170],
-    [-190, 170, -72, 170], [72, 170, 190, 170], // 宣德门准 T 字广场巡城禁军！
-    [60, 421.0, 420, 421.0], [500, 421.0, 770, 421.0],
-    [-770, 529.0, -480, 529.0], [-400, 529.0, -60, 529.0],
-    [469.2, 220, 469.2, 385], [469.2, -700, 469.2, -130], [469.2, -1200, 469.2, -820],
-    [-449.0, -700, -449.0, 140], [129.0, -700, 129.0, -560],
-    [-794.5, -680, -794.5, 140], [794.5, -680, 794.5, 140],
-    [-1373.0, -960, -1373.0, -120], [1373.0, -780, 1373.0, 360],
-    [-440, 1546, -80, 1546], [80, 1546, 440, 1546], // 南薰门外护龙河绿堤巡逻兵队！
-  ];
   for (const [x0, z0, x1, z1] of cityStreetPatrols) {
     addPatrolSquad('citySoldier', x0, z0, x1, z1, { squadSize: 5, speed: 1.52, scale: 1.38 });
   }
 
   // --- F. 宫城大内禁军、文武百官与后苑宫娥（严避内金水河 z=112 / x=-214 与后苑瑶池！） ---
   {
-    for (const [zs, xAbs] of [[[132, 126, 122], 18], [[40, 32, 24, 16], 24], [[-116, -124], 24]]) {
+    for (const [zs, xAbs] of [[[132, 126, 122], 18], [[41, 32, 21, 16], 24], [[-116, -124], 24]]) {
       for (const gz of zs) for (const side of [-1, 1]) {
         addSentry('imperialGuard', side * xAbs, surfaceYAt(side * xAbs, gz), gz, side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5, 1.40);
       }
     }
-    const palacePatrols = [
-      [-120, 126, -30, 126], [30, 126, 120, 126],
-      [-310, -90, -40, -90], [40, -90, 205, -90],
-      [-86, -120, 86, -120], [-86, -204, 86, -204],
-      [-40, -526, 180, -526], [-180, -412, 180, -412],
-    ];
     for (const [x0, z0, x1, z1] of palacePatrols) {
       addPatrolSquad('imperialGuard', x0, z0, x1, z1, { squadSize: 5, speed: 1.48, scale: 1.40 });
     }
-    // 东轴大庆殿与西轴文德殿上朝文武百官（精准踏过内金水河中央/西轴白玉御桥，远离护栏零嵌壁！）
-    for (const seg of [
-      { xs: [-2.4, -0.8, 0.8, 2.4], z0: 132, z1: 98, perCol: previewMode ? 4 : 6 },
-      { xs: [-12, -5, 5, 12], z0: 42, z1: 18, perCol: previewMode ? 3 : 5 },
-      { xs: [-151.6, -150.5, -149.5, -148.4], z0: 132, z1: 96, perCol: previewMode ? 3 : 5 },
-      { xs: [-156, -152, -148, -144], z0: 44, z1: 18, perCol: previewMode ? 3 : 5 },
-    ]) {
-      const len = Math.abs(seg.z1 - seg.z0);
-      for (const lx of seg.xs) {
-        const goNorth = (Math.round(lx * 10) % 2 === 0);
-        const sz0 = goNorth ? seg.z0 : seg.z1;
-        const sz1 = goNorth ? seg.z1 : seg.z0;
-        for (let k = 0; k < seg.perCol; k++) {
-          roleBuckets.courtOfficial.push({
-            id: walkerIdSeq++, mode: 'walk', loop: false,
-            socialClass: 'official',
-            x0: lx, z0: sz0, x1: lx, z1: sz1, len, ux: 0, uz: goNorth ? -1 : 1,
-            baseYaw: goNorth ? Math.PI : 0, t: (k + 0.3) / seg.perCol, dir: 1,
-            speed: 1.02 / len, scale: 1.32, tint: pickRoleTint('courtOfficial'),
-            phase: rng() * TAU, riverSide: 0, riverOffset: 0, carryLantern: k % 2 === 0,
-          });
-        }
-      }
+    // 两条朝班从内金水河过桥入门，再沿侧阶登殿。其余经行廊下和侧院。
+    for(const person of courtRoster(previewMode)){
+      roleBuckets.courtOfficial.push({...person,id:walkerIdSeq++,
+        scale:1.32+.032*Math.sin(person.distance),tint:pickRoleTint('courtOfficial'),phase:rng()*TAU});
     }
     // 大内后苑与东西六宫宫娥漫步
     const attendantPaths = [
@@ -1119,7 +906,42 @@ export function createBianliangLivingCrowd({
     }
   }
 
-  // 构建 12 类人物 GPU InstancedMesh
+  // 宫内书吏单独分组，远景也不混入街市人群。
+  const wardLife = createWardLife(previewMode ? [] : wards, {
+    courts: previewMode ? [] : courts,
+    events,
+    palette: CITIZEN_SILK_PALETTE,
+    heightAt: surfaceYAt,
+    clear(x, y, z) {
+      return y > 1.95 && !isInsideImperialPalace(x, z, 2)
+        && !waterGuard.isOnForbiddenWater(x, z, .76)
+        && !solidGrounder?.hitsColliderAtChest(x, y, z, .66)
+        && !solidGrounder?.hitsSolidWall(x, y, z, .66)
+        && !solidGrounder?.findSlabSwallowingFeet(x, y, z);
+    },
+  });
+  const vendors=previewMode?null:wardVendors(crowdRoot,wardLife.active);
+  const fieldCrew=previewMode?null:fieldHands(crowdRoot,wardLife.active,surfaceYAt);
+  for (const role of civilianRoles) {
+    if (wardLife.pools[role]) roleBuckets[role].push(...wardLife.pools[role]);
+  }
+
+  const lakeGuests=lakeVisitors(previewMode);
+  const gardenPeople=gardenGuests(previewMode);
+  const innGuests=wineVisitors(previewMode);
+  const citizens=prefectureVisitors(previewMode);
+  const theatreGuests=pondVisitors(previewMode);
+  const playgoers=playhouseVisitors(previewMode);
+  const riverGuests=riverVisitors(previewMode);
+  const homeGuests=estateVisitors(previewMode);
+  const clothGuests=dyerVisitors(previewMode);
+  const workers=palaceWorkers(palaceHalls,previewMode);
+  for(const person of [...lakeGuests,...gardenPeople,...innGuests,...citizens,...theatreGuests,...playgoers,...riverGuests,...homeGuests,...clothGuests,...workers]){
+    person.id=walkerIdSeq++;
+    person.socialClass=roleToSocialClass(person.role);
+    roleBuckets[person.role].push(person);
+  }
+  let lakeTime=0;
   const crowdGroups = [];
   const allWalkers = [];
   const lanternBearers = [];
@@ -1132,9 +954,10 @@ export function createBianliangLivingCrowd({
 
   for (const role of crowdRoles) {
     const list = roleBuckets[role];
-    if (!list.length || !crowdGeos[role]) continue;
-    totalPeople += list.length;
-    const geo = crowdGeos[role].clone();
+    const prototype=role==='courtClerk'?crowdGeos.courtOfficial:crowdGeos[role];
+    if (!list.length || !prototype) continue;
+    totalPeople += list.length - (wardLife.pools[role]?.length || 0);
+    const geo = prototype.clone();
     let animAttr = null;
     if (!useBrowserMorph) {
       const animArr = new Float32Array(list.length * 4);
@@ -1168,7 +991,9 @@ export function createBianliangLivingCrowd({
       item._g = tmpColor.g;
       item._b = tmpColor.b;
       if (i < instCap) inst.setColorAt(i, tmpColor);
-      if (item.mode === 'idle') {
+      if (item.ward) {
+        allWalkers.push(item);
+      } else if (item.mode === 'idle') {
         if (i < instCap) {
           dummy.position.set(item.x, item.y, item.z);
           dummy.rotation.set(0, item.yaw, 0);
@@ -1181,10 +1006,9 @@ export function createBianliangLivingCrowd({
         item.curYaw = item.baseYaw;
         allWalkers.push(item);
       } else if (item.isPatrol && item.loopLen > 0) {
-        item.curX = THREE.MathUtils.lerp(item.x0, item.x1, item.t) + item.rx * item.laneHalfW;
-        item.curZ = THREE.MathUtils.lerp(item.z0, item.z1, item.t) + item.rz * item.laneHalfW;
-        item.curY = item.fixedY != null ? item.fixedY : surfaceYAt(item.curX, item.curZ);
-        item.curYaw = item.baseYaw;
+        const pose=patrolSample(item,item.loopDist,paradePoint);
+        item.curX=pose.x;item.curZ=pose.z;item.curYaw=pose.yaw;
+        item.curY=item.fixedY??surfaceYAt(item.curX,item.curZ);
         allWalkers.push(item);
       } else {
         item.curX = THREE.MathUtils.lerp(item.x0, item.x1, item.t);
@@ -1193,12 +1017,13 @@ export function createBianliangLivingCrowd({
           const hw = groundAt.bianRiverHalfWAt ? groundAt.bianRiverHalfWAt(item.curX) : BIANLIANG_SPEC.bianRiverHalfW;
           item.curZ = groundAt.bianRiverCenterZ(item.curX) + item.riverSide * (hw + item.riverOffset);
         }
-        item.curY = item.fixedY != null ? item.fixedY : surfaceYAt(item.curX, item.curZ);
+        item.curY = item.fixedY ?? item.court?.floor?.(item.curX,item.curZ) ?? surfaceYAt(item.curX,item.curZ);
         item.curYaw = item.baseYaw;
         allWalkers.push(item);
       }
-      if (item.carryLantern && item.mode === 'walk' && LANTERN_ELIGIBLE_ROLES.has(role) && (i % 4 === 0)) {
-        lanternBearers.push(item);
+      if (item.carryLantern && item.mode === 'walk' && LANTERN_ELIGIBLE_ROLES.has(role) && (item.lake || i % 4 === 0)) {
+        item.lamp = { visible: false, scale: item.scale };
+        lanternBearers.push(item.lamp);
       }
     }
     if (inst.instanceColor) {
@@ -1212,19 +1037,18 @@ export function createBianliangLivingCrowd({
 
   const handLanternGeo = buildMiniHandLanternGeo();
   const handLanternInst = new THREE.InstancedMesh(handLanternGeo, handLanternMat, Math.max(1, lanternBearers.length));
+  handLanternInst.name = 'bianliang-hand-lanterns';
   handLanternInst.frustumCulled = false;
   handLanternInst.count = 0;
   handLanternInst.visible = false;
   crowdRoot.add(handLanternInst);
 
-  // =========================================================================
-  // 2. 《天际线》路网节点图车马系统：宋式彩棚太平马车 + 骏马骑士 + 驮粮毛驴商队
-  //    每辆车马/骑手/毛驴按【社会阶层 × 十二时辰】自真实建筑节点出发、经 Dijkstra 路网与路口平滑圆弧转弯、
-  //    抵达目标建筑节点小驻后再规划下一趟行程，数学上彻底消除路口瞬移/消失/闪现！
-  // =========================================================================
+  // 2. 车马按时辰选取目的地，沿路网行驶，到站后短暂停留。
   const carriageList = [];
   const riderList = [];
   const donkeyEntries = [];
+  const mounted = useBrowserMorph && !previewMode ? horseTraffic(crowdRoot,surfaceYAt,riderList,carriageList) : null;
+  const coachScale = .96;
   const allVehicles = [];
   let vehicleIdSeq = 1;
   // 独立车马编队随机流 + 初始安全车距校验：彻底解耦车马初始点位与行人数量变化，杜绝同向两车刷在 0.8m 内锁死！
@@ -1351,6 +1175,12 @@ export function createBianliangLivingCrowd({
     outList: donkeyEntries,
   });
 
+  for(const animal of deliveryAnimals(previewMode)){
+    animal.id=vehicleIdSeq++;
+    allVehicles.push(animal);
+    (animal.kind==='rider'?riderList:donkeyEntries).push(animal);
+  }
+
   // 初始防重叠分散（沿自身真实路网曲线微移，严禁重叠、严守干爽且首帧自动让开圣驾出巡中央御道！）
   for (let i = 0; i < allVehicles.length; i++) {
     const v = allVehicles[i];
@@ -1455,18 +1285,16 @@ export function createBianliangLivingCrowd({
   for (const bx of [106, 120, 148, 162, 198, 212, 280, 294, 308, 342, 356, 370]) {
     for (const side of [-1, 1]) {
       bannerSpecs.push({
-        x: bx,
-        y: BIANLIANG_SPEC.cityGroundY + 1.8,
-        z: 612 + side * 6.25,
+        x: bx, y: BIANLIANG_SPEC.cityGroundY + .12, z: 612 + side * 6.25,
         yaw: side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5,
         scale: 1.08,
         tint: BANNER_PALETTE[(bx + (side > 0 ? 1 : 0)) % BANNER_PALETTE.length],
       });
     }
   }
-  // 金明池水军演武场迎风猎猎战旗
-  for (let i = 0; i < 10; i++) {
-    bannerSpecs.push({ x: -1586 + i * 5.2, y: BIANLIANG_SPEC.cityGroundY + 0.2, z: 462, yaw: 0.15, scale: 1.55, tint: i % 2 === 0 ? 0xc93b2c : 0xdda036 });
+  const podiumY=groundAt.meshGroundAt(podium.x,podium.z)+tiers[0].topY;
+  for(const {x,z,scale,yaw,tint} of terraceFlags){
+    bannerSpecs.push({x:podium.x+x,z:podium.z+z,y:podiumY,scale,yaw,tint});
   }
   const bGeo = dynAssets.banner.clone();
   const bAnim = new Float32Array(bannerSpecs.length * 4);
@@ -1542,7 +1370,7 @@ export function createBianliangLivingCrowd({
   const spawnAnimalGroup = ({ key, geo, matOpts, entries, tints = [0xffffff] }) => {
     if (!geo || !entries.length) return null;
     // 陆地静态与巡游动物统一经 solidGrounder 自动着地防陷台/防嵌墙（水生锦鲤/野鸭/白鹭除外）
-    const isAquatic = Boolean(matOpts?.isAquatic) || key === 'mallard' || key === 'egret' || key === 'koi';
+    const isAquatic = Boolean(matOpts?.isAquatic) || key === 'koi';
     let cleanEntries = entries;
     if (solidGrounder && !isAquatic) {
       cleanEntries = [];
@@ -1579,6 +1407,7 @@ export function createBianliangLivingCrowd({
     }
     if (!cleanEntries.length) return null;
     totalAnimals += cleanEntries.length;
+    if (wardLife.pools[key]) cleanEntries.push(...wardLife.pools[key]);
     const gClone = geo.clone();
     const animArr = new Float32Array(cleanEntries.length * 4);
     for (let i = 0; i < cleanEntries.length; i++) {
@@ -1618,134 +1447,51 @@ export function createBianliangLivingCrowd({
     return grp;
   };
 
-  // 1) 红白锦鲤（莲荷双御沟 + 皇城内金水河 + 后苑瑶池 + 延福宫明池 + 艮岳三池 + 西郊金明池 + 铁塔荷湾 + 青楼水巷小河！）
-  const koiEntries = [];
-  for (let i = 0; i < (previewMode ? 140 : 280); i++) {
-    if (i < 75) {
-      const side = i % 2 === 0 ? -1 : 1;
-      const zCenter = i < 25 ? (210 + (i / 25) * 195) : (i < 50 ? (545 + ((i - 25) / 25) * 265) : (905 + ((i - 50) / 25) * 580));
-      koiEntries.push({ motion: 'orbit', cx: side * 11.2, cz: zCenter, rx: 1.0, rz: 4.0, y: 2.88, angle: rng() * TAU, angSpeed: (0.45 + rng() * 0.4) * (i % 2 === 0 ? 1 : -1), scale: 1.75 + rng() * 0.50, phase: rng() * TAU, rate: 5.5, gaitAmp: 0.14, nodAmp: 0.04 });
-    } else if (i < 115) {
-      // 皇城内金水河 (z = 112) & 青楼水巷小河 (x = 530) 锦鲤群！
-      if (i % 2 === 0) {
-        koiEntries.push({ motion: 'orbit', cx: -195 + rng() * 365, cz: 112, rx: 4.5, rz: 1.4, y: 3.60, angle: rng() * TAU, angSpeed: 0.48, scale: 1.75, phase: rng() * TAU, rate: 5.5, gaitAmp: 0.15, nodAmp: 0.04 });
-      } else {
-        koiEntries.push({ motion: 'orbit', cx: 530, cz: -40 + rng() * 520, rx: 2.2, rz: 4.5, y: 2.86, angle: rng() * TAU, angSpeed: -0.45, scale: 1.75, phase: rng() * TAU, rate: 5.5, gaitAmp: 0.15, nodAmp: 0.04 });
-      }
-    } else {
-      const poolList = [
-        [-165, -468, 70, 22], [-230, -648, 56, 36], [268, -596, 36, 26], [268, -474, 38, 20], [-1710, 385, 110, 75], [755, -1040, 44, 46],
-      ];
-      const [px, pz, rxS, rzS] = poolList[i % poolList.length];
-      koiEntries.push({ motion: 'orbit', cx: px + (rng() - 0.5) * rxS, cz: pz + (rng() - 0.5) * rzS, rx: 3.2 + rng() * 4.5, rz: 3.2 + rng() * 4.5, y: -0.06, angle: rng() * TAU, angSpeed: (0.35 + rng() * 0.35) * (i % 2 === 0 ? 1 : -1), scale: 1.95 + rng() * 0.55, phase: rng() * TAU, rate: 5.2, gaitAmp: 0.16, nodAmp: 0.04 });
-    }
-  }
+  const koiEntries=gardenCarp(groundAt,previewMode,rng).concat(poolCarp());
   spawnAnimalGroup({ key: 'koi', geo: beasts.koi, matOpts: { isAquatic: true }, entries: koiEntries, tints: [0xffffff, 0xffd2a6, 0xffb89a, 0xff8c5a] });
 
-  // 2) 绿头野鸭（横贯汴河、蔡河、五丈河、金水河、金明池、琼林苑与艮岳三池！）
-  const mallardEntries = [];
-  for (let i = 0; i < (previewMode ? 72 : 140); i++) {
-    let xBase, zBase;
-    const grp = i % 6;
-    if (grp === 0 || grp === 1) { xBase = -1100 + rng() * 2950; zBase = groundAt.bianRiverCenterZ(xBase) + (rng() - 0.5) * 26; }
-    else if (grp === 2) { xBase = -420 + rng() * 840; zBase = 860 + (rng() - 0.5) * 20; } // 蔡河
-    else if (grp === 3) { xBase = -1250 + rng() * 1950; zBase = groundAt.wuzhangNorthCenterZ(xBase) + (rng() - 0.5) * 20; } // 五丈河
-    else if (grp === 4) { xBase = -1710 + (rng() - 0.5) * 180; zBase = 385 + (rng() - 0.5) * 120; } // 金明池
-    else { xBase = 268 + (rng() - 0.5) * 56; zBase = -596 + (rng() - 0.5) * 130; } // 艮岳三池
-    mallardEntries.push({ motion: 'orbit', cx: xBase, cz: zBase, rx: 4.0 + rng() * 5.0, rz: 2.5 + rng() * 3.2, y: 0.04, angle: rng() * TAU, angSpeed: (0.28 + rng() * 0.25) * (i % 2 === 0 ? 1 : -1), scale: 1.65 + rng() * 0.40, phase: rng() * TAU, rate: 3.5, gaitAmp: 0.02, nodAmp: 0.06 });
-  }
-  spawnAnimalGroup({ key: 'mallard', geo: beasts.mallard, matOpts: { legTopY: 0.05, isBiped: true }, entries: mallardEntries, tints: [0xffffff, 0xe8e2d4] });
+  // Egrets feed from the shallows. Families share an actual disk of
+  // open water, clear of the quays, bridges and passing race boats.
+  const wetland=waterHabitat(groundAt,surfaceYAt,previewMode,planting);
+  const ducks=mallards(crowdRoot,wetland.sites);
+  const egrets=fishingEgrets(crowdRoot,wetland.waders);
+  const duckCount=wetland.sites.reduce((n,s)=>n+s.family.flock.length,0);
+  totalAnimals+=duckCount+wetland.waders.length;
 
-  // 3) 涉水白鹭（四河两岸 + 金明池 + 铁塔荷湾 + 艮岳！）
-  const egretEntries = [];
-  for (let i = 0; i < (previewMode ? 44 : 88); i++) {
-    const pick = i % 5;
-    let x, z, y;
-    if (pick === 0) {
-      x = -900 + rng() * 2600;
-      const hw = groundAt.bianRiverHalfWAt ? groundAt.bianRiverHalfWAt(x) : 24;
-      z = groundAt.bianRiverCenterZ(x) + (i % 2 === 0 ? -1 : 1) * (hw + 0.8);
-      y = 2.86;
-    } else if (pick === 1) {
-      x = -420 + rng() * 840; z = 860 + (i % 2 === 0 ? -19 : 19); y = 2.86;
-    } else if (pick === 2) {
-      x = -1200 + rng() * 1900; z = groundAt.wuzhangNorthCenterZ(x) + (i % 2 === 0 ? -19 : 19); y = 2.86;
-    } else if (pick === 3) {
-      const ang = rng() * TAU; x = -1710 + Math.cos(ang) * 144; z = 385 + Math.sin(ang) * 90; y = 0.04;
-    } else {
-      const ang = rng() * TAU; x = 268 + Math.cos(ang) * 44; z = -596 + Math.sin(ang) * 32; y = 0.04;
-    }
-    egretEntries.push({ motion: 'static', x, y, z, yaw: rng() * TAU, scale: 1.75 + rng() * 0.35, phase: rng() * TAU, rate: 2.2, gaitAmp: 0.0, nodAmp: 0.14 });
-  }
-  spawnAnimalGroup({ key: 'egret', geo: beasts.egret, matOpts: { legTopY: 0.55, isBiped: true }, entries: egretEntries });
-
-  // 4) 宫城大内后苑 + 东北艮岳万岁山 + 延福宫 + 琼林苑梅花灵鹿（严格检验轨道 100% 干爽！）
-  const deerEntries = [];
-  for (let i = 0; i < (previewMode ? 42 : 84); i++) {
-    const zone = i % 4;
-    for (let tries = 0; tries < 10; tries++) {
-      const cx = zone === 0 ? (330 + (rng() - 0.5) * 115) : (zone === 1 ? (-18 + (rng() - 0.5) * 130) : (zone === 2 ? (85 + (rng() - 0.5) * 140) : (-1690 + (rng() - 0.5) * 44)));
-      const cz = zone === 0 ? (-580 + (rng() - 0.5) * 210) : (zone === 1 ? (-665 + (rng() - 0.5) * 70) : (zone === 2 ? (-472 + (rng() - 0.5) * 86) : (700 + (rng() - 0.5) * 36)));
-      const rx = 4.2 + rng() * 4.5, rz = 3.8 + rng() * 4.0;
-      if (!isOrbitDry(cx, cz, rx, rz, 2.5)) continue;
-      deerEntries.push({ motion: 'orbit', cx, cz, rx, rz, angle: rng() * TAU, angSpeed: (0.14 + rng() * 0.12) * (i % 2 === 0 ? 1 : -1), scale: 1.48 + rng() * 0.25, phase: rng() * TAU, rate: 4.2, gaitAmp: 0.16, nodAmp: 0.10, useGroundY: true });
-      break;
-    }
-  }
-  spawnAnimalGroup({ key: 'deer', geo: beasts.deer, matOpts: { legTopY: 0.56 }, entries: deerEntries, tints: [0xffffff, 0xf2e0c4, 0xdfb88e] });
-
-  // 4b) 艮岳/延福宫/大内后苑「芙蓉锦鸡」与「奇峰灵猿」（还原宋徽宗《艮岳记》万岁山珍禽奇兽！）
-  const pheasantEntries = [];
-  for (let i = 0; i < (previewMode ? 24 : 48); i++) {
-    const zone = i % 3;
-    const cx = zone === 0 ? (340 + (rng() - 0.5) * 100) : (zone === 1 ? (-18 + (rng() - 0.5) * 110) : (60 + (rng() - 0.5) * 110));
-    const cz = zone === 0 ? (-580 + (rng() - 0.5) * 180) : (zone === 1 ? (-662 + (rng() - 0.5) * 60) : (-475 + (rng() - 0.5) * 70));
-    if (!isOrbitDry(cx, cz, 3.0, 3.0, 2.0)) continue;
-    pheasantEntries.push({ motion: 'orbit', cx, cz, rx: 2.5 + rng() * 2.5, rz: 2.5 + rng() * 2.5, angle: rng() * TAU, angSpeed: 0.38, scale: 1.65, phase: rng() * TAU, rate: 6.2, gaitAmp: 0.12, nodAmp: 0.10, useGroundY: true });
-  }
-  spawnAnimalGroup({ key: 'pheasant', geo: beasts.pheasant, matOpts: { legTopY: 0.18, isBiped: true }, entries: pheasantEntries });
-
-  const monkeyEntries = [];
-  for (let i = 0; i < (previewMode ? 14 : 28); i++) {
-    const x = 355 + (rng() - 0.5) * 90, z = -580 + (rng() - 0.5) * 170;
-    if (waterGuard.isOnForbiddenWater(x, z, 2.5)) continue;
-    monkeyEntries.push({ motion: 'static', x, y: groundAt.meshGroundAt(x, z), z, yaw: rng() * TAU, scale: 1.55, phase: rng() * TAU, rate: 4.5, gaitAmp: 0.08, nodAmp: 0.14 });
-  }
-  spawnAnimalGroup({ key: 'monkey', geo: beasts.monkey, matOpts: { legTopY: 0.20 }, entries: monkeyEntries });
+  // 给兽群留出侧向、低头和转身的空间。坡道与水边使用细分地形的实际高度。
+  const gardenAnimals=gardenWildlife({groundAt,waterGuard,solidGrounder,planting,previewMode});
+  const {deer:deerEntries,pheasant:pheasantEntries,monkey:monkeyEntries}=gardenAnimals;
+  const sika=useBrowserMorph?sikaHerd(crowdRoot,deerEntries,groundAt.meshGroundAt):null;
+  const pheasants=useBrowserMorph?pheasantFlock(crowdRoot,pheasantEntries,groundAt.meshGroundAt):null;
+  spawnAnimalGroup({ key:'deer', geo:beasts.deer, matOpts:{legTopY:.56},
+    entries:deerEntries, tints:[0xaf896c,0xb08c78,0x926d52] });
+  spawnAnimalGroup({ key:'pheasant',geo:beasts.pheasant,matOpts:{legTopY:.18,isBiped:true},entries:pheasantEntries });
 
   // 5) 驮粮毛驴商队 + 马行街/金明池校场系桩骏马！
   const donkeyGroup = spawnAnimalGroup({ key: 'donkey', geo: beasts.donkey, matOpts: { legTopY: 0.58 }, entries: donkeyEntries, tints: [0xffffff, 0xe4dcd0, 0xc8bfb2] });
 
-  // 全城三座宋式实体马厩 + 东郊驿站马坊静立备鞍骏马（四蹄稳踏干地、零人行道穿模、零腾空奔跑僵姿！）
   const horseEntries = [];
-  for (const [hx, hz, hYaw] of [
-    // ① 马行街官驿大马厩 (中心 x=506, z=-224，南北向五间马棚槽位 + 围栏拴马桩！)
-    [502.5, -234, Math.PI * 0.5], [502.5, -229, Math.PI * 0.5], [502.5, -224, Math.PI * 0.5],
-    [502.5, -219, Math.PI * 0.5], [502.5, -214, Math.PI * 0.5],
-    [512.0, -230, -Math.PI * 0.45], [512.0, -218, -Math.PI * 0.55],
-    // ② 州桥南官马坊 (中心 x=-300, z=636，东西向五间马棚槽位 + 围栏拴马桩！)
-    [-310, 632.5, Math.PI], [-305, 632.5, Math.PI], [-300, 632.5, Math.PI],
-    [-295, 632.5, Math.PI], [-290, 632.5, Math.PI],
-    [-306, 642.0, 0.15], [-294, 642.0, -0.18],
-    // ③ 金明池水军校场战马马厩 (中心 x=-1522, z=492，五间军马马棚！)
-    [-1526.0, 482, Math.PI * 0.5], [-1526.0, 487, Math.PI * 0.5], [-1526.0, 492, Math.PI * 0.5],
-    [-1526.0, 497, Math.PI * 0.5], [-1526.0, 502, Math.PI * 0.5],
-    // ④ 东郊大虹桥客栈驿马院 (避开街道！)
-    [1568, 926, 0.4], [1574, 926, -0.3], [1746, 1180, -0.8],
-  ]) {
+  for (const [hx,hz,hYaw,posture] of stallSites()) {
     if (waterGuard.isOnForbiddenWater(hx, hz, 2.5)) continue;
     horseEntries.push({
-      motion: 'static', x: hx, y: surfaceYAt(hx, hz), z: hz,
+      motion: 'static', x: hx, y: surfaceYAt(hx, hz), z: hz, posture,
       yaw: hYaw, scale: 1.16, phase: rng() * TAU, rate: 2.2, gaitAmp: 0.0, nodAmp: 0.08,
     });
   }
-  spawnAnimalGroup({
+  const offsets=[rng()*TAU,rng()*TAU,rng()*TAU];
+  for(const [i,e] of innStalls(inns).entries()){
+    horseEntries.push({...e,motion:'static',phase:e.phase+offsets[i%3],scale:1.16*e.size,
+      rate:2.2,gaitAmp:0,nodAmp:.08});
+  }
+  const restingGroup=spawnAnimalGroup({
     key: 'horse',
     geo: dynAssets.saddledStandingHorse || beasts.horse,
     matOpts: { legTopY: 0.65 },
     entries: horseEntries,
     tints: [0xffffff, 0xead8be, 0xbfa282, 0xd8d0c4],
   });
+  const stableList=restingGroup?.entries??[];
+  const stables=useBrowserMorph?stableHerd(crowdRoot,stableList):null;
 
   // 6) 坊巷中华田园犬（半数接入路网节点图沿坊巷/集市步行街自主游走，半数于市井广场嬉戏！）& 夜市狸猫 & 农家公鸡 & 大虹桥白鹅 & 城外水牛 & 野兔！
   const dogEntries = [];
@@ -1817,7 +1563,7 @@ export function createBianliangLivingCrowd({
     if (!isOrbitDry(cx, cz, 2.4, 2.4, 2.5)) continue;
     chickenEntries.push({ motion: 'orbit', cx, cz, rx: 1.8 + rng() * 2.0, rz: 1.8 + rng() * 2.0, angle: rng() * TAU, angSpeed: 0.52 + rng() * 0.3, scale: 1.55, phase: rng() * TAU, rate: 8.0, gaitAmp: 0.12, nodAmp: 0.14, useGroundY: true });
   }
-  spawnAnimalGroup({ key: 'chicken', geo: beasts.chicken, matOpts: { legTopY: 0.14, isBiped: true }, entries: chickenEntries, tints: [0xffffff, 0xf0d6b2, 0xd8a678] });
+  spawnAnimalGroup({ key: 'chicken', geo: beasts.chicken, matOpts: { legTopY: 0.14, isBiped: true, pecks: true }, entries: chickenEntries, tints: [0xffffff, 0xf0d6b2, 0xd8a678] });
 
   const gooseEntries = [];
   for (let i = 0; i < (previewMode ? 44 : 88); i++) {
@@ -1841,9 +1587,23 @@ export function createBianliangLivingCrowd({
     const rad = 1840 + rng() * 360;
     const x = Math.cos(ang) * rad, z = Math.sin(ang) * rad;
     if (!isOrbitDry(x, z, 8, 8, 6.0)) continue;
-    buffaloEntries.push({ motion: 'orbit', cx: x, cz: z, rx: 7 + rng() * 8, rz: 6 + rng() * 8, angle: rng() * TAU, angSpeed: 0.08 + rng() * 0.06, scale: 1.58 + rng() * 0.22, phase: rng() * TAU, rate: 3.2, gaitAmp: 0.15, nodAmp: 0.10, useGroundY: true });
+    const rx=7+rng()*8,rz=6+rng()*8;
+    const angle=rng()*TAU;
+    const site=grazingLoop(x,z,rx,rz,groundAt,waterGuard,solidGrounder,surfaceYAt);
+    const speed=.43+rng()*.207,scale=.92+rng()*.161,phase=rng()*TAU;
+    if(!site)continue;
+    buffaloEntries.push({...site,motion:'browse',mode:'orbit',browse:true,forage:true,
+      speed,scale,angle,phase,rate:3.2,gaitAmp:.15,nodAmp:.10,useGroundY:true});
   }
-  spawnAnimalGroup({ key: 'buffalo', geo: beasts.buffalo, matOpts: { legTopY: 0.65 }, entries: buffaloEntries, tints: [0xffffff, 0xc8ccc8] });
+  const oxGroup=spawnAnimalGroup({ key: 'buffalo', geo: beasts.buffalo, matOpts: { legTopY: 0.65 }, entries: buffaloEntries, tints: [0xffffff, 0xc8ccc8] });
+  const oxList=oxGroup?.entries??[];
+  const oxHerd=useBrowserMorph?buffaloHerd(crowdRoot,oxList,groundAt.meshGroundAt):null;
+  const grazing=createAnimalEncounters({deer:deerEntries,pheasant:pheasantEntries,buffalo:oxList},groundAt.meshGroundAt);
+  const grazingPose={};
+  const animals={collect(query,t){
+    grazing.collect(query,t);
+    stableContacts(stableList,query);
+  }};
 
   const hareEntries = [];
   for (let i = 0; i < (previewMode ? 14 : 28); i++) {
@@ -2172,7 +1932,10 @@ export function createBianliangLivingCrowd({
           vc._horseOffZ = cEntry.horseOffsetZ ?? 1.85;
           vc._seatZ = seatZ;
           vc._seatY = seatY;
+          vc._carriageStyle = sid;
+          vc._bodyScale = coachScale;
           vc._wheelR = cEntry.wheelRadius ?? 0.62;
+          vc._axleZ = cEntry.wheelCenterZ;
           animArr[i * 4] = vc._a0 ?? vc.phase;
           animArr[i * 4 + 1] = vc._a1 ?? 9.6;
           animArr[i * 4 + 2] = vc._a2 ?? 0.36;
@@ -2195,6 +1958,7 @@ export function createBianliangLivingCrowd({
         });
         const inst = new THREE.InstancedMesh(geo, cMat, cap);
         inst.name = `bianliang-blender-${sid}`;
+        inst.castShadow = true;
         inst.frustumCulled = false;
         inst.receiveShadow = true;
         inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -2209,9 +1973,10 @@ export function createBianliangLivingCrowd({
         inst.userData._animAttr = animAttr;
         inst.count = 0;
         inst.visible = false;
+        const detail=carriageDetail(inst,cEntry.levels);
         await precompileObjectAsync(inst);
         crowdRoot.add(inst);
-        buckets.push({ id: sid, list: subList, mesh: inst, scaleMul: 0.96 });
+        buckets.push({ id: sid, list: subList, mesh: inst, scaleMul: coachScale, detail });
       }
       if (buckets.length > 0) {
         pendingSculptedCarriageBuckets = buckets;
@@ -2273,6 +2038,12 @@ export function createBianliangLivingCrowd({
         { id: 'song-guard',         scaleMul: 0.77, tintStrength: 0.84 },
       ],
     },
+    courtClerk: {
+      split: [
+        { id:'song-copyist', scaleMul:.772, tintStrength:.49 },
+        { id:'song-reader', scaleMul:.773, tintStrength:.38 },
+      ],
+    },
     courtOfficial: { id: 'song-official', scaleMul: 0.78, tintStrength: 0.90 },
     townsfolk: {
       split: [
@@ -2315,6 +2086,8 @@ export function createBianliangLivingCrowd({
     'song-patrol':        3,
     'song-scholar':       3,
     'song-scholar-white': 2,
+    'song-copyist':       2,
+    'song-reader':        2,
     'song-monk':          2,
     'song-merchant':      3,
     'song-commoner':      2,
@@ -2346,8 +2119,10 @@ export function createBianliangLivingCrowd({
   const humanNearOccupied = new Set();
 
   if (useBrowserMorph) {
-    loadRealSongHumanPack().then(async humanPack => {
-      if (!humanPack) return;
+    const palacePack=workers.length?loadRealSongHumanPack(palaceHumanManifest):null;
+    Promise.all([loadRealSongHumanPack(),palacePack]).then(async ([common,court]) => {
+      if (!common) return;
+      const humanPack={...common,...court};
       const sharedMorphMats = new Map();
       const getMorphMat = (archId, tintStrength, srcMat) => {
         const matKey = `${archId}_${tintStrength.toFixed(2)}`;
@@ -2366,7 +2141,7 @@ export function createBianliangLivingCrowd({
         const entry = humanPack[spec.id];
         if (!entry?.geometry) return null;
         const hMat = getMorphMat(spec.id, spec.tintStrength, entry.srcMaterial);
-        const hInst = new THREE.InstancedMesh(entry.geometry.clone(), hMat, Math.max(1, capSlice));
+        const hInst = walkingCrowd(entry.geometry, hMat, Math.max(1, capSlice));
         hInst.name = `bianliang-blender-human-${roleLabel}`;
         hInst.frustumCulled = false;
         hInst.receiveShadow = true;
@@ -2508,6 +2283,7 @@ export function createBianliangLivingCrowd({
             }
             rInst.count = 0;
             rInst.visible = false;
+            await precompileObjectAsync(rInst);
             crowdRoot.add(rInst);
             rBuckets.push({ id: spec.id, list: subList, mesh: rInst });
           }
@@ -2531,8 +2307,10 @@ export function createBianliangLivingCrowd({
   const PED_CELL = 2.4;
 
   const staticPersonIndex = createStaticPersonGrid(crowdGroups, 3.0);
+  const updateEastMarket = createEastMarketSchedule(crowdGroups, staticPersonIndex);
   const resolveHeroActorCollision = (x, y, z, heroRadius = 0.34) => resolveBianliangCrowdHeroCollision({
     x, y, z, heroRadius, staticPersonIndex, pedGrid, pedCell: PED_CELL, vehGrid, vehCell: VEH_CELL, surfaceYAt,
+    animals,animalTime:timeUniform.value,
   });
 
   const vehGrid = new Map();
@@ -2540,11 +2318,17 @@ export function createBianliangLivingCrowd({
   let vehPoolUsed = 0;
   const VEH_CELL = 16.0;
   const activeClosedGates = [];
+  const approaches=gateApproaches(activeClosedGates);
+  const vehicleStep=roadClock(allVehicles.length);
+  const updateGate=roadGates(trafficGraph,allVehicles,allWalkers,dogEntries);
   let updateFrameTick = 0;
   let lastIdleCullX = 1e9;
   let lastIdleCullZ = 1e9;
   const CROWD_DRAW_R2 = useBrowserMorph ? (220 * 220) : (620 * 620);
   const CROWD_RENDER_R2 = useBrowserMorph ? (128 * 128) : (240 * 240);
+  // The most distant wall-avoidance candidate is 2.45 m away. Advance
+  // routes and gait normally, even outside the possible draw radius.
+  const CROWD_SETTLE_R2 = (Math.sqrt(CROWD_RENDER_R2)+3.0)**2;
   const VEHICLE_DRAW_R2 = 200 * 200;
   const CRANE_DRAW_R2 = 420 * 420;
   const ANIMAL_DRAW_R2 = useBrowserMorph ? (115 * 115) : (220 * 220);
@@ -2569,13 +2353,19 @@ export function createBianliangLivingCrowd({
     arr[o + 12] = x; arr[o + 13] = y; arr[o + 14] = z;      arr[o + 15] = 1;
   };
 
+  let minPedX,maxPedX,minPedZ,maxPedZ;
   const rebuildPedGrid = () => {
+    minPedX=minPedZ=Infinity;
+    maxPedX=maxPedZ=-Infinity;
     pedGrid.clear();
     pedPoolUsed = 0;
     for (let i = 0; i < allWalkers.length; i++) {
       const p = allWalkers[i];
-      if (p.fixedY != null || p._hiddenFar) continue;
-      const key = ((Math.floor(p.curX / PED_CELL) + 2048) << 12) | (Math.floor(p.curZ / PED_CELL) + 2048);
+      if (p.fixedY != null || p._hiddenFar || p.offStreet) continue;
+      const x=Math.floor(p.curX/PED_CELL),z=Math.floor(p.curZ/PED_CELL);
+      minPedX=Math.min(minPedX,x);maxPedX=Math.max(maxPedX,x);
+      minPedZ=Math.min(minPedZ,z);maxPedZ=Math.max(maxPedZ,z);
+      const key = ((x + 2048) << 12) | (z + 2048);
       let cell = pedGrid.get(key);
       if (!cell) {
         cell = pedPoolUsed < pedCellPool.length ? pedCellPool[pedPoolUsed++] : (pedCellPool[pedPoolUsed++] = []);
@@ -2603,18 +2393,19 @@ export function createBianliangLivingCrowd({
   };
 
   // 闭门阻拦校验：仅扫描当前帧已闭合城门（白昼极少、入夜精准拦截，零 O(N*36) 浪费！）
-  const isPointInClosedGate = (x, z, extraPad = 2.0) => {
-    const n = activeClosedGates.length;
-    if (n === 0) return false;
-    for (let i = 0; i < n; i++) {
-      const gc = activeClosedGates[i];
+  const isPointInClosedGate = (x, z, extraPad = 2.0, actor) => {
+    if (!activeClosedGates.length) return false;
+    const nearby=approaches.near(x,z,extraPad);
+    for (let i = 0; i < nearby.length; i++) {
+      const gc = nearby[i];
       const along = gc.alongX ? (z - gc.gz) : (x - gc.gx);
-      const halfDepth = gc.gateD * 0.5 + extraPad;
+      const halfDepth=(gc.stopDistance??gc.gateD*.5)+extraPad;
       if (along > halfDepth || along < -halfDepth) continue;
       const across = gc.alongX ? Math.abs(x - gc.gx) : Math.abs(z - gc.gz);
       if (across > gc.clearHalf + 1.5) continue;
       // 朱雀门入夜时中门闭合但东西夜市侧门敞开 (|x| ∈ [14.3..27.0])！
       if (gc.id === 'zhuque' && gc.currentSideOpen >= 0.45 && across >= 13.8 && across <= gc.clearHalf + 0.5) continue;
+      if(gc.crossing?.has(actor))continue;
       return true;
     }
     return false;
@@ -2739,7 +2530,7 @@ export function createBianliangLivingCrowd({
   const isVehicleBlocked = (v, nextX, nextZ, isWrap, nsGreen, signalPhase = 0) => {
     v._blk = '';
     v._physBlocker = null;
-    if (isPointInClosedGate(nextX, nextZ, v.halfLen + 2.2)) { v._blk = 'gate'; return true; }
+    if (isPointInClosedGate(nextX, nextZ, v.halfLen + 2.2, v)) { v._blk = 'gate'; return true; }
     const cordonPadX = Math.abs(v.ux) * v.halfLen + Math.abs(v.uz) * v.halfW + 0.5;
     if (isBlockedByImperialCordon(v.curX, v.curZ, nextX, nextZ, cordonPadX, Math.abs(v.ux) > Math.abs(v.uz))) { v._blk = 'cordon'; return true; }
     // 已身处中央御道戒严横穿区间 (|curX|<23.8) 的横向车马优先绿波快速撤离（含自 -X 跨过 x=0 驶向 +X 出口），绝不因出口红灯滞留御道挡圣驾！
@@ -2756,8 +2547,12 @@ export function createBianliangLivingCrowd({
     const noseStart = v.halfLen + 0.45;
     const noseEnd = v.halfLen + 1.45;
     const noseHalfW = Math.min(v.halfW + 0.58, bodySafe - 0.04);
-    for (let ox = -2; ox <= 2; ox++) for (let oz = -2; oz <= 2; oz++) {
-      const cell = pedGrid.get(((gx + ox + 2048) << 12) | (gz + oz + 2048));
+    // The pedestrian grid contains only active lanes. Intersect the
+    // same 5x5 query with its occupied rectangle, in the same order.
+    const firstX=Math.max(gx-2,minPedX),lastX=Math.min(gx+2,maxPedX);
+    const firstZ=Math.max(gz-2,minPedZ),lastZ=Math.min(gz+2,maxPedZ);
+    for(let x=firstX;x<=lastX;x++)for(let z=firstZ;z<=lastZ;z++){
+      const cell=pedGrid.get(((x+2048)<<12)|(z+2048));
       if (!cell) continue;
       for (let k = 0; k < cell.length; k++) {
         const q = cell[k];
@@ -2844,9 +2639,12 @@ export function createBianliangLivingCrowd({
   };
 
   const isPedBlockedByVehicle = (p, nx, nz) => {
-    const vgx = Math.floor(nx / VEH_CELL), vgz = Math.floor(nz / VEH_CELL);
-    for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
-      const vCell = vehGrid.get(((vgx + ox + 512) << 10) | (vgz + oz + 512));
+    // Vehicles have already moved and the grid was rebuilt. A cell
+    // outside the exact broad-phase square cannot contain a candidate.
+    const x0=Math.floor((nx-6.5)/VEH_CELL),x1=Math.floor((nx+6.5)/VEH_CELL);
+    const z0=Math.floor((nz-6.5)/VEH_CELL),z1=Math.floor((nz+6.5)/VEH_CELL);
+    for(let x=x0;x<=x1;x++)for(let z=z0;z<=z1;z++){
+      const vCell=vehGrid.get(((x+512)<<10)|(z+512));
       if (!vCell) continue;
       for (let j = 0; j < vCell.length; j++) {
         const v = vCell[j];
@@ -2927,12 +2725,21 @@ export function createBianliangLivingCrowd({
     return true;
   };
 
+  const contacts = typeof window === 'undefined' ? null : createGroundShade(crowdRoot, 480, 'city-walker-contacts',{opacity:.65,walker:true});
+  const petShade = contacts ? createGroundShade(crowdRoot, 96, 'city-animal-contacts',{opacity:.74}) : null;
   const update = (dt, time, nightFactor = 0, gateControllers = null, camPos = null, timeStateArg = null, imperialCordon = null, heroPos = null) => {
     const safeDt = Math.min(Math.max(dt, 0), 0.12);
     updateFrameTick++;
     timeUniform.value = time;
     const nf = THREE.MathUtils.clamp(nightFactor, 0, 1);
     const timeState = resolveTimeState(nf, timeStateArg);
+    lakeTime+=dt;
+    wardLife.update(camPos, time, timeState.hour >= 21 || timeState.hour < 5.5);
+    vendors?.update(camPos,time,heroPos);
+    fieldCrew?.update(camPos,time,heroPos);
+    grazing.update(time,safeDt,heroPos?.active?heroPos:null);
+    ducks.step(camPos,safeDt,heroPos?.active?heroPos:null);
+    egrets.step(camPos,time);
     handLanternMat.emissiveIntensity = nf < 0.52 ? 0.0 : THREE.MathUtils.lerp(0.6, 2.2, (nf - 0.52) / 0.48);
     const signalPhase = Math.floor(time / 2.5) & 3;
     const nsGreen = (signalPhase & 1) === 0;
@@ -2948,7 +2755,7 @@ export function createBianliangLivingCrowd({
       activeCordon.active = false;
     }
 
-    const hasCamPre = camPos != null;
+    const trafficCamera = useBrowserMorph ? camPos : null;
     // 预过滤本帧已闭合的旱门（同步供图寻路动态绕行与实时停步！）
     activeClosedGates.length = 0;
     closedGateSet.clear();
@@ -2956,7 +2763,7 @@ export function createBianliangLivingCrowd({
     if (gateControllers && gateControllers.length) {
       for (let i = 0; i < gateControllers.length; i++) {
         const gc = gateControllers[i];
-        if (!gc.isWaterGate && (gc.currentOpen < 0.30 || gc.currentSideOpen < 0.30)) {
+        if (!gc.isWaterGate && (gc.roadStop || gc.currentOpen < 0.30 || gc.currentSideOpen < 0.30)) {
           activeClosedGates.push(gc);
           // 朱雀门夜市侧门常开，保留御街通衢；其余闭门全部登记进动态图避让集合！
           if (!(gc.id === 'zhuque' && gc.currentSideOpen >= 0.45)) {
@@ -2964,23 +2771,28 @@ export function createBianliangLivingCrowd({
           }
         }
       }
-      if (closedGateSet.size > 0) closedKey = `C${closedGateSet.size}`;
+      if (closedGateSet.size > 0) closedKey = [...closedGateSet].join(',');
     }
+    approaches.update();
 
     // 0) 零 GC 池化建立当前地面行人 + 车马空间哈希
+    const marketChanged = updateEastMarket(timeStateArg?.hour ?? timeState.hour ?? 8.5);
     rebuildPedGrid();
     rebuildVehGrid();
 
     // 1) 更新全部《天际线》路网节点图车马（马车 / 骑手 / 驮粮毛驴：时辰分流、路口贝塞尔过弯、建筑节点小驻、零瞬移！）
     for (let i = 0; i < allVehicles.length; i++) {
       const vc = allVehicles[i];
+      const roadDt=vehicleStep(i,safeDt,updateFrameTick,vc,trafficCamera,heroPos,activeCordon);
+      if(roadDt<0)continue;
       const sched = timeState.getClassSchedule(vc.socialClass);
+      const pedestrian = nearbyWalker(vc,heroPos,surfaceYAt);
 
       // 若暮鼓闭门瞬间恰落于门洞内，沿自身路网折线平稳步退 (<= 2.8m/帧，0.3s 清空门洞，零大跨度瞬移！)
-      if (activeClosedGates.length > 0 && isPointInClosedGate(vc.curX, vc.curZ, vc.halfLen + 1.4)) {
+      if (activeClosedGates.length > 0 && isPointInClosedGate(vc.curX, vc.curZ, vc.halfLen + 1.4, vc)) {
         const backDist = Math.max(0, vc.dist - 2.8);
         sampleArcPolyline(vc.poly, backDist, sampleScratch, vc.segIdx);
-        if (!waterGuard.isOnForbiddenWater(sampleScratch.x, sampleScratch.z, 0.35)) {
+        if (clearToReverse(vc,pedestrian,backDist,forecast) && !waterGuard.isOnForbiddenWater(sampleScratch.x, sampleScratch.z, 0.35)) {
           vc.dist = backDist;
           vc.curX = sampleScratch.x;
           vc.curZ = sampleScratch.z;
@@ -2994,16 +2806,27 @@ export function createBianliangLivingCrowd({
       }
 
       if (vc.dwellTimer > 0) {
-        vc.dwellTimer -= safeDt;
+        vc.dwellTimer -= roadDt;
         vc.moving = false;
         if (vc.dwellTimer <= 0) {
-          assignNextGraphTrip(vc, vc.kind, timeState, closedKey, 0);
+          if(vc.localDelivery){
+            vc.dist=0;
+            vc.segIdx=0;
+          }else assignNextGraphTrip(vc, vc.kind, timeState, closedKey, 0);
         }
         continue;
       }
 
       const inCordonClear = Math.abs(vc.ux) > Math.abs(vc.uz) && isPointInCordon(vc.curX, vc.curZ, vc.halfLen + 0.5, 24.0);
-      const stepLen = vc.cruiseSpeed * sched.speedMul * (inCordonClear ? 1.85 : 1.0) * safeDt;
+      const speed = vc.cruiseSpeed * sched.speedMul * (inCordonClear ? 1.85 : 1.0);
+      const pace = cityPace(vc,pedestrian,speed,roadDt,forecast);
+      if (!pace) {
+        vc.moving = false;
+        vc._blk = 'visitor';
+        vc.stuckTimer = 0;
+        continue;
+      }
+      const stepLen = speed * roadDt * pace;
       const nextDist = vc.dist + stepLen;
       if (nextDist >= vc.poly.totalLen) {
         sampleArcPolyline(vc.poly, vc.poly.totalLen, sampleScratch, vc.segIdx);
@@ -3038,7 +2861,7 @@ export function createBianliangLivingCrowd({
         vc.stuckTimer = 0;
       } else {
         vc.moving = false;
-        vc.stuckTimer += safeDt;
+        vc.stuckTimer += roadDt;
         // 路口双车 phys 互卡 / 斑马线 45° 人车互卡破局：沿自身车道平稳轻退 0.36m 让出过街净空（零瞬移、零穿模！）
         const ob = vc._physBlocker;
         const isMutualPhys = Boolean(ob && ob.stuckTimer > 1.0);
@@ -3051,8 +2874,8 @@ export function createBianliangLivingCrowd({
             const backD = Math.max(0, vc.dist - 0.36);
             sampleArcPolyline(vc.poly, backD, sampleScratch, 0);
             const bx = sampleScratch.x, bz = sampleScratch.z;
-            if (!waterGuard.isOnForbiddenWater(bx, bz, 0.35)
-              && !(activeClosedGates.length > 0 && isPointInClosedGate(bx, bz, vc.halfLen + 1.4))
+            if (clearToReverse(vc,pedestrian,backD,forecast) && !waterGuard.isOnForbiddenWater(bx, bz, 0.35)
+              && !(activeClosedGates.length > 0 && isPointInClosedGate(bx, bz, vc.halfLen + 1.4, vc))
               && !isBlockedByImperialCordon(vc.curX, vc.curZ, bx, bz, vc.halfLen + 0.5, Math.abs(vc.ux) > Math.abs(vc.uz))) {
               let backSafe = true;
               const vgxB = Math.floor(bx / VEH_CELL), vgzB = Math.floor(bz / VEH_CELL);
@@ -3108,6 +2931,15 @@ export function createBianliangLivingCrowd({
     // Node 无头单元测试保持全部稳定槽位索引以兼容长时零死锁追踪！
     const compactVehicles = hasCam && useBrowserMorph;
     const blendAlpha = Math.min(1.0, safeDt * 7.5);
+    // A coach and its driver stand on the same axle. Likewise the
+    // rider, cloth and horse. Keep their separate slope samples ahead.
+    function axleFloor(v){
+      if(v.floorTick!==updateFrameTick){
+        v.floorTick=updateFrameTick;
+        v.floorY=surfaceYAt(v.curX,v.curZ);
+      }
+      return v.floorY;
+    }
     const writeVehicleMesh = (list, mesh, {
       riderGallopBob = false,
       isCarriage = false,
@@ -3136,22 +2968,20 @@ export function createBianliangLivingCrowd({
           if (vc.animBlend < 0.004 && !vc.moving) vc.animBlend = 0.0;
           if (vc.moving) {
             const schedMul = timeState.getClassSchedule(vc.socialClass).speedMul;
-            const speedNow = vc.cruiseSpeed * schedMul;
-            vc.animPhase = (vc.animPhase ?? vc.phase * 0.35) + safeDt * morphRate * Math.max(0.55, schedMul);
-            if (isCarriage) {
-              vc.wheelAngle = (vc.wheelAngle ?? vc.phase) + (speedNow * safeDt) / (0.65 * vc.scale);
-            }
+            vc.animPhase = (vc.animPhase ?? vc.phase * 0.35) + safeDt * (vc.roadPace ?? 1) * morphRate * Math.max(0.55, schedMul);
           } else if (vc.animPhase == null) {
             vc.animPhase = vc.phase * 0.35;
           }
+          if (isCarriage) advanceAxle(vc, vc.curX, vc.curZ, vc.ux, vc.uz, vc._wheelR ?? .65, vc.scale * scaleMul);
         }
 
+        if (mounted?.riders.has(vc)) continue;
         const x = vc.curX, z = vc.curZ;
         if (compactVehicles) {
           const dx = x - camX, dz = z - camZ;
           if (dx * dx + dz * dz > VEHICLE_DRAW_R2) continue;
         }
-        let y = surfaceYAt(x, z);
+        let y = axleFloor(vc);
         if (riderGallopBob && vc.animBlend > 0.01) {
           // 同步 Horse.glb 15 帧奔腾背脊起伏，骑手随鞍起落、驻停即平滑贴鞍！
           const gPh = (vc.animPhase ?? 0) * Math.PI * 2;
@@ -3212,11 +3042,13 @@ export function createBianliangLivingCrowd({
         if (active > 0) markBufRange(packMesh.instanceMatrix, active, 16);
       }
     };
+    mounted?.update(camPos,safeDt,time,humanPackRef,sculptedCarriageBuckets);
     const commitHorseMorph = (updateFrameTick & 1) === 0;
     if (sculptedCarriageBuckets) {
       for (let bi = 0; bi < sculptedCarriageBuckets.length; bi++) {
         const bk = sculptedCarriageBuckets[bi];
         writeVehicleMesh(bk.list, bk.mesh, { isCarriage: true, scaleMul: bk.scaleMul });
+        bk.detail(camPos);
       }
     } else {
       writeVehicleMesh(carriageList, carriageMesh, { isCarriage: true });
@@ -3254,11 +3086,12 @@ export function createBianliangLivingCrowd({
       let activeCm = 0;
       for (let i = 0; i < carriageList.length && active < hCap; i++) {
         const vc = carriageList[i];
+        if (mounted?.pulled.has(vc)) continue;
         if (compactVehicles) {
           const dx = vc.curX - camX, dz = vc.curZ - camZ;
           if (dx * dx + dz * dz > VEHICLE_DRAW_R2) continue;
         }
-        const fwdOff = (vc._horseOffZ ?? 1.78) * vc.scale;
+        const fwdOff = 2.21 * vc.scale * coachScale;
         const hx = vc.curX + vc.ux * fwdOff;
         const hz = vc.curZ + vc.uz * fwdOff;
         const hy = surfaceYAt(hx, hz);
@@ -3286,7 +3119,7 @@ export function createBianliangLivingCrowd({
         if (cmArr && activeCm < cmCap) {
           const seatZ = (vc._seatZ ?? 0.56) * vc.scale;
           const seatY = (vc._seatY ?? 0.98) * vc.scale;
-          const cyBase = surfaceYAt(vc.curX, vc.curZ);
+          const cyBase = axleFloor(vc);
           const cmX = vc.curX + vc.ux * seatZ;
           const cmZ = vc.curZ + vc.uz * seatZ;
           const cmY = cyBase + seatY;
@@ -3325,12 +3158,13 @@ export function createBianliangLivingCrowd({
       let active = 0;
       for (let i = 0; i < riderList.length && active < rCap; i++) {
         const vc = riderList[i];
+        if (mounted?.riders.has(vc)) continue;
         const rx = vc.curX, rz = vc.curZ;
         if (compactVehicles) {
           const dx = rx - camX, dz = rz - camZ;
           if (dx * dx + dz * dz > VEHICLE_DRAW_R2) continue;
         }
-        const ry = surfaceYAt(rx, rz);
+        const ry = axleFloor(vc);
         const ryAhead = surfaceYAt(rx + vc.ux * 2.0, rz + vc.uz * 2.0);
         const rScale = vc.scale * 1.04;
         if (Math.abs(ryAhead - ry) < 0.015) {
@@ -3389,23 +3223,40 @@ export function createBianliangLivingCrowd({
       const grp = crowdGroups[g];
       grp.accumDt = (grp.accumDt || 0) + safeDt;
       const needs60Hz = Boolean(humanNearPools && grp._hasNear);
-      if (compactVehicles && updateFrameTick >= 4 && !needs60Hz && ((g & 1) !== (updateFrameTick & 1))) continue;
+      if (compactVehicles && updateFrameTick >= 4 && !needs60Hz && !marketChanged && ((g & 1) !== (updateFrameTick & 1))) continue;
       const grpDt = compactVehicles ? Math.min(0.10, grp.accumDt) : grp.accumDt;
       grp.accumDt = 0;
+      if (contacts) (grp.footprints ??= []).length = 0;
 
       const { mesh, cap, list, animAttr, morphDriver } = grp;
       const scMul = grp.scaleMul ?? 1.0;
       const mSpd = grp.morphSpeedMul ?? 1.12;
       const archId = grp.archetypeId || null;
+      const stride = humanPackRef?.[archId]?.strideMeters;
       const nearList = (humanNearPools && hasCam && archId) ? humanNearCands[archId] : null;
       let grpFoundNear = false;
       const arr = mesh.instanceMatrix.array;
       const colAttr = mesh.instanceColor;
       const colArr = colAttr?.array;
       const animArr = animAttr?.array;
+      const slots=grp.slots??=new CrowdSlots();
       let activeCount = 0;
 
       const emitPerson = (p, rawX, rawY, rawZ, yaw, isMoving = false, moveSpeed = 0) => {
+        const baseSc = p.scale * scMul;
+        const effStride = Math.max(.67, stride ? stride * baseSc * (p._dna?.heightScale ?? 1) : 1.24 * baseSc);
+        const effAnimSpeed = isMoving && moveSpeed > .05 ? Math.min(2.4, moveSpeed / effStride) : 0;
+        p._animPhase = (p._animPhase ?? p.phase * 0.35) + (effAnimSpeed > 0 ? grpDt * effAnimSpeed : 0);
+        // Crossing and right-of-way use the full planar street grid.
+        // Resolve the exact foot height on entry to the settle band,
+        // even for a stationary actor after a camera cut or a red light.
+        const outside=hasCam&&(rawX-camX)**2+(rawZ-camZ)**2>CROWD_SETTLE_R2;
+        if(outside&&compactVehicles)return;
+        if(p.floorPending){
+          rawY=p.curY=p.court?.floor?.(rawX,rawZ)??surfaceYAt(rawX,rawZ);
+          p.floorPending=false;
+        }
+        if(outside)return;
         let x = rawX, y = rawY, z = rawZ;
         // 实时实体墙面与台阶防穿模：99.8% 路点零开销直通；遇桥栏/柱基/未注册台阶时单帧限幅 <= 1.65m（严守 < 2.2m 防瞬移红线）平滑避壁并自动踏台！
         if (solidGrounder && p.fixedY == null) {
@@ -3478,15 +3329,13 @@ export function createBianliangLivingCrowd({
           if (yielded) { x = yielded.x; y = yielded.y; z = yielded.z; }
         }
         let d2 = Infinity;
-        const baseSc = p.scale * scMul;
-        // 真实步频严格对齐水平位移 ÷ 单周期步幅（成人约 1.24m/周期 × 体型比例），彻底根除滑步漂移！
-        const effStride = Math.max(0.75, 1.24 * baseSc);
-        const effAnimSpeed = isMoving && moveSpeed > 0.05 ? Math.min(2.4, moveSpeed / effStride) : 0.0;
-        p._animPhase = (p._animPhase ?? p.phase * 0.35) + (effAnimSpeed > 0 ? grpDt * effAnimSpeed : 0);
         if (hasCam) {
           const rdx = x - camX, rdz = z - camZ;
           d2 = rdx * rdx + rdz * rdz;
           if (d2 > CROWD_RENDER_R2) return;
+          if (contacts && d2 < 42 * 42 && Math.abs(y - camPos.y) < 26) {
+            grp.footprints.push(x, y, z, baseSc);
+          }
           if (nearList && d2 <= HUMAN_NEAR_R2) {
             grpFoundNear = true;
             nearList.push({
@@ -3501,35 +3350,60 @@ export function createBianliangLivingCrowd({
               dna: p._dna || null,
               isMoving,
               phase: p.phase,
+              metresPerSecond: moveSpeed, gait: p._animPhase,
               animSpeed: isMoving ? Math.max(0.55, effAnimSpeed) : 0.85,
               d2,
             });
           }
         }
-        if (humanNearOccupied.size > 0 && humanNearOccupied.has(p)) return;
-        if (activeCount >= cap) return;
-        const dna = p._dna;
-        if (dna) {
-          writeFlatMatrix(arr, activeCount, x, y, z, yaw, baseSc * dna.shoulderScale, baseSc * dna.heightScale, baseSc * dna.torsoDepth);
-        } else {
-          writeFlatMatrix(arr, activeCount, x, y, z, yaw, baseSc);
+        const skinned = humanNearOccupied.has(p);
+        if (activeCount >= cap && !skinned) return;
+        if (p.lamp) {
+          const l = p.lamp;
+          l.visible = true; l.x = x; l.y = y; l.z = z; l.yaw = yaw;
         }
-        if (colArr) {
-          const co = activeCount * 3;
-          colArr[co] = p._r ?? 1; colArr[co + 1] = p._g ?? 1; colArr[co + 2] = p._b ?? 1;
-        }
-        if (animArr) {
-          const ao = activeCount * 4;
-          animArr[ao] = p._a0 ?? 0; animArr[ao + 1] = p._a1 ?? 1.75; animArr[ao + 2] = p._a2 ?? 0; animArr[ao + 3] = p._a3 ?? 1;
-        }
-        if (morphDriver) {
-          morphDriver.setPhase(activeCount, p._animPhase, isMoving ? 1.0 : 0.0);
-        }
-        activeCount++;
+        if (skinned) return;
+        slots.stage(activeCount++,p,x,y,z,yaw,baseSc,isMoving);
       };
 
       for (let i = 0; i < list.length; i++) {
         const p = list[i];
+        if (p.lamp) p.lamp.visible = false;
+        if(p.lake){
+          const speed=walkLake(p,lakeTime,sampleScratch);
+          const dx=p.curX-camX,dz=p.curZ-camZ,d2=dx*dx+dz*dz;
+          p._hiddenFar=hasCam&&d2>CROWD_DRAW_R2;
+          if(!lakeDuty(p,timeState.hour,hasCam&&d2<88*88)||p._hiddenFar)continue;
+          p.floorPending=true;
+          p._a2=speed?.42:0;
+          p._a3=speed?0:1;
+          emitPerson(p,p.curX,p.curY,p.curZ,p.curYaw,speed>0,speed);
+          continue;
+        }
+        if(p.court){
+          const dx=p.curX-camX,dz=p.curZ-camZ,d2=dx*dx+dz*dz;
+          if(!courtDuty(p,timeState.hour,hasCam&&d2<88*88))continue;
+          // Guests of different trades share one pace on each music court
+          // walk. A visit to the bank must not cause overtaking at dusk.
+          const schedule=p.court.paceClass??(p.court.music?'scholar':p.court.shift?p.socialClass:p.court.academy?'scholar':'official');
+          const v=walkVisit(p,grpDt,timeState.getClassSchedule(schedule).speedMul,sampleScratch);
+          if(p.court.watch){
+            p._a2=v>.001?.42:0;
+            p._a3=v>.001?0:1;
+          }
+          p._hiddenFar=hasCam&&d2>CROWD_DRAW_R2;
+          if(p._hiddenFar)continue;
+          p.floorPending=true;
+          emitPerson(p,p.curX,p.curY,p.curZ,p.curYaw,v>.001,v);
+          continue;
+        }
+        if (p.offStreet||p.atCounter||p.inField) continue;
+        if (p.ward) {
+          p._a2 = p.liveSpeed > 0 ? .42 : 0;
+          p._a3 = p.liveSpeed > 0 ? 0 : 1;
+          emitPerson(p, p.curX, p.curY, p.curZ, p.curYaw, p.liveSpeed > 0, p.liveSpeed);
+          continue;
+        }
         if (p.mode !== 'walk') {
           if (hasCam) {
             const idx = p.x - camX, idz = p.z - camZ;
@@ -3558,7 +3432,8 @@ export function createBianliangLivingCrowd({
                 const nd = p.dist + p.baseSpeed * speedMul * (farClear ? 1.75 : 1.0) * safeDt;
                 const sampFar = nd >= p.poly.totalLen ? p.poly.totalLen : nd;
                 sampleArcPolyline(p.poly, sampFar, sampleScratch, p.segIdx);
-                if (!isBlockedByImperialCordon(p.curX, p.curZ, sampleScratch.x, sampleScratch.z, 0.8)) {
+                if (!isPointInClosedGate(sampleScratch.x, sampleScratch.z, 1.6, p)
+                  && !isBlockedByImperialCordon(p.curX, p.curZ, sampleScratch.x, sampleScratch.z, 0.8)) {
                   if (nd >= p.poly.totalLen) {
                     p.dist = p.poly.totalLen;
                     p.curX = sampleScratch.x; p.curZ = sampleScratch.z;
@@ -3580,14 +3455,14 @@ export function createBianliangLivingCrowd({
           p._hiddenFar = false;
           if (wasHiddenFar) {
             for (let nudge = 0; nudge < 4; nudge++) {
-              if (!isPedBlockedByVehicle(p, p.curX, p.curZ) && !(activeClosedGates.length > 0 && isPointInClosedGate(p.curX, p.curZ, 1.8))) break;
+              if (!isPedBlockedByVehicle(p, p.curX, p.curZ) && !(activeClosedGates.length > 0 && isPointInClosedGate(p.curX, p.curZ, 1.8, p))) break;
               p.dist = THREE.MathUtils.clamp(p.dist + (nudge % 2 === 0 ? 1.8 : -2.4), 0, p.poly.totalLen);
               sampleArcPolyline(p.poly, p.dist, sampleScratch, p.segIdx);
               p.curX = sampleScratch.x; p.curZ = sampleScratch.z;
               p.ux = sampleScratch.ux; p.uz = sampleScratch.uz;
               p.curYaw = sampleScratch.yaw; p.segIdx = sampleScratch.segIdx;
             }
-            p.curY = surfaceYAt(p.curX, p.curZ);
+            p.floorPending=true;
           }
           if (hasCam) {
             const cdx = p.curX - camX, cdz = p.curZ - camZ;
@@ -3600,13 +3475,13 @@ export function createBianliangLivingCrowd({
             }
           }
 
-          if (activeClosedGates.length > 0 && isPointInClosedGate(p.curX, p.curZ, 1.4)) {
+          if (activeClosedGates.length > 0 && isPointInClosedGate(p.curX, p.curZ, 1.4, p)) {
             const backDist = Math.max(0, p.dist - 2.8);
             sampleArcPolyline(p.poly, backDist, sampleScratch, p.segIdx);
             if (!waterGuard.isOnForbiddenWater(sampleScratch.x, sampleScratch.z, 0.35)) {
               p.dist = backDist;
               p.curX = sampleScratch.x; p.curZ = sampleScratch.z;
-              p.curY = surfaceYAt(p.curX, p.curZ);
+              p.floorPending=true;
               p.ux = sampleScratch.ux; p.uz = sampleScratch.uz;
               p.curYaw = sampleScratch.yaw; p.segIdx = sampleScratch.segIdx;
             }
@@ -3631,7 +3506,7 @@ export function createBianliangLivingCrowd({
           const sampDist = reachedEnd ? p.poly.totalLen : nd;
           sampleArcPolyline(p.poly, sampDist, sampleScratch, p.segIdx);
           const nx = sampleScratch.x, nz = sampleScratch.z;
-          const blocked = (activeClosedGates.length > 0 && isPointInClosedGate(nx, nz, 1.6))
+          const blocked = (activeClosedGates.length > 0 && isPointInClosedGate(nx, nz, 1.6, p))
             || isBlockedByImperialCordon(p.curX, p.curZ, nx, nz, 0.8)
             || isPedBlockedByVehicle(p, nx, nz)
             || (!urgentYield && isPedBlockedByCrowd(p, nx, nz, sampleScratch.ux, sampleScratch.uz));
@@ -3639,7 +3514,7 @@ export function createBianliangLivingCrowd({
           if (!blocked) {
             p.dist = sampDist;
             p.curX = nx; p.curZ = nz;
-            p.curY = surfaceYAt(nx, nz);
+            p.floorPending=true;
             p.ux = sampleScratch.ux; p.uz = sampleScratch.uz;
             p.curYaw = sampleScratch.yaw;
             p.segIdx = sampleScratch.segIdx;
@@ -3652,10 +3527,12 @@ export function createBianliangLivingCrowd({
         }
 
         // --- B. 亲水堤岸 / 御廊 / 广场 / 坊巷 / 城墙巡兵（一律端头平滑折返，零瞬移！） ---
+        let patrolFar=false;
         if (hasCam) {
           const cdx = p.curX - camX, cdz = p.curZ - camZ;
           const dist2 = cdx * cdx + cdz * cdz;
-          if (dist2 > CROWD_DRAW_R2) {
+          patrolFar=!!p.isPatrol && dist2>CROWD_DRAW_R2;
+          if (dist2 > CROWD_DRAW_R2 && !p.isPatrol) {
             let ft = p.t + p.dir * p.speed * speedMul * safeDt;
             if (ft > 1) { ft = 1; p.dir = -1; }
             else if (ft < 0) { ft = 0; p.dir = 1; }
@@ -3670,10 +3547,10 @@ export function createBianliangLivingCrowd({
             continue;
           }
         }
-        p._hiddenFar = false;
-        if (wasHiddenFar && p.fixedY == null) {
+        p._hiddenFar = patrolFar;
+        if (!p.isPatrol && wasHiddenFar && p.fixedY == null) {
           for (let nudge = 0; nudge < 4; nudge++) {
-            if (!isPedBlockedByVehicle(p, p.curX, p.curZ) && !(activeClosedGates.length > 0 && isPointInClosedGate(p.curX, p.curZ, 1.8))) break;
+            if (!isPedBlockedByVehicle(p, p.curX, p.curZ) && !(activeClosedGates.length > 0 && isPointInClosedGate(p.curX, p.curZ, 1.8, p))) break;
             const stepT = (1.8 / p.len) * (nudge % 2 === 0 ? 1 : -2);
             p.t = THREE.MathUtils.clamp(p.t + stepT, 0.01, 0.99);
             p.curX = p.x0 + (p.x1 - p.x0) * p.t;
@@ -3683,9 +3560,9 @@ export function createBianliangLivingCrowd({
               p.curZ = groundAt.bianRiverCenterZ(p.curX) + p.riverSide * (hw + p.riverOffset);
             }
           }
-          p.curY = surfaceYAt(p.curX, p.curZ);
+          p.floorPending=true;
         }
-        if (hasCam) {
+        if (hasCam && !p.isPatrol) {
           const cdx = p.curX - camX, cdz = p.curZ - camZ;
           if (cdx * cdx + cdz * cdz > 144400) {
             if ((p.id & 1) !== (updateFrameTick & 1)) {
@@ -3696,12 +3573,12 @@ export function createBianliangLivingCrowd({
           }
         }
 
-        if (p.fixedY == null && activeClosedGates.length > 0 && isPointInClosedGate(p.curX, p.curZ, 1.4)) {
+        if (!patrolFar && p.fixedY == null && activeClosedGates.length > 0 && isPointInClosedGate(p.curX, p.curZ, 1.4, p)) {
           const backT = THREE.MathUtils.clamp(p.t - p.dir * (2.8 / p.len), 0.0, 1.0);
           const bx = p.x0 + (p.x1 - p.x0) * backT;
           const bz = p.z0 + (p.z1 - p.z0) * backT;
           if (!waterGuard.isOnForbiddenWater(bx, bz, 0.35)) {
-            p.t = backT; p.curX = bx; p.curZ = bz; p.curY = surfaceYAt(bx, bz);
+            p.t = backT; p.curX = bx; p.curZ = bz; p.floorPending=true;
           }
           emitPerson(p, p.curX, p.curY, p.curZ, p.curYaw);
           continue;
@@ -3711,43 +3588,22 @@ export function createBianliangLivingCrowd({
         if (p.isPatrol && p.loopLen > 0) {
           const mps = (p.patrolSpeedMps || 1.48) * speedMul;
           const nextDist = (p.loopDist + mps * stepDt) % p.loopLen;
-          const L = p.len, R = p.laneHalfW, A = p.turnArcLen;
-          let nx, nz, tx, tz;
-          if (nextDist <= L) {
-            const frac = nextDist / L;
-            nx = p.x0 + (p.x1 - p.x0) * frac + p.rx * R;
-            nz = p.z0 + (p.z1 - p.z0) * frac + p.rz * R;
-            tx = p.ux; tz = p.uz;
-          } else if (nextDist <= L + A) {
-            const th = ((nextDist - L) / A) * Math.PI;
-            const c = Math.cos(th), s = Math.sin(th);
-            nx = p.x1 + p.rx * (R * c) + p.ux * (R * s);
-            nz = p.z1 + p.rz * (R * c) + p.uz * (R * s);
-            tx = -p.rx * s + p.ux * c;
-            tz = -p.rz * s + p.uz * c;
-          } else if (nextDist <= L * 2 + A) {
-            const frac = 1 - (nextDist - L - A) / L;
-            nx = p.x0 + (p.x1 - p.x0) * frac - p.rx * R;
-            nz = p.z0 + (p.z1 - p.z0) * frac - p.rz * R;
-            tx = -p.ux; tz = -p.uz;
-          } else {
-            const th = ((nextDist - L * 2 - A) / A) * Math.PI;
-            const c = Math.cos(th), s = Math.sin(th);
-            nx = p.x0 - p.rx * (R * c) - p.ux * (R * s);
-            nz = p.z0 - p.rz * (R * c) - p.uz * (R * s);
-            tx = p.rx * s - p.ux * c;
-            tz = p.rz * s - p.uz * c;
+          const {x:nx,z:nz,yaw}=patrolSample(p,nextDist,paradePoint);
+          if(patrolFar){
+            p.loopDist=nextDist;
+            p.curX=nx;p.curZ=nz;p.curYaw=yaw;
+            continue;
           }
           const blocked = p.fixedY == null && (
-            (activeClosedGates.length > 0 && isPointInClosedGate(nx, nz, 1.6))
+            (activeClosedGates.length > 0 && isPointInClosedGate(nx, nz, 1.6, p))
             || isBlockedByImperialCordon(p.curX, p.curZ, nx, nz, 0.8)
             || isPedBlockedByVehicle(p, nx, nz)
           );
           if (!blocked) {
             p.loopDist = nextDist;
             p.curX = nx; p.curZ = nz;
-            p.curY = p.fixedY != null ? p.fixedY : surfaceYAt(nx, nz);
-            p.curYaw = Math.atan2(tx, tz);
+            if(p.fixedY==null)p.floorPending=true;
+            p.curYaw = yaw;
           }
           emitPerson(p, p.curX, p.curY, p.curZ, p.curYaw, !blocked, !blocked ? mps : 0);
           continue;
@@ -3772,7 +3628,7 @@ export function createBianliangLivingCrowd({
 
         const dirLen = Math.hypot(dx, dz) || 1;
         const blocked = p.fixedY == null && (
-          (activeClosedGates.length > 0 && isPointInClosedGate(nx, nz, 1.6))
+          (activeClosedGates.length > 0 && isPointInClosedGate(nx, nz, 1.6, p))
           || isBlockedByImperialCordon(p.curX, p.curZ, nx, nz, 0.8)
           || isPedBlockedByVehicle(p, nx, nz)
           || (!p.isPatrol && isPedBlockedByCrowd(p, nx, nz, dx / dirLen, dz / dirLen))
@@ -3780,7 +3636,7 @@ export function createBianliangLivingCrowd({
 
         if (!blocked) {
           p.t = nt; p.dir = ndir; p.curX = nx; p.curZ = nz;
-          p.curY = p.fixedY != null ? p.fixedY : surfaceYAt(nx, nz);
+          if(p.fixedY==null)p.floorPending=true;
           p.curYaw = Math.atan2(dx, dz);
         }
 
@@ -3788,6 +3644,27 @@ export function createBianliangLivingCrowd({
         emitPerson(p, p.curX, p.curY, p.curZ, p.curYaw, !blocked, !blocked ? laneMetersPerSec : 0);
       }
 
+      const order=slots.arrange(activeCount);
+      for(let slot=0;slot<activeCount;slot++){
+        const {person:p,x,y,z,yaw,scale:baseSc,moving:isMoving}=order[slot];
+        const dna = p._dna;
+        if (dna) {
+          writeFlatMatrix(arr, slot, x, y, z, yaw, baseSc * dna.shoulderScale, baseSc * dna.heightScale, baseSc * (stride ? dna.heightScale : dna.torsoDepth));
+        } else {
+          writeFlatMatrix(arr, slot, x, y, z, yaw, baseSc);
+        }
+        if (colArr) {
+          const co = slot * 3;
+          colArr[co] = p._r ?? 1; colArr[co + 1] = p._g ?? 1; colArr[co + 2] = p._b ?? 1;
+        }
+        if (animArr) {
+          const ao = slot * 4;
+          animArr[ao] = p._a0 ?? 0; animArr[ao + 1] = p._a1 ?? 1.75; animArr[ao + 2] = p._a2 ?? 0; animArr[ao + 3] = p._a3 ?? 1;
+        }
+        if (morphDriver) {
+          morphDriver.setPhase(slot, p._animPhase, isMoving ? 1.0 : 0.0);
+        }
+      }
       grp._hasNear = grpFoundNear;
       mesh.count = activeCount;
       mesh.visible = activeCount > 0;
@@ -3795,10 +3672,13 @@ export function createBianliangLivingCrowd({
         markBufRange(mesh.instanceMatrix, activeCount, 16);
         if (colAttr) markBufRange(colAttr, activeCount, 3);
         if (animAttr) markBufRange(animAttr, activeCount, 4);
-        // 12 类人物分批错峰提交小型 180 行 morphTexture（每帧仅传 2-3 张 5KB 小纹理，根除 WebGPU Staging 阻塞！）
-        if (morphDriver && ((g % 4) === (updateFrameTick % 4) || updateFrameTick < 4)) morphDriver.commit();
+        // Compact walk weights follow the actor every frame. Only the
+        // fallback uses the slower full texture updates.
+        if (morphDriver && (mesh.walkCycle || (g % 4) === (updateFrameTick % 4) || updateFrameTick < 4)) morphDriver.commit();
       }
     }
+
+    if (contacts) commitWalkerShadows(contacts, crowdGroups, heroPos);
 
     // 3b) 刷新近景 <= 24m 真骨骼 SkinnedMesh 人物池（全局硬上限 <= 12 名最近百姓 + 按需懒建每帧最多 1 组！）
     if (humanNearPools && hasCam) {
@@ -3850,32 +3730,24 @@ export function createBianliangLivingCrowd({
       }
     }
 
-    // 白昼/黄昏（nf < 0.52）彻底隐藏所有手提灯笼，仅在深宵夜色（nf >= 0.52）于 240m 内为少量空手夜行百姓展现宋式竹柄小宫灯！
+    // 提灯跟随实际渲染位置，含避让偏移和同一套视距剔除。
     if (nf < 0.52) {
       handLanternInst.count = 0;
       handLanternInst.visible = false;
     } else {
       const lArr = handLanternInst.instanceMatrix.array;
-      const LANTERN_R2 = 240 * 240;
       let lActive = 0;
       for (let i = 0; i < lanternBearers.length; i++) {
-        const p = lanternBearers[i];
-        const bx = p.mode === 'walk' ? (p.curX ?? p.x0 ?? 0) : p.x;
-        const bz = p.mode === 'walk' ? (p.curZ ?? p.z0 ?? 0) : p.z;
-        if (hasCam) {
-          const ldx = bx - camX, ldz = bz - camZ;
-          if (ldx * ldx + ldz * ldz > LANTERN_R2) continue;
-        }
-        const by = p.mode === 'walk' ? (p.curY ?? BIANLIANG_SPEC.cityGroundY) : p.y;
-        const yaw = p.mode === 'walk' ? (p.curYaw ?? 0) : p.yaw;
-        const handR = 0.28 * (p.scale || 1.25);
+        const { visible, x: bx, y: by, z: bz, yaw, scale } = lanternBearers[i];
+        if (!visible || (hasCam && (bx - camX) ** 2 + (bz - camZ) ** 2 > CROWD_RENDER_R2)) continue;
+        const handR = 0.28 * scale;
         const hx = bx + Math.cos(yaw) * handR + Math.sin(yaw) * 0.14;
         const hz = bz - Math.sin(yaw) * handR + Math.cos(yaw) * 0.14;
-        writeFlatMatrix(lArr, lActive++, hx, by + 0.96 * (p.scale || 1.25) / 1.25, hz, yaw, 1.0);
+        writeFlatMatrix(lArr, lActive++, hx, by + 0.96 * scale / 1.25, hz, yaw, 1.0);
       }
       handLanternInst.count = lActive;
       handLanternInst.visible = lActive > 0;
-      if (lActive > 0) handLanternInst.instanceMatrix.needsUpdate = true;
+      if (lActive > 0) markBufRange(handLanternInst.instanceMatrix, lActive, 16);
     }
 
     const activeBirdMesh = morphCraneMesh || birdMesh;
@@ -3941,9 +3813,13 @@ export function createBianliangLivingCrowd({
         const dogLodScaleMul = dogGroupForLOD.scaleMul ?? 0.68;
         const dogSchedNear = timeState.getClassSchedule('dog');
         foxNearOccupied = foxNearLOD.update(safeDt, dogGroupForLOD.entries, camPos, (e) => {
-          if (e._hiddenFar) return null;
+          if (e._hiddenFar || e.offStreet) return null;
           const effSc = (e.scale ?? 1.5) * dogLodScaleMul;
           const strideLen = 0.94 * Math.max(0.65, effSc);
+          if (e.motion === 'lane') {
+            return { x: e.curX, y: e.curY, z: e.curZ, yaw: e.curYaw, scale: effSc,
+              tint: e._tintHex ?? 0xffffff, animSpeed: e.liveSpeed / strideLen, useRun: false };
+          }
           if (e.motion === 'graph') {
             const spd = e.dwellTimer > 0 ? 0.0 : (e.baseSpeed ?? 1.65) * dogSchedNear.speedMul;
             const rate = spd > 0.05 ? Math.min(2.4, spd / strideLen) : 0.0;
@@ -3970,12 +3846,16 @@ export function createBianliangLivingCrowd({
     }
 
     const dogSched = timeState.getClassSchedule('dog');
+    const deerOccupied=sika?.update(camPos,time,petShade);
+    const birdOccupied=pheasants?.update(camPos,time,petShade);
+    const oxOccupied=oxHerd?.update(camPos,time,petShade);
+    const stableOccupied=stables?.update(camPos,time);
     for (let g = 0; g < dynamicAnimalGroups.length; g++) {
       const grp = dynamicAnimalGroups[g];
       const { key, mesh, entries, animAttr, morphDriver } = grp;
       if (key === 'donkey') continue;
       grp.accumDt = (grp.accumDt || 0) + safeDt;
-      if (compactVehicles && updateFrameTick >= 4 && ((g & 1) !== (updateFrameTick & 1))) continue;
+      if (key!=='deer' && key!=='pheasant' && key!=='buffalo' && key!=='horse' && compactVehicles && updateFrameTick >= 4 && ((g & 1) !== (updateFrameTick & 1))) continue;
       const aDt = compactVehicles ? Math.min(0.10, grp.accumDt) : grp.accumDt;
       grp.accumDt = 0;
       const aCap = mesh.instanceMatrix.count;
@@ -3986,10 +3866,13 @@ export function createBianliangLivingCrowd({
       const scMul = grp.scaleMul ?? 1.0;
       const mSpeed = grp.morphSpeedMul ?? 1.0;
       let activeCount = 0;
-      const isAquaticGrp = key === 'koi' || key === 'mallard' || key === 'egret';
+      const isAquaticGrp = key === 'koi';
+      if (petShade) (grp.contacts ??= []).length = 0;
       const emitAnimal = (e, rawX, rawY, rawZ, yaw, idx = -1, isMoving = true) => {
         if (activeCount >= aCap) return;
-        if (key === 'dog' && foxNearOccupied && idx >= 0 && foxNearOccupied.has(idx)) return;
+        const occupied=key==='dog'?foxNearOccupied:key==='deer'?deerOccupied:
+          key==='pheasant'?birdOccupied:key==='buffalo'?oxOccupied:key==='horse'?stableOccupied:null;
+        const skinned=idx>=0&&occupied?.has(idx);
         let x = rawX, y = rawY, z = rawZ;
         if (solidGrounder && !isAquaticGrp && solidGrounder.hitsSolidWall(x, y, z, 0.24)) {
           const rx = Math.cos(yaw), rz = -Math.sin(yaw);
@@ -4005,8 +3888,11 @@ export function createBianliangLivingCrowd({
         }
         if (hasCam) {
           const rdx = x - camX, rdz = z - camZ;
-          if (rdx * rdx + rdz * rdz > ANIMAL_DRAW_R2) return;
+          const d2=rdx*rdx+rdz*rdz;
+          if (d2 > ANIMAL_DRAW_R2) return;
+          if (petShade && !isAquaticGrp && d2<36*36) grp.contacts.push(x,y,z,yaw,e.scale*scMul);
         }
+        if(skinned)return;
         writeFlatMatrix(arr, activeCount, x, y, z, yaw, e.scale * scMul);
         if (colArr) {
           const co = activeCount * 3;
@@ -4023,6 +3909,16 @@ export function createBianliangLivingCrowd({
       };
       for (let i = 0; i < entries.length; i++) {
         const e = entries[i];
+        if(e.motion==='browse'){
+          if(hasCam&&((e.cx??e.x)-camX)**2+((e.cz??e.z)-camZ)**2>135**2)continue;
+          const p=e.mode==='orbit'?sampleAnimalPath(e,time,grazingPose):e;
+          emitAnimal(e,p.x,groundAt.meshGroundAt(p.x,p.z),p.z,p.yaw,i,p.motion>.094);
+          continue;
+        }
+        if (e.motion === 'lane') {
+          if (!e.offStreet) emitAnimal(e, e.curX, e.curY, e.curZ, e.curYaw, i, e.liveSpeed > 0);
+          continue;
+        }
         if (e.motion === 'static') {
           emitAnimal(e, e.x, e.y, e.z, e.yaw, i, false);
           continue;
@@ -4032,14 +3928,10 @@ export function createBianliangLivingCrowd({
           if (hasCam) {
             const adx = e.curX - camX, adz = e.curZ - camZ;
             const ad2 = adx * adx + adz * adz;
-            if (ad2 > CROWD_DRAW_R2) {
-              e._hiddenFar = true;
-              continue;
-            }
-            e._hiddenFar = false;
+            e._hiddenFar=ad2>CROWD_DRAW_R2;
             if (ad2 > 144400) {
               if ((i & 1) !== (updateFrameTick & 1)) {
-                emitAnimal(e, e.curX, surfaceYAt(e.curX, e.curZ), e.curZ, e.curYaw, i, e.dwellTimer <= 0);
+                if(!e._hiddenFar)emitAnimal(e, e.curX, surfaceYAt(e.curX, e.curZ), e.curZ, e.curYaw, i, e.dwellTimer <= 0);
                 continue;
               }
               stepDt = safeDt * 2;
@@ -4053,7 +3945,7 @@ export function createBianliangLivingCrowd({
             const nd = e.dist + e.baseSpeed * dogSched.speedMul * (dogClear ? 1.75 : 1.0) * stepDt;
             const reached = nd >= e.poly.totalLen;
             sampleArcPolyline(e.poly, reached ? e.poly.totalLen : nd, sampleScratch, e.segIdx);
-            if (!(activeClosedGates.length > 0 && isPointInClosedGate(sampleScratch.x, sampleScratch.z, 1.5))
+            if (!(activeClosedGates.length > 0 && isPointInClosedGate(sampleScratch.x, sampleScratch.z, 1.5, e))
               && !isBlockedByImperialCordon(e.curX, e.curZ, sampleScratch.x, sampleScratch.z, 0.8)) {
               e.dist = reached ? e.poly.totalLen : nd;
               e.curX = sampleScratch.x;
@@ -4065,7 +3957,7 @@ export function createBianliangLivingCrowd({
               }
             }
           }
-          emitAnimal(e, e.curX, surfaceYAt(e.curX, e.curZ), e.curZ, e.curYaw, i, e.dwellTimer <= 0);
+          if(!hasCam||!e._hiddenFar)emitAnimal(e, e.curX, surfaceYAt(e.curX, e.curZ), e.curZ, e.curYaw, i, e.dwellTimer <= 0);
           continue;
         }
         if (e.motion !== 'orbit') continue;
@@ -4090,7 +3982,7 @@ export function createBianliangLivingCrowd({
             stepDt = safeDt * 2;
           }
         }
-        e.angle += e.angSpeed * stepDt;
+        e.angle += isAquaticGrp?carpStep(e,stepDt):e.angSpeed*stepDt;
         const x = e.cx + Math.cos(e.angle) * e.rx;
         const z = e.cz + Math.sin(e.angle) * e.rz;
         const yaw = Math.atan2(-Math.sin(e.angle) * e.rx * e.angSpeed, Math.cos(e.angle) * e.rz * e.angSpeed);
@@ -4105,6 +3997,13 @@ export function createBianliangLivingCrowd({
         if (animAttr) markBufRange(animAttr, activeCount, 4);
         if (morphDriver && ((g % 4) === (updateFrameTick % 4) || updateFrameTick < 4)) morphDriver.commit();
       }
+    }
+    if(petShade){
+      for (const {key,contacts:a} of dynamicAnimalGroups) {
+        if(!a)continue;
+        for(let i=0;i<a.length;i+=5)petShade.animal(key,a[i],a[i+1],a[i+2],a[i+3],a[i+4]);
+      }
+      petShade.commit();
     }
   };
 
@@ -4161,6 +4060,11 @@ export function createBianliangLivingCrowd({
   return {
     root: crowdRoot,
     update,
+    updateGate,
+    vendors,
+    fieldCrew,
+    mounted,
+    sika,pheasants,gardenAnimals,oxHerd,oxList,wetland,stables,stableList,koiEntries,
     clearRoyalWayBand,
     resolveHeroActorCollision,
     waterGuard,
@@ -4175,6 +4079,17 @@ export function createBianliangLivingCrowd({
       })),
     })),
     stats: {
+      wardLife: wardLife.stats,
+      lakeside: lakeGuests.length,
+      garden: gardenPeople.length,
+      wineVisitors: innGuests.length,
+      prefecture: citizens.length,
+      theatreGuests: theatreGuests.length,
+      playgoers: playgoers.length,
+      riverGuests: riverGuests.length,
+      homeGuests: homeGuests.length,
+      clothGuests: clothGuests.length,
+      palaceWorkers: workers.length,
       totalPeople,
       vehicles: carriageList.length + riderList.length,
       carriages: carriageList.length,
@@ -4183,6 +4098,7 @@ export function createBianliangLivingCrowd({
       banners: bannerSpecs.length,
       birds: birdCount,
       animals: totalAnimals,
+      waterbirds:{families:wetland.sites.length,ducks:duckCount,egrets:wetland.waders.length},
       trafficGraph: trafficGraph.stats,
     },
   };

@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { addZhuqueApproach } from './bianliang/gate-transit.js';
 
 // ============================================================================
 // 《天际线》式北宋东京汴梁全城路网与建筑节点图系统 (BianliangTrafficGraph)
@@ -534,6 +535,7 @@ export function createBianliangTrafficGraph(waterGuard) {
 
     for (let i = 0; i < segs.length - 1; i++) {
       const s1 = segs[i];
+      addZhuqueApproach(pts,s1,agentType);
       const s2 = segs[i + 1];
       const dot = s1.ux * s2.ux + s1.uz * s2.uz;
       const det = s1.ux * s2.uz - s1.uz * s2.ux;
@@ -589,6 +591,7 @@ export function createBianliangTrafficGraph(waterGuard) {
     }
 
     const lastSeg = segs[segs.length - 1];
+    addZhuqueApproach(pts,lastSeg,agentType);
     pts.push([lastSeg.bx, lastSeg.bz]);
     return compileArcPolyline(pts);
   };

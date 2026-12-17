@@ -2,11 +2,15 @@
 
 ## 1. WebGPU + TSL 渲染架构
 
-本项目完全基于 Three.js r188dev 的 `THREE.WebGPURenderer` 与 TSL (`three/tsl`)，不依赖任何旧版 `WebGLRenderer` 或 GLSL `ShaderMaterial` / `onBeforeCompile` 补丁：
+画卷、汴京、龙谷和花果山共用本地 Three.js r188-dev 快照。画卷、汴京和花果山使用 WebGPU，龙谷通过 `valley-engine.js` 使用相同核心的 WebGL2 渲染器，以保留剧情分镜、着色器和水面反射。版本与复验方法见[引擎快照与跨界交接](three-realms.md)。
 
 - **统一材质基类** (`src/tsl/material-base.js`)：`SongStandardNodeMaterial` 与 `SongLambertNodeMaterial` 暴露 `localPositionNode`（实例化前局部形变）与 `postDiffuseColorNode`（选择性染布与皮肤暖光微调）。
 - **静态合批与动态裁剪** (`src/song-imperial-bianliang.js`)：城郭建筑在启动阶段经 `consolidateGroupByMaterial` 合并为 `<= 280` 个网格桶（浏览器端大桶按 4×4 750m 细粒度视锥裁剪），动态地标与阴影网格按距离分级开关。
-- **启动管线防卡顿**：着色器与主场景异步分帧预热，主世界与汴梁首帧冷启动控制在 1.5–3.5s 内。
+- **启动预热**　着色器与主场景分帧预热。首次加载时间受设备、画质和缓存影响，按实际可操作时刻统计。
+
+[廊桥相遇](../src/world/lizhu-meeting.js)负责触发、动作与还原玩家状态。[八镜分镜](../src/world/lizhu-score.js)统一定义 15 秒的镜位、字幕、音色、手部目标。剑仙子使用[单独的深度和颜色目标](../src/tsl/lizhu-apparition.js)，最后与画卷合成。人物只透过一层，不会透出自己的后脑和口腔。完整骨架和服装制作记录见[角色交接](../source-assets/characters/lizhu/README.md)。
+
+「歇剑」菜单的模板和键盘翻页在 [scroll-menu.js](../src/scroll-menu.js)，状态和操作分发在 [ui.js](../src/ui.js)。汴京通过[东京游录](../src/bianliang/city-guide.js)管理目的地、出行和设置。跨界时保留画卷，暂停原场景绘制，返回时卸载子页面。
 
 ## 2. 北宋人物双级 LOD 与四象限贴图规范
 

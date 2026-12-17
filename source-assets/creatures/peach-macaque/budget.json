@@ -1,0 +1,37 @@
+{
+  "ok": true,
+  "objects": {
+    "PeachMacaque": {
+      "role": "render",
+      "tris": 29594,
+      "verts": 15255,
+      "materials": 1,
+      "modifiers": [
+        "ARMATURE"
+      ],
+      "uv_maps": 1,
+      "shape_keys": 0
+    }
+  },
+  "total_tris": 29594,
+  "total_verts": 15255,
+  "draw_calls_est": 1,
+  "excluded_tris": 0,
+  "unique_materials": 1,
+  "textures": [],
+  "texture_vram_mb_uncompressed": 0.0,
+  "bones": 35,
+  "kind": "character",
+  "budget": {
+    "name": "web",
+    "limits": {
+      "char_tris": 30000,
+      "prop_tris": 10000,
+      "materials": 2,
+      "tex": 2048,
+      "bones": 100
+    },
+    "over": [],
+    "pass": true
+  }
+}

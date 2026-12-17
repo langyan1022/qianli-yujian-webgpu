@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { createFoliageView, snapshotMeadow } from './world/foliage-view.js';
 import { uniform } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { worldToScrollX } from './scroll-world.js';
@@ -108,33 +109,15 @@ function buildCurvedBlade(ox, oz, yaw, height, archReach, baseWidth, bottomHex, 
 // 1. 近景清晰柔草与白茅荻穗丛
 function createLushGrassTuftGeometry() {
   const parts = [];
-  const bladeCount = 9;
-  const tipPalette = [0x5c906f, 0x709c73, 0x54896c, 0x889464];
-  for (let i = 0; i < bladeCount; i++) {
-    const yaw = (i / bladeCount) * TAU + (i % 2 ? 0.24 : -0.18);
-    const dist = (i % 3) * 0.095;
-    const ox = Math.cos(yaw) * dist;
-    const oz = Math.sin(yaw) * dist;
-    const h = 0.44 + (i % 4) * 0.105;
-    const reach = 0.19 + ((i + 1) % 3) * 0.085;
-    const w = 0.076 + (i % 2) * 0.020;
-    parts.push(buildCurvedBlade(ox, oz, yaw, h, reach, w, 0x3d6c4d, tipPalette[i % tipPalette.length]));
-  }
-  for (let s = 0; s < 2; s++) {
-    const yaw = s * 2.7 + 0.6;
-    const tx = Math.cos(yaw) * 0.16, tz = Math.sin(yaw) * 0.16;
-    const stalk = new THREE.CylinderGeometry(0.008, 0.013, 0.72, 4, 1);
-    stalk.rotateZ(-0.19);
-    stalk.rotateY(-yaw);
-    stalk.translate(tx * 0.5, 0.35, tz * 0.5);
-    parts.push(stylizeBotanicalPart(stalk, 0x3e6b4e, 0x7b9668, 0, 0.72, 0.76));
-
-    const plume = new THREE.SphereGeometry(0.040, 6, 5);
-    plume.scale(0.82, 2.85, 0.82);
-    plume.rotateZ(-0.30);
-    plume.rotateY(-yaw);
-    plume.translate(tx * 1.06, 0.72, tz * 1.06);
-    parts.push(stylizeBotanicalPart(plume, 0xb4ab84, 0xdcd3ad, 0.62, 0.85, 0.68));
+  const tops = [0x849952,0x85a054,0x728751,0xb1a566,0x9aa95e];
+  for(let i=0;i<20;i++){
+    const a=i*2.39996+hash2(i,31)*.58;
+    const r=.066+hash2(i,22)*.243;
+    const h=.193+hash2(i,41)*.248;
+    const reach=.082+hash2(88,i)*.254;
+    const width=.012+hash2(25,i)*.009;
+    parts.push(buildCurvedBlade(Math.cos(a)*r,Math.sin(a)*r,a,h,reach,width,
+      0x415027,tops[i%tops.length]));
   }
   return mergeBotanicalParts(parts);
 }
@@ -368,6 +351,7 @@ export function createPaintedMeadows({
   buildings = [],
   roads = [],
   groundAt,
+  clearing = null,
   detailScale = 1,
   builders = {},
 }) {
@@ -476,6 +460,7 @@ export function createPaintedMeadows({
   }
 
   const isClearForMeadow = (px, pz) => {
+    if (clearing?.(px,pz)) return false;
     // 铁律 1：稻田、灌溉水渠、水车深潭及田埂周边 1.45m 绝对禁长杂草野花！
     if (groundAt.isInPaddy?.(px, pz, 1.45)) return false;
     // 铁律 2：晒谷场、码头石坪、凉亭台基、钟鼓楼广场、县衙、军营等铺装区绝对禁长草！
@@ -677,6 +662,11 @@ export function createPaintedMeadows({
   const makeDynamicRing = (name, geom, mat, capacity) => {
     const inst = new THREE.InstancedMesh(geom, mat, capacity);
     inst.name = name;
+    // Colour is present on the very first visible patch, even if the
+    // opening camera happens to find an empty ring over the river.
+    inst.setColorAt(0,new THREE.Color(1,1,1));
+    inst.instanceColor.setUsage(THREE.StreamDrawUsage);
+    inst.instanceMatrix.setUsage(THREE.StreamDrawUsage);
     inst.frustumCulled = false;
     inst.castShadow = false;
     inst.receiveShadow = true;
@@ -706,6 +696,9 @@ export function createPaintedMeadows({
     midSoftFloraRing,
   ];
 
+  const rings = dynamicRings.map(obj => ({obj}));
+  const updateView = createFoliageView();
+  let high = false, veryHigh = false;
   let lastSnapX = Infinity;
   let lastSnapZ = Infinity;
   let lastMidSnapX = Infinity;
@@ -724,7 +717,8 @@ export function createPaintedMeadows({
     // (A) 更新 0..59m 清晰近景花草环
     const baseGx = Math.round(vx / NEAR_STEP);
     const baseGz = Math.round(vz / NEAR_STEP);
-    if (force || Math.hypot(baseGx - lastSnapX, baseGz - lastSnapZ) >= 2) {
+    if (force || high !== (alt > 78) || Math.hypot(baseGx - lastSnapX, baseGz - lastSnapZ) >= 2) {
+      high = alt > 78;
       lastSnapX = baseGx;
       lastSnapZ = baseGz;
 
@@ -816,17 +810,15 @@ export function createPaintedMeadows({
         nearDaisyRing.count = cDai;
         nearVioletRing.count = cVio;
         nearPoppyRing.count = cPop;
-        for (const ring of [nearGrassRing, nearButtercupRing, nearDaisyRing, nearVioletRing, nearPoppyRing]) {
-          ring.instanceMatrix.needsUpdate = true;
-          if (ring.instanceColor) ring.instanceColor.needsUpdate = true;
-        }
       }
+      for (let i=0; i<5; i++) snapshotMeadow(rings[i]);
     }
 
     // (B) 更新 44..165m 中远景「柔焦没骨花草点缀环」（让远处原野亦有柔和模糊的花草团簇点缀！）
     const midGx = Math.round(vx / MID_STEP);
     const midGz = Math.round(vz / MID_STEP);
-    if (force || Math.hypot(midGx - lastMidSnapX, midGz - lastMidSnapZ) >= 2) {
+    if (force || veryHigh !== (alt > 145) || Math.hypot(midGx - lastMidSnapX, midGz - lastMidSnapZ) >= 2) {
+      veryHigh = alt > 145;
       lastMidSnapX = midGx;
       lastMidSnapZ = midGz;
 
@@ -886,21 +878,22 @@ export function createPaintedMeadows({
           }
         }
         midSoftFloraRing.count = cMid;
-        midSoftFloraRing.instanceMatrix.needsUpdate = true;
-        if (midSoftFloraRing.instanceColor) midSoftFloraRing.instanceColor.needsUpdate = true;
       }
+      snapshotMeadow(rings[5]);
     }
   }
 
   refreshCameraGrassRing(-250, 28, 200, true);
+  updateView(rings);
 
-  function update(dt, viewerPosition) {
+  function update(dt, viewerPosition, camera = null) {
     if (Number.isFinite(dt) && dt > 0) {
       meadowTime.value += dt;
     }
     if (viewerPosition) {
       playerWake.value.set(viewerPosition.x, viewerPosition.y, viewerPosition.z, 5.4);
       refreshCameraGrassRing(viewerPosition.x, viewerPosition.y, viewerPosition.z, false);
+      updateView(rings, camera);
     }
   }
 
@@ -916,6 +909,7 @@ export function createPaintedMeadows({
     placedSites,
     dynamicRings,
     isClearForMeadow,
+    playerWake,
     stats: {
       grassTufts: grassPlacements.length,
       flowerClusters: totalFlowers,

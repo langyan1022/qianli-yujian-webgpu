@@ -1,6 +1,7 @@
 {
   "name": "three",
   "version": "0.188.0-dev",
+  "gitHead": "4cd6a8953e7283bc1044dfa487f96a69838deeaa",
   "description": "JavaScript 3D library (r188dev from mrdoob/three.js#dev)",
   "type": "module",
   "main": "./build/three.cjs",

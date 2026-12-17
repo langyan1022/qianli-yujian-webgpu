@@ -2,6 +2,9 @@ import { createEventScope } from './lifecycle.js';
 import { LANDMARKS, WORLD_BOUNDS, INTRO_TIMING } from './config.js';
 import {formatTime,medalTargetsFor} from './challenge.js';
 import { TELEPORT_FORMATION_SPECS } from './teleport-formations.js';
+import {realmCards,returnCard} from './realm-links.js';
+import { createRitualInscription, gatePlace, ritualPlace } from './ritual-inscription.js';
+import {playTools,folio,bindFolio} from './scroll-menu.js';
 
 const clamp = (value, min = 0, max = 1) => Math.min(max, Math.max(min, value));
 const angleDistance = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
@@ -45,39 +48,19 @@ export class UI {
           <p class="title-story">穿光门，积剑气，逐云逐鹤</p>
           <button class="enter-button" data-action="start">入画御剑</button>
           <button class="start-free" data-action="freeFlight">自在御剑 · 不用闯关</button>
-          <p class="start-help">W 前飞 · 空格升高 · Q 下降 · Shift 疾飞</p>
+          <p class="start-help">W 前飞 · 空格升高 · Q 下降 · G 朝向传送阵</p>
         </div>
         <div class="intro-footer"><span>王希孟笔下的青绿山水</span><span class="intro-progress">展卷</span></div>
       </section>
       <section class="game-hud" aria-label="御剑游览">
         <header class="hud-header">
         <div class="location-panel">
-          <span class="game-wordmark">千里江山</span>
+          <span class="game-wordmark">千里<br>江山</span>
           <h2 class="location-name">江上</h2>
-          <p class="location-description">沿江而行，自在看山。</p>
+          <button class="teleport-prompt-btn" type="button" data-action="teleport" aria-keyshortcuts="G" aria-haspopup="dialog" hidden>再选去处 <kbd aria-hidden="true">G</kbd></button>
           <p class="scroll-position"><span class="scroll-section">画卷 · 卷首群峰</span><span class="scroll-percent">0%</span></p>
-          <p class="seek-progress" hidden>寻胜 <span class="seek-count">0</span> / <span class="seek-total">0</span></p>
-          <p class="cultivation" hidden><span class="cultivation-realm">初入江山</span><span class="cultivation-xp"></span><i class="cultivation-bar"><b></b></i></p>
         </div>
-        <nav class="top-controls" aria-label="游览菜单">
-          <button class="challenge-start" data-action="restart" hidden>逐鹤挑战</button>
-          <button class="routes-button" data-action="routes" aria-haspopup="dialog">路线</button>
-          <button class="free-toggle" data-action="freeFlight" aria-pressed="false" title="按 R 切换自在御剑 / 逐鹤挑战">自由</button>
-          <button class="walk-mode-button" data-action="walkMode" aria-pressed="false" title="按 F 切换徒步漫游 / 御剑飞行（步入江面自动催动仙家「踏水凌波」，绝不水中走路）">漫步 <span>F</span></button>
-          <button class="boat-mode-button" data-action="boatMode" aria-pressed="false" title="按 B 召唤青篷仙舟泛游江河湖泊（空格随波自流）">泛舟 <span>B</span></button>
-          <button class="photo-button" data-action="photo">拍照</button>
-          <button class="map-toggle" data-action="map" aria-expanded="false">舆图</button>
-          <button class="halls-button" data-action="enterableHalls" title="按 I 打开「可步入精装殿宇」清单（一键直抵敞开正门并落地漫步，可开关门前光环与名签）">入殿</button>
-          <button class="codex-button" data-action="codex" aria-expanded="false">图鉴</button>
-          <button class="touch-button-ui" data-action="touch" aria-pressed="false">触屏</button>
-          <span class="fps-badge" hidden>0 FPS</span>
-          <button class="camera-mode-button" data-action="cameraMode" aria-label="切换视角" title="点击或按 V 切换跟随 / 第一人称 / 侧跟 / 航拍视角">视角 <span>跟随</span></button>
-          <button class="daynight-button" data-action="dayNight" aria-label="切换昼夜时辰" title="点击或按 N 切换十二时辰昼夜">时辰 <span>辰巳晴翠</span></button>
-          <button class="weather-button" data-action="weather" aria-label="切换天象" title="点击或按 T 切换晴雨天象">天象 <span>晴空朗日</span></button>
-          <button class="sound-button" data-action="mute" aria-label="切换声音">声音 <span>开</span></button>
-          <button data-action="pause">暂停 <kbd>Esc</kbd></button>
-        </nav>
-        <div class="free-banner" hidden>自在御剑 · 无门无碍</div>
+        ${playTools}
         <div class="photo-frame" hidden><span class="photo-title"></span><span class="photo-hint">O 退出 · 点击画面保存</span><div class="photo-presets"><button data-action="photoCamera" data-mode="follow">跟随</button><button data-action="photoCamera" data-mode="first">第一人称</button><button data-action="photoCamera" data-mode="side">侧跟</button><button data-action="photoCamera" data-mode="aerial">航拍</button></div>
 <div class="photo-grid-toggle"><button data-action="photoGrid">九宫格</button></div>
 <div class="photo-compose"><button data-action="photoCompose" data-compose="none">默认</button><button data-action="photoCompose" data-compose="diagonal">斜构图</button><button data-action="photoCompose" data-compose="low">低机位</button></div>
@@ -106,24 +89,18 @@ export class UI {
           <button class="result-explore" data-action="explore">自在游览</button>
         </section>
         <div class="flight-readout"><div class="flight-motion"><span class="flight-state">悬停</span><span class="overdrive-badge" hidden>破空</span><span class="tailwind-badge" hidden>乘风</span><span class="height-value">江面上方 2 米</span></div><div class="sword-energy" role="progressbar" aria-label="剑气" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><span class="energy-label">剑气</span><span class="energy-track"><i></i></span><span class="energy-value">100</span><small class="energy-status">Shift 疾飞</small></div></div>
-        <button class="teleport-prompt-btn" type="button" data-action="teleport" hidden>
-          <span class="teleport-prompt-glyph" aria-hidden="true">☯</span>
-          <span class="teleport-prompt-copy">
-            <strong class="teleport-prompt-title">催动太极八卦金阵</strong>
-            <small class="teleport-prompt-sub">择城御空 · 缩地千里</small>
-          </span>
-          <kbd>G</kbd>
-        </button>
         <div class="flight-help" role="status" aria-live="polite">
           <div class="help-heading"><span>试着御剑</span><button data-action="hideHelp" aria-label="收起操作引导">收起</button></div>
+          <p class="touch-guide"></p>
+          <p class="ground-guide"></p>
           <ol class="help-steps">
             <li data-step="0"><kbd>空格</kbd><span>按住升高</span><i>↑</i></li>
             <li data-step="1"><kbd>W</kbd><span>按住前飞</span><i>↑</i></li>
             <li data-step="2"><kbd>拖拽</kbd><span>鼠标转视角</span><i>↔</i></li>
           </ol>
-          <p class="help-energy"><kbd>Shift</kbd> 疾飞消耗剑气；精准穿门补充。</p>
-          <p class="help-camera"><kbd>鼠标拖拽视角</kbd> 上下左右观景；<kbd>F</kbd> 漫步/御剑；<kbd>R</kbd> 自由/逐鹤；<kbd>V</kbd> 切视角；<kbd>中键拖动</kbd> 环绕。</p>
-          <p class="help-footnote">依次穿过淡金色光门推进。左/右键拖拽画面可自由仰俯转向，松开 W 可以悬停；<kbd>H</kbd> 重看操作。</p>
+          <p class="help-energy"><kbd>Shift</kbd> 疾飞消耗剑气，精准穿门补充。</p>
+          <p class="help-camera"><kbd>鼠标拖拽</kbd> 观景　<kbd>F</kbd> 漫步/御剑　<kbd>Y</kbd> 站定招手　<kbd>R</kbd> 自由/逐鹤　<kbd>V</kbd> 切视角　<kbd>中键拖动</kbd> 环绕</p>
+          <p class="help-footnote">逐鹤时依次穿过金色光门。自由御剑时按 <kbd>G</kbd> 寻找传送阵，入阵后可跨界。<kbd>H</kbd> 收起帮助。</p>
         </div>
         <aside class="codex-panel" aria-label="山水图鉴" hidden>
           <div class="codex-heading"><span>山水图鉴</span><small class="codex-progress">0 / 0</small><button data-action="codex" aria-label="收起图鉴">收起</button></div>
@@ -144,6 +121,7 @@ export class UI {
           <canvas class="minimap" width="1080" height="392"></canvas>
           <div class="map-footer">
             <p class="map-player-status">当前位置：江上 · 朝向 正北</p>
+            <p class="location-description">沿江而行，自在看山。</p>
             <div class="map-legend" aria-hidden="true">
               <span class="legend-item legend-city"><i></i>三大城池</span>
               <span class="legend-item legend-town"><i></i>重镇市集</span>
@@ -152,45 +130,19 @@ export class UI {
             </div>
           </div>
         </aside>
-        <div class="controls-note">
-          <span><kbd>W</kbd> 前行</span><span><kbd>空格</kbd> 上升/跳跃</span><span><kbd>Q</kbd> 下降</span><span><kbd>Shift</kbd> 疾行</span><span><kbd>F</kbd> 漫步/御剑</span><span><kbd>R</kbd> 自由/逐鹤</span><span><kbd>B</kbd> 泛舟</span><span><kbd>V</kbd> 视角</span><span><kbd>N</kbd> 时辰</span><span><kbd>T</kbd> 天象</span><button data-action="help"><kbd>H</kbd> 操作帮助</button>
+        <div class="neighbour-actions" hidden>
+          <button class="village-talk" data-action="talk"><kbd>X</kbd> <span>搭话</span></button>
+          <button class="village-talk" data-action="wave"><kbd>Y</kbd> 招手</button>
         </div>
-        <p class="camera-note">鼠标拖拽视角（上下左右自由观景）· <kbd>F</kbd> 漫步/御剑（入水自动踏水凌波）· <kbd>R</kbd> 自由/逐鹤 · <kbd>B</kbd> 召舟泛游 · <kbd>V</kbd> 视角 · <kbd>Esc</kbd> 暂停 · <kbd>U</kbd> 隐藏界面</p>
-        <button class="hint-toggle" data-action="hints" aria-expanded="true">收起说明</button>
-        <p class="touch-note">左摇杆 转向与俯仰 · 右侧 升 / 降 / 疾飞 / 前飞切换 · 双指拖动环绕视角 · 轻点画面恢复跟随</p>
+        <div class="controls-note">
+          <span><kbd>W</kbd> 前行</span><span class="flight-key"><kbd>空格</kbd> 上升</span>
+          <span class="flight-key"><kbd>Q</kbd> 下降</span><span class="gait-hint"><kbd>空格</kbd> 跳跃</span>
+          <span><kbd>Shift</kbd> 疾行</span><span><kbd>F</kbd> 漫步／御剑</span>
+          <span><kbd>V</kbd> 视角</span><button data-action="help"><kbd>H</kbd> 帮助</button>
+        </div>
         <div class="toast" role="status" aria-live="polite"></div>
       </section>
-      <section class="menu-backdrop" aria-label="暂停菜单">
-        <div class="menu-card">
-          <h2>歇剑</h2><p class="pause-location">停在江上，山河仍在。</p>
-          <button class="menu-primary" data-action="resume">继续游览</button>
-          <button class="menu-choice" data-action="enterableHalls">可步入精装殿宇 · 禅寺大雄宝殿与北宋官衙 <small>I 键 · 一键直抵敞开正门并自动落地漫步</small></button>
-          <button class="menu-choice" data-action="walkMode">收剑落地 · 徒步漫游 / 踏水凌波 <small>F 键 · 步履山川桥巷，入水轻功浮莲，再按 F 重返御剑</small></button>
-          <button class="menu-choice" data-action="boatMode">召舟泛游 · 宋式青篷画舫仙舟 <small>B 键 · 泛舟千里江河，空格随波自流</small></button>
-          <button class="menu-choice" data-action="routes">选择路线 <small>入门 · 贴水 · 云海</small></button>
-          <button class="menu-choice" data-action="freeFlight">自由飞行 / 逐鹤切换 <small>R 键 · 收起或开启光门，随意御剑</small></button>
-          <button class="menu-choice" data-action="viewPainting">赏原画 <small>全卷与放大观赏</small></button>
-          <button class="menu-choice" data-action="gallery">取景册 <small>拍过的照片</small></button>
-          <button class="menu-choice" data-action="codex">山水图鉴 <small>已收录的地标</small></button>
-          <button class="menu-choice" data-action="cameraMode">切换视角 <small>跟随 · 第一人称 · 侧跟 · 航拍 (V)</small></button>
-          <button class="menu-choice" data-action="dayNight">流转昼夜 <small>破晓 · 晴翠 · 正阳 · 落霞 · 星夜 (N)</small></button>
-          <button class="menu-choice" data-action="weather">流转天象风候 <small>晴空 · 长风万里 · 烟岚 · 局部骤雨 · 狂风暴雨 (T)</small></button>
-          <button class="menu-choice" data-action="touch">触屏操作 <small>摇杆与手机式按钮</small></button>
-          <label class="camera-setting">镜头距离<input class="camera-range" type="range" min="3" max="24" step="1" value="5" /><span class="camera-range-value">5</span></label>
-          <label class="camera-setting">画质<select class="quality-select"><option value="high">高</option><option value="medium">中</option><option value="low">低</option></select></label>
-          <label class="camera-setting">显示帧率<input class="fps-checkbox" type="checkbox" /></label>
-          <label class="camera-setting">飞行速度<input class="speed-range" type="range" min="0.7" max="1.4" step="0.05" value="1" /><span class="speed-range-value">1.0</span></label>
-          <label class="camera-setting">摇杆灵敏度<input class="stick-sens-range" type="range" min="0.4" max="1.6" step="0.05" value="1" /><span class="stick-sens-value">1.00</span></label>
-          <button class="menu-choice" data-action="help">操作帮助 <kbd>H</kbd></button>
-          <button class="menu-choice" data-action="restart">重新逐鹤 <small>从江面开始计时挑战</small></button>
-          <button class="menu-choice" data-action="explore">自由游览 <small>结束本次计时</small></button>
-          <button class="menu-choice" data-action="home">回到江面 <small>返回起始渡口</small></button>
-          <button class="menu-choice" data-action="replay">重看开场 <small>从渡口重新入画</small></button>
-          <button class="menu-choice" data-action="fullscreen">全屏游览</button>
-          <div class="menu-help"><span><kbd>W</kbd> 前飞</span><span><kbd>空格</kbd> 上升</span><span><kbd>Q</kbd> 下降</span><span><kbd>S</kbd> 悬停</span><span><kbd>Shift</kbd> 疾飞</span><span><kbd>F</kbd> 漫步/御剑</span><span><kbd>R</kbd> 自由/逐鹤</span><span><kbd>V</kbd> 视角</span><span><kbd>鼠标拖拽 / A D</kbd> 视角转向</span></div>
-          <p class="credits">原画：王希孟《千里江山图》<br>扫描来源：Wikimedia Commons<br>标题字体：马善政 · SIL OFL</p>
-        </div>
-      </section>
+      ${folio}
       <section class="route-picker" role="dialog" aria-modal="true" aria-labelledby="route-picker-title" hidden>
         <div class="route-picker-card">
           <div class="route-picker-heading"><div><p>逐鹤行路</p><h2 id="route-picker-title">选择路线</h2></div><button data-action="closeRoutes" aria-label="关闭路线选择">关闭 <kbd>Esc</kbd></button></div>
@@ -217,16 +169,16 @@ export class UI {
             </div>
             <button type="button" class="teleport-close-btn" data-action="closeTeleport" aria-label="暂留当前城池">暂留此地 <kbd>Esc</kbd></button>
           </div>
-          <p class="teleport-picker-intro">阵法灵枢已激发。可择一处<strong>独立皇都 / 秘境</strong>或<strong>远方城池阵眼</strong>，化虹瞬息直达目标上空，并获 <strong>15 秒「九天乘风」灵脉加速</strong>。</p>
+          <p class="teleport-picker-intro">循金龙前往另一方天地，或选择下方城镇继续游历。</p>
           <div class="teleport-list"></div>
         </div>
       </section>
       <div class="teleport-warp-flash" aria-hidden="true"></div>`;
 
-    const names = ['painting', 'painting-caption', 'title-block', 'subtitle', 'title-story', 'enter-button', 'start-help', 'intro-progress', 'location-name', 'location-description', 'scroll-section', 'scroll-percent', 'seek-progress', 'seek-count', 'seek-total', 'cultivation', 'cultivation-realm', 'cultivation-xp', 'cultivation-bar', 'pause-location', 'flight-state', 'height-value', 'flight-help', 'codex-panel', 'codex-progress', 'codex-list', 'map-panel', 'map-toggle', 'map-player-status', 'toast','challenge-hud','challenge-progress','challenge-clock','challenge-title','challenge-tip','challenge-stages','crane-marker','marker-arrow','marker-label','marker-altitude','marker-direction','bird-marker','flight-result','result-gates','result-time','result-best','challenge-start'];
+    const names = ['painting', 'painting-caption', 'title-block', 'subtitle', 'title-story', 'enter-button', 'start-help', 'intro-progress', 'location-name', 'location-description', 'scroll-section', 'scroll-percent', 'seek-progress', 'seek-count', 'seek-total', 'cultivation', 'cultivation-realm', 'cultivation-xp', 'cultivation-bar', 'pause-location', 'flight-state', 'height-value', 'flight-help', 'codex-panel', 'codex-progress', 'codex-list', 'map-panel', 'map-toggle', 'map-player-status', 'toast','challenge-hud','challenge-progress','challenge-clock','challenge-title','challenge-tip','challenge-stages','crane-marker','marker-arrow','marker-label','marker-altitude','marker-direction','bird-marker','flight-result','result-gates','result-time','result-best'];
     this.elements = Object.fromEntries(names.map(name => [name, this.root.querySelector(`.${name}`)]));
     for(const name of ['challenge-score','challenge-combo','combo-countdown','sword-energy','energy-value','energy-status','result-score','result-combo','result-medal','result-gold','gold-time-target','gold-time-status','gold-score-target','gold-score-status','pass-feedback','pass-quality','pass-score','pass-detail','route-picker','route-list'])this.elements[name]=this.root.querySelector(`.${name}`);
-    for(const name of ['painting-viewer','painting-scroll','painting-zoom-range','painting-zoom-label','painting-fit','teleport-picker','teleport-kicker','teleport-list','teleport-prompt-btn','teleport-prompt-title','teleport-prompt-sub','teleport-warp-flash','tailwind-badge'])this.elements[name]=this.root.querySelector(`.${name}`);
+    for(const name of ['painting-viewer','painting-scroll','painting-zoom-range','painting-zoom-label','painting-fit','teleport-picker','teleport-kicker','teleport-list','teleport-prompt-btn','teleport-warp-flash','tailwind-badge'])this.elements[name]=this.root.querySelector(`.${name}`);
     this.titleLetters = [...this.root.querySelectorAll('.brush-title span')];
     this.helpSteps = [...this.root.querySelectorAll('.help-steps li')];
     this.gateSteps = [...this.root.querySelectorAll('.gate-step')];
@@ -235,6 +187,8 @@ export class UI {
     this.mapBase = this.buildMapTerrain(terrain);
     this.mapLabels = this.layoutMapLabels();
     this.header = this.root.querySelector('.hud-header');
+    this.neighbours=this.root.querySelector('.neighbour-actions');
+    this.folio=bindFolio(this.root,this.events.signal);
     this.headerBottom = 160;
     this.lastChallengePhase = null;
     addEventListener('resize', () => this.measureHeader(), { signal: this.events.signal });
@@ -242,13 +196,18 @@ export class UI {
       const button = event.target.closest('button');
       if (!button || button.disabled) return;
       event.stopPropagation();
-      button.blur();
+      if(button.dataset.leaf)return;
+      if(!button.closest('#rest-folio'))button.blur();
       const action = button.dataset.action;
       if(button.dataset.route){this.hideRoutePicker(false);callbacks.selectRoute(button.dataset.route);}
       else if(button.dataset.teleport){this.hideTeleportPicker(false);callbacks.selectTeleport?.(button.dataset.teleport);}
+      else if(button.dataset.visit)callbacks.visitWalk?.(button.dataset.visit);
       else if(action==='routes')this.showRoutePicker();
       else if(action==='closeRoutes')this.hideRoutePicker();
-      else if(action==='teleport')this.callbacks.openTeleport?.();
+      else if(action==='teleport'){
+        if(this.mode==='paused')callbacks.resume();
+        this.callbacks.openTeleport?.();
+      }
       else if(action==='closeTeleport')this.hideTeleportPicker();
       else if(action==='viewPainting')this.showPaintingViewer();
       else if(action==='gallery')this.callbacks.gallery?.();
@@ -302,8 +261,12 @@ export class UI {
     }, { signal: this.events.signal });
     this.elements['painting-scroll'].querySelector('img').addEventListener('dblclick',event=>{if(this.paintingViewerVisible)this.zoomPaintingAt(event);}, { signal: this.events.signal });
     this.touchMode=matchMedia('(pointer: coarse)').matches||location.search.includes('touch');
-    this.hintsCollapsed=false;
-    try{this.hintsCollapsed=localStorage.getItem('qianli-hints-collapsed')==='1';}catch(error){this.hintsCollapsed=false;}
+    this.hintsCollapsed=true;
+    let fps=false;
+    try{
+      this.hintsCollapsed=localStorage.getItem('qianli-hints-collapsed')!=='0';
+      fps=localStorage.getItem('qianli-performance')==='1';
+    }catch{ /* Keep the quiet defaults without storage. */ }
     this.elements['speed-range']=this.root.querySelector('.speed-range');
     this.elements['speed-range-value']=this.root.querySelector('.speed-range-value');
     this.elements['speed-range'].addEventListener('input',event=>{this.setSpeedScale(Number(event.target.value));this.callbacks.speedScale?.(Number(event.target.value));}, { signal: this.events.signal });
@@ -323,13 +286,18 @@ export class UI {
       if(item)this.openGalleryImage(Number(item.dataset.index));
     }, { signal: this.events.signal });
     this.elements['gallery-filter'].addEventListener('change',()=>this.renderGalleryGrid(), { signal: this.events.signal });
+    const sky = this.elements['weather-select'] = this.root.querySelector('.weather-select');
+    sky.addEventListener('change',()=>{this.callbacks.chooseWeather?.(sky.value); sky.blur();},{signal:this.events.signal});
     this.elements['quality-select']=this.root.querySelector('.quality-select');
     this.elements['fps-checkbox']=this.root.querySelector('.fps-checkbox');
     this.elements['fps-badge']=this.root.querySelector('.fps-badge');
     this.elements['pointer-lock-checkbox']=this.root.querySelector('.pointer-lock-checkbox');
     this.elements['quality-select'].addEventListener('change',event=>this.callbacks.quality?.(event.target.value), { signal: this.events.signal });
     this.elements['fps-checkbox'].addEventListener('change',event=>this.setFpsVisible(event.target.checked), { signal: this.events.signal });
-    this.setFpsVisible(true);
+    this.setFpsVisible(fps,false);
+    addEventListener('storage',event=>{
+      if(event.key==='qianli-performance')this.setFpsVisible(event.newValue==='1',false);
+    },{signal:this.events.signal});
     this.elements['pointer-lock-checkbox']?.addEventListener('change',event=>this.callbacks.pointerLock?.(event.target.checked), { signal: this.events.signal });
     this.elements['camera-range']=this.root.querySelector('.camera-range');
     this.elements['camera-range-value']=this.root.querySelector('.camera-range-value');
@@ -381,6 +349,10 @@ export class UI {
     const previous = this.mode;
     this.mode = mode;
     this.root.dataset.mode = mode;
+    if(mode==='paused'&&previous!=='paused'){
+      this.dismissOverlay();
+      if(!this.teleportPickerVisible&&!this.routePickerVisible&&!this.paintingViewerVisible)this.folio.enter();
+    }else if(mode!=='paused')this.folio.leave();
     if(mode!=='paused'&&this.routePickerVisible)this.hideRoutePicker(false);
     if(mode!=='paused'&&this.paintingViewerVisible)this.hidePaintingViewer(false);
     if(mode!=='paused'&&this.teleportPickerVisible)this.hideTeleportPicker(false);
@@ -390,21 +362,35 @@ export class UI {
       this.elements['flight-help'].classList.remove('visible');
       this.intro(0);
     }
-    if (mode === 'playing' && previous === 'intro') this.showHelp();
+    if (mode==='playing'&&previous==='intro') {
+      // The full controls are always available under H or Settings.
+      let firstTrip=true;
+      try{firstTrip=localStorage.getItem('qianli-taught')!=='1';}catch{ /* Session only. */ }
+      if(firstTrip&&!this.touchMode)this.showHelp(true);
+    }
   }
 
-  setQuality(level) {
-    if (this.elements?.['quality-select']) this.elements['quality-select'].value = level;
+  setQuality(level,nativeAvailable=false) {
+    const select=this.elements?.['quality-select'];
+    if(!select)return;
+    const option=select.querySelector('[value="native"]');
+    if(option)option.hidden=option.disabled=!nativeAvailable;
+    select.value=level;
   }
 
-  setFpsVisible(visible) {
+  setFpsVisible(visible,save=true) {
     this.fpsVisible = Boolean(visible);
+    document.body.classList.toggle('show-performance',this.fpsVisible);
+    if(save)try{localStorage.setItem('qianli-performance',this.fpsVisible?'1':'0');}catch{ /* Session only. */ }
     if (this.elements?.['fps-badge']) this.elements['fps-badge'].hidden = !this.fpsVisible;
     if (this.elements?.['fps-checkbox']) this.elements['fps-checkbox'].checked = this.fpsVisible;
   }
 
-  setFps(value) {
-    if (this.elements?.['fps-badge']) this.elements['fps-badge'].textContent = `${value} FPS`;
+  setFps(value,canvas) {
+    const badge=this.elements?.['fps-badge'];
+    if(!badge)return;
+    const size=canvas?' · '+canvas.width+'×'+canvas.height:'';
+    badge.textContent=value+' FPS'+size;
   }
 
   setCameraDistance(distance) {
@@ -435,7 +421,15 @@ export class UI {
     const button = this.root.querySelector('.weather-button');
     if (!button || !wState) return;
     const span = button.querySelector('span');
-    if (span) span.textContent = wState.shortLabel || wState.label || '晴空朗日';
+    const wind = Number.isFinite(wState.beaufort) ? wState.beaufort+'级风' : '';
+    const local = wState.scope === 'localized' ? (wState.intensityAtFocus > .08 ? '雨中 · ' : '远眺 · ') : '';
+    const label = wState.autoCycle ? wState.shortLabel || wState.label || '晴空朗日' : local+wind;
+    if (span && span.textContent !== label) {
+      span.textContent = label;
+    }
+    const choice = this.elements?.['weather-select'];
+    const selected = wState.autoCycle ? 'auto' : wState.mode;
+    if (choice && choice.value !== selected) choice.value = selected;
     button.dataset.weatherMode = wState.mode || 'clear';
   }
 
@@ -443,7 +437,10 @@ export class UI {
     const button = this.root.querySelector('.daynight-button');
     if (!button || !dnState) return;
     const span = button.querySelector('span');
-    if (span) span.textContent = dnState.shortLabel || dnState.label || '辰巳晴翠';
+    const label = dnState.shortLabel || dnState.label || '辰巳晴翠';
+    if (span && span.textContent !== label) {
+      span.textContent = label;
+    }
     button.dataset.dayNightPhase = dnState.phase || 'morning';
   }
 
@@ -552,24 +549,20 @@ export class UI {
   setTeleportPrompt(node) {
     const btn = this.elements['teleport-prompt-btn'];
     if (!btn) return;
-    if (!node || this.mode !== 'playing' || this.teleportPickerVisible) {
-      btn.hidden = true;
-      return;
+    const hide = !node || this.mode !== 'playing' || this.teleportPickerVisible;
+    const gate = hide ? null : node;
+    if (this.gateNode !== gate) {
+      this.gateNode = gate;
+      this.gateLabel = gatePlace(gate);
     }
-    btn.hidden = false;
-    if (this.elements['teleport-prompt-title']) {
-      this.elements['teleport-prompt-title'].textContent = `身处「${node.shortName || node.name}」阵心`;
-    }
-    if (this.elements['teleport-prompt-sub']) {
-      this.elements['teleport-prompt-sub'].textContent = '点击选择传送目的地';
-    }
+    if (btn.hidden !== hide) btn.hidden = hide;
   }
 
   renderTeleportOptions(items = []) {
     this.teleportSnapshot = items;
     const list = this.elements['teleport-list'];
     if (!list) return;
-    const INDEPENDENT_REALMS = new Set(['bianliang', 'crimsonLoong']);
+    const INDEPENDENT_REALMS = realmCards;
     const inRealmNow = this.root.dataset.secretRealm === 'active';
     const activeRealmId = inRealmNow ? (this.root.dataset.activeRealm || 'crimsonLoong') : null;
     const rawDestinations = items.filter(item => !item.isCurrent || INDEPENDENT_REALMS.has(item.id));
@@ -588,91 +581,50 @@ export class UI {
     }
     const frag = document.createDocumentFragment();
     for (const item of destinations) {
-      const isBianliang = item.id === 'bianliang';
-      const isCrimsonLoong = item.id === 'crimsonLoong';
-      const isRealm = isBianliang || isCrimsonLoong;
+      const place = realmCards.get(item.id);
       const isRealmReturn = inRealmNow && item.id === activeRealmId;
       const card = document.createElement('button');
       card.type = 'button';
-      const realmClass = isBianliang
-        ? ' is-imperial-realm'
-        : (isCrimsonLoong ? ' is-secret-realm' : '');
+      const realmClass = item.id==='bianliang' ? ' is-imperial-realm' : place ? ' is-secret-realm' : '';
       card.className = `teleport-option${item.tier === '三大城池' ? ' is-major-city' : ''}${realmClass}`;
       card.dataset.teleport = item.id;
+      if (place) {
+        const {landscape,label,hint:description,verb}=isRealmReturn?returnCard:place;
+        card.dataset.landscape = landscape;
+        const name = document.createElement('strong');
+        name.textContent = label;
+        const hint = document.createElement('span');
+        hint.textContent = description;
+        const path = document.createElement('small');
+        path.textContent = verb;
+        card.append(path, name, hint);
+        frag.appendChild(card);
+        continue;
+      }
 
       const topRow = document.createElement('span');
       topRow.className = 'teleport-option-top';
       const badge = document.createElement('span');
       badge.className = 'teleport-tier-badge';
-      badge.textContent = isRealmReturn ? '破空返卷' : item.tier;
+      badge.textContent = item.tier;
       const resonance = document.createElement('span');
-      resonance.className = `teleport-attune-tag${item.attuned || isRealmReturn ? ' is-attuned' : ''}`;
-      resonance.textContent = isRealmReturn
-        ? (isBianliang ? '✦ 催动皇都金阵返回江山' : '✦ 催动金龙阵返回江山')
-        : (item.attuned ? '✦ 阵枢已共鸣' : '待亲访共鸣 (+35 修为)');
+      resonance.className = 'teleport-attune-tag' + (item.attuned ? ' is-attuned' : '');
+      resonance.textContent = item.attuned ? '阵枢已共鸣' : '初访可获 35 修为';
       topRow.append(badge, resonance);
-
       const titleRow = document.createElement('span');
       titleRow.className = 'teleport-option-heading';
       const title = document.createElement('strong');
-      title.textContent = isRealmReturn
-        ? (isBianliang ? '⬅ 破空返卷 · 返回千里江山' : '⬅ 破空出谷 · 返回千里江山')
-        : item.name;
+      title.textContent = item.name;
       const dist = document.createElement('span');
       dist.className = 'teleport-distance';
-      dist.textContent = isRealmReturn
-        ? (isBianliang ? '直返入京前位置' : '直返入谷前位置')
-        : (inRealmNow
-          ? (isRealm ? '跨界直达' : '返卷直达')
-          : (item.isCurrent && isRealm
-            ? '当前阵枢入口'
-            : (item.distance >= 1000
-              ? `距此 ${(item.distance / 1000).toFixed(1)} km`
-              : `距此 ${item.distance} m`)));
+      dist.textContent = inRealmNow ? '返卷直达' : item.distance >= 1000
+        ? (item.distance / 1000).toFixed(1) + ' km' : item.distance + ' m';
       titleRow.append(title, dist);
-
       const city = document.createElement('span');
       city.className = 'teleport-city-label';
-      city.textContent = isRealmReturn
-        ? (isBianliang
-          ? '脱离独立皇都大城 · 恢复千里江山自在御剑'
-          : '脱离独立洞天秘境 · 恢复千里江山自在御剑')
-        : `${item.cityLabel} · ${item.highlights}`;
-
-      const desc = document.createElement('span');
-      desc.className = 'teleport-description';
-      desc.textContent = isRealmReturn
-        ? (isBianliang
-          ? '催动宣德门九天璇玑传送金阵，化虹返回入京前的千里江山原位（亦可点选下方任意城池或潜龙秘境跨界直达）。'
-          : '催动秘境湖上九天璇玑传送金阵，金色中国龙盘旋升霄，瞬间化虹返回入谷前位置（亦可点选下方任意城池或京都汴梁直达）。')
-        : item.description;
-
-      const foot = document.createElement('span');
-      foot.className = 'teleport-option-footer';
-      const alt = document.createElement('span');
-      alt.textContent = isRealm
-        ? (isRealmReturn ? '保留原位 · 剑气回满' : (isBianliang ? '独立三重城郭皇都 · 跨界传送' : '独立洞天秘境 · 跨界传送'))
-        : `阵眼云高 ${Math.round(item.y)} 米 · 剑气回满`;
-      const cta = document.createElement('span');
-      cta.className = 'teleport-cta';
-      if (isRealmReturn) {
-        cta.textContent = isBianliang ? '催动金阵返回千里江山 →' : '催动金龙阵返回千里江山 →';
-      } else if (isBianliang) {
-        cta.textContent = inRealmNow
-          ? '自秘境化虹直抵京都汴梁 →'
-          : (item.isCurrent ? '破空进入京都汴梁皇都 →' : '化虹开启京都汴梁皇都 →');
-      } else if (isCrimsonLoong) {
-        cta.textContent = inRealmNow
-          ? '自汴梁化虹直入潜龙秘境 →'
-          : (item.isCurrent ? '破空进入潜龙秘境副本 →' : '化虹开启潜龙秘境副本 →');
-      } else {
-        cta.textContent = inRealmNow
-          ? (activeRealmId === 'bianliang' ? '自汴梁化虹直达 →' : '自秘境化虹直达 →')
-          : '御剑化虹直达 →';
-      }
-      foot.append(alt, cta);
-
-      card.append(topRow, titleRow, city, desc, foot);
+      city.textContent = item.highlights;
+      card.title = item.description || item.cityLabel;
+      card.append(topRow, titleRow, city);
       frag.append(card);
     }
     list.replaceChildren(frag);
@@ -727,175 +679,30 @@ export class UI {
     const veil = document.createElement('div');
     veil.className = 'teleport-ritual-veil';
     veil.hidden = true;
-    veil.setAttribute('aria-hidden', 'true');
-
-    // 先天八卦八宫三爻（乾☰ 巽☴ 坎☵ 艮☶ 坤☷ 震☳ 离☲ 兑☱）SVG 矢量精确生成
-    const trigrams = [
-      [1, 1, 1], [0, 1, 1], [0, 1, 0], [0, 0, 1],
-      [0, 0, 0], [1, 0, 0], [1, 0, 1], [1, 1, 0],
-    ];
-    let trigramSvg = '';
-    for (let i = 0; i < 8; i++) {
-      const deg = i * 45;
-      const bars = trigrams[i];
-      let g = `<g transform="rotate(${deg})">`;
-      const radii = [90, 99, 108];
-      for (let b = 0; b < 3; b++) {
-        const y = -radii[b];
-        if (bars[b] === 1) {
-          g += `<rect x="-17" y="${y - 2.4}" width="34" height="4.8" rx="1.6" fill="#fff0ad"/>`;
-        } else {
-          g += `<rect x="-17" y="${y - 2.4}" width="13.5" height="4.8" rx="1.6" fill="#ffd86b"/>`;
-          g += `<rect x="3.5" y="${y - 2.4}" width="13.5" height="4.8" rx="1.6" fill="#ffd86b"/>`;
-        }
-      }
-      g += `</g>`;
-      trigramSvg += g;
-    }
-
-    let ticksSvg = '';
-    for (let i = 0; i < 24; i++) {
-      const deg = i * 15;
-      const major = i % 3 === 0;
-      ticksSvg += `<line x1="0" y1="${major ? -136 : -133}" x2="0" y2="-125" stroke="${major ? '#fff1b5' : '#f3be4c'}" stroke-width="${major ? 2.1 : 1.1}" opacity="${major ? 0.95 : 0.65}" transform="rotate(${deg})"/>`;
-    }
-
-    let starsSvg = '';
-    for (let i = 0; i < 28; i++) {
-      const a = (i / 28) * Math.PI * 2;
-      const r = 74 + Math.sin(i * 2.3) * 2.5;
-      const sx = (Math.cos(a) * r).toFixed(2);
-      const sy = (Math.sin(a) * r).toFixed(2);
-      starsSvg += `<circle cx="${sx}" cy="${sy}" r="${i % 4 === 0 ? 2.4 : 1.5}" fill="#fff3bc" opacity="0.92"/>`;
-    }
-
-    let octPts = '';
-    for (let i = 0; i < 8; i++) {
-      const a = ((i + 0.5) / 8) * Math.PI * 2;
-      octPts += `${(Math.cos(a) * 124).toFixed(1)},${(Math.sin(a) * 124).toFixed(1)} `;
-    }
-
-    veil.innerHTML = `
-      <div class="ritual-cloud-backdrop"></div>
-      <div class="ritual-compass-wrap">
-        <svg class="ritual-bagua-svg" viewBox="-160 -160 320 320" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <defs>
-            <radialGradient id="ritualGoldHalo" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stop-color="#fff9db" stop-opacity="0.52"/>
-              <stop offset="58%" stop-color="#ffca4b" stop-opacity="0.22"/>
-              <stop offset="100%" stop-color="#ffae24" stop-opacity="0"/>
-            </radialGradient>
-            <linearGradient id="ritualYangGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stop-color="#fffbe4"/>
-              <stop offset="55%" stop-color="#ffdf7c"/>
-              <stop offset="100%" stop-color="#f2b233"/>
-            </linearGradient>
-          </defs>
-          <circle cx="0" cy="0" r="154" fill="url(#ritualGoldHalo)"/>
-          <g class="ritual-svg-outer">
-            <circle cx="0" cy="0" r="142" stroke="#ffe596" stroke-width="2.2" opacity="0.92"/>
-            <circle cx="0" cy="0" r="136" stroke="#eba934" stroke-width="1.0" opacity="0.68"/>
-            ${ticksSvg}
-            <polygon points="${octPts.trim()}" stroke="#fff0b0" stroke-width="2.0" opacity="0.90"/>
-            <circle cx="0" cy="0" r="115" stroke="#ffd86e" stroke-width="1.5" opacity="0.82"/>
-            <circle cx="0" cy="0" r="83" stroke="#ffd86e" stroke-width="1.6" opacity="0.86"/>
-            ${trigramSvg}
-          </g>
-          <g class="ritual-svg-inner">
-            <circle cx="0" cy="0" r="74" stroke="#f5bd47" stroke-width="1.0" stroke-dasharray="4 4" opacity="0.78"/>
-            ${starsSvg}
-            <rect x="-46" y="-46" width="92" height="92" stroke="#ffe799" stroke-width="1.5" opacity="0.82"/>
-            <rect x="-46" y="-46" width="92" height="92" stroke="#f6bd44" stroke-width="1.4" opacity="0.76" transform="rotate(45)"/>
-            <circle cx="0" cy="0" r="52" stroke="#fff2b8" stroke-width="2.0" opacity="0.95"/>
-          </g>
-          <g class="ritual-svg-taiji">
-            <circle cx="0" cy="0" r="46" fill="#231708" stroke="#ffe48e" stroke-width="2.2"/>
-            <path d="M 0 -46 A 46 46 0 0 1 0 46 A 23 23 0 0 0 0 0 A 23 23 0 0 1 0 -46 Z" fill="url(#ritualYangGrad)"/>
-            <path d="M 0 46 A 23 23 0 0 0 0 0 A 23 23 0 0 1 0 -46" stroke="#fff6cd" stroke-width="1.8" fill="none"/>
-            <circle cx="0" cy="-23" r="6.6" fill="#231708" stroke="#ffe79c" stroke-width="1.5"/>
-            <circle cx="0" cy="23" r="6.6" fill="#fff2b2" stroke="#f4ba3e" stroke-width="1.5"/>
-          </g>
-        </svg>
-      </div>
-      <div class="ritual-banner">
-        <div class="ritual-stage-row">
-          <span class="ritual-seal">乾坤阵枢</span>
-          <span class="ritual-stage-kicker">起阵 · 八卦聚灵</span>
-        </div>
-        <strong class="ritual-dest-title"></strong>
-        <span class="ritual-dest-sub"></span>
-        <div class="ritual-progress-track"><i class="ritual-progress-fill"></i></div>
-      </div>
-    `;
-
     this.root.append(veil);
-    this.ritualDom = {
-      veil,
-      outerG: veil.querySelector('.ritual-svg-outer'),
-      innerG: veil.querySelector('.ritual-svg-inner'),
-      taijiG: veil.querySelector('.ritual-svg-taiji'),
-      seal: veil.querySelector('.ritual-seal'),
-      kicker: veil.querySelector('.ritual-stage-kicker'),
-      title: veil.querySelector('.ritual-dest-title'),
-      sub: veil.querySelector('.ritual-dest-sub'),
-      bar: veil.querySelector('.ritual-progress-fill'),
-    };
+    this.ritualDom = { veil, show: createRitualInscription(veil) };
     return this.ritualDom;
   }
 
   updateTeleportRitual(info) {
-    if (!info || !info.active) {
-      if (this.ritualDom && !this.ritualDom.veil.hidden) {
-        this.ritualDom.veil.hidden = true;
-      }
+    if (!info?.active) {
+      if (this.ritualDom) this.ritualDom.veil.hidden = true;
       delete this.root.dataset.teleportRitual;
       return;
     }
-
     const dom = this.ensureTeleportRitualDom();
-    dom.veil.hidden = false;
-    this.root.dataset.teleportRitual = info.phaseKey || 'gather';
-
-    const sStep = (e0, e1, x) => {
-      const t = clamp((x - e0) / Math.max(1e-5, e1 - e0), 0, 1);
-      return t * t * (3 - 2 * t);
-    };
     const u = clamp(info.progress ?? 0, 0, 1);
-
-    // 阶段 I (0..0.34) 透出 3D 阵心聚灵；阶段 II (0.34..0.67) 金霞太极八卦罗盘云卷合拢遮蔽跨图跃迁；阶段 III (0.67..1.0) 破云显化俯瞰目标雄城
-    const cloudRise = sStep(0.27, 0.45, u);
-    const cloudPart = 1 - sStep(0.55, 0.74, u);
-    const cloudAlpha = clamp(cloudRise * cloudPart * 0.97, 0, 0.98);
-
-    const compassAlpha = clamp(sStep(0.24, 0.42, u) * (1 - sStep(0.58, 0.77, u)), 0, 1);
-    const compassScale = 0.78 + sStep(0.24, 0.52, u) * 0.34 + sStep(0.52, 0.78, u) * 0.16;
-    const bannerAlpha = clamp(sStep(0.0, 0.09, u) * (1 - sStep(0.89, 1.0, u)), 0, 1);
-
-    dom.veil.style.setProperty('--ritual-cloud-alpha', cloudAlpha.toFixed(3));
-    dom.veil.style.setProperty('--ritual-compass-alpha', compassAlpha.toFixed(3));
-    dom.veil.style.setProperty('--ritual-compass-scale', compassScale.toFixed(3));
-    dom.veil.style.setProperty('--ritual-banner-alpha', bannerAlpha.toFixed(3));
-
-    dom.outerG.setAttribute('transform', `rotate(${(u * 280).toFixed(1)})`);
-    dom.innerG.setAttribute('transform', `rotate(${(-u * 410).toFixed(1)})`);
-    dom.taijiG.setAttribute('transform', `rotate(${(u * 360).toFixed(1)})`);
-
-    if (u < 0.34) {
-      dom.seal.textContent = '壹 · 起阵';
-      dom.kicker.textContent = '八卦聚灵 · 剑气归元';
-    } else if (u < 0.67) {
-      dom.seal.textContent = '贰 · 化虹';
-      dom.kicker.textContent = '缩地成寸 · 太极横空';
-    } else {
-      dom.seal.textContent = '叁 · 显化';
-      dom.kicker.textContent = '破云降临 · 九天乘风';
+    const phase = info.phaseKey || 'gather';
+    if (this.root.dataset.teleportRitual !== phase) this.root.dataset.teleportRitual = phase;
+    if (dom.veil.hidden || dom.target !== info.target) {
+      dom.target = info.target;
+      dom.place = ritualPlace(info.target);
+      dom.veil.hidden = false;
     }
-
-    if (info.target) {
-      dom.title.textContent = info.target.name || info.target.cityLabel || '';
-      dom.sub.textContent = `${info.target.cityLabel || ''} · ${info.target.highlights || ''}`;
-    }
-    dom.bar.style.width = `${(u * 100).toFixed(1)}%`;
+    const start = info.visibleStart ?? 0;
+    const end = info.visibleEnd ?? 1;
+    const travel = clamp((u - start) / (end - start), 0, 1);
+    dom.show(dom.place, travel, phase);
   }
 
   updatePaintingMinimap() {
@@ -986,9 +793,24 @@ export class UI {
     this.root.style.setProperty('--hud-bottom',`${this.headerBottom}px`);
   }
 
-  showHelp() {
+  showHelp(guided=false) {
+    if(!guided)this.dismissOverlay();
     const p = this.state?.player;
+    const panel=this.elements['flight-help'];
+    const mode=this.root.dataset.tour || 'flight';
+    const walking=mode==='walk', flying=mode==='flight';
+    const compact=guided&&flying&&!this.touchMode;
+    panel.classList.toggle('first-steps',compact);
+    panel.querySelector('.help-heading span').textContent=compact?'御剑 1/3':flying?'御剑':walking?'漫步':'泛舟';
+    panel.querySelector('.ground-guide').textContent=walking
+      ? 'W / S 前进与后退，A / D 转向。按空格跳跃，按住 Shift 疾跑。靠近街坊时按 X 搭话，站稳后按 Y 招手。'
+      : 'W / S 进退，A / D 掌舵。按空格切换自动行舟。按 B 收舟。';
+    panel.querySelector('.touch-guide').textContent=(flying
+      ? '左摇杆控制转向和俯仰。点前飞开始巡航，再点悬停。按住疾飞加速。'
+      : walking?'推摇杆进退和转向。轻点跳跃，按住疾跑。走近街坊就能搭话或招手。'
+      : '推摇杆进退和掌舵，点巡航自动行舟。到菜单的「游历」里收舟。')+' 单指拖动画面环顾，双指缩放，轻点画面回正。';
     this.help = {
+      compact,
       step: 0,
       origin: p ? [...p.position] : null,
       yaw: p?.yaw ?? 0,
@@ -1003,12 +825,42 @@ export class UI {
   }
 
   hideHelp() {
+    if(this.help){
+      try{localStorage.setItem('qianli-taught','1');}catch{ /* Session only. */ }
+    }
     this.help = null;
     this.helpFinished = true;
     this.elements['flight-help'].classList.remove('visible');
   }
 
+  showNeighbours(kind) {
+    const prompt=this.neighbours;
+    if(!kind){
+      if(!prompt.hidden)prompt.hidden=true;
+      return;
+    }
+    const listen=kind==='listen';
+    const wave=prompt.querySelector('[data-action="wave"]');
+    if(wave.hidden!==listen){
+      wave.hidden=listen;
+      prompt.querySelector('[data-action="talk"] span').textContent=listen?'听剑':'搭话';
+    }
+    if(prompt.hidden)prompt.hidden=false;
+  }
+
+  dismissOverlay(){
+    if(!this.elements['gallery-lightbox'].hidden){this.elements['gallery-lightbox'].hidden=true;return true;}
+    if(!this.elements['gallery-panel'].hidden){this.toggleGallery();return true;}
+    if(this.mapVisible){this.toggleMap();return true;}
+    if(this.codexVisible){this.toggleCodex();return true;}
+    return false;
+  }
+
   toggleMap() {
+    if(!this.mapVisible){
+      if(this.codexVisible)this.toggleCodex();
+      if(!this.elements['gallery-panel'].hidden)this.toggleGallery();
+    }
     this.mapVisible = !this.mapVisible;
     this.elements['map-panel'].hidden = !this.mapVisible;
     this.elements['map-toggle'].setAttribute('aria-expanded', String(this.mapVisible));
@@ -1018,8 +870,8 @@ export class UI {
   applyHints() {
     this.root.classList.toggle('hints-collapsed', this.hintsCollapsed);
     if (!this.hintToggle) return;
-    this.hintToggle.textContent = this.hintsCollapsed ? '操作说明' : '收起说明';
-    this.hintToggle.setAttribute('aria-expanded', String(!this.hintsCollapsed));
+    this.hintToggle.querySelector('span').textContent=this.hintsCollapsed?'关':'开';
+    this.hintToggle.setAttribute('aria-pressed',String(!this.hintsCollapsed));
   }
 
   toggleHints() {
@@ -1048,6 +900,9 @@ export class UI {
 
   setTouringMode(info) {
     if (!info) return;
+    if(this.help && this.root.dataset.tour!==info.mode)this.hideHelp();
+    this.root.dataset.tour = info.mode;
+
     const walkBtn = this.root.querySelector('.walk-mode-button');
     const boatBtn = this.root.querySelector('.boat-mode-button');
     if (walkBtn) {
@@ -1055,26 +910,23 @@ export class UI {
       walkBtn.classList.toggle('is-active', isWalk);
       walkBtn.setAttribute('aria-pressed', String(isWalk));
       const sp = walkBtn.querySelector('span');
-      if (sp) sp.textContent = isWalk ? (info.waterWalking ? '踏水' : '返飞') : 'F';
+      if (sp) sp.textContent = isWalk ? '御剑' : '漫步';
     }
     if (boatBtn) {
       const isBoat = info.mode === 'boat';
       boatBtn.classList.toggle('is-active', isBoat);
       boatBtn.setAttribute('aria-pressed', String(isBoat));
-      const sp = boatBtn.querySelector('span');
-      if (sp) sp.textContent = isBoat ? (info.boatAutoCruise ? '自流' : '收舟') : 'B';
+      boatBtn.querySelector('strong').textContent=isBoat?'收舟':'泛舟';
     }
   }
 
   setFreeFlight(active) {
     this.freeFlight = Boolean(active);
     document.body.classList.toggle('is-free-flight', this.freeFlight);
-    const banner = this.root.querySelector('.free-banner');
-    if (banner) banner.hidden = !this.freeFlight;
     const toggle = document.querySelector('.free-toggle');
     if (toggle) {
       toggle.setAttribute('aria-pressed', String(this.freeFlight));
-      toggle.textContent = this.freeFlight ? '逐鹤' : '自由';
+      toggle.textContent = this.freeFlight ? '重回逐鹤挑战' : '进入自在御剑';
       toggle.title = this.freeFlight ? '按 R 切回逐鹤挑战' : '按 R 进入自在御剑';
       toggle.classList.toggle('is-active', this.freeFlight);
     }
@@ -1189,10 +1041,12 @@ export class UI {
   }
 
   setTouchToggle(active) {
+    if(this.touchMode!==active && this.help)this.hideHelp();
+    this.touchMode=active;
     const button = this.root.querySelector('.touch-button-ui');
     if (!button) return;
     button.setAttribute('aria-pressed', String(active));
-    button.textContent = active ? '触屏 开' : '触屏';
+    button.querySelector('span').textContent=active?'开':'关';
   }
 
   setCodex(snapshot) {
@@ -1245,7 +1099,8 @@ export class UI {
     this.state = state;
     const p = state.player;
     const location = state.location;
-    this.elements['location-name'].textContent = location?.name ?? '江上';
+    const name = this.gateLabel || location?.name || '江上';
+    if (this.elements['location-name'].textContent !== name) this.elements['location-name'].textContent = name;
     this.elements['location-description'].textContent = location?.description ?? '沿江而行，自在看山。';
     if (scrollPosition) {
       this.elements['scroll-section'].textContent = `画卷 · ${scrollPosition.section}`;
@@ -1294,6 +1149,7 @@ export class UI {
 
   updateHelp(player) {
     const help = this.help;
+    if(!help.compact)return;
     if (!help.origin) help.origin = [...player.position];
     let complete = false;
     if (help.step === 0) complete = player.position[1] - help.origin[1] > 2.5;
@@ -1305,6 +1161,7 @@ export class UI {
       help.step++;
       help.origin = [...player.position];
       help.yaw = player.yaw;
+      this.elements['flight-help'].querySelector('.help-heading span').textContent=help.step<3?'御剑 '+(help.step+1)+'/3':'已掌握御剑';
       if (help.step < 3) this.helpSteps[help.step].classList.add('active');
       else help.finishedAt = performance.now();
     }
@@ -1317,7 +1174,6 @@ export class UI {
     this.elements['challenge-hud'].hidden=!active;
     this.elements['crane-marker'].hidden=!active||!markers?.goalMarker;
     this.elements['bird-marker'].hidden=true;
-    this.elements['challenge-start'].hidden=state.phase!=='exploring';
     this.elements['flight-result'].hidden=state.phase!=='finished';
     this.elements['challenge-progress'].textContent=`已通过 ${passed} / ${state.total} 光门`;
     const progress=this.elements['challenge-stages'];

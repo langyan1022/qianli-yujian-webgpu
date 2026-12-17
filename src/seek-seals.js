@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { createInstancedParticleSprite } from './tsl/material-base.js';
 import {
   createGoldenMistAuraMaterial,
   createGoldenMistRibbonMaterial,
@@ -109,16 +110,14 @@ export function createSeekSeals({ scene, sites, anchors = [], groundAt, onCollec
     motePos[i * 3 + 1] = ((i % 5) - 2) * 0.28;
     motePos[i * 3 + 2] = Math.sin(a) * r;
   }
-  const moteGeo = new THREE.BufferGeometry();
-  moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
-  const moteMat = new THREE.PointsMaterial({
-    size: 0.34,
-    map: getGoldenMoteTexture(),
-    color: 0xfff2ba,
-    transparent: true,
-    opacity: 0.88,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
+  const {sprite: sealMotes} = createInstancedParticleSprite({
+    name: 'sealMotes',
+    positions: motePos,
+    count: motePos.length / 3,
+    materialOptions: {
+      size: 0.34, map: getGoldenMoteTexture(), color: 0xfff2ba,
+      opacity: .88, blending: THREE.AdditiveBlending,
+    },
   });
 
   const seals = selected.map((site, index) => {
@@ -147,7 +146,7 @@ export function createSeekSeals({ scene, sites, anchors = [], groundAt, onCollec
     const mistSwirl = new THREE.Group();
     mistSwirl.add(new THREE.Mesh(ribbonGeoA, mistRibbonMat));
     mistSwirl.add(new THREE.Mesh(ribbonGeoB, mistRibbonMat));
-    mistSwirl.add(new THREE.Points(moteGeo, moteMat));
+    mistSwirl.add(sealMotes.clone(false));
     holder.add(mistSwirl);
 
     group.add(holder);

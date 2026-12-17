@@ -14,7 +14,6 @@ import {
   positionGeometry,
   positionLocal,
   positionWorld,
-  positionView,
   cameraPosition,
   instancedBufferAttribute,
   instancedDynamicBufferAttribute,
@@ -35,13 +34,13 @@ import {
   dot,
   length,
   normalize,
-  cross,
 } from 'three/tsl';
 import { GLOBAL_WIND_UNIFORMS } from '../wind-field.js';
+import { SONG_MOUNTAIN_LIGHT_UNIFORMS } from './terrain-foliage-node.js';
+import { skyField } from './weather-field.js';
 import {
   tslNoise2,
   tslFbm2,
-  tslEuclidMod,
   createInstancedParticleSprite,
 } from './material-base.js';
 
@@ -131,7 +130,8 @@ export function createMountainCloudLayer({
     const c = texture(cloudTexture, uv());
     const nearFade = smoothstep(95.0, 320.0, vDist);
     const farFade = float(1.0).sub(smoothstep(3800.0, 5800.0, vDist));
-    return c.a.mul(vPhaseAlpha).mul(uAlpha).mul(nearFade).mul(farFade);
+    const clear = max(skyField.snow,max(skyField.rain,skyField.cloud)).mul(.987).oneMinus();
+    return c.a.mul(vPhaseAlpha).mul(uAlpha).mul(nearFade).mul(farFade).mul(clear);
   })();
 
   mat.uniforms = {
@@ -146,78 +146,6 @@ export function createMountainCloudLayer({
   sprite.count = count;
   sprite.frustumCulled = false;
   return { sprite, material: mat };
-}
-
-/**
- * Main World 3D Slanted Weather Rain Streaks (`weather-system.js`)
- */
-export function createWeatherRainTSLMaterial(focusVec3, windVec2) {
-  const uTime = uniform(0.0);
-  const uIntensity = uniform(0.0);
-  const uFocus = uniform(focusVec3);
-  const uWind = uniform(windVec2);
-
-  const aCorner = attribute('aCorner', 'vec2');
-  const aSeed = attribute('aSeed', 'vec2');
-  const boxSpan = vec3(136.0, 76.0, 136.0);
-
-  const posNode = Fn(() => {
-    const activeMask = smoothstep(aSeed.x.sub(0.08), aSeed.x.add(0.04), uIntensity.mul(1.05));
-    const fallSpeed = float(16.0).add(uIntensity.mul(12.5)).mul(aSeed.y);
-    const rel = vec3(
-      positionGeometry.x.add(uTime.mul(uWind.x).mul(aSeed.y)),
-      positionGeometry.y.sub(uTime.mul(fallSpeed)),
-      positionGeometry.z.add(uTime.mul(uWind.y).mul(aSeed.y)),
-    );
-    const wrapped = tslEuclidMod(rel.sub(uFocus).add(boxSpan.mul(0.5)), boxSpan).sub(boxSpan.mul(0.5));
-    const dropBase = uFocus.add(wrapped);
-
-    const streakLen = float(0.85).add(uIntensity.mul(1.65)).mul(aSeed.y);
-    const fallDir = normalize(vec3(uWind.x.mul(0.045), -1.0, uWind.y.mul(0.045)));
-    const toCam = normalize(cameraPosition.sub(dropBase).add(vec3(0.0, 0.0001, 0.0)));
-    const sideVec = normalize(cross(fallDir, toCam).add(vec3(0.0001, 0.0, 0.0)));
-    const halfWidth = float(0.014).add(uIntensity.mul(0.010));
-
-    const finalPos = dropBase.sub(fallDir.mul(aCorner.y.mul(streakLen))).add(sideVec.mul(aCorner.x.mul(halfWidth)));
-    return select(activeMask.greaterThan(0.001), finalPos, uFocus);
-  });
-
-  const alphaNode = Fn(() => {
-    const activeMask = smoothstep(aSeed.x.sub(0.08), aSeed.x.add(0.04), uIntensity.mul(1.05));
-    const fallSpeed = float(16.0).add(uIntensity.mul(12.5)).mul(aSeed.y);
-    const rel = vec3(
-      positionGeometry.x.add(uTime.mul(uWind.x).mul(aSeed.y)),
-      positionGeometry.y.sub(uTime.mul(fallSpeed)),
-      positionGeometry.z.add(uTime.mul(uWind.y).mul(aSeed.y)),
-    );
-    const wrapped = tslEuclidMod(rel.sub(uFocus).add(boxSpan.mul(0.5)), boxSpan).sub(boxSpan.mul(0.5));
-    const dropBase = uFocus.add(wrapped);
-    const dist = length(wrapped.xz);
-    const radialFade = float(1.0).sub(smoothstep(46.0, 67.0, dist));
-    const nearClip = smoothstep(1.2, 3.6, length(cameraPosition.sub(dropBase)));
-    return activeMask.mul(radialFade).mul(nearClip).mul(float(0.22).add(uIntensity.mul(0.34)));
-  });
-
-  const vCorner = varying(aCorner, 'vWRainCorner');
-  const vAlpha = varying(alphaNode(), 'vWRainAlpha');
-
-  const mat = new THREE.MeshBasicNodeMaterial({
-    transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    fog: false,
-  });
-  mat.positionNode = posNode();
-  mat.colorNode = vec3(0.84, 0.91, 0.90);
-  mat.opacityNode = Fn(() => {
-    const across = float(1.0).sub(abs(vCorner.x));
-    const tipFade = sin(vCorner.y.mul(3.14159265));
-    const a = vAlpha.mul(across).mul(tipFade);
-    a.lessThan(0.002).discard();
-    return a;
-  })();
-  mat.uniforms = { uTime, uIntensity, uFocus, uWind };
-  return mat;
 }
 
 /**
@@ -275,6 +203,11 @@ let SHARED_PLUNGE_BOIL_MAT = null;
 const ALPINE_TARN_MAT_CACHE = new Map();
 const BOAT_WAKE_MAT_CACHE = new Map();
 
+// These unlit, translucent layers need the same daylight clock as the
+// surrounding rock. Retain only a cool rim in moonlight.
+const fallLight=()=>mix(vec3(.832,.886,.869),vec3(.02,.039,.054),
+  SONG_MOUNTAIN_LIGHT_UNIFORMS.uNightFactor);
+
 export function createWaterfallCascadeTSLMaterial({ colorTop = 0x7daab8, colorBottom = 0xf0f8f2 } = {}) {
   const key = `${colorTop}|${colorBottom}`;
   if (WATERFALL_CASCADE_MAT_CACHE.has(key)) return WATERFALL_CASCADE_MAT_CACHE.get(key);
@@ -318,7 +251,9 @@ export function createWaterfallCascadeTSLMaterial({ colorTop = 0x7daab8, colorBo
     const waterBody = mix(deepJade, clearEmerald, float(0.55).add(centerCore.mul(0.45)));
     const foamSnow = vec3(0.95, 0.985, 0.965);
     const sparkle = pow(max(0.0, streakFine.mul(streakCoarse)), 4.0).mul(0.42);
-    const col = mix(waterBody, foamSnow, whiteWater.mul(0.90)).add(vec3(0.30, 0.36, 0.34).mul(sparkle));
+    const curls=tslNoise2(vec2(accelX.mul(114).sub(uTime.mul(4.613)),vUv.y.mul(17).add(streakCoarse.mul(2.4))));
+    const foam=whiteWater.mul(.57).add(smoothstep(.435,.862,curls).mul(.323));
+    const col=mix(waterBody.mul(.747),foamSnow,foam).add(vec3(.18,.224,.216).mul(sparkle));
     const alpha = edge.mul(clamp(float(0.48).add(whiteWater.mul(0.46)).add(centerCore.mul(0.14)).add(uRainBoost.mul(0.08)), 0.0, 0.96));
     return vec4(col, alpha);
   })();
@@ -330,7 +265,7 @@ export function createWaterfallCascadeTSLMaterial({ colorTop = 0x7daab8, colorBo
     fog: true,
   });
   mat.userData.noCastShadow = true;
-  mat.colorNode = rgbaNode.rgb;
+  mat.colorNode = rgbaNode.rgb.mul(fallLight());
   mat.opacityNode = rgbaNode.a;
   mat.uniforms = { uTime, uRainBoost, uTop, uBottom };
   WATERFALL_CASCADE_MAT_CACHE.set(key, mat);
@@ -349,7 +284,7 @@ export function createWaterfallVeilTSLMaterial(uTime) {
     fog: true,
   });
   mat.userData.noCastShadow = true;
-  mat.colorNode = vec3(0.96, 0.995, 0.98);
+  mat.colorNode = vec3(0.96, 0.995, 0.98).mul(fallLight());
   mat.opacityNode = Fn(() => {
     const activeDrop = smoothstep(0.14, 0.56, vSteep);
     activeDrop.lessThan(0.02).discard();
@@ -392,7 +327,7 @@ export function createPlungeBoilTSLMaterial(_seed = 0) {
     fog: true,
   });
   mat.userData.noCastShadow = true;
-  mat.colorNode = rgbaNode.rgb;
+  mat.colorNode = rgbaNode.rgb.mul(fallLight());
   mat.opacityNode = rgbaNode.a;
   mat.uniforms = { uTime };
   SHARED_PLUNGE_BOIL_MAT = mat;
@@ -787,7 +722,7 @@ export function createPeachPetalSprite(positions) {
 /**
  * Waterfall Plunge Pool Rising Mist Cloud Sprite (`waterfall.js`)
  */
-export function createPlungeMistSprite({ positions, textureMap, worldSize = 4.4 }) {
+export function createPlungeMistSprite({ positions, life, textureMap, worldSize = 4.4 }) {
   const count = positions.length / 3;
 
   // 全卷 55+ 处瀑布飞沫严格共享 1 条 WGSL 粒子管线（通过 materialReference 驱动各自缩放与透明度，根除 55 次重复 DXC 编译！）
@@ -802,15 +737,20 @@ export function createPlungeMistSprite({ positions, textureMap, worldSize = 4.4 
       fog: true,
     },
     name: 'plunge-spray-mist',
-    cacheKey: 'song-plunge-mist-sprite-v1',
+    extraAttributes: {rise:{array:life,itemSize:1,dynamic:true}},
+    cacheKey: 'song-plunge-mist-sprite-v2',
     buildNodes: ({ mat, attrs }) => {
       mat._worldSize = worldSize;
-      mat._uOpacity = 0.55;
+      mat._uOpacity = 0.36;
+      // Spray reflects ambient light. Dilute each puff before it reaches
+      // the top, so the return to the base never flashes against the sky.
+      const age = attrs.rise;
+      const envelope = smoothstep(0,.197,age).mul(float(1).sub(smoothstep(.381,.989,age)));
       return {
         positionNode: attrs.position,
-        sizeNode: refSize,
-        colorNode: vec3(0.96, 0.98, 0.96),
-        opacityNode: texture(textureMap, uv()).a.mul(refOpacity),
+        sizeNode: refSize.mul(age.mul(.915).add(.802)),
+        colorNode: fallLight().mul(vec3(.938,.979,.987)),
+        opacityNode: texture(textureMap,uv()).a.mul(refOpacity).mul(envelope),
       };
     },
   });

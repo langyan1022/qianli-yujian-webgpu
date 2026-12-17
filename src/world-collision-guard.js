@@ -99,7 +99,7 @@ function segmentIntersectsLocalBox(u0, v0, u1, v1, hx, hz) {
 }
 
 // 2D SAT 检测两个有向包围盒是否重叠
-function obbOverlap2D(a, b, margin = 0) {
+export function obbOverlap2D(a, b, margin = 0) {
   const aw = a.halfW + margin;
   const ad = a.halfD + margin;
   const bw = b.halfW;
@@ -389,8 +389,14 @@ export function createWorldCollisionGuard({ roads = [] } = {}) {
     return true;
   }
 
+  // Broad phase only. Landmark siting also checks the circular clearance
+  // at corners and must include structures with open portals.
+  function nearbyObstacles(px,pz,radius) {
+    return queryGridUnique(obstacleGrid, px-radius, px+radius, pz-radius, pz+radius);
+  }
+
   function pointInObstacle(px, pz, margin = 0.35, mode = 'walker', maxPriority = Infinity) {
-    const candidates = queryGridUnique(obstacleGrid, px - margin, px + margin, pz - margin, pz + margin);
+    const candidates = nearbyObstacles(px,pz,margin);
     for (let i = 0; i < candidates.length; i++) {
       const ob = candidates[i];
       if (!shouldCheckObstacle(ob, mode, maxPriority)) continue;
@@ -784,6 +790,7 @@ export function createWorldCollisionGuard({ roads = [] } = {}) {
     rebuildRoads,
     pointNearRoad,
     obbOverlapsRoad,
+    nearbyObstacles,
     pointInObstacle,
     obbOverlapsObstacle,
     segmentHitsObstacle,

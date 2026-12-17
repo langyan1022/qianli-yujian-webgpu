@@ -7,10 +7,16 @@
     "dev": "vite --host 0.0.0.0 --port 4174",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0 --port 4174",
+    "preview:lan": "pwsh.exe -NoProfile -File scripts/lan-preview.ps1",
     "lint": "node scripts/lint-arch.mjs",
     "test": "node --test --test-concurrency=2 tests/*.test.js",
     "test:invariants": "node --test tests/world-experience-invariants.test.js",
-    "verify:visuals": "node scripts/verify-visuals.mjs"
+    "verify:engines": "node scripts/verify-engines.mjs",
+    "verify:visuals": "node scripts/verify-visuals.mjs",
+    "verify:journey": "node scripts/verify-journey.mjs",
+    "verify:startup": "node scripts/verify-startup.mjs",
+    "verify:performance": "node scripts/verify-performance.mjs",
+    "verify:routes": "node scripts/audit-clipping.mjs --world main --routes --strict --details && node scripts/audit-clipping.mjs --world bianliang --routes --strict --details && node scripts/verify-town-traffic.mjs 460 16 --yield"
   },
   "dependencies": {
     "three": "file:./vendor/three-r188-dev"

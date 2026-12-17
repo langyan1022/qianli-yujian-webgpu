@@ -1,10 +1,20 @@
 import * as THREE from 'three/webgpu';
+import { finishBuild } from './world/build-sections.js';
+import {registerWalkablePatch} from './walkable-surfaces.js';
+import { batchRotor } from './world/rigid-batch.js';
+import {lakeCut} from './world/cuiwei-plan.js';
+import {cultivatedSoil,fieldGeometry,riceRidge} from './world/field-surfaces.js';
+import {paddyLanes,irrigation} from './world/irrigation.js';
+import {fieldCrossings} from './world/field-crossings.js';
+import {paddyPane,riceCluster} from './world/rice-shoots.js';
+import { placeVillagePavilion } from './world/village-pavilion.js';
+import { reservedDryLand, planLift, buildFlume } from './world/water-lift.js';
 import {
   createSimpleBambooWindTSLMaterial,
   createCropWindTSLMaterial,
 } from './tsl/terrain-foliage-node.js';
 import { worldToScrollX } from './scroll-world.js';
-import { buildSongFigure, buildSongWaterBuffalo } from './song-creatures.js';
+import {fieldWork} from './world/rice-work.js';
 import { createIrrigationCanalMaterial } from './song-shaders.js';
 import { createWaterwheelStreamTSLMaterial, createWaterwheelFoamRingTSLMaterial } from './tsl/water-node.js';
 
@@ -569,29 +579,20 @@ function sampleCountyWaterways(wx, wz) {
   const dCanal = distToPolyline2D(wx, wz, COUNTY_WATERWAY_POLYLINES.throughCanal);
   const headFade = 1 - smoothstep(1030, 1046, wz);
   const inWalledTown = wx > 78 && wx < 278 && wz > 806 && wz < 966;
-  const canalCarve = (1 - smoothstep(inWalledTown ? 5.65 : 4.4, 7.5, dCanal)) * headFade;
+  // The two sluice channels are walled on both sides. Leave one extra
+  // heightfield cell below water so a diagonal cannot cut through a pier.
+  const sluice = (wx>275&&wx<297&&Math.abs(wz-842)<10) ||
+    (wz>962&&wz<985&&Math.abs(wx-138)<10);
+  const canalCarve = (1 - (sluice ? smoothstep(7.07,9.08,dCanal)
+    : smoothstep(inWalledTown ? 5.65 : 4.4, 7.5, dCanal))) * headFade;
   const canalTint = inWalledTown ? 0 : (1 - smoothstep(4.8, 9.8, dCanal)) * headFade;
 
-  // 清溪县城西南内坊宏阔「翠微内湖 + 湖心芳洲」（45m × 57m 满坊碧水，东辟阔水口直通 x=138 清溪穿城河，直立条石驳岸绝不露黄泥滩！）
-  let innerLakeCarve = 0;
-  let innerLakeTint = 0;
-  if (wx > 79 && wx < 142 && wz > 898 && wz < 964) {
-    const qx = Math.abs(wx - 106.0) - (22.5 - 8.5);
-    const qz = Math.abs(wz - 931.0) - (28.5 - 8.5);
-    const lAng = Math.atan2(wz - 931.0, wx - 106.0);
-    const sdLake = Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0) - 8.5
-      + 0.75 * Math.sin(lAng * 3 + 0.6);
-    const rawLakeCarve = 1 - smoothstep(-0.35, 2.15, sdLake);
-    const dFeed = distToPolyline2D(wx, wz, [[120.5, 929.0], [139.0, 929.0]]);
-    const feedCarve = 1 - smoothstep(6.2, 8.4, dFeed);
-    const dIsle = Math.hypot((wx - 104.2) / 6.6, (wz - 931.0) / 8.2);
-    const isleKeep = smoothstep(0.82, 0.99, dIsle);
-    innerLakeCarve = Math.max(rawLakeCarve * isleKeep, feedCarve);
-    innerLakeTint = 0;
-  }
+  // 翠微内湖与湖心芳洲共用驳岸放样。地形在岸线下面收坡。
+  const innerLakeCarve = wx > 79 && wx < 142 && wz > 898 && wz < 964
+    ? lakeCut(wx, wz, smoothstep) : 0;
 
   const carve = Math.max(moatCarve, canalCarve, innerLakeCarve);
-  const bankTint = Math.max(moatTint, canalTint, innerLakeTint);
+  const bankTint = Math.max(moatTint, canalTint);
   if (carve <= 0 && bankTint <= 0) return null;
   const targetDepth = innerLakeCarve > 0.35 ? -0.82 : (moatCarve >= canalCarve ? -0.62 : -0.56);
   return { carve, bankTint, targetDepth };
@@ -1062,13 +1063,15 @@ function sampleRegionalSpecialTerrain(specId, wx, wz) {
   return null;
 }
 
-export function buildAlluvialPlainSurface(parent, spec, mats, colliders, { coastGeometry, coastHeight }, detail = false, foothillAnchors = []) {
+export function buildAlluvialPlainSurface(parent, spec, mats, colliders, { coastGeometry, coastHeight }, foothillAnchors = []) {
   const { x, z, rx, rz, baseY = 2.1, piedmontDir = 1, piedmontRise = 7.0 } = spec;
   const seed = spec.seed ?? 17;
   const isCountyPlain = spec.id === 'south-central-headland';
   const isYunshuoPlain = spec.id === 'north-back-gorge-basin';
   const isWaterCityPlain = spec.id === 'south-east-grand-plain';
-  const baseDiv = detail ? 156 : 128;
+  // The grid is also the heightfield used for siting and collision. A
+  // texture-free survey must see the exact same triangles as the renderer.
+  const baseDiv = 156;
   // 清溪大县城、北山云朔三叠山城与江南锦溪曲水州城均采用分段线性加密网格（全网格无裂缝、顺滑地形且三角形精确反查！）
   const xSegs = isCountyPlain
     ? [[0, 58, x - rx, 36], [58, 190, 36, 322], [190, 224, 322, 1244], [224, 252, 1244, 1396], [252, 268, 1396, x + rx]]
@@ -1148,11 +1151,23 @@ export function buildAlluvialPlainSurface(parent, spec, mats, colliders, { coast
     );
   };
 
+  // Reject whole rows outside an influence ellipse before computing radial
+  // distances. Keep the original order and height function for all survivors.
+  const xs = Array.from({length:divX+1},(_,i)=>evalAxis(i,xSegs));
+  const basinRoll = basins.map(([bx,bz])=>evalMacroRoll(bx,bz)*.56);
   for (let j = 0; j <= divZ; j++) {
     const wz = evalAxis(j, zSegs);
     const v = (wz - z) / rz;
+    const rowBasins = [];
+    for (let b=0; b<basins.length; b++) {
+      const [bx,bz,brx,brz,strength] = basins[b];
+      const dz=(wz-bz)/brz;
+      if (Math.abs(dz)<1.12) rowBasins.push({bx,brx,dz,strength,roll:basinRoll[b]});
+    }
+    const rowAnchors = localAnchors.filter(h=>Math.abs((wz-h[1])/h[3])<2.28);
+    const rowKnolls = plainKnolls.filter(k=>Math.abs((wz-k.z)/k.rz)<1.18);
     for (let i = 0; i <= divX; i++) {
-      const wx = evalAxis(i, xSegs);
+      const wx = xs[i];
       const u = (wx - x) / rx;
 
       const envelope = computeOrganicLandEnvelope(spec, u, v);
@@ -1174,14 +1189,16 @@ export function buildAlluvialPlainSurface(parent, spec, mats, colliders, { coast
       // 聚落、县城与梯田小盆地仅在核心边界内柔化，确保屋基平整而外围紧接层叠山麓缓丘
       let calm = 0;
       let basinAnchorRoll = macroRoll;
-      for (let b = 0; b < basins.length; b++) {
-        const [bx, bz, brx, brz, strength] = basins[b];
-        const d = Math.hypot((wx - bx) / brx, (wz - bz) / brz);
+      for (let b = 0; b < rowBasins.length; b++) {
+        const {bx,brx,dz,strength,roll} = rowBasins[b];
+        const dx = (wx-bx)/brx;
+        if (Math.abs(dx)>=1.12) continue;
+        const d = Math.hypot(dx,dz);
         if (d < 1.12) {
           const w = (1 - smoothstep(0.64, 1.12, d)) * strength;
           if (w > calm) {
             calm = w;
-            basinAnchorRoll = evalMacroRoll(bx, bz) * 0.56;
+            basinAnchorRoll = roll;
           }
         }
       }
@@ -1206,9 +1223,10 @@ export function buildAlluvialPlainSurface(parent, spec, mats, colliders, { coast
 
       // 真实群山山脚衔接层：围绕每座山体延伸出放射状支脉余脉（12~34m）、山前坡积扇与前缘连绵岗垄缓丘（4~18m）
       let anchorFoothill = 0;
-      for (let a = 0; a < localAnchors.length; a++) {
-        const [mx, mz, mrx, mrz, mh] = localAnchors[a];
+      for (let a = 0; a < rowAnchors.length; a++) {
+        const [mx, mz, mrx, mrz, mh] = rowAnchors[a];
         const du = (wx - mx) / mrx;
+        if (Math.abs(du)>=2.28) continue;
         const dv = (wz - mz) / mrz;
         const dM = Math.hypot(du, dv);
         if (dM > 0.48 && dM < 2.28) {
@@ -1233,8 +1251,8 @@ export function buildAlluvialPlainSurface(parent, spec, mats, colliders, { coast
 
       // 叠加临江观景小高地（如清溪县城西侧临江望江木塔小高地，顶坪微拱平顺以承托须弥座）
       let knollLift = 0;
-      for (let k = 0; k < plainKnolls.length; k++) {
-        const kn = plainKnolls[k];
+      for (let k = 0; k < rowKnolls.length; k++) {
+        const kn = rowKnolls[k];
         const dNorm = Math.hypot((wx - kn.x) / kn.rx, (wz - kn.z) / kn.rz);
         if (dNorm < 1.18) {
           const rawDist = Math.hypot(wx - kn.x, wz - kn.z);
@@ -1418,6 +1436,9 @@ export function buildCompactTimberPier(root, shore, mats, { box, beam }) {
     plank.rotation.z = (h2 - 0.5) * 0.014;
   }
 
+  // The boards overlap the upper stone, including the shore-side lip.
+  registerWalkablePatch(group,2.37,pierLen,()=>.079);
+  registerWalkablePatch(group,2.52,1.65,()=>.03,0,-pierLen*.5+.52);
   // 岸头青石条阶衔接块（贴地稳固不悬空）
   const stepDrop = Math.max(0.28, deckY - shore.edgeY + 0.26);
   box(group, [2.52, stepDrop, 1.65], [0, -stepDrop * 0.5 + 0.03, -pierLen * 0.5 + 0.52], mats.rock);
@@ -1497,52 +1518,7 @@ export function buildCompactTimberPier(root, shore, mats, { box, beam }) {
 // ============================================================================
 let cachedRiceSeedlingGeom = null;
 export function getRiceSeedlingGeometry() {
-  if (cachedRiceSeedlingGeom) return cachedRiceSeedlingGeom;
-
-  const positions = [], colors = [], indices = [];
-  const rootColor = [0.42, 0.60, 0.34];
-  const midColor = [0.82, 0.98, 0.64];
-  const tipColor = [1.10, 1.16, 0.74];
-
-  const addRiceBlade = (yaw, height, reach, width) => {
-    const base = positions.length / 3;
-    const cy = Math.cos(yaw), sy = Math.sin(yaw);
-    const sideX = -sy * width * 0.5, sideZ = cy * width * 0.5;
-    const midReach = reach * 0.44, midY = height * 0.68;
-    const tipY = height * 0.94;
-
-    // 0: 入水茎基, 1/2: 舒展中叶腹, 3: 微垂嫩叶尖（每叶仅 2 个三角面，七叶共 14 面，立体饱满且极轻量）
-    positions.push(
-      cy * 0.015, -0.045, sy * 0.015,
-      cy * midReach - sideX, midY, sy * midReach - sideZ,
-      cy * midReach + sideX, midY, sy * midReach + sideZ,
-      cy * reach, tipY, sy * reach,
-    );
-    colors.push(
-      ...rootColor,
-      ...midColor,
-      ...midColor,
-      ...tipColor,
-    );
-    indices.push(base + 0, base + 1, base + 3, base + 0, base + 3, base + 2);
-  };
-
-  // 中央拔节主心叶 + 外圈六叶放射披拂青秧
-  addRiceBlade(0.35, 0.52, 0.09, 0.048);
-  for (let b = 0; b < 6; b++) {
-    const yaw = (b / 6) * TAU + (b % 2 ? 0.19 : -0.14);
-    const h = 0.38 + (b % 3) * 0.045;
-    const reach = 0.23 + ((b + 1) % 3) * 0.038;
-    addRiceBlade(yaw, h, reach, 0.052);
-  }
-
-  const geom = new THREE.BufferGeometry();
-  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geom.setIndex(indices);
-  geom.computeVertexNormals();
-  cachedRiceSeedlingGeom = geom;
-  return geom;
+  return cachedRiceSeedlingGeom ??= riceCluster();
 }
 
 const seedlingMaterialCache = new WeakMap();
@@ -1550,11 +1526,11 @@ function getRiceSeedlingMaterial(timeUniform) {
   const keyObj = timeUniform || getRiceSeedlingGeometry();
   if (seedlingMaterialCache.has(keyObj)) return seedlingMaterialCache.get(keyObj);
   const mat = createCropWindTSLMaterial(timeUniform, {
-    ampX: 0.095,
-    ampZ: 0.068,
-    minY: 0.0,
-    maxY: 0.85,
-    roughness: 0.78,
+    ampX: 0.067,
+    ampZ: 0.032,
+    minY: 0.012,
+    maxY: 0.552,
+    roughness: 0.806,
   });
   seedlingMaterialCache.set(keyObj, mat);
   return mat;
@@ -1566,6 +1542,7 @@ export function createRiceSeedlingInstancedMesh(parent, placements, timeUniform 
   const mat = getRiceSeedlingMaterial(timeUniform);
   const inst = new THREE.InstancedMesh(geom, mat, placements.length);
   inst.name = 'rice-seedling-instances';
+  inst.userData.reflectionDetail = true;
   inst.castShadow = false;
   inst.receiveShadow = true;
   const dummyMat = new THREE.Matrix4();
@@ -1595,6 +1572,10 @@ export function createRiceSeedlingInstancedMesh(parent, placements, timeUniform 
 export function addRusticHaystack(parent, x, z, scale, mats, groundAt, { beam }) {
   const g = groundAt(x, z);
   if (g < 0.85) return false;
+  if(groundAt.harvestSites){
+    groundAt.harvestSites.push([x,z,scale]);
+    return true;
+  }
   const strawLight = mats.thatch;
   const strawDark = mats.thatchDark ?? mats.thatch;
   const poleMat = mats.timber ?? mats.wood;
@@ -1638,307 +1619,18 @@ export function addBambooFence(parent, x0, z0, x1, z1, mats, groundAt, { beam })
   return true;
 }
 
-let cachedOrganicBundMat = null;
-function getOrganicBundMaterial() {
-  if (!cachedOrganicBundMat) {
-    cachedOrganicBundMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      roughness: 0.94,
-      metalness: 0.01,
-    });
-    cachedOrganicBundMat.userData.noCastShadow = true;
-  }
-  return cachedOrganicBundMat;
-}
-
 const cachedCanalMats = new WeakMap();
 function getSharedCanalMaterial(timeUniform) {
-  const key = timeUniform || cachedOrganicBundMat || {};
+  const key = timeUniform;
   if (timeUniform && cachedCanalMats.has(timeUniform)) return cachedCanalMats.get(timeUniform);
   const mat = createIrrigationCanalMaterial(timeUniform ?? { value: 0 });
   if (timeUniform) cachedCanalMats.set(timeUniform, mat);
   return mat;
 }
 
-// 构造圆弧覆草泥埂连续网格（外侧缓坡青草护坡自然融入平坝草甸，内侧湿泥入水，埂顶覆草微拱，0 方盒子水泥墙！）
-function appendSculptedBundRibbon(bundAcc, pts, {
-  hasNegPaddy = false,
-  hasPosPaddy = false,
-  negWaterY = 0,
-  posWaterY = 0,
-  crownBaseY = 1,
-  crownWidth = 0.28,
-  groundAt,
-  seed = 1,
-}) {
-  if (!pts || pts.length < 2) return;
-  const { pos, col, idx } = bundAcc;
-  const cMeadow = new THREE.Color(0x4a6f3d);
-  const cMossSlope = new THREE.Color(0x556c3b);
-  const cWetMud = new THREE.Color(0x463f2a);
-  const cLoamCrown = new THREE.Color(0x696541);
-  const cGrassCrown = new THREE.Color(0x53733c);
-  const cTmp = new THREE.Color();
-
-  // 首尾微微外延并压低收圆，确保鱼鳞三岔口柔和咬合无折角裂口
-  const extPts = [];
-  {
-    const d0x = pts[1][0] - pts[0][0], d0z = pts[1][1] - pts[0][1];
-    const l0 = Math.hypot(d0x, d0z) || 1;
-    extPts.push([pts[0][0] - (d0x / l0) * 0.26, pts[0][1] - (d0z / l0) * 0.26, true]);
-    for (let i = 0; i < pts.length; i++) extPts.push([pts[i][0], pts[i][1], false]);
-    const n = pts.length - 1;
-    const d1x = pts[n][0] - pts[n - 1][0], d1z = pts[n][1] - pts[n - 1][1];
-    const l1 = Math.hypot(d1x, d1z) || 1;
-    extPts.push([pts[n][0] + (d1x / l1) * 0.26, pts[n][1] + (d1z / l1) * 0.26, true]);
-  }
-
-  const baseVert = pos.length / 3;
-  const ringCount = 7;
-  for (let i = 0; i < extPts.length; i++) {
-    const [px, pz, isCap] = extPts[i];
-    const prev = extPts[Math.max(0, i - 1)];
-    const next = extPts[Math.min(extPts.length - 1, i + 1)];
-    let tx = next[0] - prev[0], tz = next[1] - prev[1];
-    const tLen = Math.hypot(tx, tz) || 1;
-    tx /= tLen; tz /= tLen;
-    const nx = -tz, nz = tx;
-
-    const wobble = (hash(Math.round(px * 2) + seed, Math.round(pz * 2)) - 0.5);
-    const capDrop = isCap ? -0.045 : 0;
-    const crownY = crownBaseY + 0.088 + wobble * 0.018 + capDrop;
-    const shoulderDrop = 0.024;
-
-    // -n 侧（左侧）：若邻接水田则作湿泥缓趾入水；若面向外侧草甸则作 1.0~1.8m 覆草缓坡泥塍融入原野！
-    const gNegProbe = groundAt(px - nx * 1.15, pz - nz * 1.15);
-    const negSkirtW = hasNegPaddy
-      ? 0.44
-      : clamp(0.88 + Math.max(0, crownY - gNegProbe) * 1.45, 0.88, 1.92);
-    const gNegToe = groundAt(px - nx * negSkirtW, pz - nz * negSkirtW);
-    const negToeY = hasNegPaddy ? (negWaterY - 0.11) : (Math.min(gNegToe, crownY - 0.08) - 0.12);
-    const negMidW = hasNegPaddy ? (crownWidth + 0.09) : (crownWidth + (negSkirtW - crownWidth) * 0.46);
-    const negMidY = hasNegPaddy ? (negWaterY + 0.016) : THREE.MathUtils.lerp(crownY - shoulderDrop, negToeY + 0.10, 0.48);
-
-    // +n 侧（右侧）同理
-    const gPosProbe = groundAt(px + nx * 1.15, pz + nz * 1.15);
-    const posSkirtW = hasPosPaddy
-      ? 0.44
-      : clamp(0.88 + Math.max(0, crownY - gPosProbe) * 1.45, 0.88, 1.92);
-    const gPosToe = groundAt(px + nx * posSkirtW, pz + nz * posSkirtW);
-    const posToeY = hasPosPaddy ? (posWaterY - 0.11) : (Math.min(gPosToe, crownY - 0.08) - 0.12);
-    const posMidW = hasPosPaddy ? (crownWidth + 0.09) : (crownWidth + (posSkirtW - crownWidth) * 0.46);
-    const posMidY = hasPosPaddy ? (posWaterY + 0.016) : THREE.MathUtils.lerp(crownY - shoulderDrop, posToeY + 0.10, 0.48);
-
-    const cw = crownWidth * (isCap ? 0.68 : (1 + wobble * 0.12));
-    const grassMix = clamp(0.45 + 0.45 * Math.sin(px * 0.27 - pz * 0.21 + seed), 0.12, 0.88);
-
-    const profile = [
-      [-negSkirtW, negToeY, hasNegPaddy ? cWetMud : cMeadow],
-      [-negMidW, negMidY, hasNegPaddy ? cWetMud : cMossSlope],
-      [-cw, crownY - shoulderDrop, cTmp.copy(cLoamCrown).lerp(cGrassCrown, grassMix * 0.65).clone()],
-      [0, crownY, cTmp.copy(cLoamCrown).lerp(cGrassCrown, grassMix).clone()],
-      [cw, crownY - shoulderDrop, cTmp.copy(cLoamCrown).lerp(cGrassCrown, grassMix * 0.65).clone()],
-      [posMidW, posMidY, hasPosPaddy ? cWetMud : cMossSlope],
-      [posSkirtW, posToeY, hasPosPaddy ? cWetMud : cMeadow],
-    ];
-
-    for (let k = 0; k < ringCount; k++) {
-      const [off, py, c] = profile[k];
-      pos.push(px + nx * off, py, pz + nz * off);
-      col.push(c.r, c.g, c.b);
-    }
-    if (i > 0) {
-      const r0 = baseVert + (i - 1) * ringCount;
-      const r1 = baseVert + i * ringCount;
-      for (let k = 0; k < ringCount - 1; k++) {
-        idx.push(r0 + k, r1 + k, r0 + k + 1);
-        idx.push(r0 + k + 1, r1 + k, r1 + k + 1);
-      }
-    }
-  }
-}
-
-// 构造田间引水/灌排活水沟渠（逐站加密 <= 2.0m 采样两岸与沟心包络高程，两岸圆润青草泥堤与活水沟面严格随坡贴地，100% 根除悬空尖刺三角面与草坡吞水！）
-function appendFlowingDitchChannel(canalAcc, bundAcc, spinePts, {
-  waterWidth = 1.42,
-  groundAt,
-  fixedWaterY = null,
-  seed = 1,
-}) {
-  if (!spinePts || spinePts.length < 2) return;
-
-  // 1) 将沟渠折线按 <= 1.85m 加密采样，按连续干燥地面分段，严防沟渠悬空飞渡水湾/湖海或切入凸起坡脊
-  const fullDensePts = [spinePts[0]];
-  for (let i = 1; i < spinePts.length; i++) {
-    const a = spinePts[i - 1], b = spinePts[i];
-    const segLen = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (segLen > 14) continue;
-    const steps = Math.max(1, Math.ceil(segLen / 1.85));
-    for (let s = 1; s <= steps; s++) {
-      const t = s / steps;
-      fullDensePts.push([
-        THREE.MathUtils.lerp(a[0], b[0], t),
-        THREE.MathUtils.lerp(a[1], b[1], t),
-      ]);
-    }
-  }
-
-  const hw = waterWidth * 0.5;
-  const dryRuns = [];
-  let activeRun = [];
-  for (let i = 0; i < fullDensePts.length; i++) {
-    const [px, pz] = fullDensePts[i];
-    const prev = fullDensePts[Math.max(0, i - 1)];
-    const next = fullDensePts[Math.min(fullDensePts.length - 1, i + 1)];
-    const jump = i > 0 ? Math.hypot(px - fullDensePts[i - 1][0], pz - fullDensePts[i - 1][1]) : 0;
-    let tx = next[0] - prev[0], tz = next[1] - prev[1];
-    const tLen = Math.hypot(tx, tz) || 1;
-    tx /= tLen; tz /= tLen;
-    const nx = -tz, nz = tx;
-    const gMid = groundAt(px, pz);
-    const gSideMin = Math.min(
-      groundAt(px - nx * (hw + 0.45), pz - nz * (hw + 0.45)),
-      groundAt(px + nx * (hw + 0.45), pz + nz * (hw + 0.45)),
-    );
-    const dryOk = fixedWaterY !== null ? gMid >= 0.08 : (gMid >= 0.16 && gSideMin >= 0.02);
-    if (!dryOk || jump > 6.5) {
-      if (activeRun.length >= 2) dryRuns.push(activeRun);
-      activeRun = dryOk ? [[px, pz]] : [];
-    } else {
-      activeRun.push([px, pz]);
-    }
-  }
-  if (activeRun.length >= 2) dryRuns.push(activeRun);
-  if (dryRuns.length === 0) return;
-
-  const cMeadow = new THREE.Color(0x4a6f3d);
-  const cMossSlope = new THREE.Color(0x556c3b);
-  const cWetMud = new THREE.Color(0x463f2a);
-  const cLoamCrown = new THREE.Color(0x696541);
-  const cGrassCrown = new THREE.Color(0x53733c);
-  const cTmp = new THREE.Color();
-  const ringCount = 5;
-
-  const emitDryRun = densePts => {
-    const baseVert = canalAcc.pos.length / 3;
-    const bundLeftBase = bundAcc.pos.length / 3;
-    const rawWy = new Float64Array(densePts.length);
-    const normals = [];
-    for (let i = 0; i < densePts.length; i++) {
-      const [px, pz] = densePts[i];
-      const prev = densePts[Math.max(0, i - 1)];
-      const next = densePts[Math.min(densePts.length - 1, i + 1)];
-      let tx = next[0] - prev[0], tz = next[1] - prev[1];
-      const tLen = Math.hypot(tx, tz) || 1;
-      tx /= tLen; tz /= tLen;
-      const nx = -tz, nz = tx;
-      normals.push([nx, nz]);
-
-      const gMid = groundAt(px, pz);
-      const gL = groundAt(px - nx * (hw + 0.32), pz - nz * (hw + 0.32));
-      const gR = groundAt(px + nx * (hw + 0.32), pz + nz * (hw + 0.32));
-      const envG = Math.max(gMid, Math.min(gMid + 0.34, Math.max(gL, gR)));
-      rawWy[i] = fixedWaterY !== null
-        ? Math.max(envG + 0.05, fixedWaterY)
-        : Math.max(0.28, envG + 0.085);
-    }
-
-    const smoothWy = new Float64Array(densePts.length);
-    for (let i = 0; i < densePts.length; i++) {
-      const yPrev = rawWy[Math.max(0, i - 1)];
-      const yNext = rawWy[Math.min(densePts.length - 1, i + 1)];
-      smoothWy[i] = Math.max(rawWy[i], yPrev * 0.22 + rawWy[i] * 0.56 + yNext * 0.22);
-    }
-
-    for (let i = 0; i < densePts.length; i++) {
-      const [px, pz] = densePts[i];
-      const [nx, nz] = normals[i];
-      const wy = smoothWy[i];
-
-      const offs = [-hw - 0.18, -hw * 0.55, hw * 0.55, hw + 0.18];
-      const depths = [0.0, 1.0, 1.0, 0.0];
-      for (let k = 0; k < 4; k++) {
-        canalAcc.pos.push(px + nx * offs[k], wy, pz + nz * offs[k]);
-        canalAcc.col.push(0.5, depths[k], 0.5);
-      }
-      if (i > 0) {
-        const r0 = baseVert + (i - 1) * 4;
-        const r1 = baseVert + i * 4;
-        for (let k = 0; k < 3; k++) {
-          canalAcc.idx.push(r0 + k, r1 + k, r0 + k + 1);
-          canalAcc.idx.push(r0 + k + 1, r1 + k, r1 + k + 1);
-        }
-      }
-
-      const grassMix = clamp(0.45 + 0.45 * Math.sin(px * 0.27 - pz * 0.21 + seed), 0.15, 0.86);
-      const crownCol = cTmp.copy(cLoamCrown).lerp(cGrassCrown, grassMix).clone();
-      const lCx = px - nx * (hw + 0.36), lCz = pz - nz * (hw + 0.36);
-      const gOutL = groundAt(px - nx * (hw + 1.25), pz - nz * (hw + 1.25));
-      const lCrownY = wy + 0.11;
-      const lOuterToeY = clamp(Math.min(gOutL, lCrownY - 0.06) - 0.14, lCrownY - 1.35, lCrownY - 0.08);
-      const leftProf = [
-        [-0.92, lOuterToeY, cMeadow],
-        [-0.45, THREE.MathUtils.lerp(lCrownY, lOuterToeY, 0.46), cMossSlope],
-        [0.0, lCrownY, crownCol],
-        [0.22, wy + 0.02, cWetMud],
-        [0.34, wy - 0.12, cWetMud],
-      ];
-      for (let k = 0; k < ringCount; k++) {
-        const [off, py, c] = leftProf[k];
-        bundAcc.pos.push(lCx + nx * off, py, lCz + nz * off);
-        bundAcc.col.push(c.r, c.g, c.b);
-      }
-    }
-    for (let i = 1; i < densePts.length; i++) {
-      const r0 = bundLeftBase + (i - 1) * ringCount;
-      const r1 = bundLeftBase + i * ringCount;
-      for (let k = 0; k < ringCount - 1; k++) {
-        bundAcc.idx.push(r0 + k, r1 + k, r0 + k + 1);
-        bundAcc.idx.push(r0 + k + 1, r1 + k, r1 + k + 1);
-      }
-    }
-
-    const bundRightBase = bundAcc.pos.length / 3;
-    for (let i = 0; i < densePts.length; i++) {
-      const [px, pz] = densePts[i];
-      const [nx, nz] = normals[i];
-      const wy = smoothWy[i];
-      const grassMix = clamp(0.45 + 0.45 * Math.sin(px * 0.23 + pz * 0.19 + seed), 0.15, 0.86);
-      const crownCol = cTmp.copy(cLoamCrown).lerp(cGrassCrown, grassMix).clone();
-      const rCx = px + nx * (hw + 0.36), rCz = pz + nz * (hw + 0.36);
-      const gOutR = groundAt(px + nx * (hw + 1.25), pz + nz * (hw + 1.25));
-      const rCrownY = wy + 0.11;
-      const rOuterToeY = clamp(Math.min(gOutR, rCrownY - 0.06) - 0.14, rCrownY - 1.35, rCrownY - 0.08);
-      const rightProf = [
-        [-0.34, wy - 0.12, cWetMud],
-        [-0.22, wy + 0.02, cWetMud],
-        [0.0, rCrownY, crownCol],
-        [0.45, THREE.MathUtils.lerp(rCrownY, rOuterToeY, 0.46), cMossSlope],
-        [0.92, rOuterToeY, cMeadow],
-      ];
-      for (let k = 0; k < ringCount; k++) {
-        const [off, py, c] = rightProf[k];
-        bundAcc.pos.push(rCx + nx * off, py, rCz + nz * off);
-        bundAcc.col.push(c.r, c.g, c.b);
-      }
-    }
-    for (let i = 1; i < densePts.length; i++) {
-      const r0 = bundRightBase + (i - 1) * ringCount;
-      const r1 = bundRightBase + i * ringCount;
-      for (let k = 0; k < ringCount - 1; k++) {
-        bundAcc.idx.push(r0 + k, r1 + k, r0 + k + 1);
-        bundAcc.idx.push(r0 + k + 1, r1 + k, r1 + k + 1);
-      }
-    }
-  };
-
-  for (const runPts of dryRuns) emitDryRun(runPts);
-}
-
 // 建造宋代《王祯农书》临江提水竹木大筒车 + 架空接水木枧槽 + 岸上接水石陂池
 function buildRiverScoopWaterwheel(root, {
-  wheelX, wheelZ, bankX, bankZ, mats, groundAt, canalMat, builders: { box, beam },
+  wheelX, wheelZ, bankX, bankZ, radius, head, route, mats, groundAt, builders: { box, beam },
 }) {
   const grp = new THREE.Group();
   grp.name = 'river-irrigation-waterwheel';
@@ -1959,23 +1651,25 @@ function buildRiverScoopWaterwheel(root, {
   const footH = Math.max(0.55, submergedFootTop - (riverBedY - 0.40));
   const footBaseY = riverBedY - 0.16;
 
-  // 2) 静态双排杉木水车架（直接入水底石桩） + 独立旋转 wheelSpinner（直径 4.1m 十二辐竹筒大水车）
-  const wheelR = 2.05;
-  const axleY = 2.02; // 轮底 y = -0.03m 真实浸入江水提水！
+  // Match the buckets to the height of the receiving trough. The bottom
+  // always clips the river by the same amount, even at high banks.
+  const wheelR = radius;
+  const axleY = wheelR - .09;
+  const spread = wheelR * .57;
   const wheelRig = new THREE.Group();
   wheelRig.position.set(wheelX, 0, wheelZ);
   wheelRig.rotation.y = yaw;
   grp.add(wheelRig);
 
   for (const lx of [-0.56, 0.56]) {
-    for (const lz of [-1.22, 1.22]) {
+    for (const lz of [-spread, spread]) {
       const foot = box(wheelRig, [0.36, footH, 0.36], [lx, submergedFootTop - footH * 0.5, lz], stoneMat);
       foot.castShadow = false;
     }
-    beam(wheelRig, [lx, footBaseY, -1.22], [lx, axleY + 0.24, 0], 0.088, timberMat, 6);
-    beam(wheelRig, [lx, footBaseY, 1.22], [lx, axleY + 0.24, 0], 0.088, timberMat, 6);
-    beam(wheelRig, [lx, 0.92, -0.78], [lx, 0.92, 0.78], 0.062, timberMat, 5);
-    beam(wheelRig, [lx, -0.26, -1.06], [lx, -0.26, 1.06], 0.058, timberMat, 5);
+    beam(wheelRig, [lx, footBaseY, -spread], [lx, axleY + 0.24, 0], 0.088, timberMat, 6);
+    beam(wheelRig, [lx, footBaseY, spread], [lx, axleY + 0.24, 0], 0.088, timberMat, 6);
+    beam(wheelRig, [lx, 0.92, -spread * .64], [lx, 0.92, spread * .64], 0.062, timberMat, 5);
+    beam(wheelRig, [lx, -0.26, -spread * .88], [lx, -0.26, spread * .88], 0.058, timberMat, 5);
   }
   beam(wheelRig, [-0.80, axleY, 0], [0.80, axleY, 0], 0.095, timberMat, 8);
 
@@ -1987,18 +1681,18 @@ function buildRiverScoopWaterwheel(root, {
   wheelRig.add(wheelSpinner);
 
   for (const rimX of [-0.34, 0.34]) {
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(wheelR, 0.055, 6, 20), timberMat);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(wheelR, 0.062, 6, 32), timberMat);
     rim.rotation.y = Math.PI * 0.5;
     rim.position.set(rimX, 0, 0);
     wheelSpinner.add(rim);
   }
-  const spokeCount = 12;
+  const spokeCount = wheelR>3.5 ? 20 : 14;
   for (let s = 0; s < spokeCount; s++) {
     const a = (s / spokeCount) * TAU;
     const cy = Math.sin(a) * wheelR;
     const cz = Math.cos(a) * wheelR;
     for (const rimX of [-0.34, 0.34]) {
-      beam(wheelSpinner, [rimX, 0, 0], [rimX, cy, cz], 0.035, timberMat, 4);
+      beam(wheelSpinner, [rimX, 0, 0], [rimX, cy, cz], 0.049, timberMat, 4);
     }
     // 受水竹叶刮板 + 斜缚提水竹筒
     const paddle = box(wheelSpinner, [0.66, 0.04, 0.32], [0, cy, cz], bambooMat);
@@ -2013,22 +1707,34 @@ function buildRiverScoopWaterwheel(root, {
     );
     tube.castShadow = false;
   }
+  batchRotor(wheelSpinner);
   (groundAt.scoopWaterwheels ??= []).push({
+    root: grp,
     spinner: wheelSpinner,
     x: wheelX,
     z: wheelZ,
-    speed: 0.66 + hash(Math.round(wheelZ), Math.round(wheelX)) * 0.28,
+    radius, head, route,
+    speed: (1.12 + hash(Math.round(wheelZ), Math.round(wheelX)) * 0.44)/wheelR,
   });
 
-  // 3) 岸上条石接水陂池（升级原生 WebGPU TSL 同心涟漪活水面与沸腾落水飞沫！）
-  const bankG = Math.max(0.45, groundAt(bankX, bankZ));
-  const basinTopY = bankG + 0.26;
-  const basin = box(grp, [2.7, basinTopY + 0.55, 2.7], [bankX, (basinTopY - 0.55) * 0.5, bankZ], stoneMat);
-  basin.rotation.y = yaw;
+  // Open trestles underneath the flume keep the riverbank visible.
+  const basinTopY = head-.03;
+  const water = createWaterwheelStreamTSLMaterial({ mode: 'ditch', speed: 1.6, flowAxis: 'v', flowSign: 1, repeatAlong: 1.5 });
+  buildFlume(root,{route},groundAt,{box,beam},mats,water);
   const scoopBasinMat = createWaterwheelStreamTSLMaterial({ mode: 'basin', speed: 2.35, repeatAlong: 2.6 });
   const scoopChuteMat = createWaterwheelStreamTSLMaterial({ mode: 'chute', speed: 2.75, flowAxis: 'v', flowSign: 1, repeatAlong: 3.4 });
   const scoopCascadeMat = createWaterwheelStreamTSLMaterial({ mode: 'cascade', speed: 3.7, repeatAlong: 3.2 });
   const scoopSplashMat = createWaterwheelFoamRingTSLMaterial({ isRiverChurn: false });
+  const outlet=route.at(-1), drop=outlet.y-outlet.g-.06;
+  const spill=new THREE.Mesh(new THREE.CylinderGeometry(.127,.15,drop,10,3,true),scoopCascadeMat);
+  spill.position.set(outlet.x,outlet.y-drop*.5,outlet.z);
+  spill.userData.noConsolidate=true;
+  grp.add(spill);
+  const foam=new THREE.Mesh(new THREE.PlaneGeometry(.72,.72),scoopSplashMat);
+  foam.position.set(outlet.x,outlet.g+.114,outlet.z);
+  foam.rotation.x=-Math.PI/2;
+  foam.userData.noConsolidate=true;
+  grp.add(foam);
   const poolPane = new THREE.Mesh(new THREE.PlaneGeometry(2.05, 2.05, 10, 10), scoopBasinMat);
   poolPane.rotation.order = 'YXZ';
   poolPane.rotation.y = yaw;
@@ -2041,7 +1747,7 @@ function buildRiverScoopWaterwheel(root, {
 
   // 4) 高架木枧引水槽（自筒车顶部接水槽斜向引流注入岸上石陂池，槽内 TSL 顺坡奔流 + 槽口飞瀑 + 涟漪！）
   const startX = wheelX + dirX * 0.72, startZ = wheelZ + dirZ * 0.72;
-  const startY = axleY + wheelR * 0.76;
+  const startY = axleY + wheelR * 0.81;
   const endX = bankX - dirX * 0.65, endZ = bankZ - dirZ * 0.65;
   const endY = basinTopY + 0.34;
   beam(grp, [startX - dirZ * 0.24, startY, startZ + dirX * 0.24], [endX - dirZ * 0.24, endY, endZ + dirX * 0.24], 0.065, timberMat, 5);
@@ -2121,6 +1827,7 @@ export function buildPaddyMosaicBelt(root, {
     }
   }
   const isPointNearBuilding = (px, pz, pad = 2.5) => {
+    if (reservedDryLand(px,pz,pad)) return true;
     const c0 = Math.floor((px - pad) / BLD_CELL), c1 = Math.floor((px + pad) / BLD_CELL);
     const r0 = Math.floor((pz - pad) / BLD_CELL), r1 = Math.floor((pz + pad) / BLD_CELL);
     for (let r = r0; r <= r1; r++) {
@@ -2344,7 +2051,10 @@ export function buildPaddyMosaicBelt(root, {
       ? { key: `${kA}|${kB}`, canonA: pA, canonB: pB, reversed: false }
       : { key: `${kB}|${kA}`, canonA: pB, canonB: pA, reversed: true };
   };
+  let lanes;
   const evalSharedCurvedEdge = (pA, pB, t) => {
+    const bank=lanes?.edge(pA,pB,t);
+    if(bank)return bank;
     const { canonA, canonB, reversed } = getEdgeKeyAndSign(pA, pB);
     const tc = reversed ? 1 - t : t;
     const dx = canonB[0] - canonA[0], dz = canonB[1] - canonA[1];
@@ -2380,8 +2090,6 @@ export function buildPaddyMosaicBelt(root, {
   };
 
   let builtPlots = 0;
-  let lastValidPlot = null;
-  let plantedFocusPlot = null;
   const seedlingPlacements = [];
   const sharedEdges = new Map();
   const builtCellFlags = Array.from({ length: rows }, () => Array(cols).fill(false));
@@ -2417,52 +2125,30 @@ export function buildPaddyMosaicBelt(root, {
     }
   };
 
-  const shiftToward = (pt, target, dist) => {
-    const dx = target[0] - pt[0], dz = target[1] - pt[1];
-    const len = Math.hypot(dx, dz) || 1;
-    const move = Math.min(dist, len * 0.28);
-    return [pt[0] + (dx / len) * move, pt[1] + (dz / len) * move];
-  };
-
-  const paddyPosArr = [], paddyColArr = [], paddyIdxArr = [];
-
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
+  // Choose the supply route while plots are still a plan. If a slope
+  // leaves the central lane dry, test the other rows before any plants,
+  // banks or water surfaces are committed to the world.
+  const earlier=groundAt.fields?.reserveExisting?.()??(()=>false);
+  function planPlots(row){
+    lanes=hasCanalNetwork?paddyLanes(grid,row,branchColIndices,seed):null;
+    const plots=[];
+    for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
       const isCorner = (r === 0 || r === rows - 1) && (c === 0 || c === cols - 1);
       if (isCorner && hash(seed + r * 31, c * 17 + 5) > 0.62) continue;
-
-      let p00 = grid[r][c], p10 = grid[r][c + 1], p11 = grid[r + 1][c + 1], p01 = grid[r + 1][c];
-      // 若本圩配有灌排水道，紧邻主灌渠（midRowIdx）与各分水支渠（branchColIndices）的田格自动退让留出真实活水沟槽！
-      if (hasCanalNetwork) {
-        if (r === midRowIdx - 1) {
-          p01 = shiftToward(p01, p00, 1.15);
-          p11 = shiftToward(p11, p10, 1.15);
-        } else if (r === midRowIdx) {
-          p00 = shiftToward(p00, p01, 1.15);
-          p10 = shiftToward(p10, p11, 1.15);
-        }
-        for (const bCol of branchColIndices) {
-          if (c === bCol - 1) {
-            p10 = shiftToward(p10, p00, 0.85);
-            p11 = shiftToward(p11, p01, 0.85);
-          } else if (c === bCol) {
-            p00 = shiftToward(p00, p10, 0.85);
-            p01 = shiftToward(p01, p11, 0.85);
-          }
-        }
-      }
-
+      const corner=(i,j)=>lanes?.corner(r+i,c+j,1-2*i,1-2*j)??grid[r+i][c+j];
+      const p00=corner(0,0),p10=corner(0,1),p11=corner(1,1),p01=corner(1,0);
       const midX = (p00[0] + p10[0] + p11[0] + p01[0]) * 0.25;
       const midZ = (p00[1] + p10[1] + p11[1] + p01[1]) * 0.25;
       if (quadOverlapsBuilding(p00, p10, p11, p01, 2.0)) continue;
       if (groundAt.collisionGuard?.pointNearRoad(midX, midZ, 3.6)) continue;
 
+      if(earlier(midX,midZ))continue;
       // 5×5 全包络地形采样，单丘水田高差严控 <= 0.68m，彻底杜绝山包刺穿水面或田埂变高墙！
       let minG = Infinity, maxG = -Infinity, roadHit = false;
       for (const su of [0, 0.25, 0.5, 0.75, 1]) {
         for (const sv of [0, 0.25, 0.5, 0.75, 1]) {
           const [sx, sz] = evalCurvedQuad(p00, p10, p11, p01, su, sv, midX, midZ, 0.04);
-          if ((su === 0 || su === 1) && (sv === 0 || sv === 1) && groundAt.collisionGuard?.pointNearRoad(sx, sz, 2.4)) {
+          if (earlier(sx,sz,.861) || reservedDryLand(sx,sz,3) || ((su === 0 || su === 1) && (sv === 0 || sv === 1) && groundAt.collisionGuard?.pointNearRoad(sx, sz, 2.4))) {
             roadHit = true;
             break;
           }
@@ -2473,129 +2159,140 @@ export function buildPaddyMosaicBelt(root, {
         if (roadHit) break;
       }
       if (roadHit || minG < 0.88 || maxG - minG > 0.68) continue;
-
-      const waterY = maxG + 0.052;
-      const inset = 0.12;
-      const plotRoll = hash(seed * 31 + r * 7, c * 13 + 3);
-      const plotTint = hash(seed * 13 + c * 19, r * 29 + 7);
-      const isMirrorWater = plotRoll < 0.16;
-      const stage = isMirrorWater
-        ? 0.12 + plotRoll * 0.4
-        : 0.42 + (plotRoll - 0.16) / 0.84 * 0.56;
-
-      // 24 段圆角曲边水田轮廓（四角二次平滑倒角，消除尖锐三角形船头折角！）
-      const edgeSegs = 6;
-      const rawRing = [];
-      for (let s = 0; s < edgeSegs; s++) rawRing.push(evalCurvedQuad(p00, p10, p11, p01, s / edgeSegs, 0, midX, midZ, inset));
-      for (let s = 0; s < edgeSegs; s++) rawRing.push(evalCurvedQuad(p00, p10, p11, p01, 1, s / edgeSegs, midX, midZ, inset));
-      for (let s = 0; s < edgeSegs; s++) rawRing.push(evalCurvedQuad(p00, p10, p11, p01, 1 - s / edgeSegs, 1, midX, midZ, inset));
-      for (let s = 0; s < edgeSegs; s++) rawRing.push(evalCurvedQuad(p00, p10, p11, p01, 0, 1 - s / edgeSegs, midX, midZ, inset));
-
-      const ringPts = rawRing.map((pt, i) => {
-        const prev = rawRing[(i - 1 + rawRing.length) % rawRing.length];
-        const next = rawRing[(i + 1) % rawRing.length];
-        const isCornerVert = (i % edgeSegs) === 0;
-        const w = isCornerVert ? 0.34 : 0.14;
-        return [
-          pt[0] * (1 - 2 * w) + (prev[0] + next[0]) * w,
-          pt[1] * (1 - 2 * w) + (prev[1] + next[1]) * w,
-        ];
-      });
-
-      // 双环网格：中心(g=1) -> 内环(g=0.82) -> 泥岸水际(g=0.0)，实现浅水映泥柔和晕染
-      const centerIdx = paddyPosArr.length / 3;
-      paddyPosArr.push(midX, waterY, midZ);
-      paddyColArr.push(stage, 1.0, plotTint);
-      const nRing = ringPts.length;
-      for (let k = 0; k < nRing; k++) {
-        const ix = THREE.MathUtils.lerp(midX, ringPts[k][0], 0.78);
-        const iz = THREE.MathUtils.lerp(midZ, ringPts[k][1], 0.78);
-        paddyPosArr.push(ix, waterY, iz);
-        paddyColArr.push(stage, 0.85, plotTint);
-      }
-      for (let k = 0; k < nRing; k++) {
-        paddyPosArr.push(ringPts[k][0], waterY, ringPts[k][1]);
-        paddyColArr.push(stage, 0.0, plotTint);
-      }
-      for (let k = 0; k < nRing; k++) {
-        const kn = (k + 1) % nRing;
-        const inCurr = centerIdx + 1 + k;
-        const inNext = centerIdx + 1 + kn;
-        const outCurr = centerIdx + 1 + nRing + k;
-        const outNext = centerIdx + 1 + nRing + kn;
-        paddyIdxArr.push(centerIdx, inNext, inCurr);
-        paddyIdxArr.push(inCurr, inNext, outNext);
-        paddyIdxArr.push(inCurr, outNext, outCurr);
-      }
-
-      groundAt.addPaddyPlot?.(p00, p10, p11, p01);
-      builtCellFlags[r][c] = true;
-
-      registerBundEdge(p00, p10, midX, midZ, waterY);
-      registerBundEdge(p10, p11, midX, midZ, waterY);
-      registerBundEdge(p11, p01, midX, midZ, waterY);
-      registerBundEdge(p01, p00, midX, midZ, waterY);
-
-      // 秧苗顺应弯曲田埂自然插植
-      const wPlot = 0.5 * (Math.hypot(p10[0] - p00[0], p10[1] - p00[1]) + Math.hypot(p11[0] - p01[0], p11[1] - p01[1]));
-      const dPlot = 0.5 * (Math.hypot(p01[0] - p00[0], p01[1] - p00[1]) + Math.hypot(p11[0] - p10[0], p11[1] - p10[1]));
-      if (isMirrorWater) {
-        for (let k = 0; k < 6; k++) {
-          const edgeU = k < 3 ? 0.12 + k * 0.09 : 0.86 - (k - 3) * 0.08;
-          const edgeV = 0.12 + hash(seed + r, k * 13 + c) * 0.22;
-          const [sx, sz] = evalCurvedQuad(p00, p10, p11, p01, edgeU, edgeV, midX, midZ, inset + 0.22);
-          seedlingPlacements.push([sx, waterY, sz, 0.95, 0.88, hash(k, r + c) * TAU, 0x5aa340, 0]);
-        }
-      } else {
-        const lush = plotRoll >= 0.58;
-        const ripening = plotRoll >= 0.86;
-        const baseHex = ripening ? 0x87a43e : lush ? 0x3f8b39 : 0x5ba642;
-        const targetStepU = lush ? 1.88 : 2.18;
-        const targetStepV = lush ? 1.68 : 1.98;
-        const colsU = clamp(Math.round(wPlot / targetStepU), 5, 16);
-        const rowsV = clamp(Math.round(dPlot / targetStepV), 4, 13);
-        const flipAxis = hash(seed + c * 5, r * 11) > 0.5;
-        const halfPlanted = !lush && hash(seed * 13 + r, c * 19) < 0.24;
-        const maxRowRatio = halfPlanted ? 0.62 : 1.0;
-
-        for (let iv = 0; iv < rowsV; iv++) {
-          if (iv / rowsV > maxRowRatio) break;
-          const vBase = 0.11 + (iv / Math.max(1, rowsV - 1)) * 0.78;
-          const rowBow = Math.sin((iv / rowsV) * Math.PI) * 0.025 * (hash(seed + iv, r) - 0.5);
-          for (let iu = 0; iu < colsU; iu++) {
-            const hCell = hash(seed * 47 + r * 19 + iu * 7, c * 23 + iv * 11);
-            if (hCell < 0.05) continue;
-            const uBase = 0.11 + (iu / Math.max(1, colsU - 1)) * 0.78;
-            const uWave = Math.sin((iu / Math.max(1, colsU - 1)) * Math.PI) * 0.018 * (hash(seed + c, r * 3) - 0.5);
-            const u = clamp((flipAxis ? vBase : uBase) + (hCell - 0.5) * 0.028, 0.09, 0.91);
-            const v = clamp((flipAxis ? uBase : vBase) + rowBow + uWave + (hash(iu * 13, iv * 17 + seed) - 0.5) * 0.028, 0.09, 0.91);
-            const [sx, sz] = evalCurvedQuad(p00, p10, p11, p01, u, v, midX, midZ, inset + 0.18);
-            const sxz = (lush ? 1.24 : 1.06) + hCell * 0.32;
-            const sy = (lush ? 1.22 : 0.96) + hash(iu + r, iv + c) * 0.36;
-            const yaw = hCell * TAU;
-            const jitterL = (hash(iu * 29 + c, iv * 31 + r) - 0.5) * 0.07;
-            seedlingPlacements.push([sx, waterY, sz, sxz, sy, yaw, baseHex, jitterL]);
-          }
-        }
-        plantedFocusPlot = { midX, midZ, waterY };
-      }
-
-      builtPlots++;
-      const bundMidPt = evalSharedCurvedEdge(p00, p10, 0.5);
-      lastValidPlot = { midX, midZ, waterY, bundMidPt };
+      plots.push({r,c,p00,p10,p11,p01,midX,midZ,waterY:maxG+.052});
+    }
+    return {row,plots,lanes,hits:plots.filter(p=>p.r===row-1||p.r===row).length};
+  }
+  let plan=planPlots(midRowIdx);
+  if(hasCanalNetwork&&plan.plots.length>=2&&!plan.hits){
+    for(const row of [midRowIdx-1,midRowIdx+1,1,rows-1]){
+      if(!plan.plots.some(p=>p.r===row-1||p.r===row))continue;
+      const alt=planPlots(row);
+      if(alt.hits>plan.hits&&alt.plots.length>=2)plan=alt;
     }
   }
+  lanes=plan.lanes;
+  const activeCanalRow=plan.row;
+  const paddyPosArr = [], paddyColArr = [], paddyIdxArr = [];
+  const work=fieldWork(plan.plots,seed,p=>hash(seed*31+p.r*7,p.c*13+3));
+  for(const plot of plan.plots){
+    const {r,c,p00,p10,p11,p01,midX,midZ,waterY}=plot;
+    const inset = .078;
+    const plotRoll = plot===work.nursery ? .286 : plot.roll;
+    const plotTint = hash(seed * 13 + c * 19, r * 29 + 7);
+    const isMirrorWater = plot === work.fallow || plotRoll < .16;
+    const stage = isMirrorWater
+      ? 0.12 + plotRoll * 0.4
+      : 0.42 + (plotRoll - 0.16) / 0.84 * 0.56;
 
-  if (builtPlots === 0 || !lastValidPlot) return 0;
+    // The water and the retaining ridge share stations. Limit corner
+    // rounding to the width buried beneath the shoulder of the bank.
+    const edgeSegs = 10;
+    const rawRing = [];
+    for (let s = 0; s < edgeSegs; s++) rawRing.push(evalCurvedQuad(p00, p10, p11, p01, s / edgeSegs, 0, midX, midZ, inset));
+    for (let s = 0; s < edgeSegs; s++) rawRing.push(evalCurvedQuad(p00, p10, p11, p01, 1, s / edgeSegs, midX, midZ, inset));
+    for (let s = 0; s < edgeSegs; s++) rawRing.push(evalCurvedQuad(p00, p10, p11, p01, 1 - s / edgeSegs, 1, midX, midZ, inset));
+    for (let s = 0; s < edgeSegs; s++) rawRing.push(evalCurvedQuad(p00, p10, p11, p01, 0, 1 - s / edgeSegs, midX, midZ, inset));
+
+    const ringPts = rawRing.map((pt, i) => {
+      const prev = rawRing[(i - 1 + rawRing.length) % rawRing.length];
+      const next = rawRing[(i + 1) % rawRing.length];
+      const isCornerVert = (i % edgeSegs) === 0;
+      const w = isCornerVert ? Math.min(.075,.135/Math.max(.001,Math.hypot(next[0]-prev[0],next[1]-prev[1]))) : .041;
+      return [
+        pt[0] * (1 - 2 * w) + (prev[0] + next[0]) * w,
+        pt[1] * (1 - 2 * w) + (prev[1] + next[1]) * w,
+      ];
+    });
+
+    // 双环网格：中心(g=1) -> 内环(g=0.82) -> 泥岸水际(g=0.0)，实现浅水映泥柔和晕染
+    const centerIdx = paddyPosArr.length / 3;
+    paddyPosArr.push(midX, waterY, midZ);
+    paddyColArr.push(stage, 1.0, plotTint);
+    const nRing = ringPts.length;
+    for (let k = 0; k < nRing; k++) {
+      const ix = THREE.MathUtils.lerp(midX, ringPts[k][0], 0.78);
+      const iz = THREE.MathUtils.lerp(midZ, ringPts[k][1], 0.78);
+      paddyPosArr.push(ix, waterY, iz);
+      paddyColArr.push(stage, 0.85, plotTint);
+    }
+    for (let k = 0; k < nRing; k++) {
+      paddyPosArr.push(ringPts[k][0], waterY, ringPts[k][1]);
+      paddyColArr.push(stage, 0.0, plotTint);
+    }
+    for (let k = 0; k < nRing; k++) {
+      const kn = (k + 1) % nRing;
+      const inCurr = centerIdx + 1 + k;
+      const inNext = centerIdx + 1 + kn;
+      const outCurr = centerIdx + 1 + nRing + k;
+      const outNext = centerIdx + 1 + nRing + kn;
+      paddyIdxArr.push(centerIdx, inNext, inCurr);
+      paddyIdxArr.push(inCurr, inNext, outNext);
+      paddyIdxArr.push(inCurr, outNext, outCurr);
+    }
+
+    groundAt.addPaddyPlot?.(p00, p10, p11, p01);
+    builtCellFlags[r][c] = true;
+
+    registerBundEdge(p00, p10, midX, midZ, waterY);
+    registerBundEdge(p10, p11, midX, midZ, waterY);
+    registerBundEdge(p11, p01, midX, midZ, waterY);
+    registerBundEdge(p01, p00, midX, midZ, waterY);
+
+    // 秧苗顺应弯曲田埂自然插植
+    const wPlot = 0.5 * (Math.hypot(p10[0] - p00[0], p10[1] - p00[1]) + Math.hypot(p11[0] - p01[0], p11[1] - p01[1]));
+    const dPlot = 0.5 * (Math.hypot(p01[0] - p00[0], p01[1] - p00[1]) + Math.hypot(p11[0] - p10[0], p11[1] - p10[1]));
+    if (isMirrorWater) {
+      for (let k = 0; k < 6; k++) {
+        const edgeU = k < 3 ? 0.12 + k * 0.09 : 0.86 - (k - 3) * 0.08;
+        const edgeV = 0.12 + hash(seed + r, k * 13 + c) * 0.22;
+        const [sx, sz] = evalCurvedQuad(p00, p10, p11, p01, edgeU, edgeV, midX, midZ, inset + 0.22);
+        seedlingPlacements.push([sx, waterY, sz, 0.95, 0.88, hash(k, r + c) * TAU, 0x5aa340, 0]);
+      }
+    } else {
+      const lush = plotRoll >= 0.58;
+      const ripening = plotRoll >= 0.86;
+      const baseHex = ripening ? 0xb5b646 : lush ? 0x70a440 : 0x8cb84e;
+      const step = lush ? .918 : 1.043;
+      const flipAxis = hash(seed + c * 5, r * 11) > 0.5;
+      const colsU = clamp(Math.round((flipAxis ? dPlot : wPlot) / step), 5, 36);
+      const rowsV = clamp(Math.round((flipAxis ? wPlot : dPlot) / step), 4, 36);
+      const rowYaw = Math.atan2(p00[1]-p10[1], p10[0]-p00[0]);
+      const halfPlanted = !lush && hash(seed * 13 + r, c * 19) < 0.24;
+      const maxRowRatio = halfPlanted ? 0.62 : 1.0;
+
+      for (let iv = 0; iv < rowsV; iv++) {
+        if (iv / rowsV > maxRowRatio) break;
+        const vBase = 0.11 + (iv / Math.max(1, rowsV - 1)) * 0.78;
+        const rowBow = Math.sin((iv / rowsV) * Math.PI) * 0.025 * (hash(seed + iv, r) - 0.5);
+        for (let iu = 0; iu < colsU; iu++) {
+          const hCell = hash(seed * 47 + r * 19 + iu * 7, c * 23 + iv * 11);
+          if (hCell < 0.05) continue;
+          const uBase = 0.11 + (iu / Math.max(1, colsU - 1)) * 0.78;
+          const uWave = Math.sin((iu / Math.max(1, colsU - 1)) * Math.PI) * 0.018 * (hash(seed + c, r * 3) - 0.5);
+          const u = clamp((flipAxis ? vBase : uBase) + (hCell - 0.5) * 0.008, 0.09, 0.91);
+          const v = clamp((flipAxis ? uBase : vBase) + rowBow + uWave + (hash(iu * 13, iv * 17 + seed) - 0.5) * 0.008, 0.09, 0.91);
+          const [sx, sz] = evalCurvedQuad(p00, p10, p11, p01, u, v, midX, midZ, inset + 0.18);
+          if(plot===work.nursery&&work.open(sx,sz))continue;
+          const sxz = (lush ? 1.04 : 0.93) + hCell * 0.13;
+          const sy = (lush ? 1.12 : 0.76) + hash(iu+r, iv+c) * 0.351;
+          const yaw = rowYaw + Math.floor(hCell*4)*Math.PI*.5 + (hCell-.5)*.478;
+          const jitterL = (hash(iu * 29 + c, iv * 31 + r) - 0.5) * 0.052;
+          seedlingPlacements.push([sx, waterY, sz, sxz, sy, yaw, baseHex, jitterL]);
+        }
+      }
+    }
+
+    builtPlots++;
+  }
+
+  if (builtPlots === 0) return 0;
 
   // 合并生成整片水田水面网格
   {
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.Float32BufferAttribute(paddyPosArr, 3));
-    geom.setAttribute('color', new THREE.Float32BufferAttribute(paddyColArr, 3));
-    geom.setIndex(paddyIdxArr);
-    geom.computeVertexNormals();
-    const pane = new THREE.Mesh(geom, paddyMaterial);
+    const geom = fieldGeometry(groundAt,paddyPosArr,paddyColArr,paddyIdxArr,true);
+    const time = timeUniform ?? mats.water?.uniforms?.time ?? null;
+    const pane = new THREE.Mesh(geom,paddyPane(geom,seedlingPlacements,paddyMaterial,time));
     pane.castShadow = false;
     pane.receiveShadow = true;
     pane.name = 'mirror-paddy-pane';
@@ -2604,23 +2301,22 @@ export function buildPaddyMosaicBelt(root, {
 
   // 生成圆润覆草泥埂与野草丛点缀
   const bundAcc = { pos: [], col: [], idx: [] };
-  const bundSegs = 6;
+  const bundSegs = 10;
+  const paths=[];
   let edgeCounter = 0;
   for (const edge of sharedEdges.values()) {
     const pts = [];
     for (let s = 0; s <= bundSegs; s++) {
       pts.push(evalSharedCurvedEdge(edge.p0, edge.p1, s / bundSegs));
     }
-    // 软化两端折角，避免尖角突刺
-    pts[0] = [pts[0][0] * 0.82 + pts[1][0] * 0.18, pts[0][1] * 0.82 + pts[1][1] * 0.18];
-    pts[bundSegs] = [pts[bundSegs][0] * 0.82 + pts[bundSegs - 1][0] * 0.18, pts[bundSegs][1] * 0.82 + pts[bundSegs - 1][1] * 0.18];
-
-    appendSculptedBundRibbon(bundAcc, pts, {
+    paths.push(pts);
+    riceRidge(bundAcc, pts, {
       hasNegPaddy: edge.hasNegPaddy,
       hasPosPaddy: edge.hasPosPaddy,
       negWaterY: edge.negWaterY,
       posWaterY: edge.posWaterY,
       crownBaseY: edge.maxTopY,
+      margin: lanes?.margin(edge.p0,edge.p1),
       crownWidth: (edge.hasNegPaddy && edge.hasPosPaddy) ? 0.25 : 0.31,
       groundAt,
       seed: seed + edgeCounter * 7,
@@ -2641,25 +2337,12 @@ export function buildPaddyMosaicBelt(root, {
   const resolvedTime = timeUniform ?? mats.water?.uniforms?.time ?? null;
   let hasBuiltCanal = false;
   let hasBuiltScoopWheel = false;
+  let channels;
   if (hasCanalNetwork && builtPlots >= 2) {
     const canalMat = getSharedCanalMaterial(resolvedTime);
     const canalAcc = { pos: [], col: [], idx: [] };
     const timberMat = mats.timber ?? mats.darkWood;
-    const stoneMat = mats.stone ?? mats.rock ?? timberMat;
-
-    // 1) 圩内中央主灌渠（若 midRowIdx 因地形局部未建田，自动择取相邻建成最多的一行贯通主沟渠！）
-    let activeCanalRow = midRowIdx;
-    let bestRowHits = -1;
-    for (const candR of [midRowIdx, Math.max(1, midRowIdx - 1), Math.min(rows - 1, midRowIdx + 1)]) {
-      let hits = 0;
-      for (let c = 0; c < cols; c++) {
-        if ((candR > 0 && builtCellFlags[candR - 1][c]) || (candR < rows && builtCellFlags[candR][c])) hits++;
-      }
-      if (hits > bestRowHits) {
-        bestRowHits = hits;
-        activeCanalRow = candR;
-      }
-    }
+    const laterals=[];
 
     const mainSegments = [];
     let activeMainSeg = [];
@@ -2671,11 +2354,11 @@ export function buildPaddyMosaicBelt(root, {
         continue;
       }
       const pa = grid[activeCanalRow][c], pb = grid[activeCanalRow][c + 1];
-      const steps = 4;
+      const steps = Math.max(4,Math.ceil(Math.hypot(pa[0]-pb[0],pa[1]-pb[1])/2.45));
       for (let s = (activeMainSeg.length === 0 ? 0 : 1); s <= steps; s++) {
         const pt = evalSharedCurvedEdge(pa, pb, s / steps);
         const pg = groundAt(pt[0], pt[1]);
-        const validPt = pg >= 0.75 && !groundAt.collisionGuard?.pointNearRoad(pt[0], pt[1], 2.2) && !isPointNearBuilding(pt[0], pt[1], 2.5);
+        const validPt = pg >= 0.75 && !earlier(pt[0],pt[1],1.736) && !groundAt.collisionGuard?.pointNearRoad(pt[0], pt[1], 2.2) && !isPointNearBuilding(pt[0], pt[1], 2.5);
         if (!validPt) {
           if (activeMainSeg.length >= 3) mainSegments.push(activeMainSeg);
           activeMainSeg = [];
@@ -2689,11 +2372,6 @@ export function buildPaddyMosaicBelt(root, {
     let mainCanalPts = [];
     for (const seg of mainSegments) {
       if (seg.length > mainCanalPts.length) mainCanalPts = seg;
-      appendFlowingDitchChannel(canalAcc, bundAcc, seg, {
-        waterWidth: 1.52,
-        groundAt,
-        seed: seed + 101,
-      });
       for (let i = 1; i < seg.length; i++) {
         const a = seg[i - 1], b = seg[i];
         const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1;
@@ -2703,22 +2381,11 @@ export function buildPaddyMosaicBelt(root, {
     }
 
     if (mainCanalPts.length >= 3) {
-      // 田间跨渠青石/杉木小平桥与木板分水闸门（涵口）
-      for (const frac of [0.32, 0.70]) {
-        const bi = clamp(Math.floor(mainCanalPts.length * frac), 1, mainCanalPts.length - 2);
-        const pPrev = mainCanalPts[bi - 1], pMid = mainCanalPts[bi], pNext = mainCanalPts[bi + 1];
-        const yaw = Math.atan2(pNext[0] - pPrev[0], pNext[1] - pPrev[1]);
-        const bg = groundAt(pMid[0], pMid[1]);
-        const slab = box(root, [2.85, 0.14, 1.22], [pMid[0], bg + 0.22, pMid[1]], frac < 0.5 ? stoneMat : timberMat);
-        slab.rotation.y = yaw;
-      }
-
-      // 2) 圩内多条横向分水支渠小水沟（与主灌渠十字/丁字交汇，并在交汇口设木板分水小闸门！）
       const canalTargets = [];
       for (const seg of mainSegments) {
         canalTargets.push(seg[0], seg[seg.length - 1], seg[Math.floor(seg.length * 0.5)]);
       }
-      branchColIndices.forEach((bColIdx, bIdx) => {
+      branchColIndices.forEach(bColIdx => {
         const branchSegments = [];
         let activeBranchSeg = [];
         for (let r = 0; r < rows; r++) {
@@ -2729,9 +2396,10 @@ export function buildPaddyMosaicBelt(root, {
             continue;
           }
           const pa = grid[r][bColIdx], pb = grid[r + 1][bColIdx];
-          for (let s = (activeBranchSeg.length === 0 ? 0 : 1); s <= 3; s++) {
-            const pt = evalSharedCurvedEdge(pa, pb, s / 3);
-            if (groundAt(pt[0], pt[1]) >= 0.75 && !groundAt.collisionGuard?.pointNearRoad(pt[0], pt[1], 2.0) && !isPointNearBuilding(pt[0], pt[1], 2.5)) {
+          const steps = Math.max(3,Math.ceil(Math.hypot(pa[0]-pb[0],pa[1]-pb[1])/2.45));
+          for (let s = (activeBranchSeg.length === 0 ? 0 : 1); s <= steps; s++) {
+            const pt = evalSharedCurvedEdge(pa, pb, s / steps);
+            if (groundAt(pt[0], pt[1]) >= 0.75 && !earlier(pt[0],pt[1],1.521) && !groundAt.collisionGuard?.pointNearRoad(pt[0], pt[1], 2.0) && !isPointNearBuilding(pt[0], pt[1], 2.5)) {
               activeBranchSeg.push(pt);
             } else {
               if (activeBranchSeg.length >= 3) branchSegments.push(activeBranchSeg);
@@ -2742,11 +2410,7 @@ export function buildPaddyMosaicBelt(root, {
         if (activeBranchSeg.length >= 3) branchSegments.push(activeBranchSeg);
         for (const branchPts of branchSegments) {
           canalTargets.push(branchPts[0], branchPts[branchPts.length - 1]);
-          appendFlowingDitchChannel(canalAcc, bundAcc, branchPts, {
-            waterWidth: 1.02,
-            groundAt,
-            seed: seed + 211 + bIdx * 37,
-          });
+          laterals.push(branchPts);
           for (let i = 1; i < branchPts.length; i++) {
             const a = branchPts[i - 1], b = branchPts[i];
             const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1;
@@ -2754,111 +2418,21 @@ export function buildPaddyMosaicBelt(root, {
             groundAt.addPaddyPlot?.([a[0] - nx, a[1] - nz], [b[0] - nx, b[1] - nz], [b[0] + nx, b[1] + nz], [a[0] + nx, a[1] + nz]);
           }
         }
-        if (branchSegments.length > 0) {
-          // 支渠分水木板小水闸
-          const jPt = grid[activeCanalRow]?.[bColIdx];
-          if (jPt && beam) {
-            const jg = groundAt(jPt[0], jPt[1]);
-            if (jg >= 0.75 && !isPointNearBuilding(jPt[0], jPt[1], 2.5)) {
-              beam(root, [jPt[0] - 0.52, jg - 0.05, jPt[1]], [jPt[0] - 0.52, jg + 0.58, jPt[1]], 0.048, timberMat, 5);
-              beam(root, [jPt[0] + 0.52, jg - 0.05, jPt[1]], [jPt[0] + 0.52, jg + 0.58, jPt[1]], 0.048, timberMat, 5);
-              beam(root, [jPt[0] - 0.58, jg + 0.52, jPt[1]], [jPt[0] + 0.58, jg + 0.52, jPt[1]], 0.045, timberMat, 5);
-              box(root, [0.96, 0.34, 0.06], [jPt[0], jg + 0.22, jPt[1]], timberMat);
-            }
-          }
-        }
       });
 
-      // 3) 水源连接：优先尝试所有临河取水点架设竹筒水车 + 引水沟渠接入最近主/支渠口；若地处内陆则必设蓄水陂塘 + 龙骨翻车！
       const headA = mainCanalPts[0];
       const headB = mainCanalPts[mainCanalPts.length - 1];
-      let builtRiverFeeder = false;
-
-      if (riverCandidates.length > 0 && beam) {
-        for (const cand of riverCandidates) {
-          let targetHead = headA;
-          let intakeSpan = Infinity;
-          for (const tgt of canalTargets) {
-            const dT = Math.hypot(cand.bankX - tgt[0], cand.bankZ - tgt[1]);
-            if (dT < intakeSpan) {
-              intakeSpan = dT;
-              targetHead = tgt;
-            }
-          }
-          if (intakeSpan > 320) continue;
-
-          const fSteps = clamp(Math.ceil(intakeSpan / 2.2), 6, 150);
-          const fvx = targetHead[0] - cand.bankX, fvz = targetHead[1] - cand.bankZ;
-          const flen = Math.hypot(fvx, fvz) || 1;
-          const fnx = -fvz / flen, fnz = fvx / flen;
-          const baseBow = (hash(seed, 73) - 0.5) * Math.min(9.5, flen * 0.12);
-
-          let feederPts = [];
-          let feederOk = false;
-          for (const bowTry of [baseBow, 0, -baseBow * 0.6]) {
-            const ptsTry = [];
-            let ok = true;
-            let prevG = groundAt(cand.bankX, cand.bankZ);
-            for (let i = 0; i <= fSteps; i++) {
-              const t = i / fSteps;
-              const sway = Math.sin(t * Math.PI) * bowTry;
-              const fx = THREE.MathUtils.lerp(cand.bankX, targetHead[0], t) + fnx * sway;
-              const fz = THREE.MathUtils.lerp(cand.bankZ, targetHead[1], t) + fnz * sway;
-              const fg = groundAt(fx, fz);
-              if (fg < 0.28 || fg > 16.0 || Math.abs(fg - prevG) > 1.25) { ok = false; break; }
-              if (isPointNearBuilding(fx, fz, 4.5)) { ok = false; break; }
-              prevG = fg;
-              ptsTry.push([fx, fz]);
-            }
-            if (ok && ptsTry.length >= 3) {
-              feederPts = ptsTry;
-              feederOk = true;
-              break;
-            }
-          }
-
-          if (feederOk && feederPts.length >= 3) {
-            buildRiverScoopWaterwheel(root, {
-              wheelX: cand.wheelX,
-              wheelZ: cand.wheelZ,
-              bankX: cand.bankX,
-              bankZ: cand.bankZ,
-              mats,
-              groundAt,
-              canalMat,
-              builders: { box, beam },
-            });
-            groundAt.addPavedZone?.(cand.bankX - 2.6, cand.bankX + 2.6, cand.bankZ - 2.6, cand.bankZ + 2.6);
-            appendFlowingDitchChannel(canalAcc, bundAcc, feederPts, {
-              waterWidth: 1.38,
-              groundAt,
-              seed: seed + 307,
-            });
-            // 注册引水干渠与接水石陂池禁草带，彻底杜绝野花荒草长入引水活水沟与接水槽中！
-            for (let i = 1; i < feederPts.length; i++) {
-              const a = feederPts[i - 1], b = feederPts[i];
-              const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1;
-              const nx = (-dz / l) * 1.65, nz = (dx / l) * 1.65;
-              groundAt.addPaddyPlot?.([a[0] - nx, a[1] - nz], [b[0] - nx, b[1] - nz], [b[0] + nx, b[1] + nz], [a[0] + nx, a[1] + nz]);
-            }
-            for (let i = 1; i < feederPts.length - 1; i++) {
-              const fp = feederPts[i];
-              if (groundAt.collisionGuard?.pointNearRoad(fp[0], fp[1], 2.4)) {
-                const cYaw = Math.atan2(feederPts[i + 1][0] - feederPts[i - 1][0], feederPts[i + 1][1] - feederPts[i - 1][1]);
-                const culv = box(root, [2.8, 0.18, 3.2], [fp[0], groundAt(fp[0], fp[1]) + 0.14, fp[1]], stoneMat);
-                culv.rotation.y = cYaw;
-                i += 2;
-              }
-            }
-            builtRiverFeeder = true;
-            hasBuiltScoopWheel = true;
-            break;
-          }
+      const lift = beam && planLift(riverCandidates,canalTargets,groundAt,isPointNearBuilding);
+      if (lift) {
+        buildRiverScoopWaterwheel(root,{...lift,mats,groundAt,builders:{box,beam}});
+        groundAt.addPavedZone?.(lift.bankX-1.35,lift.bankX+1.35,lift.bankZ-1.35,lift.bankZ+1.35);
+        // Keep the supports free, but allow grass under the clear span.
+        for (const {x,z} of lift.route) {
+          groundAt.addPaddyPlot?.([x-.63,z-.63],[x+.63,z-.63],[x+.63,z+.63],[x-.63,z+.63]);
         }
-      }
-
-      if (!builtRiverFeeder && beam) {
-        // 内陆大田或沿岸房舍阻隔带：渠首必设蓄水陂塘 + 宋代龙骨翻车提水入沟！
+        hasBuiltScoopWheel = true;
+      } else if (beam) {
+        // Where a crest blocks gravity flow, store water beside the fields.
         const gA = groundAt(headA[0], headA[1]), gB = groundAt(headB[0], headB[1]);
         const pondBase = gA >= gB ? headA : headB;
         const nextPt = gA >= gB ? mainCanalPts[1] : mainCanalPts[mainCanalPts.length - 2];
@@ -2867,7 +2441,7 @@ export function buildPaddyMosaicBelt(root, {
         const pondX = pondBase[0] + (pdx / plen) * 4.6;
         const pondZ = pondBase[1] + (pdz / plen) * 4.6;
         const pondG = groundAt(pondX, pondZ);
-        if (pondG > 0.85 && !isPointNearBuilding(pondX, pondZ, 5.5)) {
+        if (pondG > 0.85 && !earlier(pondX,pondZ,5.4) && !isPointNearBuilding(pondX, pondZ, 5.5)) {
           const pondR = 4.5;
           const pondPts = [];
           for (let k = 0; k <= 14; k++) {
@@ -2875,7 +2449,7 @@ export function buildPaddyMosaicBelt(root, {
             const rMod = pondR * (0.9 + 0.14 * Math.sin(a * 3 + seed));
             pondPts.push([pondX + Math.cos(a) * rMod, pondZ + Math.sin(a) * rMod]);
           }
-          appendSculptedBundRibbon(bundAcc, pondPts, {
+          riceRidge(bundAcc, pondPts, {
             hasNegPaddy: false,
             hasPosPaddy: true,
             posWaterY: pondG + 0.08,
@@ -2899,14 +2473,11 @@ export function buildPaddyMosaicBelt(root, {
         }
       }
     }
+    channels=irrigation(groundAt,canalAcc,bundAcc,mainSegments,laterals,seed);
 
     if (canalAcc.idx.length > 0) {
       hasBuiltCanal = true;
-      const cGeo = new THREE.BufferGeometry();
-      cGeo.setAttribute('position', new THREE.Float32BufferAttribute(canalAcc.pos, 3));
-      cGeo.setAttribute('color', new THREE.Float32BufferAttribute(canalAcc.col, 3));
-      cGeo.setIndex(canalAcc.idx);
-      cGeo.computeVertexNormals();
+      const cGeo = fieldGeometry(groundAt,canalAcc.pos,canalAcc.col,canalAcc.idx,true);
       const cMesh = new THREE.Mesh(cGeo, canalMat);
       cMesh.name = 'paddy-irrigation-canal';
       cMesh.receiveShadow = true;
@@ -2915,17 +2486,15 @@ export function buildPaddyMosaicBelt(root, {
   }
 
   if (bundAcc.idx.length > 0) {
-    const bGeo = new THREE.BufferGeometry();
-    bGeo.setAttribute('position', new THREE.Float32BufferAttribute(bundAcc.pos, 3));
-    bGeo.setAttribute('color', new THREE.Float32BufferAttribute(bundAcc.col, 3));
-    bGeo.setIndex(bundAcc.idx);
-    bGeo.computeVertexNormals();
-    const bMesh = new THREE.Mesh(bGeo, getOrganicBundMaterial());
+    const bGeo = fieldGeometry(groundAt,bundAcc.pos,bundAcc.col,bundAcc.idx);
+    const bMesh = new THREE.Mesh(bGeo,cultivatedSoil());
     bMesh.name = 'paddy-organic-bunds';
     bMesh.receiveShadow = true;
     root.add(bMesh);
   }
 
+  if(channels)fieldCrossings(root,groundAt,channels,isPointNearBuilding,paths);
+  (groundAt.fieldBanks??=[]).push(...paths);
   (groundAt.paddyBeltStats ??= []).push({
     cx,
     cz,
@@ -2940,7 +2509,7 @@ export function buildPaddyMosaicBelt(root, {
   // 田头茅檐守田草寮 + 农家双谷草垛 + 潇湘修竹点缀
   const [hutX, hutZ] = toWorld(-rx - 4.2, spineBow - rz * 0.35);
   const hutG = groundAt(hutX, hutZ);
-  if (hutG > 1.05 && Math.abs(hutG - lastValidPlot.waterY) < 1.5 && !isPointNearBuilding(hutX, hutZ, 5.0)) {
+  if (hutG > 1.05 && Math.abs(hutG - work.fallow.waterY) < 1.5 && !isPointNearBuilding(hutX, hutZ, 5.0)) {
     const hut = new THREE.Group();
     hut.position.set(hutX, hutG, hutZ);
     hut.rotation.y = resolvedAngle + (hash(seed, 61) - 0.5) * 0.3;
@@ -2955,24 +2524,9 @@ export function buildPaddyMosaicBelt(root, {
     addSongBambooClump(root, hutX - ca * 3.4, hutZ - sa * 3.4, seed * 19 + 3, mats, groundAt, 0.75);
   }
 
-  // 春耕水牛、巡埂农夫与水田插秧农人
-  const ox = buildSongWaterBuffalo({ scale: 0.98, grazing: seed % 2 === 0 });
-  ox.group.position.set(lastValidPlot.midX, lastValidPlot.waterY - 0.03, lastValidPlot.midZ);
-  ox.group.rotation.y = hash(seed, 41) * TAU;
-  root.add(ox.group);
-
-  const [bundMidX, bundMidZ] = lastValidPlot.bundMidPt;
-  const farmer = buildSongFigure({ role: 'traveler', hat: true, cape: true, scale: 1.04, seed: seed + 17 });
-  farmer.position.set(bundMidX, lastValidPlot.waterY + 0.11, bundMidZ);
-  farmer.rotation.y = resolvedAngle + Math.PI * 0.5;
-  root.add(farmer);
-
-  if (plantedFocusPlot) {
-    const planter = buildSongFigure({ role: 'fisherman', hat: true, strawCape: false, rod: false, scale: 1.02, seed: seed + 29 });
-    planter.position.set(plantedFocusPlot.midX + 1.8, plantedFocusPlot.waterY - 0.06, plantedFocusPlot.midZ - 1.2);
-    planter.rotation.y = resolvedAngle + 0.6;
-    root.add(planter);
-  }
+  // Hand the exact surveyed banks to village life after the wheel and
+  // bridges are in the ground. The same animals participate in collisions.
+  (groundAt.riceWork??=[]).push({...work.site,banks:paths});
 
   return builtPlots;
 }
@@ -2980,7 +2534,11 @@ export function buildPaddyMosaicBelt(root, {
 // ============================================================================
 // 5. 广袤大平原与山北河谷高密度聚落（茅瓦相间、街巷纵横、草垛竹篱）、乡道、跨河石桥与舟楫生态布局
 // ============================================================================
-export function populatePlainsAndBacksideValleys({
+export function populatePlainsAndBacksideValleys(options) {
+  return finishBuild(basinSteps(options));
+}
+
+export function* basinSteps({
   root, plains, mats, boatMaterials, paddyMaterial, bundMat,
   groundAt, colliders, buildings, roads, boats, distantBridges, landmarkSites,
   detailScale = 1,
@@ -3062,9 +2620,12 @@ export function populatePlainsAndBacksideValleys({
   const MANOR_TENANT_SEQ = [1, 2, 5, 6, 7, 8];
 
   // 自适应干平地探寻器：确保在不规则海岸线、内湖与斜贯河道旁，聚落与水田 100% 落在平实开阔原野上
-  const resolvePlainSpot = (spec, tx, tz, checkR = 38, minY = 1.32, maxSlope = 0.82, avoidPts = []) => {
-    for (let ring = 0; ring <= 360; ring += 28) {
-      const steps = ring === 0 ? 1 : 16;
+  const resolvePlainSpot = (spec, tx, tz, checkR = 38, minY = 1.32, maxSlope = 0.82, avoidPts = [], refine=false) => {
+    // The coarse rings can miss a long level shelf between two gullies.
+    // Retry nearby with roughly 9 m spacing. A house still has to pass its
+    // own foundation, water, road and eave checks on the final ground mesh.
+    for (let ring = 0; ring <= 360; ring += refine?9:28) {
+      const steps = ring === 0 ? 1 : refine?Math.ceil(ring*TAU/9):16;
       for (let s = 0; s < steps; s++) {
         const ang = (s / steps) * TAU + ring * 0.03;
         const cx = tx + Math.cos(ang) * ring;
@@ -3077,6 +2638,8 @@ export function populatePlainsAndBacksideValleys({
         if (Math.hypot(cx - (-620), cz - 1210) < 175) continue;
         if (Math.hypot(cx - 3640, cz - 1090) < 285) continue;
         if (avoidPts.some(p => Math.hypot(p[0] - cx, p[1] - cz) < 86)) continue;
+        if(refine && (groundAt.isNearWaterfall?.(cx,cz,checkR) ||
+          groundAt.collisionGuard?.pointInObstacle(cx,cz,checkR*.78,'buildingOnly')))continue;
         const c = groundAt(cx, cz);
         if (c < minY || c > 9.5) continue;
         let lo = c, hi = c, ok = true;
@@ -3090,10 +2653,12 @@ export function populatePlainsAndBacksideValleys({
         if (ok && hi - lo <= maxSlope) return [cx, cz];
       }
     }
+    if (!refine) return resolvePlainSpot(spec,tx,tz,checkR,minY,maxSlope,avoidPts,true);
     return null;
   };
 
-  plains.forEach((spec, pIdx) => {
+  for (const [pIdx,spec] of plains.entries()) {
+    if (pIdx) yield [pIdx/plains.length,'正在铺设村道、稻田与埠头　'+(pIdx+1)+' / '+plains.length];
     const builtVillageCenters = [];
     const builtPaddies = [];
     const { channels, lakes } = compilePlainWater(spec);
@@ -3130,7 +2695,10 @@ export function populatePlainsAndBacksideValleys({
           const hSize = 0.84 + hash(seedBase, i * 7) * 0.16;
           const hAngle = (oz < 0 ? 0 : Math.PI) + (hash(seedBase, i * 11) - 0.5) * 0.14;
           try {
-            const rec = house(root, hx, hz, hSize, mats, colliders, groundAt, hAngle, 0.5, MANOR_INNER_SEQ[i % MANOR_INNER_SEQ.length]);
+            // These halls share the manor court. Keep the two rows inside
+            // the outer wall and their doors facing the common lane.
+            const rec = house(root,hx,hz,hSize,mats,colliders,groundAt,hAngle,.5,
+              MANOR_INNER_SEQ[i % MANOR_INNER_SEQ.length],{fixedSite:true,skipCourtyard:true});
             buildings.push(rec);
             localBuilt.push([hx, hz]);
             innerManorBuilt.push([hx, hz]);
@@ -3144,9 +2712,10 @@ export function populatePlainsAndBacksideValleys({
           const hx = vx + ox + (hash(seedBase + 19, tIdx * 3) - 0.5) * 1.8;
           const hz = vz + oz + (hash(seedBase + 23, tIdx * 5) - 0.5) * 1.8;
           const hSize = 0.80 + hash(seedBase + 29, tIdx * 7) * 0.22;
-          const hAngle = (hash(seedBase + 31, tIdx * 11) - 0.5) * 0.42;
+          const hAngle = Math.atan2(ox,oz) + (hash(seedBase + 31, tIdx * 11) - 0.5) * 0.32;
           try {
-            const rec = house(root, hx, hz, hSize, mats, colliders, groundAt, hAngle, 0.5, MANOR_TENANT_SEQ[tIdx % MANOR_TENANT_SEQ.length]);
+            const rec = house(root,hx,hz,hSize,mats,colliders,groundAt,hAngle,.5,
+              MANOR_TENANT_SEQ[tIdx % MANOR_TENANT_SEQ.length],{fixedSite:true});
             buildings.push(rec);
             localBuilt.push([hx, hz]);
           } catch {}
@@ -3201,7 +2770,7 @@ export function populatePlainsAndBacksideValleys({
 
         const [pavX, pavZ] = rotLocal(35, 6.2);
         if (vIdx % 2 === 0 && groundAt(pavX, pavZ) > 1.1) {
-          pavilion(root, pavX, pavZ, 1.08, mats, colliders, groundAt);
+          placeVillagePavilion(pavilion,root,pavX,pavZ,1.08,mats,colliders,groundAt);
         }
         const [bamA, bamAZ] = rotLocal(-32, -18), [bamB, bamBZ] = rotLocal(32, 18);
         addSongBambooClump(root, bamA, bamAZ, seedBase + 71, mats, groundAt, detailScale);
@@ -3243,7 +2812,9 @@ export function populatePlainsAndBacksideValleys({
               const mx = (x0 + x1) * 0.5, mz = (z0 + z1) * 0.5;
               const gy = groundAt(mx, mz);
               const yaw = Math.atan2(-(z1 - z0), x1 - x0);
+              if (groundAt.collisionGuard?.obbOverlapsObstacle(mx,mz,len*.5,.145,yaw,.18,'all'))continue;
               const wBody = box(root, [len, 1.62, 0.26], [mx, gy + 0.70, mz], mats.wall);
+              wBody.userData.physicalWall={w:len,h:1.73,d:.28,baseY:gy-.11};
               wBody.rotation.y = yaw;
               const wCap = box(root, [len + 0.16, 0.12, 0.38], [mx, gy + 1.55, mz], mats.roof);
               wCap.rotation.y = yaw;
@@ -3320,7 +2891,7 @@ export function populatePlainsAndBacksideValleys({
     // 2) 「村田相依 · 百亩连片水田圩」：水田环拱村落外围（78~165m）铺展成 260m~340m 级连绵大圩田，外缘随水就山、内腹阡陌井然！
     const findVillageAdjacentFieldSpot = (vx, vz, prx, prz, prefAngle) => {
       const checkR = Math.min(54, Math.min(prx, prz) * 0.48);
-      for (const dist of [104, 126, 86, 148, 72]) {
+      for (const dist of [136, 112, 159, 96, 173, 83]) {
         for (let step = 0; step < 16; step++) {
           const dir = step % 2 === 0 ? 1 : -1;
           const ang = prefAngle + dir * Math.ceil(step / 2) * (Math.PI / 8);
@@ -3337,7 +2908,8 @@ export function populatePlainsAndBacksideValleys({
           ].some(([ex, ez]) => Math.hypot(cx - ex, cz - ez) < 92)) continue;
           // 与所有聚落中心保持 >= 54m 避免压住村舍
           if (builtVillageCenters.some(v => Math.hypot(v[0] - cx, v[1] - cz) < 54)) continue;
-          if (builtPaddies.some(p => Math.hypot(p[0] - cx, p[1] - cz) < 88)) continue;
+          if (builtPaddies.some(p => Math.hypot(p[0]-cx,p[1]-cz)<Math.min(154,.806*(prz+p[3])))) continue;
+          if (groundAt.isInPaddy?.(cx,cz,8.5)) continue;
           const c = groundAt(cx, cz);
           if (c < 1.04 || c > 13.5) continue;
           let lo = c, hi = c, dryOk = true;
@@ -3580,7 +3152,7 @@ export function populatePlainsAndBacksideValleys({
         }
       }
     });
-  });
+  }
 
   // 5) 「山北沧浪长河」（北山主脉与山阴河谷之间的自然开阔北江水道）布置远帆与泊舟
   [[-5400, -1180], [-3900, -1190], [-2100, -1190], [-200, -1160], [950, -1160], [2650, -1180], [4100, -1190], [7850, -1100]].forEach(([nx, nz], bIdx) => {

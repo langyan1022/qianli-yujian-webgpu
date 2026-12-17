@@ -1,5 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { hillsideGoat } from './world/farm-animals.js';
+import { riverKoi } from './world/river-koi.js';
 import {
   bakeProceduralHumanWalkMorphs,
   createSongCrowdPBRTextures,
@@ -227,7 +229,7 @@ function taperedTube(points, radii, radialSegments = 10, tubularSegments = 18, c
     for (let j = 0; j < radialSegments; j++) {
       const a = i * stride + j;
       const b = a + stride;
-      indices.push(a, b, a + 1, a + 1, b, b + 1);
+      indices.push(a, a + 1, b, a + 1, b + 1, b);
     }
   }
   const geometry = new THREE.BufferGeometry();
@@ -2083,43 +2085,43 @@ export function createMenagerieGeometries() {
     taperedTube([[0.078, 0.32, -0.20], [0.078, 0.02, -0.21]], [0.038, 0.022], 6, 5, 0xc99a52),
   ]);
 
-  // 2. 农家灵猫（端坐/卧阶橘白猫，尖耳翘尾）
-  const cat = joinParts([
-    spherePart([0.095, 0.115, 0.135], [0, 0.13, -0.02], 0xe6ddd0, 10, [-0.35, 0, 0]),
-    spherePart([0.078, 0.085, 0.082], [0, 0.23, 0.06], 0xd99b4e, 9),
-    spherePart([0.072, 0.068, 0.074], [0, 0.31, 0.09], 0xe8dfd2, 10),
-    spherePart([0.042, 0.032, 0.038], [0.025, 0.34, 0.08], 0xd99b4e, 7),
-    spherePart([0.022, 0.042, 0.018], [-0.045, 0.37, 0.08], 0xd99b4e, 6, [0.1, 0, 0.25]),
-    spherePart([0.022, 0.042, 0.018], [0.045, 0.37, 0.08], 0x3b352f, 6, [0.1, 0, -0.25]),
-    taperedTube([[0, 0.07, -0.14], [0.06, 0.14, -0.22], [0.08, 0.26, -0.20]], [0.022, 0.018, 0.012], 6, 9, 0xd99b4e),
-    spherePart([0.028, 0.055, 0.028], [-0.042, 0.055, 0.09], 0xf2ece2, 6),
-    spherePart([0.028, 0.055, 0.028], [0.042, 0.055, 0.09], 0xf2ece2, 6),
-  ]);
+  // 行走中的狸花猫。腿在髋部与肩部以下独立弯曲，四只脚掌贴地。
+  const tabby=(x,y,z)=>Math.max(.36,.78+(y-.22)*1.9+.11*Math.sin(z*112+y*28+x*19));
+  const catParts=[
+    loftSpine([
+      {z:-.19,y:.213,rx:.046,ry:.055},{z:-.143,y:.214,rx:.079,ry:.084},
+      {z:-.066,y:.216,rx:.074,ry:.075},{z:.038,y:.201,rx:.068,ry:.084},
+      {z:.116,y:.215,rx:.076,ry:.093},{z:.168,y:.245,rx:.058,ry:.068},
+    ],14,0xc88749,tabby),
+    spherePart([.057,.098,.081],[0,.246,.125],0xe8d6bb,10,[.44,0,0]),
+    spherePart([.077,.068,.074],[0,.31,.17],0xc38246,13,null,tabby),
+    spherePart([.044,.036,.046],[0,.288,.209],0xf1e6d8,10),
+    spherePart([.012,.008,.008],[0,.302,.255],0x874b44,7),
+    taperedTube([[0,.229,-.17],[.01,.223,-.246],[.04,.288,-.317],[.072,.422,-.33],[.055,.472,-.296]],
+      [.023,.021,.018,.016,.01],8,22,0xa66a3b,(x,y,z)=>.7+.28*Math.sin(112*(y-z*.58))),
+    spherePart([.013,.016,.015],[.055,.472,-.296],0x64432e,7),
+  ];
+  for(const s of [-1,1]){
+    catParts.push(
+      taperedTube([[s*.05,.331,.153],[s*.049,.37,.162],[s*.059,.406,.16]],[.037,.024,.002],6,5,0xaf713c,null,.56),
+      taperedTube([[s*.048,.348,.182],[s*.049,.369,.183],[s*.058,.399,.166]],[.017,.012,.002],5,4,0xda967b,null,.42),
+      spherePart([.014,.012,.008],[s*.035,.319,.235],0xbace7a,8,[0,s*.43,s*.16]),
+      spherePart([.005,.010,.004],[s*.037,.32,.241],0x181713,7),
+      spherePart([.0028,.0028,.0028],[s*.035,.324,.245],0xfff5df,5),
+      spherePart([.026,.018,.021],[s*.018,.289,.239],0xefdec6,8),
+      taperedTube([[s*.049,.236,.116],[s*.052,.149,.092],[s*.053,.072,.127],[s*.055,.025,.131]],
+        [.035,.025,.015,.018],8,8,0xcc884d,tabby),
+      taperedTube([[s*.055,.222,-.133],[s*.061,.144,-.104],[s*.065,.094,-.169],[s*.064,.026,-.14]],
+        [.049,.038,.018,.015],8,9,0xc07c46,tabby),
+      spherePart([.025,.019,.035],[s*.055,.019,.145],0xeedcc3,8),
+      spherePart([.023,.018,.034],[s*.064,.018,-.124],0xf1e8d8,8),
+    );
+    for(let j=0;j<3;j++)catParts.push(taperedTube([[s*.029,.289,.248],[s*.062,.288,.25],[s*.102,.275+.012*j,.236+j*.007]],[.0014,.001,.0004],4,4,0xe9dfc8));
+  }
+  const cat=joinParts(catParts);
 
   // 3. 草坡白山羊（弯角、白髯、素白绒毛）
-  const goat = joinParts([
-    loftSpine(
-      [
-        { y: 0.48, z: -0.27, rx: 0.11, ry: 0.12 },
-        { y: 0.50, z: -0.02, rx: 0.155, ry: 0.172 },
-        { y: 0.51, z: 0.21, rx: 0.14, ry: 0.158 },
-      ],
-      12,
-      0xf0ece0,
-      (x, y) => 0.86 + (y - 0.32) * 0.42,
-    ),
-    taperedTube([[0, 0.52, 0.20], [0, 0.68, 0.32]], [0.088, 0.065], 8, 7, 0xf2eee2),
-    spherePart([0.075, 0.078, 0.125], [0, 0.71, 0.38], 0xf4f0e5, 9, [0.35, 0, 0]),
-    // 山羊白胡须 + 后弯双角
-    taperedTube([[0, 0.65, 0.43], [0, 0.55, 0.44]], [0.020, 0.004], 5, 5, 0xe8e2d2),
-    taperedTube([[-0.032, 0.77, 0.34], [-0.068, 0.88, 0.26], [-0.082, 0.85, 0.17]], [0.020, 0.013, 0.005], 6, 7, 0x8e836c),
-    taperedTube([[0.032, 0.77, 0.34], [0.068, 0.88, 0.26], [0.082, 0.85, 0.17]], [0.020, 0.013, 0.005], 6, 7, 0x8e836c),
-    spherePart([0.026, 0.055, 0.026], [0, 0.54, -0.31], 0xf4f0e5, 6, [-0.5, 0, 0]),
-    taperedTube([[-0.085, 0.44, 0.18], [-0.085, 0.02, 0.19]], [0.034, 0.020], 6, 5, 0xeae5d6),
-    taperedTube([[0.085, 0.44, 0.18], [0.085, 0.02, 0.19]], [0.034, 0.020], 6, 5, 0xeae5d6),
-    taperedTube([[-0.088, 0.44, -0.20], [-0.088, 0.02, -0.21]], [0.036, 0.020], 6, 5, 0xeae5d6),
-    taperedTube([[0.088, 0.44, -0.20], [0.088, 0.02, -0.21]], [0.036, 0.020], 6, 5, 0xeae5d6),
-  ]);
+  const goat = hillsideGoat({ spherePart, loftSpine, taperedTube, joinParts });
 
   // 4. 水田涉水白鹭（「漠漠水田飞白鹭」：修长双涉足 + 雪白流线羽身 + S 曲长颈 + 金黄尖喙）
   const egret = joinParts([
@@ -2203,22 +2205,7 @@ export function createMenagerieGeometries() {
   ]);
 
   // 7. 荷间游鱼锦鲤（流线纺锤鱼身 + 舒展胸鳍 + 飘逸分叉尾鳍，支持顶点着色器 S 形摆尾游动！）
-  const koi = joinParts([
-    taperedTube(
-      [[0, 0, 0.24], [0, 0, 0.10], [0, 0, -0.08], [0, 0, -0.24]],
-      [0.018, 0.062, 0.046, 0.014],
-      8,
-      10,
-      0xe66438,
-      (x, y, z) => (Math.sin(z * 19) > 0.25 ? 1.25 : 0.92),
-      0.72,
-    ),
-    spherePart([0.075, 0.008, 0.045], [-0.055, -0.01, 0.06], 0xf4ece0, 6, [0, 0.4, -0.2]),
-    spherePart([0.075, 0.008, 0.045], [0.055, -0.01, 0.06], 0xf4ece0, 6, [0, -0.4, 0.2]),
-    spherePart([0.010, 0.055, 0.085], [0, 0.042, -0.02], 0xd94e28, 6),
-    spherePart([0.012, 0.065, 0.095], [0, 0.015, -0.30], 0xf6efe4, 7, [0.25, 0, 0]),
-    spherePart([0.012, 0.055, 0.085], [0, -0.025, -0.29], 0xe8683a, 7, [-0.25, 0, 0]),
-  ]);
+  const koi=riverKoi();
 
   // 8. 翩跹彩蝶（沿 X 轴对称展开前后双翅，顶点着色器按 |x| 拍翅飞舞）
   const butterfly = joinParts([
@@ -2484,6 +2471,13 @@ export function createWildernessAndLivestockGeometries() {
 
   // 19. 农家锦羽公鸡/芦花鸡（朱红高冠、金颈羽、拱起墨绿翘尾）
   const chicken = joinParts([
+    ...[-1,1].flatMap(s=>[
+      spherePart([.035,.067,.112],[s*.065,.20,-.028],0x85441e,9,[-.33,0,0],(x,y,z)=>.84+.2*Math.sin(z*186+y*148)),
+      spherePart([.005,.006,.006],[s*.030,.341,.13],0x17140f,6),
+      ...[-1,0,1].map(i=>taperedTube([[s*.028,.012,.003],[s*.028+i*.029,.005,.053]],[.006,.002],4,4,0xc78631)),
+      ...[0,1,2].map(i=>taperedTube([[s*.027,.213,-.084],[s*.036,.353-i*.022,-.165],[s*.045,.306-i*.037,-.274+i*.009]],
+        [.021,.028,.003],5,7,i===2?0x985126:0x243936,null,.33))
+    ]),
     taperedTube([[-0.028, 0.14, 0], [-0.028, 0.01, 0.01]], [0.009, 0.007], 5, 4, 0xd4a43c),
     taperedTube([[0.028, 0.14, 0], [0.028, 0.01, -0.01]], [0.009, 0.007], 5, 4, 0xd4a43c),
     spherePart([0.085, 0.088, 0.125], [0, 0.19, 0], 0xb85c28, 10, [-0.15, 0, 0]),
@@ -2497,6 +2491,11 @@ export function createWildernessAndLivestockGeometries() {
 
   // 20. 曲项向天白鹅（「白毛浮绿水，红掌拨清波」：雪白丰腴鹅身、S曲修颈、橙红额瘤与红掌）
   const goose = joinParts([
+    ...[-1,1].flatMap(s=>[
+      spherePart([.05,.089,.178],[s*.088,.235,-.064],0xe9e7dd,11,[-.16,0,0],(x,y,z)=>.83+.08*Math.sin(z*145+y*114)),
+      spherePart([.006,.007,.008],[s*.034,.549,.182],0x181816,6),
+      spherePart([.035,.011,.054],[s*.042,.012,.032],0xe87832,7)
+    ]),
     taperedTube([[-0.042, 0.16, 0], [-0.042, 0.01, 0.02]], [0.013, 0.016], 5, 4, 0xd9582a),
     taperedTube([[0.042, 0.16, 0], [0.042, 0.01, -0.01]], [0.013, 0.016], 5, 4, 0xd9582a),
     spherePart([0.125, 0.112, 0.21], [0, 0.21, -0.02], 0xf7f5ee, 11, [-0.14, 0, 0]),
@@ -3178,12 +3177,19 @@ export function createUrbanDynamicAssetGeometries({ compact = false } = {}) {
   // 3. 迎风招展宋式高竿旌旗与酒肆招幌（旗杆在 x=0，细分旗面在 x∈[0.05, 1.48], y∈[2.85, 4.45]，顶点着色器按 x 距离波动）
   const poleParts = [
     taperedTube([[0, 0, 0], [0, 2.4, 0], [0, 4.68, 0]], [0.052, 0.044, 0.032], 8, 8, 0x5c3c24),
-    boxPart([0.36, 0.16, 0.36], [0, 0.08, 0], 0x76807d),
+    boxPart([.394,.114,.394],[0,.057,0],0x73746d),
+    boxPart([.284,.155,.284],[0,.19,0],0xadab99),
+    ensureAttributes(new THREE.CylinderGeometry(.084,.111,.181,8).translate(0,.3345,0),0x594338),
+    ...[.393,2.815,4.471,4.57].map(y=>ensureAttributes(new THREE.CylinderGeometry(.059,.059,.056,8).translate(0,y,0),0xb17e3e)),
     taperedTube([[-0.08, 4.46, 0], [1.46, 4.46, 0]], [0.024, 0.018], 6, 6, 0x6b472b),
     spherePart([0.065, 0.11, 0.065], [0, 4.76, 0], 0xd4a43c, 8),
     spherePart([0.048, 0.065, 0.048], [0, 4.86, 0], 0xc43224, 7),
   ];
-  const clothPlane = new THREE.PlaneGeometry(1.40, 1.58, 12, 7);
+  for(let i=0;i<8;i++){
+    const x=.08+i*.19;
+    poleParts.push(boxPart([.032,.098,.044],[x,4.446,.008],0xc6a473));
+  }
+  const clothPlane = new THREE.PlaneGeometry(1.40, 1.58, 26, 15);
   clothPlane.translate(0.75, 3.64, 0);
   // 燕尾分叉旗尾裁切塑形（让旗面呈现经典宋军/酒楼燕尾幡轮廓）
   const cPos = clothPlane.attributes.position;
@@ -3192,7 +3198,7 @@ export function createUrbanDynamicAssetGeometries({ compact = false } = {}) {
     const py = cPos.getY(i);
     const u = THREE.MathUtils.clamp((px - 0.05) / 1.40, 0, 1);
     const vCenter = Math.abs(py - 3.64) / 0.79; // 0 在中轴，1 在上下缘
-    const swallowNotch = u > 0.72 ? ((u - 0.72) / 0.28) * (1.0 - Math.abs(vCenter - 0.48) * 1.35) * 0.26 : 0;
+    const swallowNotch = u > .72 ? (u-.72) * .779 * Math.max(0,1-Math.abs(vCenter-.46)*1.89) : 0;
     cPos.setX(i, px - Math.max(0, swallowNotch));
   }
   clothPlane.computeVertexNormals();

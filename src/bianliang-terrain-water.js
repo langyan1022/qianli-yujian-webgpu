@@ -1,4 +1,9 @@
 import * as THREE from 'three/webgpu';
+import {isInGenyueLakes,isInIronPagodaLake,isInJinmingLake,isInPalacePond,
+  isInQionglinLake,isInYanfuLake} from './bianliang/lake-shores.js';
+import {createLakeGrid} from './bianliang/lake-grid.js';
+import {mountainRise} from './bianliang/garden-hills.js';
+import {hillFloor} from './bianliang/outer-hills.js';
 
 // ============================================================================
 // 北宋东京开封府（京都汴梁）考古级核心地理规格、四河贯都水网地形与 54 座名桥规格表
@@ -69,18 +74,6 @@ export function createBianliangGroundAt() {
       }
     }
     return last[1];
-  };
-
-  // 自然多频曲岸湖泊轮廓（自然海湾、半岛与柔和弧线，彻底根除生硬矩形池塘！）
-  const organicLakeRadius = (x, z, cx, cz, seed = 0.6, amp = 1.0) => {
-    const ang = Math.atan2(z - cz, x - cx);
-    return (
-      1.0
-      + 0.125 * amp * Math.sin(ang * 2 + seed)
-      + 0.095 * amp * Math.cos(ang * 3 - seed * 0.75)
-      + 0.055 * amp * Math.sin(ang * 5 + seed * 1.35)
-      + 0.032 * amp * Math.cos(ang * 4 - seed * 0.4)
-    );
   };
 
   // ① 「汴河」（贯通西北至东南天际！西水门 z=+210 严居金明池以北 65m 之外，绝不重叠加水！）
@@ -199,83 +192,6 @@ export function createBianliangGroundAt() {
     return false;
   };
 
-  // 西郊「金明池」（自然多弯有机大湖 + 弯曲水心五殿仙岛 + 北湾「奥屋」船坞 + 东岸演武水军校场！严居汴河以南 65m，绝不矩形！）
-  const isInJinmingLake = (x, z, pad = 0) => {
-    // 东岸引水入湖清溪连通西护龙河（改道北移至北湾船坞口 z=316，深入湖湾至 x=-1668 确保单连通水系，彻底让开 z=385 东岸骆驼虹仙桥落脚干岸！）
-    if (x >= -1668 - pad && x <= -1438 + pad && Math.abs(z - 316) <= 16.0 + pad) return true;
-    const cx = -1710, cz = 385;
-    const mod = organicLakeRadius(x, z, cx, cz, 1.35, 1.48);
-    // 东岸收缩至 rx=124（同琼林苑对称），在金明池与西护龙河之间留出 48m 宽敞干爽东岸堤坪，令骆驼虹仙桥东端与宝津楼稳坐陆岸！
-    const dx = (x - cx) / ((124 + pad) * mod);
-    const dz = (z - cz) / ((92 + pad) * mod);
-    // 北岸柔和弧形「奥屋」船坞港湾 (-1710, 294) + 西南柔和荷湾 (-1785, 452)
-    const inNorthCove = Math.hypot((x - cx) / (68 + pad), (z - 294) / (26 + pad)) <= 1.0;
-    const inSwCove = Math.hypot((x - (-1785)) / (52 + pad), (z - 454) / (34 + pad)) <= 1.0;
-    if (dx * dx + dz * dz > 1.0 && !inNorthCove && !inSwCove) return false;
-    // 排除自然有机曲岸中央仙岛「水心五殿」(-1710, 385)
-    const islMod = organicLakeRadius(x, z, cx, cz, 2.2, 0.72);
-    const idx = (x - cx) / (Math.max(24, 41 - pad * 0.45) * islMod);
-    const idz = (z - cz) / (Math.max(22, 36 - pad * 0.45) * islMod);
-    if (idx * idx + idz * idz <= 1.0) return false;
-    return true;
-  };
-
-  // 新郑门外道南「琼林苑」皇家进士御宴自然曲岸大湖 (X∈[-1830,-1555], Z∈[590,810]，连通西护龙河！)
-  const isInQionglinLake = (x, z, pad = 0) => {
-    // 东岸引水入湖清溪北移至 z=636（深入东岸至 x=-1624 确保单连通水系），彻底让开 z=700 东岸仙桥桥头稳落干岸！
-    if (x >= -1624 - pad && x <= -1438 + pad && Math.abs(z - 636) <= 15.0 + pad) return true;
-    const mod = organicLakeRadius(x, z, -1690, 700, 1.85, 1.05);
-    const dx = (x - (-1690)) / ((124 + pad) * mod);
-    const dz = (z - 700) / ((104 + pad) * mod);
-    if (dx * dx + dz * dz > 1.0) return false;
-    const islMod = organicLakeRadius(x, z, -1690, 700, 0.5, 0.65);
-    if (Math.hypot((x - (-1690)) / (Math.max(18, 34 - pad * 0.4) * islMod), (z - 700) / (Math.max(18, 30 - pad * 0.4) * islMod)) <= 1.0) return false;
-    return true;
-  };
-
-  // 大内后苑瑶池（自然有机曲岸仙湖，严居宫城西北部，彻底让开拱辰门 X∈[-46..+46]！）
-  const isInPalacePond = (x, z, pad = 0) => {
-    if (z >= -600 - pad && z <= -468 + pad && Math.abs(x - (-215)) <= 16.0 + pad) return true;
-    const mod = organicLakeRadius(x, z, -165, -468, 2.5, 1.10);
-    const dx = (x - (-165)) / ((96 + pad) * mod);
-    const dz = (z - (-468)) / ((34 + pad) * mod);
-    if (dx * dx + dz * dz > 1.0) return false;
-    const islMod = organicLakeRadius(x, z, -165, -468, 1.1, 0.55);
-    if (Math.hypot(x - (-165), z - (-468)) <= Math.max(11, 17 - pad * 0.35) * islMod) return false;
-    return true;
-  };
-
-  // 延福宫明池（自然有机曲岸御湖）
-  const isInYanfuLake = (x, z, pad = 0) => {
-    if (z >= -784 - pad && z <= -640 + pad && Math.abs(x - (-230)) <= 16.5 + pad) return true;
-    const mod = organicLakeRadius(x, z, -230, -648, 1.2, 1.12);
-    const dx = (x - (-230)) / ((80 + pad) * mod);
-    const dz = (z - (-648)) / ((54 + pad) * mod);
-    if (dx * dx + dz * dz > 1.0) return false;
-    const islMod = organicLakeRadius(x, z, -230, -650, 2.9, 0.55);
-    if (Math.hypot(x - (-230), z - (-650)) <= Math.max(13, 21 - pad * 0.35) * islMod) return false;
-    return true;
-  };
-
-  // 东北「艮岳」三有机曲湖（鉴湖 + 大方沼/凤池 + 雁池，由景龙江 +265 引水南贯！）
-  const isInGenyueLakes = (x, z, pad = 0) => {
-    if (z >= -784 - pad && z <= -474 + pad && Math.abs(x - 265) <= 16.5 + pad) return true;
-    const m1 = organicLakeRadius(x, z, 265, -692, 0.8, 1.15);
-    if (Math.hypot((x - 265) / ((42 + pad) * m1), (z - (-692)) / ((24 + pad) * m1)) <= 1.0) return true;
-    const m2 = organicLakeRadius(x, z, 268, -596, 2.1, 1.15);
-    if (Math.hypot((x - 268) / ((52 + pad) * m2), (z - (-596)) / ((38 + pad) * m2)) <= 1.0) return true;
-    const m3 = organicLakeRadius(x, z, 268, -474, 3.3, 1.15);
-    if (Math.hypot((x - 268) / ((54 + pad) * m3), (z - (-474)) / ((30 + pad) * m3)) <= 1.0) return true;
-    return false;
-  };
-
-  // 开宝寺十三层琉璃铁塔东畔「铁塔碧波荷湾」（自然曲岸荷湖，直连五丈河/东内护城河 x=+856！）
-  const isInIronPagodaLake = (x, z, pad = 0) => {
-    if (x >= 740 - pad && x <= 864 + pad && Math.abs(z - (-1040)) <= 18.0 + pad) return true;
-    const m = organicLakeRadius(x, z, 755, -1040, 1.4, 1.15);
-    return Math.hypot((x - 755) / ((64 + pad) * m), (z - (-1040)) / ((68 + pad) * m)) <= 1.0;
-  };
-
   // ③ 金水河 + 景龙江（内城北护城河）+ 内城东西护城河（自西北天际入咸丰水门 -> 景龙江 -> 东汇五丈河！）
   const isInJinshuiRiver = (x, z, pad = 0) => {
     const hw = 16.5 + pad;
@@ -353,6 +269,10 @@ export function createBianliangGroundAt() {
     if (isInJinshuiRiver(x, z, 0)) return -1.8;
     if (isInWuzhangRiver(x, z, 0)) return -1.8;
     if (isInCaiRiver(x, z, 0)) return -1.9;
+    return dryLand(x,z);
+  };
+
+  function dryLand(x,z){
 
     // 宫城大内（570m × 690m）台基整体略高于内城，完全平坦端正，拱辰门北门 100% 零山体叠合！
     if (x >= palaceMinX && x <= palaceMaxX && z >= palaceMinZ && z <= palaceMaxZ) {
@@ -361,16 +281,12 @@ export function createBianliangGroundAt() {
 
     // 东北「艮岳（万岁山 / 华阳宫）」皇家叠山（严居宫城东北 X∈[+155..+425], Z∈[-726..-420]，绝不侵占拱辰门！）
     if (x >= 155 && x <= 425 && z >= -726 && z <= -420) {
-      const wansuiPeak = plateauPeak(Math.hypot((x - 360) / 58, (z - (-650)) / 52), 34.0);
-      const shouPeak = plateauPeak(Math.hypot((x - 360) / 52, (z - (-508)) / 50), 22.0);
-      const westRidge = plateauPeak(Math.hypot((x - 196) / 34, (z - (-576)) / 40), 12.0);
-      return cityGroundY + 0.5 + Math.max(wansuiPeak, shouPeak, westRidge);
+      return cityGroundY + .5 + mountainRise(x,z);
     }
 
     // 延福宫北苑假山丘陵（严居 Z∈[-718..-616], X∈[-108..+72]，远离拱辰门 Z=-540！）
     if (x >= -112 && x <= 78 && z >= -722 && z <= -608) {
-      const yanfuHill = plateauPeak(Math.hypot((x - (-18)) / 78, (z - (-666)) / 42), 14.5);
-      return cityGroundY + 0.4 + yanfuHill;
+      return cityGroundY + .4*THREE.MathUtils.smoothstep(x,-112,-102) + mountainRise(x,z);
     }
 
     // 东南外城「繁台」古高台（天清寺繁塔矗立其上，紧贴蔡河东岸！）
@@ -386,59 +302,75 @@ export function createBianliangGroundAt() {
     if (Math.hypot((x - (-1710)) / 44, (z - 385) / 38) <= 1.0) return 2.55;
     if (Math.hypot((x - (-1690)) / 36, (z - 700) / 32) <= 1.0) return 2.5;
 
-    // 城外中原沃野与远山青黛天际线（1960m 外缓缓隆起，且四大干河入山处自然平缓展开河谷，绝无垂直槽峡！）
-    const dist = Math.hypot(x, z);
-    let hillBlend = THREE.MathUtils.smoothstep(dist, 1960, 2700);
-    if (hillBlend > 0.001) {
-      const valleyBian = THREE.MathUtils.smoothstep(Math.abs(z - bianRiverCenterZ(x)), 32, 165);
-      const valleyJin = x < -856 ? THREE.MathUtils.smoothstep(Math.abs(z - jinshuiWestCenterZ(x)), 26, 145) : 1.0;
-      const valleyWu = x < 856
-        ? THREE.MathUtils.smoothstep(Math.abs(z - wuzhangNorthCenterZ(x)), 26, 145)
-        : THREE.MathUtils.smoothstep(Math.abs(z - wuzhangEastCenterZ(x)), 26, 145);
-      const valleyCai = z > 1500
-        ? Math.min(
-          THREE.MathUtils.smoothstep(Math.abs(x - caiWestCenterX(z)), 26, 145),
-          THREE.MathUtils.smoothstep(Math.abs(x - caiEastCenterX(z)), 26, 145),
-        )
-        : 1.0;
-      hillBlend *= Math.min(valleyBian, valleyJin, valleyWu, valleyCai);
-    }
-    const ridge1 = 1.0 - Math.abs(Math.sin(x * 0.0021 + z * 0.0014 + 0.5));
-    const ridge2 = 1.0 - Math.abs(Math.cos(x * 0.0033 - z * 0.0027));
-    const wave = (
-      Math.sin(x * 0.0017 + 0.6) * Math.cos(z * 0.0016 - 0.3) * 76
-      + Math.sin((x + z) * 0.0011) * 46
-      + Math.pow(ridge1, 1.8) * 56
-      + Math.pow(ridge2, 2.2) * 24
-    );
-    return 2.2 + hillBlend * Math.max(0, wave + 44);
-  };
+    const dist=Math.hypot(x,z);
+    if(dist<=1952)return 2.2;
+    let channel=Math.abs(z-bianRiverCenterZ(x))-bianRiverHalfWAt(x)-8;
+    if(x< -856)channel=Math.min(channel,Math.abs(z-jinshuiWestCenterZ(x))-25);
+    const wu=x<856?wuzhangNorthCenterZ(x):wuzhangEastCenterZ(x);
+    channel=Math.min(channel,Math.abs(z-wu)-26);
+    if(z>1500)channel=Math.min(channel,Math.abs(x-caiWestCenterX(z))-26,Math.abs(x-caiEastCenterX(z))-26);
+    return hillFloor(x,z,dist,channel);
+  }
 
-  // 560×560 精确 10m 地形网格采样器
+  // The masonry is 3.2 m wide. The channel boundary follows its centre.
+  // Positive margins lie on the land side. Cap only outside the grid cell.
+  function channelMargin(x,z) {
+    let margin=38;
+    if(z>116&&z<1350&&x>=-1880&&x<=1980){
+      margin=Math.min(margin, Math.max(-1860-x,x-1960,
+        Math.abs(z-bianRiverCenterZ(x))-bianRiverHalfWAt(x)-1.5));
+    }
+    if(z>820&&z<2120) {
+      margin=Math.min(margin,Math.max(-475-x,x-485,Math.abs(z-860)-19));
+      if(z>850){
+        const side=Math.min(Math.abs(x-caiWestCenterX(z)),Math.abs(x-caiEastCenterX(z)));
+        margin=Math.min(margin,Math.max(880-z,z-2100,side-19));
+      }
+    }
+    if(z< -640&&x>=-1870&&x<=1940){
+      margin=Math.min(margin,Math.max(-1850-x,x-840,Math.abs(z-wuzhangNorthCenterZ(x))-19),
+        Math.max(872-x,x-1920,Math.abs(z-wuzhangEastCenterZ(x))-19));
+      if(x < -840)margin=Math.min(margin,Math.max(-1850-x,x+872,Math.abs(z-jinshuiWestCenterZ(x))-18));
+    }
+    return margin;
+  }
+
+  // 城内基础格网，苑囿水岸局部细分
   const TERRAIN_HALF = 2800;
   const TERRAIN_SEGS = 560;
   const TERRAIN_STEP = (TERRAIN_HALF * 2) / TERRAIN_SEGS; // 10.0m
-  const meshGroundAt = (x, z) => {
+  // A city's coarse terrain never moves. Share its exact corner heights
+  // across all the feet and wheels in a cell, but keep the cut-bank and
+  // lake tests per point. Don't quantise the interpolated floor or bridge.
+  const stride=TERRAIN_SEGS+1;
+  const heights=new Float64Array(stride*stride).fill(NaN);
+  function corner(i,j){
+    const k=j*stride+i;
+    const y=heights[k];
+    if(!Number.isNaN(y))return y;
+    return heights[k]=groundAt(i*TERRAIN_STEP-TERRAIN_HALF,j*TERRAIN_STEP-TERRAIN_HALF);
+  }
+  const coarseHeight = (x, z) => {
+    if (channelMargin(x,z)<0) return -2.8;
     const gx = THREE.MathUtils.clamp((x + TERRAIN_HALF) / TERRAIN_STEP, 0, TERRAIN_SEGS - 0.001);
     const gz = THREE.MathUtils.clamp((z + TERRAIN_HALF) / TERRAIN_STEP, 0, TERRAIN_SEGS - 0.001);
     const ix = Math.floor(gx);
     const iz = Math.floor(gz);
     const fx = gx - ix;
     const fz = gz - iz;
-    const x0 = -TERRAIN_HALF + ix * TERRAIN_STEP;
-    const z0 = -TERRAIN_HALF + iz * TERRAIN_STEP;
-    const h00 = groundAt(x0, z0);
-    const h10 = groundAt(x0 + TERRAIN_STEP, z0);
-    const h01 = groundAt(x0, z0 + TERRAIN_STEP);
-    const h11 = groundAt(x0 + TERRAIN_STEP, z0 + TERRAIN_STEP);
+    const h00=corner(ix,iz),h10=corner(ix+1,iz);
+    const h01=corner(ix,iz+1),h11=corner(ix+1,iz+1);
     if (fx + fz <= 1.0) {
       return h00 + fx * (h10 - h00) + fz * (h01 - h00);
     }
     return h11 + (1 - fx) * (h01 - h11) + (1 - fz) * (h10 - h11);
   };
 
+  groundAt.terrainSize = TERRAIN_HALF * 2;
+  groundAt.channelMargin = channelMargin;
   groundAt.terrainSegs = TERRAIN_SEGS;
-  groundAt.meshGroundAt = meshGroundAt;
+  groundAt.lakeGrid=createLakeGrid(groundAt,dryLand,coarseHeight);
+  groundAt.meshGroundAt=(x,z)=>groundAt.lakeGrid.at(x,z)??coarseHeight(x,z);
   groundAt.bianRiverCenterZ = bianRiverCenterZ;
   groundAt.bianRiverHalfWAt = bianRiverHalfWAt;
   groundAt.caiWestCenterX = caiWestCenterX;
@@ -504,7 +436,9 @@ export function createBianliangBridgeSpecs(groundAt) {
     { bx: -1100, bz: groundAt.jinshuiWestCenterZ(-1100), span: 52, width: 18.0, archRise: 3.8, alongZ: true, style: 'zhouqiao' },
     { bx: -1368, bz: groundAt.jinshuiWestCenterZ(-1368), span: 50, width: 14.0, archRise: 3.2, alongZ: true, style: 'zhouqiao' },
     { bx: -230, bz: -712, span: 44, width: 12.0, archRise: 2.8, alongZ: false, style: 'zhouqiao' },
-    { bx: 265, bz: -712, span: 44, width: 12.0, archRise: 2.8, alongZ: false, style: 'zhouqiao' },
+    // The west bank of the Genyue lake curves away from the channel.
+    // Both ends must clear the shore across the full walking width.
+    { bx: 265, bz: -712, span: 88, width: 12.0, archRise: 2.8, alongZ: false, style: 'zhouqiao' },
 
     // ④ 五丈河十座名桥（自西而东贯通北外城、卫州/酸枣/封丘马行街、开宝寺铁塔与善利水门！）
     { bx: -1368, bz: groundAt.wuzhangNorthCenterZ(-1368), span: 50, width: 14.0, archRise: 3.2, alongZ: true, style: 'zhouqiao' },
@@ -536,7 +470,7 @@ export function createBianliangBridgeSpecs(groundAt) {
     { bx: 530, bz: 412, span: 20, width: 20.0, archRise: 1.8, alongZ: false, style: 'zhouqiao' },
     { bx: 530, bz: 185, span: 20, width: 22.0, archRise: 1.8, alongZ: false, style: 'zhouqiao' },
     { bx: -560, bz: 185, span: 20, width: 22.0, archRise: 1.8, alongZ: false, style: 'zhouqiao' },
-    { bx: -440, bz: 985, span: 20, width: 18.0, archRise: 1.8, alongZ: true, style: 'zhouqiao' },
-    { bx: 460, bz: 985, span: 20, width: 20.0, archRise: 1.8, alongZ: true, style: 'zhouqiao' },
+    { bx: -440, bz: 985, span: 22, width: 18.0, archRise: 1.8, alongZ: true, style: 'zhouqiao' },
+    { bx: 460, bz: 985, span: 22, width: 20.0, archRise: 1.8, alongZ: true, style: 'zhouqiao' },
   ];
 }

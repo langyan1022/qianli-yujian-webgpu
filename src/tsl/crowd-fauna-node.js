@@ -8,6 +8,7 @@ import {
   uniform,
   attribute,
   positionLocal,
+  normalLocal,
   normalView,
   positionViewDirection,
   diffuseColor,
@@ -26,6 +27,7 @@ import {
   sign,
 } from 'three/tsl';
 import { GLOBAL_WIND_UNIFORMS } from '../wind-field.js';
+import { embroideredBanner } from './banner-embroidery.js';
 import {
   SongStandardNodeMaterial,
   SongLambertNodeMaterial,
@@ -185,6 +187,7 @@ export function createBannerTSLMaterial(timeUniform) {
   const uWindStrength = GLOBAL_WIND_UNIFORMS.uWindStrength;
   const uWindTime = GLOBAL_WIND_UNIFORMS.uWindTime;
   const aBannerAnim = attribute('aBannerAnim', 'vec4');
+  const dye = makeClothMaskDiffuseResolver([0.80, 0.28, 0.20]);
 
   const mat = new SongStandardNodeMaterial({
     color: 0xffffff,
@@ -192,29 +195,36 @@ export function createBannerTSLMaterial(timeUniform) {
     roughness: 0.82,
     metalness: 0.02,
     side: THREE.DoubleSide,
-    postDiffuseColorNode: makeClothMaskDiffuseResolver([0.80, 0.28, 0.20]),
+    postDiffuseColorNode: builder => embroideredBanner(dye(builder), aBannerAnim),
   });
   mat.uniforms = { uFlagTime };
 
   mat.localPositionNode = Fn(() => {
     const p = positionLocal.toVar();
     const orig = positionLocal;
-    If(orig.x.greaterThan(0.06).and(orig.y.greaterThan(2.75)).and(orig.y.lessThan(4.44)), () => {
-      const reach = clamp(orig.x.sub(0.06).div(1.40), 0.0, 1.0);
-      const drop = clamp(float(4.44).sub(orig.y).div(1.60), 0.0, 1.0);
-      const freedom = clamp(reach.mul(0.82).add(drop.mul(0.32)), 0.0, 1.15);
-      const wPhase = aBannerAnim.x;
-      const wSpeed = aBannerAnim.y;
-      const wStr = clamp(uWindStrength, 0.08, 1.35);
-      const droop = float(1.0).sub(smoothstep(0.15, 0.68, wStr)).mul(reach).mul(0.24);
-      const stretch = smoothstep(0.35, 1.05, wStr).mul(reach).mul(0.22);
-      const tWave = uWindTime.mul(wSpeed.mul(0.85)).add(uFlagTime.mul(0.25));
-      const wave1 = sin(tWave.sub(orig.x.mul(float(4.2).add(wStr.mul(2.4)))).add(orig.y.mul(1.4)).add(wPhase));
-      const wave2 = cos(tWave.mul(1.75).sub(orig.x.mul(8.6)).add(wPhase.mul(1.7))).mul(float(0.28).add(wStr.mul(0.25)));
-      const amp = float(0.12).add(wStr.mul(0.32));
-      p.x.addAssign(stretch);
-      p.z.addAssign(wave1.add(wave2).mul(freedom).mul(amp));
-      p.y.addAssign(wave2.mul(freedom).mul(float(0.03).add(wStr.mul(0.06))).sub(droop));
+    // The top hem is stitched to a crossbar. Motion increases toward
+    // the free lower corner, and the normal follows the folds before instancing.
+    If(vertexColor().r.greaterThan(1.5), () => {
+      const reach = clamp(orig.x.sub(.05).div(1.40),0,1);
+      const drop = clamp(float(4.43).sub(orig.y).div(1.58),0,1);
+      const wStr = clamp(uWindStrength,.08,1.35);
+      const phase = uWindTime.mul(aBannerAnim.y.mul(.72)).add(uFlagTime.mul(.25)).add(aBannerAnim.x);
+      const wind = float(.104).add(wStr.mul(.192));
+      const k = float(4.17).add(wStr.mul(1.71));
+      const a = phase.sub(orig.x.mul(k)).add(orig.y.mul(1.267));
+      const b = phase.mul(1.47).sub(orig.x.mul(10.59)).add(aBannerAnim.x).add(orig.y.mul(.652));
+      const c = orig.x.mul(21.7).add(orig.y.mul(1.956)).add(phase.mul(.213));
+      const billow = sin(a).add(cos(b).mul(.31)).add(sin(c).mul(.112));
+      const amplitude = wind.mul(drop).mul(reach.mul(.616).add(.384));
+      const roll = amplitude.mul(billow);
+      p.z.addAssign(roll);
+      p.x.subAssign(drop.mul(reach).mul(wStr.mul(.084).add(.067)));
+      p.y.addAssign(roll.mul(roll).mul(.62).add(drop.mul(drop).mul(wStr.mul(.068))));
+      const nx = cos(a).mul(k).sub(sin(b).mul(3.283)).sub(cos(c).mul(2.43)).mul(amplitude)
+        .sub(wind.mul(drop).mul(billow).mul(.44));
+      const ny = cos(a).mul(-1.267).add(sin(b).mul(.202)).sub(cos(c).mul(.219)).mul(amplitude)
+        .add(wind.mul(billow).mul(reach.mul(.39).add(.243)));
+      normalLocal.assign(vec3(nx,ny,1).normalize());
     });
     return p;
   });
@@ -225,11 +235,28 @@ export function createBannerTSLMaterial(timeUniform) {
 /**
  * Animated Livestock, Deer, Dogs, Ducks & Koi Fish (quadruped/biped gait or aquatic swim wave)
  */
+// A shared anatomical mask keeps feet on the ground, including in the
+// stationary hillside herds. Only the neck blends between torso and skull.
+function lowerHead(p, time, phase, pause) {
+  const weights = attribute('aBrowse','vec3');
+  const browse = smoothstep(-.31, .52, sin(time.mul(.83).add(phase.mul(1.79))));
+  const bite = sin(time.mul(6.2).add(phase.mul(3.8))).mul(.029);
+  const angle = browse.mul(pause).mul(bite.add(1.398)).add(.028).mul(weights.x);
+  const twitch = smoothstep(.79,.98,cos(time.mul(2.27).add(phase).add(weights.z)));
+  const ear = weights.z.abs().mul(twitch).mul(smoothstep(.079,.186,abs(p.x))).mul(.039);
+  const y = p.y.sub(.415).add(ear).toVar(), z = p.z.sub(.195).toVar();
+  p.y.assign(y.mul(cos(angle)).sub(z.mul(sin(angle))).add(.415));
+  p.z.assign(z.mul(cos(angle)).add(y.mul(sin(angle))).add(.195));
+  p.x.addAssign(sin(time.mul(1.32).add(phase)).mul(.034).mul(weights.x));
+}
+
 export function createAnimalTSLMaterial(timeUniform, {
   legTopY = 0.45,
   neckZ = 0.16,
   tailZ = 0.18,
   isBiped = false,
+  pecks = false,
+  browses = false,
   isAquatic = false,
   roughness = null,
 } = {}) {
@@ -259,18 +286,19 @@ export function createAnimalTSLMaterial(timeUniform, {
     const orig = positionLocal;
     const animPhase = aAnim.x;
     const animRate = aAnim.y;
-    const gaitAmp = aAnim.z;
+    const gaitAmp = isBiped && legTopY<=.22 ? aAnim.z.mul(.47) : legTopY<=.2 ? aAnim.z.mul(.67) : aAnim.z;
     const nodAmp = aAnim.w;
     const tCycle = uTime.mul(animRate).add(animPhase);
 
     if (isAquatic) {
-      const bodyWave = sin(tCycle.mul(2.4).sub(orig.z.mul(9.5))).mul(max(0.0, orig.z.negate().add(0.15))).mul(gaitAmp);
+      const bodyWave = sin(tCycle.mul(2.4).add(orig.z.mul(9.5))).mul(max(0.0, orig.z.negate().add(0.15))).mul(gaitAmp);
       p.x.addAssign(bodyWave);
       p.y.addAssign(sin(tCycle.mul(1.15)).mul(nodAmp).mul(0.35));
     } else {
       if (legTopY > 0.02) {
         If(orig.y.lessThan(legTopY).and(gaitAmp.greaterThan(0.001)), () => {
-          const legFrac = clamp(float(legTopY).sub(orig.y).div(legTopY), 0.0, 1.0);
+          const lower = clamp(float(legTopY).sub(orig.y).div(legTopY), 0.0, 1.0);
+          const legFrac = browses ? lower.mul(attribute('aBrowse','vec3').y) : lower;
           const sideSign = select(orig.x.greaterThanEqual(0.0), float(1.0), float(-1.0));
           const foreSign = isBiped ? float(1.0) : select(orig.z.greaterThanEqual(0.0), float(1.0), float(-1.0));
           const diagOffset = select(sideSign.mul(foreSign).greaterThan(0.0), float(0.0), float(3.14159265));
@@ -280,13 +308,27 @@ export function createAnimalTSLMaterial(timeUniform, {
         });
       }
       If(gaitAmp.greaterThan(0.001), () => {
-        p.y.addAssign(abs(sin(tCycle)).mul(gaitAmp).mul(0.12));
+        const bob = abs(sin(tCycle)).mul(gaitAmp).mul(.12);
+        p.y.addAssign(bob.mul(smoothstep(0, legTopY * .81, orig.y)));
       });
-      If(orig.z.greaterThan(neckZ).and(nodAmp.greaterThan(0.001)), () => {
+      if (browses) {
+        lowerHead(p, uTime, animPhase, float(1).sub(smoothstep(.001,.09,gaitAmp)));
+      } else If(orig.z.greaterThan(neckZ).and(nodAmp.greaterThan(0.001)), () => {
         const neckFrac = clamp(orig.z.sub(neckZ).mul(2.5), 0.0, 1.0);
         p.y.addAssign(sin(uTime.mul(1.35).add(animPhase.mul(1.7))).mul(neckFrac).mul(nodAmp));
         p.x.addAssign(sin(uTime.mul(0.82).add(animPhase.mul(2.3))).mul(neckFrac).mul(nodAmp).mul(0.35));
       });
+      if (pecks) {
+        // Rotate the head and neck about the breast during a halt. Fade the
+        // rotation at the base instead of stretching the beak vertically.
+        const waiting=float(1).sub(smoothstep(.002,.038,gaitAmp));
+        const dip=max(0,sin(uTime.mul(5.48).add(animPhase.mul(4.7))));
+        const neck=smoothstep(.192,.288,orig.y).mul(smoothstep(.0,.075,orig.z));
+        const angle=waiting.mul(dip.mul(dip).mul(1.58).add(.25)).mul(neck);
+        const dy=p.y.sub(.185).toVar(),dz=p.z.sub(.048).toVar();
+        p.y.assign(dy.mul(cos(angle)).sub(dz.mul(sin(angle))).add(.185));
+        p.z.assign(dz.mul(cos(angle)).add(dy.mul(sin(angle))).add(.048));
+      }
       If(orig.z.lessThan(-tailZ), () => {
         const tailFrac = clamp(orig.z.negate().sub(tailZ).mul(3.1), 0.0, 1.0);
         p.x.addAssign(sin(uTime.mul(3.8).add(animPhase.mul(2.9))).mul(tailFrac).mul(0.046));
@@ -350,27 +392,6 @@ export function createVillagerClothTSLMaterial() {
   });
 }
 
-/**
- * Song Vignettes Blossom/Canopy Sway Material (`song-vignettes.js`)
- */
-export function createVignetteCanopyTSLMaterial(timeUniform, ampX = 0.045, ampZ = 0.035, freq = 1.35) {
-  const uTime = timeUniform?.isNode ? timeUniform : uniform(timeUniform?.value ?? 0.0);
-  const mat = new THREE.MeshStandardNodeMaterial({
-    color: 0xffffff,
-    vertexColors: true,
-    roughness: 0.86,
-    metalness: 0.01,
-    side: THREE.DoubleSide,
-  });
-  mat.positionNode = Fn(() => {
-    const wp = positionLocal;
-    const cPhase = wp.x.mul(0.12).add(wp.z.mul(0.10));
-    const dx = sin(uTime.mul(freq).add(cPhase).add(wp.y.mul(0.5))).mul(ampX);
-    const dz = cos(uTime.mul(freq * 0.82).add(cPhase)).mul(ampZ);
-    return wp.add(vec3(dx, 0.0, dz));
-  })();
-  return mat;
-}
 
 /**
  * Song Vignettes Tavern Banner Sway Material (`song-vignettes.js`)
@@ -395,7 +416,7 @@ export function createTavernBannerTSLMaterial(timeUniform) {
 
 /**
  * Song Vignettes 8-Mode Ambient Critters (`song-vignettes.js`):
- * 0=chicken peck, 1=dog wag, 2=ox graze, 3=heron wade, 4=duck swim, 5=koi swim, 6=butterfly, 7=dragonfly
+ * 0=chicken peck, 1=dog wag, 2=ox graze, 3=heron wade, 4=duck swim, 5=koi swim, 6=butterfly, 7=dragonfly, 8=goat
  */
 export function createVignetteCritterTSLMaterial(timeUniform, modeCode = 0) {
   const uTime = timeUniform?.isNode ? timeUniform : uniform(timeUniform?.value ?? 0.0);
@@ -408,7 +429,7 @@ export function createVignetteCritterTSLMaterial(timeUniform, modeCode = 0) {
   mat.localPositionNode = Fn(() => {
     const p = positionLocal.toVar();
     const orig = positionLocal;
-    const aSeed = float(modeCode * 1.73 + 0.5);
+    const aSeed = modeCode === 8 ? attribute('aGraze','float') : float(modeCode * 1.73 + .5);
 
     if (modeCode === 0) {
       const peck = pow(max(0.0, sin(uTime.mul(6.2).add(aSeed.mul(3.1)))), 3.0);
@@ -426,6 +447,8 @@ export function createVignetteCritterTSLMaterial(timeUniform, modeCode = 0) {
       const graze = smoothstep(0.15, 0.95, sin(uTime.mul(1.25).add(aSeed.mul(2.7))));
       const headMask = step(0.14, orig.z);
       p.y.subAssign(graze.mul(orig.z.sub(0.14)).mul(0.62).mul(headMask));
+    } else if (modeCode === 8) {
+      lowerHead(p, uTime, aSeed, float(1));
     } else if (modeCode === 3) {
       const wade = max(0.0, sin(uTime.mul(1.65).add(aSeed.mul(2.3))));
       const headMask = step(0.35, orig.y).mul(step(0.02, orig.z));

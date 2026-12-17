@@ -1,6 +1,9 @@
 import * as THREE from 'three/webgpu';
 import { createSongSkyDome } from './tsl/sky-node.js';
-import { createSongRenderPipeline, bakeSkyPMREM } from './tsl/webgpu-core.js';
+import { ScrollShadow } from './world/scroll-shadow.js';
+import { commitVisibleMatrices } from './world/visible-matrices.js';
+import {drawFieldImage} from './world/field-mirror.js';
+import { createSongRenderPipeline, bakeSkyPMREM, skyReflection } from './tsl/webgpu-core.js';
 
 // ============================================================================
 // Three.js r188dev Native WebGPU Rendering Pipeline for 《千里江山 · 御剑行》
@@ -20,16 +23,19 @@ export function createRendering(renderer, scene, camera, options = {}) {
   const sunDirection = new THREE.Vector3(-0.64, 0.60, 0.48).normalize();
 
   // 1) Native TSL Song-painting physical sky dome (radius 420m camera-centered, immune to any camera.far / water mirror clip)
-  const { mesh: sky, material: skyMaterial, skyUniforms } = createSongSkyDome({ radius: 420 });
+  const { mesh: sky, material: skyMaterial, skyUniforms } = createSongSkyDome({
+    radius: 420, cloudSky: options.webgpu && options.quality !== 'low',
+  });
   skyUniforms.uSunDir.value.copy(sunDirection);
   scene.background = null;
   scene.add(sky);
 
   // 2) Real WebGPU PMREM IBL environment cubemap baked from our TSL sky dome
   const envTarget = bakeSkyPMREM(renderer, skyMaterial, { sigma: 0.035, near: 0.1, far: 2000 });
+  const reflections=skyReflection(scene);
   if (envTarget?.texture) {
-    scene.environment = envTarget.texture;
-    scene.environmentIntensity = 0.30;
+    reflections.setMap(envTarget.texture);
+    reflections.strength.value=0.30;
   }
 
   // 3) Hemisphere + Texel-Snapped Following Sun/Moon Shadow Light
@@ -39,18 +45,23 @@ export function createRendering(renderer, scene, camera, options = {}) {
   const sun = new THREE.DirectionalLight(0xffeacc, 1.56);
   sun.name = 'following-morning-sun';
   sun.castShadow = true;
-  const SHADOW_HALF = 140;
+  if(options.webgpu)sun.shadow.shadowNode=new ScrollShadow(sun);
+  // Keep the large, cached view for flight. On foot, restrict the live
+  // pass to the locally streamed silhouettes (29) and articulated actors (30).
+  const SHADOW_HALF = 56, WALK_HALF = 29;
+  let liveShadows = false;
+  sun.shadow.camera.layers.enable(29);
   const SHADOW_RES = 2048;
   sun.shadow.mapSize.set(SHADOW_RES, SHADOW_RES);
-  sun.shadow.radius = 2.4;
+  sun.shadow.radius = 1.42;
   sun.shadow.camera.left = -SHADOW_HALF;
   sun.shadow.camera.right = SHADOW_HALF;
   sun.shadow.camera.top = SHADOW_HALF;
   sun.shadow.camera.bottom = -SHADOW_HALF;
   sun.shadow.camera.near = 20;
   sun.shadow.camera.far = 1250;
-  sun.shadow.normalBias = 0.075;
-  sun.shadow.bias = -0.00008;
+  sun.shadow.normalBias = 0.033;
+  sun.shadow.bias = -0.000045;
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.autoUpdate = false;
   sun.shadow.needsUpdate = true;
@@ -68,12 +79,13 @@ export function createRendering(renderer, scene, camera, options = {}) {
 
   // 4) Three.js r188dev RenderPipeline with HDR Scene Pass + Selective Silk Bloom
   // 白昼默认直出 WebGPU 硬件 MSAA（大幅提升帧率与清晰度！），黄昏/入夜自动开启 HDR 辉光令万家灯火流光溢彩！
-  const usePipeline = options.postProcessing !== false && Boolean(renderer?.isWebGPURenderer);
+  const usePipeline = options.postProcessing !== false && Boolean(options.webgpu && renderer?.backend?.isWebGPUBackend);
   const pipeline = createSongRenderPipeline(renderer, scene, camera, {
     bloomStrength: options.bloomStrength ?? 0.22,
     bloomRadius: options.bloomRadius ?? 0.42,
     bloomThreshold: options.bloomThreshold ?? 0.90,
-    enabled: false,
+    available: usePipeline,
+    enabled: usePipeline && (options.quality ?? 'high') === 'high',
   });
 
   const focus = new THREE.Vector3();
@@ -125,30 +137,50 @@ export function createRendering(renderer, scene, camera, options = {}) {
     }
     if (hemiSkyHex !== undefined) hemisphere.color.set(hemiSkyHex);
     if (hemiGroundHex !== undefined) hemisphere.groundColor.set(hemiGroundHex);
-    if (envIntensity !== undefined) scene.environmentIntensity = envIntensity;
+    if (envIntensity !== undefined) reflections.strength.value = envIntensity;
     if (nightFactor !== undefined) {
       for (let i = 0; i < waterObjects.length; i++) {
         if (waterObjects[i].material?.uniforms?.night) {
           waterObjects[i].material.uniforms.night.value = nightFactor;
         }
       }
-      // Gently boost HDR bloom at dusk/night so city lanterns & fireflies glow warmly, while keeping daytime crisp & ultra-fast
-      pipeline.setEnabled(Boolean(usePipeline && nightFactor >= 0.25));
+      // Leave daylight almost unfiltered. Lower the threshold gradually as
+      // the sun sets to keep only bright windows and lantern cores glowing.
       pipeline.setBloom({
-        strength: THREE.MathUtils.lerp(0.20, 0.42, nightFactor),
-        threshold: THREE.MathUtils.lerp(0.92, 0.72, nightFactor),
+        strength: THREE.MathUtils.lerp(.044, .231, nightFactor),
+        threshold: THREE.MathUtils.lerp(1.62, .88, nightFactor),
       });
     }
-    if (sunDirChanged) sun.shadow.needsUpdate = true;
+    if (sunDirChanged) {
+      // The cached map and the directional light must change together, even
+      // if the player stands still while adjusting the clock.
+      lastShadowX = Infinity;
+      sun.shadow.needsUpdate = true;
+    }
   }
 
-  function update(player) {
+  function update(player, walking = false) {
+    if (liveShadows !== walking) {
+      liveShadows = walking;
+      const s = sun.shadow, c = s.camera;
+      const half = walking ? WALK_HALF : SHADOW_HALF;
+      c.layers.set(29);
+      c.layers.enable(0);
+      if (walking) c.layers.enable(30);
+      c.left = c.bottom = -half;
+      c.right = c.top = half;
+      s.bias = walking ? -.000017 : -.000045;
+      s.normalBias = walking ? .012 : .033;
+      s.radius = walking ? 1.12 : 1.42;
+      c.updateProjectionMatrix();
+      lastShadowX = Infinity;
+    }
     if (player?.isObject3D) player.getWorldPosition(focus);
     else if (player?.position?.isVector3) focus.copy(player.position);
     else if (Array.isArray(player?.position)) focus.fromArray(player.position);
     else focus.copy(camera.position);
 
-    const curShadowTexel = (SHADOW_HALF * 2) / Math.max(1, sun.shadow.mapSize.width || SHADOW_RES);
+    const curShadowTexel = (sun.shadow.camera.right * 2) / Math.max(1, sun.shadow.mapSize.width || SHADOW_RES);
     const x = focus.dot(lightRight);
     const y = focus.dot(lightUp);
     focus.addScaledVector(lightRight, Math.round(x / curShadowTexel) * curShadowTexel - x);
@@ -156,8 +188,9 @@ export function createRendering(renderer, scene, camera, options = {}) {
     shadowTick++;
     const movedSq = (focus.x - lastShadowX) ** 2 + (focus.z - lastShadowZ) ** 2;
     const fastBoost = (player?.speed ?? 0) > 34 || Boolean(player?.boosting);
-    // 瞬移 (>30m) 立即刷新阴影；疾飞破空每 6 帧错峰刷新；慢步走动 moveSq>=16/0.64 分档低频刷新（±140m 阴影范围足够容纳 4m 位移零裁切）
-    const wantShadow = movedSq >= 900
+    // Snap even the live map to a light-space texel, keeping shadow edges
+    // still as the follow camera moves by fractions of a metre.
+    const wantShadow = walking || movedSq >= 900
       || (fastBoost ? (movedSq >= 36 && (shadowTick % 6 === 1)) : (movedSq >= 16 && (shadowTick % 6 === 1)))
       || (movedSq > 0.64 && (shadowTick % 16 === 1))
       || (shadowTick % 60 === 1);
@@ -176,8 +209,23 @@ export function createRendering(renderer, scene, camera, options = {}) {
     // RenderPipeline & WebGPURenderer auto-track canvas size on renderer.setSize()
   }
 
-  function render() {
-    pipeline.render();
+  function render(veilVisible=false) {
+    // The sun, reflection and colour passes share the same simulation step.
+    // Commit transforms once, then let Three update the individual cameras.
+    const auto=scene.matrixWorldAutoUpdate;
+    const index = auto && liveShadows && sun.shadow.shadowNode instanceof ScrollShadow
+      ? sun.shadow.shadowNode : null;
+    if(auto)commitVisibleMatrices(scene,false,index?.branches);
+    if(index)index.sourceScene=scene;
+    scene.matrixWorldAutoUpdate=false;
+    try {
+      drawFieldImage(renderer,scene,camera);
+      pipeline.render(veilVisible);
+    }
+    finally {
+      if(index){index.sourceScene=null;index.branches.length=0;}
+      scene.matrixWorldAutoUpdate=auto;
+    }
   }
 
   update();
@@ -190,6 +238,16 @@ export function createRendering(renderer, scene, camera, options = {}) {
     sky,
     skyUniforms,
     pipeline,
+    dispose() {
+      pipeline.dispose();
+      sun.shadow.dispose();
+      if (scene.environment === envTarget?.texture) {
+        scene.environment = null;
+        scene.environmentNode = null;
+      }
+      envTarget?.dispose();
+    },
+    setQuality(level) { pipeline.setEnabled(usePipeline && level === 'high'); },
     setCelestialLighting,
   };
 }

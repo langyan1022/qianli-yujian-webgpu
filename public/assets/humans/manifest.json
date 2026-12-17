@@ -1,6 +1,6 @@
 {
-  "version": 3,
-  "description": "Blender 5.2 17-Archetype 100% Sculpted Northern Song Dynasty Rigged Cast (Officials, Armored Imperial Guards & Patrols, Scholars, Monks, Merchants, Porters, Laborers, Ladies, Women, Elders & Children + Grounded Shoes + 20-Bone Walk/Idle + Parametric Q1/Q23/Skin WebGPU TSL)",
+  "version": 4,
+  "description": "25 Song character rigs including separately tailored household workers. Walk and Idle, skinned near and baked distant crowds.",
   "humans": {
     "song-scholar": {
       "url": "./assets/humans/song-scholar.glb",
@@ -79,23 +79,26 @@
       ]
     },
     "song-commoner": {
-      "url": "./assets/humans/song-commoner.glb",
-      "lod1Url": "./assets/humans/song-commoner-lod1.glb",
+      "url": "./assets/humans/courtyard/song-commoner.glb",
+      "lod1Url": "./assets/humans/courtyard/song-commoner-lod1.glb",
       "kind": "skinned",
       "targetHeight": 1.71,
       "walkClip": "Walk",
       "idleClip": "Idle",
-      "tris": 12200,
-      "lod1Tris": 1950,
+      "tris": 37556,
+      "lod1Tris": 2830,
       "bones": 20,
-      "sizeKB": 1074.1,
-      "lod1SizeKB": 238.4,
+      "sizeKB": 624.9,
+      "lod1SizeKB": 198.8,
       "clothUVRect": [
         0.5,
         0.0,
         1.0,
         0.5
-      ]
+      ],
+      "walkSource": "CMU 07_01",
+      "strideMeters": 1.29282,
+      "tailoring": "courtyard"
     },
     "song-lady-cloak": {
       "url": "./assets/humans/song-lady-cloak.glb",
@@ -117,42 +120,48 @@
       ]
     },
     "song-woman": {
-      "url": "./assets/humans/song-woman.glb",
-      "lod1Url": "./assets/humans/song-woman-lod1.glb",
+      "url": "./assets/humans/courtyard/song-woman.glb",
+      "lod1Url": "./assets/humans/courtyard/song-woman-lod1.glb",
       "kind": "skinned",
       "targetHeight": 1.62,
       "walkClip": "Walk",
       "idleClip": "Idle",
-      "tris": 12898,
-      "lod1Tris": 1949,
+      "tris": 38318,
+      "lod1Tris": 2831,
       "bones": 20,
-      "sizeKB": 961.9,
-      "lod1SizeKB": 210.1,
+      "sizeKB": 627.5,
+      "lod1SizeKB": 199,
       "clothUVRect": [
         0.5,
         0.0,
         1.0,
         0.5
-      ]
+      ],
+      "walkSource": "CMU 07_01",
+      "strideMeters": 1.0972,
+      "tailoring": "courtyard"
     },
     "song-elder-woman": {
-      "url": "./assets/humans/song-elder-woman.glb",
-      "lod1Url": "./assets/humans/song-elder-woman-lod1.glb",
+      "url": "./assets/humans/courtyard/song-elder-woman.glb",
+      "lod1Url": "./assets/humans/courtyard/song-elder-woman-lod1.glb",
       "kind": "skinned",
       "targetHeight": 1.58,
       "walkClip": "Walk",
       "idleClip": "Idle",
-      "tris": 12399,
-      "lod1Tris": 1949,
+      "tris": 37596,
+      "lod1Tris": 2832,
       "bones": 20,
-      "sizeKB": 893.0,
-      "lod1SizeKB": 191.8,
+      "sizeKB": 627.7,
+      "lod1SizeKB": 198.4,
       "clothUVRect": [
         0.5,
         0.0,
         1.0,
         0.5
-      ]
+      ],
+      "walkSource": "CMU 07_01",
+      "strideMeters": 1.07011,
+      "tailoring": "courtyard"
     },
     "song-merchant": {
       "url": "./assets/humans/song-merchant.glb",
@@ -231,23 +240,26 @@
       ]
     },
     "song-peasant-woman": {
-      "url": "./assets/humans/song-peasant-woman.glb",
-      "lod1Url": "./assets/humans/song-peasant-woman-lod1.glb",
+      "url": "./assets/humans/courtyard/song-peasant-woman.glb",
+      "lod1Url": "./assets/humans/courtyard/song-peasant-woman-lod1.glb",
       "kind": "skinned",
       "targetHeight": 1.59,
       "walkClip": "Walk",
       "idleClip": "Idle",
-      "tris": 12199,
-      "lod1Tris": 1949,
+      "tris": 37596,
+      "lod1Tris": 2831,
       "bones": 20,
-      "sizeKB": 988.6,
-      "lod1SizeKB": 208.5,
+      "sizeKB": 626.4,
+      "lod1SizeKB": 198.8,
       "clothUVRect": [
         0.5,
         0.0,
         1.0,
         0.5
-      ]
+      ],
+      "walkSource": "CMU 07_01",
+      "strideMeters": 1.2021,
+      "tailoring": "courtyard"
     },
     "song-monk": {
       "url": "./assets/humans/song-monk.glb",
@@ -269,42 +281,48 @@
       ]
     },
     "song-laborer": {
-      "url": "./assets/humans/song-laborer.glb",
-      "lod1Url": "./assets/humans/song-laborer-lod1.glb",
+      "url": "./assets/humans/courtyard/song-laborer.glb",
+      "lod1Url": "./assets/humans/courtyard/song-laborer-lod1.glb",
       "kind": "skinned",
       "targetHeight": 1.73,
       "walkClip": "Walk",
       "idleClip": "Idle",
-      "tris": 12198,
-      "lod1Tris": 1950,
+      "tris": 37556,
+      "lod1Tris": 2831,
       "bones": 20,
-      "sizeKB": 988.5,
-      "lod1SizeKB": 211.5,
+      "sizeKB": 619.6,
+      "lod1SizeKB": 199.1,
       "clothUVRect": [
         0.5,
         0.0,
         1.0,
         0.5
-      ]
+      ],
+      "walkSource": "CMU 07_01",
+      "strideMeters": 1.30794,
+      "tailoring": "courtyard"
     },
     "song-porter": {
-      "url": "./assets/humans/song-porter.glb",
-      "lod1Url": "./assets/humans/song-porter-lod1.glb",
+      "url": "./assets/humans/courtyard/song-porter.glb",
+      "lod1Url": "./assets/humans/courtyard/song-porter-lod1.glb",
       "kind": "skinned",
       "targetHeight": 1.7,
       "walkClip": "Walk",
       "idleClip": "Idle",
-      "tris": 13400,
-      "lod1Tris": 1950,
-      "bones": 20,
-      "sizeKB": 1135.0,
-      "lod1SizeKB": 226.4,
+      "tris": 47860,
+      "lod1Tris": 2953,
+      "bones": 25,
+      "sizeKB": 722.7,
+      "lod1SizeKB": 230,
       "clothUVRect": [
         0.5,
         0.0,
         1.0,
         0.5
-      ]
+      ],
+      "walkSource": "CMU 07_01",
+      "strideMeters": 1.16879,
+      "tailoring": "courtyard"
     },
     "song-kid-straw": {
       "url": "./assets/humans/song-kid-straw.glb",
@@ -364,23 +382,26 @@
       ]
     },
     "song-woman-tan": {
-      "url": "./assets/humans/song-woman-tan.glb",
-      "lod1Url": "./assets/humans/song-woman-tan-lod1.glb",
+      "url": "./assets/humans/courtyard/song-woman-tan.glb",
+      "lod1Url": "./assets/humans/courtyard/song-woman-tan-lod1.glb",
       "kind": "skinned",
       "targetHeight": 1.62,
       "walkClip": "Walk",
       "idleClip": "Idle",
-      "tris": 11999,
-      "lod1Tris": 1949,
+      "tris": 36786,
+      "lod1Tris": 2829,
       "bones": 20,
-      "sizeKB": 896.4,
-      "lod1SizeKB": 198.5,
+      "sizeKB": 622.3,
+      "lod1SizeKB": 197.3,
       "clothUVRect": [
         0.5,
         0.0,
         1.0,
         0.5
-      ]
+      ],
+      "walkSource": "CMU 07_01",
+      "strideMeters": 1.0972,
+      "tailoring": "courtyard"
     },
     "song-lady-celadon": {
       "url": "./assets/humans/song-lady-celadon.glb",
@@ -459,23 +480,26 @@
       ]
     },
     "song-elder-matron": {
-      "url": "./assets/humans/song-elder-matron.glb",
-      "lod1Url": "./assets/humans/song-elder-matron-lod1.glb",
+      "url": "./assets/humans/courtyard/song-elder-matron.glb",
+      "lod1Url": "./assets/humans/courtyard/song-elder-matron-lod1.glb",
       "kind": "skinned",
       "targetHeight": 1.59,
       "walkClip": "Walk",
       "idleClip": "Idle",
-      "tris": 13144,
-      "lod1Tris": 1950,
+      "tris": 36786,
+      "lod1Tris": 2829,
       "bones": 20,
-      "sizeKB": 1026.2,
-      "lod1SizeKB": 222.4,
+      "sizeKB": 626.5,
+      "lod1SizeKB": 196.9,
       "clothUVRect": [
         0.5,
         0.0,
         1.0,
         0.5
-      ]
+      ],
+      "walkSource": "CMU 07_01",
+      "strideMeters": 1.07688,
+      "tailoring": "courtyard"
     }
   }
 }

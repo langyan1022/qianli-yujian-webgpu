@@ -1,0 +1,78 @@
+@font-face { font-family:Brush; src:url('/assets/MaShanZheng-Regular.ttf') format('truetype'); font-display:swap }
+:root { font-family:"Songti SC","SimSun",serif; background:#15292a; color:ivory; --gold:#ffe7b4; --ink:#1f443c; --rust:#a03a29 }
+* { box-sizing:border-box }
+body { margin:0; overflow:hidden; user-select:none; -webkit-user-select:none }
+[hidden] { display:none!important }
+button,a { color:inherit; font:inherit; cursor:pointer; pointer-events:auto; touch-action:manipulation }
+button { padding:9px 13px; background:transparent; border:none; text-shadow:inherit }
+button:focus-visible,a:focus-visible { outline:2px solid currentColor; outline-offset:2px }
+button:hover { color:var(--gold) }
+#island,#loading,#hud { position:fixed; inset:0; width:100%; height:100% }
+#island { touch-action:none; cursor:grab; outline:none }
+#island:active { cursor:grabbing }
+#loading { display:grid; justify-items:center; align-content:center; background:radial-gradient(ellipse 90% 60% at center,#f4f1df 12%,#f1eee0e3 50%,#e7ebdea3),url('/assets/painting-intro.webp') center / cover; color:var(--ink); z-index:2 }
+#loading h1 { margin:14px 0 44px; font:clamp(62px,9vw,104px)/1 Brush,serif; letter-spacing:.14em; padding-left:.14em }
+#loading span { color:var(--rust); letter-spacing:.62em; font-size:18px; padding-left:.62em }
+#loading a { margin-top:18px }
+#progress { font-size:15px; letter-spacing:.12em }
+#progress::before { content:""; display:inline-block; width:6px; height:6px; margin:0 11px 2px 0; background:var(--rust); transform:rotate(45deg) }
+#hud { pointer-events:none; text-shadow:0 1px 5px #112829,0 0 13px #0a161b90; background:linear-gradient(#0826236b,transparent 15%,transparent 83%,#1022248f); font-size:16px; font-weight:500 }
+header,nav,footer { position:absolute; display:flex; align-items:center }
+header { top:max(25px,env(safe-area-inset-top)); left:max(32px,env(safe-area-inset-left)); gap:14px }
+#seal { writing-mode:vertical-rl; background:#9e3825dd; font:23px/1 Brush,serif; letter-spacing:.13em; padding:7px 3px 4px; text-shadow:none; box-shadow:inset 0 0 0 1px #ffe9b0cb; outline:2px solid #902918ce; transform:rotate(-3deg); border-radius:3px }
+header small { display:flex; align-items:center; gap:10px; font-size:14px; letter-spacing:.19em }
+header i { display:inline-block; width:22px; height:1px; background:currentColor }
+#location { font:38px/1.08 Brush,serif; letter-spacing:.09em; margin:6px 0 0 }
+nav { right:max(25px,env(safe-area-inset-right)); top:max(20px,env(safe-area-inset-top)); gap:13px }
+nav button,footer button,#listen { background:linear-gradient(90deg,#0a26221c,#102a26a8 20%,#102a26ad 80%,#0a26221c); border-block:1px solid #fcdf9c57; padding:10px 19px }
+kbd { font:500 .79em/1.32 system-ui,sans-serif; display:inline-block; border:1px solid #ecddb388; border-radius:4px; padding:0 5px; margin-left:4px; color:var(--gold) }
+footer { left:max(33px,env(safe-area-inset-left)); right:max(33px,env(safe-area-inset-right)); bottom:max(25px,env(safe-area-inset-bottom)); justify-content:space-between; gap:16px }
+#status { font:22px Brush,serif; letter-spacing:.06em; color:#fff0ce }
+.help,#tips { font-size:14px }
+#listen,#toast { position:absolute; bottom:18%; left:50%; transform:translateX(-50%); margin:0; text-align:center }
+#listen { font-size:18px; padding-inline:28px }
+#toast { bottom:10.8%; font-size:18px; line-height:1.5; max-width:min(85vw,630px); width:max-content; text-wrap:balance; transition:opacity .25s; color:#fff1c8 }
+dialog { border:none; outline:1px solid #8375487a; outline-offset:-8px; box-shadow:0 20px 120px #08271d60; overflow:auto; color:var(--ink); background:linear-gradient(145deg,#fcf8ee,#f2efdf 65%,#e6ead6); width:min(560px,94vw); max-height:92svh; padding:35px 43px }
+dialog::backdrop { background:#0e2121a6; backdrop-filter:blur(5px) }
+dialog small { color:#82623e; letter-spacing:.19em }
+dialog h2 { font:43px Brush,serif; margin:9px 0 21px; font-weight:400 }
+.close { position:absolute; top:16px; right:18px; padding:2px 8px; font:28px system-ui }
+.close:hover { color:var(--rust) }
+#visits { display:grid; grid-template-columns:1fr 1fr; gap:0 23px }
+#visits button { display:flex; align-items:center; gap:13px; border-block-start:1px solid #244b382b; text-align:left; padding:16px 8px; font:24px Brush,serif }
+#visits button:only-child, #visits button:last-child:nth-child(odd) { grid-column: 1 / -1 }
+#visits em { font:13px SimSun,serif; color:var(--rust); border:1px solid currentColor; padding:3px }
+#visits button:hover,#options button:hover { color:var(--rust); background:#ba9c6220 }
+#options { display:flex; justify-content:space-between; gap:12px; padding-top:10px; border-top:1px solid #244b382b }
+#options kbd { color:inherit; border-color:#244b384d }
+#tips { color:#4d594d; line-height:1.65; margin:12px 0 0 }
+aside { display:none }
+@media (pointer:coarse) {
+  aside { display:grid; position:absolute; inset:auto 25px 81px 25px; grid-template-columns:repeat(3,48px) 1fr 48px; gap:4px }
+  aside button { font-size:24px; pointer-events:auto; border:1px solid #ffe2b7a1; background:#172f2c80; border-radius:50%; height:48px; touch-action:none }
+  aside button:first-child { grid-column:2 }
+  aside button:nth-child(2) { grid-area:2/1 }
+  aside button:nth-child(3) { grid-area:2/2 }
+  aside button:nth-child(4) { grid-area:2/3 }
+  #rise { grid-area:1/5 } #sink { grid-area:2/5 }
+  kbd,.help { display:none }
+}
+@media (max-width:940px) { .help { display:none } }
+@media (max-width:660px), (max-height:500px) {
+  header { left:max(15px,env(safe-area-inset-left)); top:max(14px,env(safe-area-inset-top)); gap:9px }
+  #seal { font-size:16px }
+  #location { font-size:26px }
+  header small { font-size:12px; letter-spacing:.07em }
+  nav { right:max(11px,env(safe-area-inset-right)); top:max(12px,env(safe-area-inset-top)); gap:3px }
+  nav button,footer button { font-size:15px; padding:8px 10px }
+  footer { left:15px; right:15px; bottom:max(11px,env(safe-area-inset-bottom)) }
+  #status { font-size:18px }
+  #toast { bottom:8%; font-size:15px }
+  #listen { font-size:16px; padding:8px 14px; bottom:22% }
+  dialog { padding:21px 22px }
+  dialog h2 { font-size:32px; margin-bottom:10px }
+  #visits { gap:0 8px }
+  #visits button { font-size:20px; padding:9px 2px; gap:6px }
+  #options button { font-size:15px; padding:7px 4px }
+  #tips { font-size:12px; margin-top:3px }
+}

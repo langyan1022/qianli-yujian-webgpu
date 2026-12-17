@@ -1,3 +1,5 @@
+import {locateSound,strikeModes,qinModes} from './spatial-instrument.js';
+
 export class AudioSystem {
   constructor() {
     this.context = null;
@@ -101,6 +103,27 @@ export class AudioSystem {
     osc.onended = () => { osc.disconnect(); gain.disconnect(); };
   }
 
+  lakeQin(x,y,z,hz,force,player){
+    if(!this.context||this.muted||this.context.state!=='running')return;
+    const tap=locateSound(this.context,this.master,x,y,z,player,player.yaw,force*.19,29);
+    if(tap)strikeModes(this.context,tap,hz,qinModes(hz));
+  }
+
+  streamEcho(x,y,z,player){
+    if(!this.context||this.muted||this.context.state!=='running')return;
+    const tap=locateSound(this.context,this.master,x,y,z,player,player.yaw,.201,23);
+    strikeModes(this.context,tap,391.1,[[1,.472,3.72],[1.007,.23,2.42],[2.895,.291,2.15],[4.631,.108,1.22],[7.253,.036,.896]]);
+  }
+
+  streamBell(player,x,y,z,t){
+    if(!this.context||this.muted||this.context.state!=='running'||t<(this.bellAt??0))return;
+    const left=Math.sin(t*7.71)>0;
+    const tap=locateSound(this.context,this.master,x+(left?-10.97:10.97),y+3.155,z+2.067,player,player.yaw,.066,27);
+    if(!tap)return;
+    this.bellAt=t+6.86+4.01*Math.sin(1.459*t);
+    strikeModes(this.context,tap,left?527:593,[[1,.93,2.33],[2.68,.26,1.52],[4.09,.12,.94],[6.03,.091,.618]]);
+  }
+
   triggerOarSplash() {
     if (!this.context || this.muted) return;
     const now = this.context.currentTime;
@@ -133,8 +156,8 @@ export class AudioSystem {
     const windVol = !active ? 0.015 : (touringMode === 'flight' ? (0.025 + speed * 0.014) : (0.018 + speed * 0.003));
     this.windGain.gain.setTargetAtTime(windVol, time, 0.28);
     this.windFilter.frequency.setTargetAtTime(touringMode === 'flight' ? (340 + speed * 42) : (260 + speed * 14), time, 0.25);
-    this.waterGain.gain.setTargetAtTime(active ? (0.04 + waterside * (touringMode === 'boat' ? 0.14 : 0.10)) : 0.025, time, 0.2);
-    this.waterFilter.frequency.setTargetAtTime(950 + Math.sin(time * 1.3) * 170, time, 0.2);
+    this.waterGain.gain.setTargetAtTime(active ? (0.04 + waterside * (touringMode === 'boat' ? 0.14 : 0.10) + (state.nearFall??0)*.177) : 0.025, time, 0.2);
+    this.waterFilter.frequency.setTargetAtTime(950 + Math.sin(time * 1.3) * 170 + (state.nearFall??0)*614, time, 0.2);
     this.sword.frequency.setTargetAtTime(155 + speed * 9, time, 0.2);
     this.swordGain.gain.setTargetAtTime(active && touringMode === 'flight' ? Math.min(0.028, speed * 0.0013) : 0, time, 0.2);
 

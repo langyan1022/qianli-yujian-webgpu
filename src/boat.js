@@ -16,9 +16,9 @@ const modulo = value => ((value % 1) + 1) % 1;
 const HULL = Object.freeze({ bow: -4.05, stern: 3.25, beam: .93, keel: -.47, sheer: .30, deck: .168 });
 const BAND_EDGES = [0, .17, .34, .5, .66, .83, 1];
 const WOOD_TONES = [0x6c5235, 0x71573a, 0x775c3e, 0x6a5033, 0x745939, 0x6f5537];
-const CYCLE_POLE = 3.1;
+export const CYCLE_POLE = 3.1;
 const CYCLE_ROW = 2.7;
-const POWER_SHARE = .78;
+export const POWER_SHARE = .78;
 
 function makeTexture(size, sample) {
   const data = new Uint8Array(size * size * 4);
@@ -190,7 +190,18 @@ function deckEdge(t) {
   return Math.acos(1 - fraction);
 }
 
-function hullItems(canopy) {
+// Distant fishing boats are sampled from these same sections, including
+// the sheer at each end. Keep transverse shape shared across detail levels.
+export function skiffSection(t,angle=null) {
+  const [x,y]=sectionPoint(t,angle??deckEdge(t));
+  return [x,y,station(t).z];
+}
+
+function hullItems(canopy, job) {
+  // An aft scull needs a clear standing area behind the cover. The
+  // forward pole station needs continuous planking even under an open sail.
+  const aft = job === 'row', pole = job === 'pole';
+  const shift = aft ? -1.32 : 0;
   const items = [];
   const stations = 33;
   const paint = (index, side) => WOOD_TONES[(index + (side > 0 ? 2 : 0)) % WOOD_TONES.length];
@@ -255,7 +266,7 @@ function hullItems(canopy) {
   if (canopy) {
     // 乌篷舱内宋式编竹坐席（铺于实心木舱底之上）
     items.push({ material: 'bamboo', color: 0xa69462, geometry: gridGeometry(12, 6, (i, j) => {
-      const z = THREE.MathUtils.lerp(-.44, 2.12, i / 11);
+      const z = THREE.MathUtils.lerp(-.44, 2.12, i / 11) + shift;
       const t = (z - HULL.bow) / (HULL.stern - HULL.bow);
       const half = Math.min(.48, innerHalfAt(t, soleY + .032) * .78);
       const x = THREE.MathUtils.lerp(-half, half, j / 5);
@@ -353,16 +364,16 @@ function hullItems(canopy) {
     return [THREE.MathUtils.lerp(-outer, outer, j / 4), HULL.deck + .01, z];
   });
   // 船首全封闭实心明敞木甲板（直抵乌篷前沿，人物立于舟首双脚稳踏木板，绝无镂空漏水！）
-  items.push({ material: 'wood', color: 0x8f7044, geometry: endDeck(-3.92, canopy ? -.56 : -2.25, 14) });
+  items.push({ material: 'wood', color: 0x8f7044, geometry: endDeck(-3.92, canopy ? -.52 + shift : pole ? -.54 : -2.25, 14) });
   // 船首横向甲板木缝压条
-  if (canopy) {
-    for (let zPlank = -3.45; zPlank <= -.75; zPlank += .34) {
+  if (canopy || pole) {
+    for (let zPlank = -3.45; zPlank <= -.75 + shift; zPlank += .34) {
       const t = (zPlank - HULL.bow) / (HULL.stern - HULL.bow);
       const half = Math.max(.12, Math.abs(sectionPoint(t, deckEdge(t))[0]) * .90);
       items.push({ material: 'wood', color: 0x5c442a, geometry: boxGeometry([half * 2, .008, .016], [0, HULL.deck + .015, zPlank]) });
     }
   }
-  items.push({ material: 'wood', color: 0x8f7044, geometry: endDeck(canopy ? 2.22 : 1.45, 3.20, 9) });
+  items.push({ material: 'wood', color: 0x8f7044, geometry: endDeck(aft ? .9 : canopy ? 2.22 : 1.45, 3.20, 9) });
 
   items.push({ material: 'wood', color: 0x4a3722, geometry: tubeGeometry([[0, -.28, -3.90], [0, .04, -4.03], [0, .32, -4.04], [0, .56, -3.98]], .046, 8) });
   items.push({ material: 'wood', color: 0x4a3722, geometry: tubeGeometry([[0, -.30, 3.20], [0, .05, 3.24], [0, .34, 3.20], [0, .54, 3.12]], .046, 8) });
@@ -380,18 +391,19 @@ function hullItems(canopy) {
   for (const [x, z] of [[.22, -3.5], [-.22, -3.45], [.2, 3.0], [-.2, 2.95]]) {
     items.push({ material: 'wood', color: 0x4d3a25, geometry: boxGeometry([.055, .09, .1], [x, HULL.deck + .05, z]) });
   }
+  const potZ = aft ? 1.124 : canopy ? 2.32 : 1.62;
 
-  items.push({ material: 'wood', color: 0x71563a, geometry: cylinderGeometry(.115, .095, .22, [.34, HULL.deck + .12, canopy ? 2.32 : 1.62]) });
-  items.push({ material: 'metal', geometry: new THREE.TorusGeometry(.112, .008, 5, 16).rotateX(Math.PI / 2).translate(.34, HULL.deck + .18, canopy ? 2.32 : 1.62) });
-  items.push({ material: 'bamboo', color: 0xa8985f, geometry: cylinderGeometry(.15, .125, .26, [-.3, HULL.deck + .14, canopy ? 2.28 : 1.58], null, 14) });
-  items.push({ material: 'bamboo', color: 0x8e7f4c, geometry: tubeGeometry([[-.44, HULL.deck + .26, canopy ? 2.28 : 1.58], [-.3, HULL.deck + .4, canopy ? 2.28 : 1.58], [-.16, HULL.deck + .26, canopy ? 2.28 : 1.58]], .011, 5, 10) });
+  items.push({ material: 'wood', color: 0x71563a, geometry: cylinderGeometry(.115, .095, .22, [.34, HULL.deck + .12, potZ]) });
+  items.push({ material: 'metal', geometry: new THREE.TorusGeometry(.112, .008, 5, 16).rotateX(Math.PI / 2).translate(.34, HULL.deck + .18, potZ) });
+  items.push({ material: 'bamboo', color: 0xa8985f, geometry: cylinderGeometry(.15, .125, .26, [-.3, HULL.deck + .14, potZ - .04], null, 14) });
+  items.push({ material: 'bamboo', color: 0x8e7f4c, geometry: tubeGeometry([[-.44, HULL.deck + .26, potZ - .04], [-.3, HULL.deck + .4, potZ - .04], [-.16, HULL.deck + .26, potZ - .04]], .011, 5, 10) });
   return items;
 }
 
-function canopyItems() {
+function canopyItems(shift=0) {
   const items = [];
   const width = .58, base = .190, height = .83;
-  const zFrom = -.52, zTo = 2.22;
+  const zFrom = -.52 + shift, zTo = 2.22 + shift;
   const archY = (x, z) => {
     const fraction = clamp01(Math.abs(x) / width);
     const sag = .014 * Math.abs(Math.sin((z - zFrom) / .34 * Math.PI));
@@ -442,8 +454,15 @@ function canopyItems() {
   return items;
 }
 
-function openItems() {
+function openItems(scull=false) {
   const items = [];
+  if (scull) {
+    // Half-round oarlock. Its centre is the invariant pivot of the stroke.
+    items.push({material:'wood',color:0x61442a,geometry:boxGeometry([.092,.358,.102],[0,HULL.deck+.189,3.02])});
+    items.push({material:'wood',color:0x9f7446,geometry:boxGeometry([.267,.061,.091],[0,HULL.deck+.361,3.02])});
+    items.push({material:'metal',geometry:new THREE.TorusGeometry(.065,.012,6,18).translate(0,HULL.deck+.452,3.02)});
+    return items;
+  }
   items.push({ material: 'wood', color: 0x4f3b26, geometry: boxGeometry([.09, .62, .09], [0, HULL.deck + .31, 3.02]) });
   items.push({ material: 'wood', color: 0x5f4830, geometry: boxGeometry([.3, .07, .12], [0, HULL.deck + .58, 3.00]) });
   items.push({ material: 'cloth', color: 0xb3a077, geometry: tubeGeometry([[.14, HULL.deck + .58, 2.96], [0, HULL.deck + .62, 3.02], [-.14, HULL.deck + .58, 2.96]], .012, 5, 10) });
@@ -452,14 +471,14 @@ function openItems() {
 }
 
 let hullTemplates = new Map();
-function hullTemplate(materials, canopy) {
-  const key = canopy ? 'covered' : 'open';
+function hullTemplate(materials, canopy, station='') {
+  const key = (canopy ? 'covered' : 'open')+station;
   if (hullTemplates.has(key)) return hullTemplates.get(key);
   const group = new THREE.Group();
   group.name = canopy ? 'covered-fishing-boat' : 'open-fishing-boat';
-  const items = hullItems(canopy);
-  if (canopy) items.push(...canopyItems());
-  else items.push(...openItems());
+  const items = hullItems(canopy, station);
+  if (canopy) items.push(...canopyItems(station==='row' ? -1.32 : 0));
+  if (!canopy || station==='row') items.push(...openItems(station==='row'));
   assemble(group, items, materials);
   hullTemplates.set(key, group);
   return group;
@@ -873,10 +892,10 @@ function aimFrom(parentQuaternionInverse, node, fromWorld, toWorld, parentPositi
   node.quaternion.setFromUnitVectors(DOWN, localDirection);
 }
 
-function placeLegs(rig, root, ankleTargets, yaw, hints) {
+export function placeLegs(rig, root, ankleTargets, yaw, hints) {
   const rootQuaternion = new THREE.Quaternion();
   rig.root.getWorldQuaternion(rootQuaternion);
-  const desired = rootQuaternion.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)));
+  const desired = rootQuaternion.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)));
   for (const [index, leg] of rig.legs.entries()) {
     const target = rig.root.localToWorld(ankleTargets[index].clone());
     const hint = hints[index].clone().applyQuaternion(rootQuaternion);
@@ -899,7 +918,7 @@ function placeLegs(rig, root, ankleTargets, yaw, hints) {
   }
 }
 
-function placeArms(rig, wristTargets, hints) {
+export function placeArms(rig, wristTargets, hints) {
   const rootQuaternion = new THREE.Quaternion();
   rig.root.getWorldQuaternion(rootQuaternion);
   for (const [index, arm] of rig.shoulders.entries()) {
@@ -922,7 +941,7 @@ function placeArms(rig, wristTargets, hints) {
   }
 }
 
-function poseTorso(rig, { hips, yaw, lean, twist, roll, neckPitch, neckYaw }) {
+export function poseTorso(rig, { hips, yaw, lean, twist, roll, neckPitch, neckYaw }) {
   rig.hips.position.copy(hips);
   rig.hips.rotation.set(0, yaw, roll ?? 0);
   rig.torso.rotation.set(lean, twist ?? 0, 0);
@@ -943,8 +962,9 @@ function poleGripPoint(rig, distance) {
 
 function animatePole(state, travel, speed, time) {
   const { rig, boat } = state;
-  const distancePerCycle = Math.max(speed, .35) * CYCLE_POLE;
-  const phase = modulo(travel / distancePerCycle);
+  const factor=boat.userData.canalShuttle || boat.userData.ferrySpeed ? 1/boat.scale.x : 1;
+  const distancePerCycle = Math.max(speed, .35) * CYCLE_POLE * factor;
+  const phase = modulo(travel * factor / distancePerCycle + (boat.userData.strokeOffset ?? 0));
   const power = phase < POWER_SHARE;
   const progress = power ? phase / POWER_SHARE : (phase - POWER_SHARE) / (1 - POWER_SHARE);
   const bodyZ = power ? THREE.MathUtils.lerp(-2.05, -.85, progress) : THREE.MathUtils.lerp(-.85, -2.05, progress);
@@ -1131,6 +1151,14 @@ function crewTemplate(materials, action) {
   return template;
 }
 
+export function cityHull(materials, canopy, station) {
+  return hullTemplate(materials,canopy,station).clone(true);
+}
+
+export function cityRig(materials, action) {
+  return bindRig(crewTemplate(materials,action).clone(true),action);
+}
+
 const ANIMATORS = { pole: animatePole, row: animateRow, idle: animateIdle };
 const animatorOf = action => ANIMATORS[action] ?? ANIMATORS.idle;
 
@@ -1180,12 +1208,15 @@ export function createBoat(materials, { canopy = true, action = 'pole', sail = f
   const rig = bindRig(crew, action);
   rig.action = action;
   boat.userData.hasSail = Boolean(sail);
+  boat.userData.skiffCover=Boolean(canopy&&action!=='row');
+  boat.userData.skipCrewAtDistance=false;
   if (sail) addSailRig(boat, materials);
 
   if (!cachedWaterRingGeo) cachedWaterRingGeo = new THREE.RingGeometry(.24, .34, 22);
   const ring = new THREE.Mesh(cachedWaterRingGeo, materials.water.clone());
   ring.rotation.x = -Math.PI / 2;
   ring.visible = false;
+  ring.name='pole-surface-ripple';
   boat.add(ring);
 
   const state = { boat, crew, rig, ring, clock: 0 };
@@ -1193,14 +1224,14 @@ export function createBoat(materials, { canopy = true, action = 'pole', sail = f
   boat.userData.rig = rig;
   boat.userData.travel = 0;
   boat.userData.animate = (elapsed, viewer = null) => {
-    if (viewer && viewer.distanceTo(boat.position) > 165) {
+    if (boat.userData.skipCrewAtDistance || (viewer && viewer.distanceToSquared(boat.position) > 165*165)) {
       crew.visible = false;
       if (ring) ring.visible = false;
       return;
     }
     crew.visible = true;
     state.clock = elapsed;
-    const speed = boat.userData.speed ?? 0;
+    const speed = boat.userData.ferrySpeed ?? boat.userData.speed ?? 0;
     const travel = boat.userData.travel ?? 0;
     animatorOf(action)(state, travel, speed, elapsed);
   };

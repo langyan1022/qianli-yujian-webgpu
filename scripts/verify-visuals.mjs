@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 实机 Edge WebGPU 自动化视觉巡检与核心交互回归脚本 (scripts/verify-visuals.mjs)
+ * 独显 WebGPU 视觉巡检与核心交互回归脚本 (scripts/verify-visuals.mjs)
  * 用法：
  *   npm run verify:visuals [-- --url http://localhost:4174 --out output/visual-verify]
  *
@@ -16,6 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { launchDedicated, checkWebGPU } from './dedicated-gpu.mjs';
 
 const require = createRequire(import.meta.url);
 let playwrightMod;
@@ -37,11 +38,7 @@ const BASE_URL = argVal('--url', 'http://localhost:4174').replace(/\/$/, '');
 const OUT_DIR = path.resolve(argVal('--out', path.join(process.cwd(), 'output', 'visual-verify')));
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
-const browser = await chromium.launch({
-  channel: 'msedge',
-  headless: false,
-  args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--no-sandbox'],
-});
+const browser = await launchDedicated(chromium);
 
 const errors = [];
 const assertions = [];
@@ -62,7 +59,8 @@ try {
   pBl.on('pageerror', e => errors.push(`[bl:pageerror] ${e.message}`));
 
   await pBl.goto(`${BASE_URL}/bianliang-realm.html`, { waitUntil: 'domcontentloaded', timeout: 60000 });
-  await pBl.waitForFunction(() => Boolean(window.__bianliang?.world), null, { timeout: 120000 });
+  await pBl.waitForFunction(() => Boolean(window.__bianliang?.world), null, { timeout: 240000 });
+  report.capitalGPU = await checkWebGPU(pBl, '汴京');
   await pBl.evaluate(() => window.__bianliang.finishOpeningIntro?.());
   // 先等待全部 3D PBR 神像逐帧挂载完毕，避免流式加载与计时驾车/截图争抢帧率！
   await pBl.waitForFunction(() => {
@@ -74,27 +72,54 @@ try {
   check('bianliang.statuesMounted', Boolean(blStatues && blStatues.mounted >= 12 && blStatues.failed === 0), JSON.stringify(blStatues));
   await pBl.waitForTimeout(800);
 
-  // 1) 马车 + 皇帝出巡零卡死
-  await pBl.evaluate(() => {
+  // Carry the real key presses across rendered frames. The city clamps
+  // each simulation step to 50 ms, including after a cold camera change.
+  const drive = async (keys, duration) => {
+    const probe = await pBl.evaluateHandle(() => {
+      const g = window.__bianliang;
+      return {at:performance.now(), frame:g.renderer.info.frame, elapsed:0, ticks:0, longest:0};
+    });
+    try {
+      for (const key of keys) await pBl.keyboard.down(key);
+      await pBl.waitForFunction(({state, ms}) => {
+        const g = window.__bianliang;
+        if (g.touring.mode !== 'carriage') throw new Error('Lost carriage mode');
+        if (state.frame === g.renderer.info.frame) return false;
+        const at = performance.now(), dt = at - state.at;
+        state.frame = g.renderer.info.frame;
+        state.elapsed += Math.min(50, dt);
+        state.longest = Math.max(state.longest, Math.round(dt));
+        state.ticks++;
+        state.at = at;
+        return state.elapsed >= ms;
+      }, {state:probe, ms:duration}, {timeout:75000});
+      return await probe.evaluate(s => {
+        const p = window.__bianliang.sim.state.player;
+        return {frames:s.ticks, longest:s.longest, yaw:p.yaw, position:[...p.position]};
+      });
+    } finally {
+      for (const key of keys.slice().reverse()) await pBl.keyboard.up(key);
+      await probe.dispose();
+    }
+  };
+  const firstView = await pBl.evaluate(() => {
     const bl = window.__bianliang;
     bl.world.imperialProcession?.summonNearZhouqiao?.();
     bl.sim.state.player.position = [0.2, bl.world.surfaceYAt(0.2, 412), 412];
     bl.sim.state.player.yaw = Math.PI;
-    bl.touring.setMode('carriage', { silent: true });
+    if (!bl.touring.setMode('carriage', { silent: true })) throw new Error('Cannot board carriage');
+    bl.renderer.domElement.focus({preventScroll:true});
+    return new Promise(resolve => requestAnimationFrame(() => {
+      const [x,y,z] = bl.sim.state.player.position;
+      resolve(bl.camera.position.distanceTo({x,y,z}));
+    }));
   });
-  await pBl.waitForTimeout(400);
-  await pBl.keyboard.down('KeyW');
-  await pBl.keyboard.down('ShiftLeft');
-  await pBl.waitForTimeout(2400);
-  await pBl.keyboard.up('ShiftLeft');
-  await pBl.keyboard.up('KeyW');
-  const afterFwd = await pBl.evaluate(() => [...window.__bianliang.sim.state.player.position]);
-
-  await pBl.keyboard.down('KeyS');
-  await pBl.waitForTimeout(2200);
-  await pBl.keyboard.up('KeyS');
-  const afterRev = await pBl.evaluate(() => [...window.__bianliang.sim.state.player.position]);
-  const revDist = Math.hypot(afterRev[0] - afterFwd[0], afterRev[2] - afterFwd[2]);
+  check('bianliang.carriageCamera',firstView<24,`distance=${firstView.toFixed(2)}m`);
+  const forward = await drive(['KeyW','ShiftLeft'], 2400);
+  const reverse = await drive(['KeyS'], 2200);
+  const dx = reverse.position[0]-forward.position[0], dz = reverse.position[2]-forward.position[2];
+  const revDist = dz*Math.cos(forward.yaw)-dx*Math.sin(forward.yaw);
+  report.carriage = {forward, reverse};
   check('bianliang.carriageReverseEscape', revDist >= 2.0, `revDist=${revDist.toFixed(2)}m`);
 
   // 2) 巡检大相国寺 & 上清宝箓宫三进大殿 + 供案防穿模
@@ -139,13 +164,24 @@ try {
     bl.sim.state.player.position = [220, fy, 1396];
     bl.sim.state.player.yaw = 0;
     bl.sim.state.player.pitch = 0.24;
-    // 测量场景中最大的 confucius 圣像实例世界高度
+    // Detail levels share an unscaled LOD parent. Measure the actual
+    // vertices of the close model in world space, including its ancestors.
     let maxH = 0;
-    bl.world.root.traverse(o => {
-      if (o.name === 'song-statue-glb-confucius' && o.children.length > 0) {
-        const sc = o.children[0].scale.y;
-        if (sc > maxH) maxH = sc;
-      }
+    bl.world.root.traverse(socket => {
+      if (socket.name !== 'song-statue-glb-plaza-sage') return;
+      const root = socket.children[0];
+      const model = root?.isLOD ? root.levels[0]?.object : root;
+      let bottom = Infinity, top = -Infinity;
+      model?.traverse(mesh => {
+        if (!mesh.isMesh) return;
+        const p = mesh.geometry.getAttribute('position'), e = mesh.matrixWorld.elements;
+        for (let i=0; i<p.count; i++) {
+          const y = e[1]*p.getX(i) + e[5]*p.getY(i) + e[9]*p.getZ(i) + e[13];
+          bottom = Math.min(bottom, y);
+          top = Math.max(top, y);
+        }
+      });
+      maxH = Math.max(maxH, top-bottom);
     });
     return Number(maxH.toFixed(2));
   });
@@ -205,37 +241,55 @@ try {
   await pBl.evaluate(() => {
     const bl = window.__bianliang;
     bl.touring.setMode('walk', { silent: true });
+    bl.timeSystem.setHour(13);
     const fy = bl.world.surfaceYAt(335, 1.5);
     bl.sim.state.player.position = [335, fy, 1.5];
     bl.sim.state.player.yaw = 0;
     bl.sim.state.player.pitch = 0.04;
   });
-  await pBl.waitForTimeout(1800);
-  const sampleStageActors = () => {
-    const root = window.__bianliang.world.root.parent;
-    const actors = root.getObjectByName('song-skinned-showcase-actors-root')?.children || [];
-    const dancers = actors.filter(a => a.position.z > -12 && a.position.z < 5 && a.position.y > 3.5);
-    return dancers.map(a => {
-      const arm = a.getObjectByName('forearm.R') || a.getObjectByName('forearmR') || a.getObjectByName('upperarm.L');
-      return {
-        x: Number(a.position.x.toFixed(3)),
-        z: Number(a.position.z.toFixed(3)),
-        qx: arm ? Number(arm.quaternion.x.toFixed(3)) : 0,
-        qy: arm ? Number(arm.quaternion.y.toFixed(3)) : 0,
-        qz: arm ? Number(arm.quaternion.z.toFixed(3)) : 0,
-      };
+  // The pond has its own cast. Ignore the indoor bell and stone players.
+  // Wait for all four costumes to stream in, then match people by ID.
+  const actors = await pBl.waitForFunction(() => {
+    const stage = window.__bianliang.world.root.parent.getObjectByName('jiaofangsi-stage-performance');
+    if (!stage) return false;
+    for(let o=stage; o; o=o.parent) if (!o.visible) return false;
+    const visible = stage.children.filter(o => o.visible &&
+      (o.name === 'pond-soloist' || /^liyuan-player-(zheng|pipa|flute|drum)$/.test(o.name)));
+    const soloists = visible.filter(o => o.name === 'pond-soloist');
+    if (soloists.length !== 4 || visible.length !== 8) return false;
+    return visible.map(actor => {
+      const arms = [];
+      actor.traverse(b => {
+        if (b.isBone && /^(upperarm|forearm|hand)[LR]$/.test(b.name.replace(/[._]/g,''))) arms.push(b);
+      });
+      return {actor,arms};
     });
-  };
-  const stageSample1 = await pBl.evaluate(sampleStageActors);
+  }, null, {timeout:60000});
+  const sampleStageActors = cast => cast.map(({actor,arms}) => ({
+    id:actor.id, name:actor.name, visible:actor.visible,
+    x:actor.position.x, z:actor.position.z, joints:arms.map(b=>b.quaternion.toArray())
+  }));
+  const stageSample1 = await actors.evaluate(sampleStageActors);
   await pBl.screenshot({ path: path.join(OUT_DIR, 'bianliang_jiaofangsi_stage.png') });
-  await pBl.waitForTimeout(750);
-  const stageSample2 = await pBl.evaluate(sampleStageActors);
-  const movedPerformers = stageSample1.filter((s, i) => {
-    const s2 = stageSample2[i];
-    if (!s2) return false;
-    return Math.hypot(s2.x - s.x, s2.z - s.z) > 0.15 || Math.hypot(s2.qx - s.qx, s2.qy - s.qy, s2.qz - s.qz) > 0.025;
-  }).length;
-  check('bianliang.jiaofangsiPerformersAnimating', movedPerformers >= 7, `mounted=${stageSample1.length}, animated=${movedPerformers}`);
+  const moved = new Set();
+  for (let step=0; step<4; step++) {
+    await pBl.waitForTimeout(260);
+    const later = await actors.evaluate(sampleStageActors);
+    for (const first of stageSample1) {
+      const next = later.find(v => v.id === first.id);
+      if (!next?.visible || !first.joints.length) continue;
+      const turn = first.joints.some((q,k) => {
+        const r = next.joints[k];
+        // q and -q are the same pose. Compare the shorter rotation.
+        return Math.abs(q.reduce((dot,n,i)=>dot+n*r[i],0)) < Math.cos(.025);
+      });
+      if (turn || Math.hypot(next.x-first.x,next.z-first.z) > .15) moved.add(first.id);
+    }
+  }
+  await actors.dispose();
+  report.performers = stageSample1.map(v=>({name:v.name,joints:v.joints.length,moved:moved.has(v.id)}));
+  check('bianliang.jiaofangsiPerformersAnimating', moved.size >= 7,
+    `mounted=${stageSample1.length}, animated=${moved.size}`);
 
   // 2g-2) 大宋教坊司大院全景（中轴纵览南彩门 + 莲池八角霓裳露臺 + 东西双层敞轩四部重廊 + 牡丹太湖石花坛 + 北轴梨園正殿！）
   await pBl.evaluate(() => {
@@ -360,7 +414,8 @@ try {
   pM.on('pageerror', e => errors.push(`[main:pageerror] ${e.message}`));
 
   await pM.goto(`${BASE_URL}/`, { waitUntil: 'domcontentloaded', timeout: 60000 });
-  await pM.waitForFunction(() => Boolean(window.__game?.world && window.__game?.sim), null, { timeout: 120000 });
+  await pM.waitForFunction(() => Boolean(window.__game?.world && window.__game?.sim), null, { timeout: 240000 });
+  report.scrollGPU = await checkWebGPU(pM, '主世界');
   await pM.evaluate(() => {
     document.querySelector('[data-action="skip"], [data-action="start"]')?.click();
     window.__game?.dayNight?.setHour?.(12.25);
@@ -488,5 +543,6 @@ try {
   console.log(JSON.stringify(report, null, 2));
   process.exitCode = 1;
 } finally {
+  fs.writeFileSync(path.join(OUT_DIR, 'report.json'), JSON.stringify(report, null, 2), 'utf8');
   await browser.close();
 }

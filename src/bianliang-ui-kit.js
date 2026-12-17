@@ -175,6 +175,27 @@ export const BIANLIANG_CODEX_SITES = [
     quote: '新郑门外道南琼林苑，与金明池南北相对，每科进士及第，天子赐「闻喜宴」于此，柳荫曲水，花木扶疏。',
   },
   {
+    id: 'yujin',
+    name: '南郊玉津园 · 方圆两池',
+    short: '玉津园',
+    x: 240, z: 1740, jump: [233, 10.84, 1723.68], yaw: 2.878, pitch: -.278, r: 55,
+    quote: '入南郊园门，石径将水面分作方圆两池。沿池到观稼堂，能看见廊下人对弈，门外麦畦渐黄。',
+  },
+  {
+    id: 'yichun',
+    name: '东郊宜春苑 · 花圃',
+    short: '宜春苑',
+    x: 1690, z: 360, jump: [1687.04, 9.72, 377.49], yaw: .216, pitch: -.312, r: 55,
+    quote: '新宋门外，牡丹分畦而植，桃花掩映苑墙。司花人把晨起剪下的鲜枝洗净，拣青瓷瓶插好。',
+  },
+  {
+    id: 'ruisheng',
+    name: '北郊瑞圣园 · 禾场',
+    short: '瑞圣园',
+    x: 1060, z: -1740, jump: [1065.28, 8.87, -1721.94], yaw: -.251, pitch: -.269, r: 55,
+    quote: '出陈桥门沿官道向北，入园可见麦垄菜畦。嘉谷堂两边，一处结草为棚，一处支架晾谷。',
+  },
+  {
     id: 'fanta',
     name: '天清寺繁塔 · 东南蔡河',
     short: '繁塔',
@@ -240,6 +261,8 @@ export function createBianliangUIKit({
   const kitStyle = document.createElement('style');
   kitStyle.textContent = `
     body.bl-ui-hidden .bl-hud,
+    body.bl-ui-hidden #song-webgpu-badge,
+    body.bl-ui-hidden .bl-hud *,
     body.bl-ui-hidden .bl-map-panel,
     body.bl-ui-hidden .webgpu-badge { opacity: 0 !important; pointer-events: none !important; }
     .bl-restore-ui-pill {
@@ -604,7 +627,7 @@ export function createBianliangUIKit({
     mapCtx.clearRect(0, 0, sz, sz);
     mapCtx.drawImage(base, 0, 0, sz, sz);
 
-    // 绘制 17 枚高辨识度可点击朱印地标
+    // 绘制可点击的朱印地标
     mapCtx.font = 'bold 14px "STKaiti","KaiTi","Microsoft YaHei",serif';
     mapCtx.textAlign = 'center';
     mapCtx.textBaseline = 'middle';
@@ -740,7 +763,7 @@ export function createBianliangUIKit({
     const rect = mapCanvas.getBoundingClientRect();
     const cx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * mapCanvas.width;
     const cy = ((e.clientY - rect.top) / Math.max(1, rect.height)) * mapCanvas.height;
-    // 先检测是否点中 17 枚朱印地标
+    // 先检测是否点中朱印地标
     let bestSite = null;
     let bestDist = 20;
     for (const site of BIANLIANG_CODEX_SITES) {

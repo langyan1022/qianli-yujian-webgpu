@@ -1,6 +1,9 @@
 import * as THREE from 'three/webgpu';
+import { eastSea } from './realm-links.js';
+import { RITUAL_HANDOFF } from './portal/flight-time.js';
+import { createFormationDial } from './formation-dial.js';
 import { uniform, materialReference, float, uv, texture } from 'three/tsl';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { buildEtherealChineseLoongRig } from './ritual-loong.js';
 import {
   createGoldenMistAuraMaterial,
   createGoldenMistRibbonMaterial,
@@ -9,9 +12,7 @@ import {
 } from './xianxia-gold-aura.js';
 import { createInstancedParticleSprite } from './tsl/material-base.js';
 import {
-  createTaijiBaguaPortalTSLMaterial,
   createEtherealAstrolabeTSLMaterial,
-  createEtherealLoongTSLMaterial,
   createRitualVortexTSLMaterial,
   createRitualSilkTSLMaterial,
   createRitualWaveTSLMaterial,
@@ -30,7 +31,7 @@ function lerpAngle(a, b, t) {
 }
 
 // ============================================================================
-// 九天太极八卦流光仙阵 · 七大城池与奇观上空御剑传送阵配置（零石柱、纯灵光气旋）
+// 九天太极八卦流光仙阵 · 城池、奇观与洞天
 // ============================================================================
 export const TELEPORT_FORMATION_SPECS = Object.freeze([
   {
@@ -124,8 +125,8 @@ export const TELEPORT_FORMATION_SPECS = Object.freeze([
     altitudeOffset: 46,
     minY: 54,
     lookAt: [-170, 88, -240],
-    highlights: '外城/内城/紫禁皇城 · 宣德门五凤楼 · 大庆殿 · 樊楼五阁 · 汴河大虹桥与东京夜市',
-    description: '独立超大北宋皇都大城：破空入阵即直抵东京开封府，畅游三重城郭、琉璃金瓦紫禁皇城、十里御街千步廊、樊楼、大相国寺、开宝寺铁塔与汴河大虹桥，按 N 键更可赏万家灯火东京夜市。',
+    highlights: '州桥东市 · 宣德门 · 汴河灯火',
+    description: '入京后按 Esc 可步入东市，在茶摊前按 X 搭话。入夜沿汴河赏灯。',
     primaryHex: 0xffd252,
     accentHex: 0xfff6cf,
   },
@@ -140,10 +141,26 @@ export const TELEPORT_FORMATION_SPECS = Object.freeze([
     altitudeOffset: 22,
     minY: 26,
     lookAt: [5382, 46, -1648],
-    highlights: '1:1 原生复刻《赤龍》 · 支持自在御剑 · 阵中太极金阵返卷',
-    description: '独立洞天秘境副本（原生复刻《赤龍 · Crimson Loong》）：破空入阵即可驾剑畅游赤白双龙盘峰奇观，亦可飞入谷中传送金阵随时破空返卷。',
+    highlights: '赤白双龙 · 云瀑枫林',
+    description: '御剑穿行丹枫与云瀑之间，循湖上金阵返卷。',
     primaryHex: 0xffc44e,
     accentHex: 0xfff1be,
+  },
+  {
+    id: 'huaguo',
+    name: '东海尽头 · 花果山金阵',
+    shortName: '花果山阵',
+    cityLabel: '花果山 · 水帘洞天',
+    tier: '独立秘境副本',
+    x: eastSea.x,
+    z: eastSea.z,
+    altitudeOffset: eastSea.altitude,
+    minY: eastSea.altitude,
+    lookAt: [eastSea.summit, 118, eastSea.z],
+    highlights: '桃林猿声 · 水帘洞天',
+    description: '东海尽头，穿云望见群峰。循桃林石径过溪，瀑后别有洞天。',
+    primaryHex: 0xffcc67,
+    accentHex: 0xffdece,
   },
   {
     id: 'yanziwu',
@@ -198,25 +215,14 @@ export const TELEPORT_FORMATION_SPECS = Object.freeze([
 let cachedFormationAssets = null;
 
 // ============================================================================
-// 1. 常驻空中「流光太极八卦仙阵」解析距离场（SDF）TSL 材质
-// ============================================================================
-function createTaijiBaguaPortalMaterial() {
-  return createTaijiBaguaPortalTSLMaterial();
-}
-
-// ============================================================================
-// 2. 传送启动专属「外层金色虚幻大光圈 + 金色虚幻天枢司南双指针」TSL 材质
+// 1. 传送启动专属「外层金色虚幻大光圈 + 金色虚幻天枢司南双指针」TSL 材质
 // ============================================================================
 function createEtherealAstrolabeMaterial(ritualUniforms) {
   return createEtherealAstrolabeTSLMaterial(ritualUniforms);
 }
 
 // ============================================================================
-// 3. 传送启动专属「金色虚幻中国龙」TSL 材质
-// ============================================================================
-function createEtherealLoongMaterial(ritualUniforms, isEye = false) {
-  return createEtherealLoongTSLMaterial(ritualUniforms, isEye);
-}
+// 2. 传送启动专属灵气光点
 
 function createSpiritMoteSprite({ positions, colors, map, size = 0.9, opacity = 0.9, name = 'spirit-motes' }) {
   const refSize = materialReference('_moteSize', 'float');
@@ -259,464 +265,6 @@ function createSpiritMoteSprite({ positions, colors, map, size = 0.9, opacity = 
   };
 }
 
-function tubePartGeo(pts3, radii, radialSegs = 7, tubSegs = 14) {
-  const curve = new THREE.CatmullRomCurve3(pts3.map(p => new THREE.Vector3(...p)));
-  const frames = curve.computeFrenetFrames(tubSegs, false);
-  const pos = [];
-  const uvs = [];
-  const idx = [];
-  for (let i = 0; i <= tubSegs; i++) {
-    const t = i / tubSegs;
-    const p = curve.getPoint(t);
-    const sc = t * (radii.length - 1);
-    const k = Math.min(radii.length - 2, Math.floor(sc));
-    const r = THREE.MathUtils.lerp(radii[k], radii[k + 1], sc - k);
-    const n = frames.normals[i];
-    const b = frames.binormals[i];
-    for (let j = 0; j <= radialSegs; j++) {
-      const a = (j / radialSegs) * TAU;
-      const ca = Math.cos(a) * r;
-      const sa = Math.sin(a) * r;
-      pos.push(p.x + n.x * ca + b.x * sa, p.y + n.y * ca + b.y * sa, p.z + n.z * ca + b.z * sa);
-      uvs.push(j / radialSegs, t * 0.65);
-    }
-  }
-  const stride = radialSegs + 1;
-  for (let i = 0; i < tubSegs; i++) {
-    for (let j = 0; j < radialSegs; j++) {
-      const a = i * stride + j;
-      const b = a + stride;
-      idx.push(a, b, a + 1, a + 1, b, b + 1);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  const out = g.toNonIndexed();
-  g.dispose();
-  return out;
-}
-
-function buildEtherealChineseLoongRig(ritualUniforms) {
-  const root = new THREE.Group();
-  root.name = 'ritual-ethereal-chinese-loong';
-
-  const loongMat = createEtherealLoongMaterial(ritualUniforms, false);
-  const eyeMat = createEtherealLoongMaterial(ritualUniforms, true);
-
-  // 1) 实时柔体蜿蜒神龙躯干网格 + 26 枚背脊火焰龙鳍（56 节脊柱 × 12 径向分段）
-  const spineSegs = 56;
-  const radSegs = 12;
-  const ringStride = radSegs + 1;
-  const bodyVertCount = (spineSegs + 1) * ringStride;
-  const bodyPositions = new Float32Array(bodyVertCount * 3);
-  const bodyNormals = new Float32Array(bodyVertCount * 3);
-  const bodyUvs = new Float32Array(bodyVertCount * 2);
-  const bodyIndices = [];
-
-  for (let i = 0; i <= spineSegs; i++) {
-    const t = i / spineSegs;
-    for (let j = 0; j <= radSegs; j++) {
-      const k = (i * ringStride + j) * 2;
-      bodyUvs[k] = j / radSegs;
-      bodyUvs[k + 1] = t;
-    }
-  }
-  for (let i = 0; i < spineSegs; i++) {
-    for (let j = 0; j < radSegs; j++) {
-      const a = i * ringStride + j;
-      const b = a + ringStride;
-      bodyIndices.push(a, b, a + 1, a + 1, b, b + 1);
-    }
-  }
-
-  const bodyGeo = new THREE.BufferGeometry();
-  bodyGeo.setAttribute('position', new THREE.BufferAttribute(bodyPositions, 3));
-  bodyGeo.setAttribute('normal', new THREE.BufferAttribute(bodyNormals, 3));
-  bodyGeo.setAttribute('uv', new THREE.BufferAttribute(bodyUvs, 2));
-  bodyGeo.setIndex(bodyIndices);
-  const bodyMesh = new THREE.Mesh(bodyGeo, loongMat);
-  bodyMesh.frustumCulled = false;
-  bodyMesh.renderOrder = 8;
-  root.add(bodyMesh);
-
-  // 背脊连绵火焰龙鳍网格（随脊柱实时起伏）
-  const finCount = 26;
-  const finPositions = new Float32Array(finCount * 3 * 3);
-  const finNormals = new Float32Array(finCount * 3 * 3);
-  const finUvs = new Float32Array(finCount * 3 * 2);
-  for (let f = 0; f < finCount; f++) {
-    const uBase = (f + 2) / (finCount + 4);
-    const k = f * 6;
-    finUvs[k] = 0.5; finUvs[k + 1] = uBase;
-    finUvs[k + 2] = 0.5; finUvs[k + 3] = uBase + 0.02;
-    finUvs[k + 4] = 0.5; finUvs[k + 5] = uBase + 0.85 * (1 - uBase);
-  }
-  const finGeo = new THREE.BufferGeometry();
-  finGeo.setAttribute('position', new THREE.BufferAttribute(finPositions, 3));
-  finGeo.setAttribute('normal', new THREE.BufferAttribute(finNormals, 3));
-  finGeo.setAttribute('uv', new THREE.BufferAttribute(finUvs, 2));
-  const finMesh = new THREE.Mesh(finGeo, loongMat);
-  finMesh.frustumCulled = false;
-  finMesh.renderOrder = 8;
-  root.add(finMesh);
-
-  // 2) 精雕正统东方瑞龙首（局部朝向 +Z 为前吻，+Y 为额顶，±X 为左右角须）
-  const headGroup = new THREE.Group();
-  headGroup.renderOrder = 9;
-  const headParts = [];
-
-  const toBaked = g => {
-    const ni = g.index ? g.toNonIndexed() : g.clone();
-    if (!ni.attributes.normal) ni.computeVertexNormals();
-    if (!ni.attributes.uv) {
-      ni.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(ni.attributes.position.count * 2), 2));
-    }
-    g.dispose();
-    return ni;
-  };
-
-  // 饱满龙颅与昂扬龙额
-  const cranium = new THREE.SphereGeometry(0.62, 14, 12);
-  cranium.scale(0.92, 0.82, 1.32);
-  cranium.translate(0, 0.14, 0.25);
-  headParts.push(toBaked(cranium));
-
-  // 宽阔上扬东方龙吻与如意鼻头
-  const snout = new THREE.CylinderGeometry(0.34, 0.52, 1.35, 10);
-  snout.rotateX(Math.PI * 0.46);
-  snout.translate(0, 0.08, 1.02);
-  headParts.push(toBaked(snout));
-
-  const noseBridge = new THREE.SphereGeometry(0.34, 10, 8);
-  noseBridge.scale(0.95, 0.68, 1.15);
-  noseBridge.translate(0, 0.24, 1.62);
-  headParts.push(toBaked(noseBridge));
-
-  // 微张咆哮下颌
-  const jaw = new THREE.CylinderGeometry(0.22, 0.38, 1.12, 8);
-  jaw.rotateX(Math.PI * 0.62);
-  jaw.translate(0, -0.32, 0.88);
-  headParts.push(toBaked(jaw));
-
-  for (const sx of [-1, 1]) {
-    // 高耸龙眉骨
-    const brow = new THREE.SphereGeometry(0.22, 8, 6);
-    brow.scale(0.85, 0.72, 1.45);
-    brow.translate(sx * 0.38, 0.36, 0.58);
-    headParts.push(toBaked(brow));
-
-    // 鹿角式三叉修长神龙角（正统华夏神龙标志！）
-    headParts.push(
-      tubePartGeo(
-        [
-          [sx * 0.30, 0.42, 0.18],
-          [sx * 0.62, 0.92, -0.45],
-          [sx * 0.86, 1.38, -1.25],
-          [sx * 0.96, 1.78, -2.05],
-        ],
-        [0.14, 0.105, 0.068, 0.018],
-        7,
-        16,
-      ),
-      // 第一分叉鹿角枝
-      tubePartGeo(
-        [
-          [sx * 0.58, 0.86, -0.38],
-          [sx * 0.88, 1.24, -0.32],
-          [sx * 1.02, 1.52, -0.48],
-        ],
-        [0.082, 0.048, 0.014],
-        6,
-        9,
-      ),
-      // 第二分叉鹿角枝
-      tubePartGeo(
-        [
-          [sx * 0.78, 1.22, -0.96],
-          [sx * 0.64, 1.62, -1.18],
-        ],
-        [0.064, 0.014],
-        6,
-        7,
-      ),
-      // 飘逸修长龙须（3.4m S 形迎风飞舞）
-      tubePartGeo(
-        [
-          [sx * 0.32, 0.12, 1.52],
-          [sx * 0.95, 0.28, 1.18],
-          [sx * 1.48, -0.10, 0.15],
-          [sx * 1.82, 0.22, -1.15],
-          [sx * 1.56, 0.48, -2.25],
-        ],
-        [0.055, 0.042, 0.028, 0.016, 0.005],
-        6,
-        18,
-      ),
-    );
-
-    // 颊侧与脑后六绺如意流云火焰龙鬃
-    for (let m = 0; m < 3; m++) {
-      const my = -0.08 + m * 0.28;
-      headParts.push(
-        tubePartGeo(
-          [
-            [sx * 0.48, my, 0.05 - m * 0.12],
-            [sx * (0.92 + m * 0.12), my + 0.22, -0.58 - m * 0.22],
-            [sx * (1.12 + m * 0.15), my + 0.52, -1.35 - m * 0.28],
-          ],
-          [0.11, 0.068, 0.012],
-          6,
-          10,
-        ),
-      );
-    }
-  }
-
-  const headMerged = mergeGeometries(headParts, false);
-  headParts.forEach(g => g.dispose());
-  headGroup.add(new THREE.Mesh(headMerged, loongMat));
-
-  // 点睛炽白神目
-  const eyeGeo = new THREE.SphereGeometry(0.11, 8, 8);
-  for (const sx of [-1, 1]) {
-    const eye = new THREE.Mesh(eyeGeo, eyeMat);
-    eye.position.set(sx * 0.42, 0.24, 0.66);
-    headGroup.add(eye);
-  }
-  root.add(headGroup);
-
-  // 3) 四足矫健探云鹰爪龙肢（前双爪 s=0.19，后双爪 s=0.56）+ 火焰分叉龙尾羽
-  const buildClawLimbGroup = sideSign => {
-    const g = new THREE.Group();
-    const parts = [
-      // 肩臂 -> 前腕 -> 掌心
-      tubePartGeo(
-        [
-          [0, 0, 0],
-          [sideSign * 0.68, -0.46, -0.28],
-          [sideSign * 0.92, -0.88, 0.26],
-          [sideSign * 0.86, -1.08, 0.68],
-        ],
-        [0.26, 0.19, 0.14, 0.12],
-        7,
-        12,
-      ),
-      // 肘部火焰流云毛簇
-      tubePartGeo(
-        [
-          [sideSign * 0.72, -0.52, -0.24],
-          [sideSign * 0.98, -0.44, -0.88],
-          [sideSign * 1.08, -0.28, -1.38],
-        ],
-        [0.095, 0.055, 0.012],
-        5,
-        8,
-      ),
-    ];
-    // 四趾苍劲龙爪（前三趾张握、后一距钩）
-    for (let c = -1; c <= 1; c++) {
-      parts.push(
-        tubePartGeo(
-          [
-            [sideSign * 0.86 + c * 0.11, -1.08, 0.68],
-            [sideSign * 0.92 + c * 0.22, -1.16, 1.06],
-            [sideSign * 0.88 + c * 0.26, -1.36, 1.24],
-          ],
-          [0.058, 0.038, 0.008],
-          5,
-          7,
-        ),
-      );
-    }
-    parts.push(
-      tubePartGeo(
-        [
-          [sideSign * 0.84, -1.10, 0.58],
-          [sideSign * 0.82, -1.28, 0.28],
-        ],
-        [0.048, 0.010],
-        5,
-        5,
-      ),
-    );
-    const merged = mergeGeometries(parts, false);
-    parts.forEach(p => p.dispose());
-    g.add(new THREE.Mesh(merged, loongMat));
-    return g;
-  };
-
-  const limbs = [
-    { group: buildClawLimbGroup(1), station: 0.19, side: 1 },
-    { group: buildClawLimbGroup(-1), station: 0.22, side: -1 },
-    { group: buildClawLimbGroup(1), station: 0.56, side: 1 },
-    { group: buildClawLimbGroup(-1), station: 0.59, side: -1 },
-  ];
-  for (const l of limbs) root.add(l.group);
-
-  // 舒展三叉流火龙尾羽（锚定于脊柱末端 s=1.0）
-  const tailGroup = new THREE.Group();
-  const tailParts = [
-    tubePartGeo([[0, 0, 0], [0, 0.15, -1.15], [0, 0.38, -2.35]], [0.13, 0.08, 0.012], 6, 10),
-    tubePartGeo([[0, 0, 0], [0.36, 0.26, -0.95], [0.68, 0.58, -1.95]], [0.10, 0.06, 0.010], 5, 9),
-    tubePartGeo([[0, 0, 0], [-0.36, -0.18, -0.95], [-0.68, -0.42, -1.95]], [0.10, 0.06, 0.010], 5, 9),
-  ];
-  const tailMerged = mergeGeometries(tailParts, false);
-  tailParts.forEach(p => p.dispose());
-  tailGroup.add(new THREE.Mesh(tailMerged, loongMat));
-  root.add(tailGroup);
-
-  // 预分配姿态计算临时向量，零 GC 抖动
-  const spinePts = Array.from({ length: spineSegs + 1 }, () => new THREE.Vector3());
-  const tangents = Array.from({ length: spineSegs + 1 }, () => new THREE.Vector3());
-  const normals = Array.from({ length: spineSegs + 1 }, () => new THREE.Vector3());
-  const binormals = Array.from({ length: spineSegs + 1 }, () => new THREE.Vector3());
-  const upHint = new THREE.Vector3();
-  const rotMat = new THREE.Matrix4();
-
-  /**
-   * 实时更新金色虚幻中国龙沿传送仙阵光圈盘旋/冲霄的游龙身姿
-   */
-  function updatePose(uProgress, ritualElapsed, portalYaw = 0) {
-    const cy = Math.cos(portalYaw);
-    const sy = Math.sin(portalYaw);
-    // 局部阵面坐标系（rightX, upY, forwardZ）转世界/父节点坐标
-    const toWorld = (lx, ly, lz, out) => {
-      out.set(lx * cy + lz * sy, ly, -lx * sy + lz * cy);
-    };
-
-    const launchT = uProgress < 0.505
-      ? smoothstep(0.32, 0.505, uProgress)
-      : (1.0 - smoothstep(0.505, 0.82, uProgress));
-
-    // 龙首角度随仪式疾速盘阵腾跃（2.45 秒内昂首游弋约 1.45 圈！）
-    const headAngle = ritualElapsed * 3.55 + 0.45;
-    const arcSpan = 3.35; // 龙身跨越约 192° 弧长（约 27m 修长神龙！）
-
-    for (let i = 0; i <= spineSegs; i++) {
-      const s = i / spineSegs; // 0 = 龙首，1 = 龙尾
-      const theta = headAngle - s * arcSpan;
-
-      // 矫健游龙双频蜿蜒波（径向起伏 + 前后穿阵穿梭！）
-      const waveR = Math.sin(s * 10.5 - ritualElapsed * 7.2) * 0.92;
-      const waveZ = Math.cos(s * 8.2 - ritualElapsed * 6.4) * 2.15;
-
-      // 常态盘旋于外层虚幻大光圈（半径 ~8.15m），化虹冲霄时螺旋升腾拔高！
-      const baseR = THREE.MathUtils.lerp(8.15, 5.10, launchT * 0.72) + waveR;
-      const climbY = launchT * (26.0 - s * 16.5);
-
-      const lx = Math.cos(theta) * baseR;
-      const ly = 2.65 + Math.sin(theta) * baseR * 0.94 + climbY;
-      const lz = waveZ + Math.sin(theta * 2.0) * 1.15;
-
-      toWorld(lx, ly, lz, spinePts[i]);
-    }
-
-    // 计算平滑切向与无扭结背部法向帧（背部朝外背离阵心，姿态威严自然）
-    for (let i = 0; i <= spineSegs; i++) {
-      if (i === 0) tangents[i].subVectors(spinePts[0], spinePts[1]).normalize(); // +T 指向龙首前进方向
-      else if (i === spineSegs) tangents[i].subVectors(spinePts[i - 1], spinePts[i]).normalize();
-      else tangents[i].subVectors(spinePts[i - 1], spinePts[i + 1]).normalize();
-
-      // 令龙背 (+N) 自然朝向光圈外侧偏上
-      upHint.set(spinePts[i].x, spinePts[i].y - 2.65 + 3.5, spinePts[i].z).normalize();
-      binormals[i].crossVectors(upHint, tangents[i]);
-      if (binormals[i].lengthSq() < 1e-5) binormals[i].set(1, 0, 0);
-      binormals[i].normalize();
-      normals[i].crossVectors(tangents[i], binormals[i]).normalize();
-    }
-
-    // 更新龙躯饱满解剖变径网格（颈劲 -> 胸阔 -> 腰矫 -> 尾纤）
-    for (let i = 0; i <= spineSegs; i++) {
-      const s = i / spineSegs;
-      const rBody = s < 0.12
-        ? THREE.MathUtils.lerp(0.42, 0.56, s / 0.12)
-        : (0.56 * Math.pow(1.0 - (s - 0.12) / 0.88, 0.78) + 0.06);
-      const p = spinePts[i];
-      const n = normals[i];
-      const b = binormals[i];
-      for (let j = 0; j <= radSegs; j++) {
-        const a = (j / radSegs) * TAU;
-        const ca = Math.cos(a);
-        const sa = Math.sin(a);
-        const idx3 = (i * ringStride + j) * 3;
-        const nx = n.x * ca + b.x * sa;
-        const ny = n.y * ca + b.y * sa;
-        const nz = n.z * ca + b.z * sa;
-        bodyPositions[idx3] = p.x + nx * rBody;
-        bodyPositions[idx3 + 1] = p.y + ny * rBody;
-        bodyPositions[idx3 + 2] = p.z + nz * rBody;
-        bodyNormals[idx3] = nx;
-        bodyNormals[idx3 + 1] = ny;
-        bodyNormals[idx3 + 2] = nz;
-      }
-    }
-    bodyGeo.attributes.position.needsUpdate = true;
-    bodyGeo.attributes.normal.needsUpdate = true;
-
-    // 更新 26 枚背脊火焰龙鳍
-    for (let f = 0; f < finCount; f++) {
-      const idxS = Math.min(spineSegs - 2, 2 + f * 2);
-      const s = idxS / spineSegs;
-      const rBody = 0.54 * Math.pow(1.0 - s, 0.72) + 0.06;
-      const finH = (0.68 - s * 0.42) * (1.0 + 0.18 * Math.sin(f * 1.7));
-      const p0 = spinePts[idxS];
-      const p1 = spinePts[idxS + 1];
-      const n0 = normals[idxS];
-      const t0 = tangents[idxS];
-      const b0 = binormals[idxS];
-
-      const k = f * 9;
-      finPositions[k] = p0.x + n0.x * (rBody * 0.92);
-      finPositions[k + 1] = p0.y + n0.y * (rBody * 0.92);
-      finPositions[k + 2] = p0.z + n0.z * (rBody * 0.92);
-
-      finPositions[k + 3] = p1.x + n0.x * (rBody * 0.90);
-      finPositions[k + 4] = p1.y + n0.y * (rBody * 0.90);
-      finPositions[k + 5] = p1.z + n0.z * (rBody * 0.90);
-
-      finPositions[k + 6] = p0.x + n0.x * (rBody + finH) - t0.x * 0.48;
-      finPositions[k + 7] = p0.y + n0.y * (rBody + finH) - t0.y * 0.48;
-      finPositions[k + 8] = p0.z + n0.z * (rBody + finH) - t0.z * 0.48;
-
-      for (let v = 0; v < 3; v++) {
-        finNormals[k + v * 3] = b0.x;
-        finNormals[k + v * 3 + 1] = b0.y;
-        finNormals[k + v * 3 + 2] = b0.z;
-      }
-    }
-    finGeo.attributes.position.needsUpdate = true;
-    finGeo.attributes.normal.needsUpdate = true;
-
-    // 定位东方瑞龙首（局部 +X=binormal, +Y=normal, +Z=tangent）
-    headGroup.position.copy(spinePts[0]);
-    rotMat.makeBasis(binormals[0], normals[0], tangents[0]);
-    headGroup.quaternion.setFromRotationMatrix(rotMat);
-
-    // 定位四只鹰爪龙足
-    for (const limb of limbs) {
-      const idxL = Math.min(spineSegs, Math.round(limb.station * spineSegs));
-      limb.group.position.copy(spinePts[idxL]);
-      rotMat.makeBasis(binormals[idxL], normals[idxL], tangents[idxL]);
-      limb.group.quaternion.setFromRotationMatrix(rotMat);
-    }
-
-    // 定位分叉流火龙尾
-    tailGroup.position.copy(spinePts[spineSegs]);
-    rotMat.makeBasis(binormals[spineSegs], normals[spineSegs], tangents[spineSegs]);
-    tailGroup.quaternion.setFromRotationMatrix(rotMat);
-  }
-
-  // 初始化零时刻有效顶点，确保任意时刻零 NaN
-  updatePose(0, 0, 0);
-
-  return {
-    root,
-    updatePose,
-  };
-}
 
 function createStarSpiritMoteTexture() {
   const size = 64;
@@ -752,7 +300,6 @@ function getFormationAssets() {
   const moteTex = getGoldenMoteTexture();
   const starMoteTex = createStarSpiritMoteTexture();
 
-  const portalPlaneGeo = new THREE.PlaneGeometry(21.2, 21.2);
   const ritualAstrolabeGeo = new THREE.PlaneGeometry(26.8, 26.8);
   const groundMistPlaneGeo = new THREE.PlaneGeometry(22.0, 22.0);
   groundMistPlaneGeo.rotateX(-Math.PI * 0.5);
@@ -855,7 +402,6 @@ function getFormationAssets() {
   cachedFormationAssets = {
     moteTex,
     starMoteTex,
-    portalPlaneGeo,
     ritualAstrolabeGeo,
     groundMistPlaneGeo,
     groundMistMat,
@@ -951,6 +497,7 @@ function buildRitualFxGroup(assets) {
   return {
     group,
     astrolabePivot,
+    astrolabeTilt,
     chineseLoong,
     ritualMoteGeo,
     ritualMoteMeta,
@@ -961,7 +508,7 @@ function buildRitualFxGroup(assets) {
   };
 }
 
-function buildSingleFormationGroup(spec, yPos, arrivalYaw, assets) {
+function buildSingleFormationGroup(spec, yPos, arrivalYaw, assets, dial) {
   const group = new THREE.Group();
   group.name = `teleport-formation-${spec.id}`;
   group.position.set(spec.x, yPos, spec.z);
@@ -975,11 +522,6 @@ function buildSingleFormationGroup(spec, yPos, arrivalYaw, assets) {
   const portalTilt = new THREE.Group();
   portalTilt.rotation.x = -0.12;
   portalWheel.add(portalTilt);
-
-  const portalMat = createTaijiBaguaPortalMaterial();
-  const mainPortalMesh = new THREE.Mesh(assets.portalPlaneGeo, portalMat);
-  mainPortalMesh.renderOrder = 6;
-  portalTilt.add(mainPortalMesh);
 
   const vortexSwirlGroup = new THREE.Group();
   for (const rGeo of assets.vortexRibbonGeos) {
@@ -1069,7 +611,17 @@ function buildSingleFormationGroup(spec, yPos, arrivalYaw, assets) {
   return {
     group,
     portalWheel,
-    portalMat,
+    face: dial.mount(portalTilt),
+    reveal: 1,
+    setReveal(alpha) {
+      if (this.reveal === alpha) return;
+      this.reveal = alpha;
+      risingMotes.material.uniforms.uOpacity.value = .92 * alpha;
+      motes.material.uniforms.uOpacity.value = .88 * alpha;
+      // The soft ground and ribbon materials are shared across gates.
+      // Avoid changing their uniforms when just one wheel recedes.
+      baseMistDisc.visible = vortexSwirlGroup.visible = alpha > .35;
+    },
     vortexSwirlGroup,
     baseMistDisc,
     risingMoteGeo,
@@ -1082,6 +634,8 @@ function buildSingleFormationGroup(spec, yPos, arrivalYaw, assets) {
 
 export function createTeleportFormations({
   scene,
+  specs = TELEPORT_FORMATION_SPECS,
+  nearOnly = false,
   groundAt,
   storage,
   onAttune,
@@ -1095,6 +649,13 @@ export function createTeleportFormations({
 
   const ritualFx = buildRitualFxGroup(assets);
   root.add(ritualFx.group);
+  const guardian = new THREE.Group();
+  guardian.name = 'formation-guardian';
+  guardian.visible = false;
+  root.add(guardian);
+  const dragon = ritualFx.chineseLoong;
+  const dial = createFormationDial(dragon.headGroup);
+  let summonedFace;
 
   let attunedSet = new Set(['ferry']);
   try {
@@ -1114,7 +675,7 @@ export function createTeleportFormations({
     }
   };
 
-  const nodes = TELEPORT_FORMATION_SPECS.map(spec => {
+  const nodes = specs.map(spec => {
     const groundY = Math.max(0, groundAt ? groundAt(spec.x, spec.z) : 0);
     const y = Math.max(spec.minY ?? 42, groundY + (spec.altitudeOffset ?? 45));
 
@@ -1125,7 +686,8 @@ export function createTeleportFormations({
     const horizDist = Math.max(1, Math.hypot(dx, dz));
     const arrivalPitch = clamp(Math.atan2(ly - (y + 1.8), horizDist) * 0.45, -0.22, 0.08);
 
-    const visuals = buildSingleFormationGroup(spec, y, arrivalYaw, assets);
+    const visuals = buildSingleFormationGroup(spec, y, arrivalYaw, assets, dial);
+    visuals.group.visible = !nearOnly;
     root.add(visuals.group);
 
     return {
@@ -1136,6 +698,7 @@ export function createTeleportFormations({
       arrivalPitch,
       visuals,
       resonance: 0,
+      spin: 0,
       ritualSpinPhase: 0,
     };
   });
@@ -1143,6 +706,7 @@ export function createTeleportFormations({
   let elapsed = 0;
   let arrivalCooldown = 0;
   let latchedNodeId = null;
+  let arrivalId = null;
   let activePromptNode = null;
   let ritual = null;
 
@@ -1167,13 +731,34 @@ export function createTeleportFormations({
       ritual.phaseKey = 'descent';
     }
 
-    const isDeparture = u < 0.505;
+    const isDeparture = u < RITUAL_HANDOFF;
     const activeNode = isDeparture ? ritual.sourceNode : ritual.targetNode;
     const anchor = isDeparture
       ? (ritual.sourceNode ? ritual.sourceNode.position : ritual.sourcePos)
       : ritual.targetNode.position;
     const portalYaw = activeNode?.visuals?.currentYaw ?? ritual.targetNode.arrivalYaw ?? 0;
 
+    guardian.visible = false;
+    if (dragon.root.parent !== ritualFx.group) ritualFx.group.add(dragon.root);
+    // Only the departure OR arrival gate belongs in the cinematic. Distant
+    // destinations remain in the map and are visible again on free flight.
+    for (const node of nodes) node.visuals.group.visible = node === activeNode;
+    // Leave the destination unobstructed once the camera reaches the gate.
+    // Keep the trigger alive so the player can still choose an onward trip.
+    const reveal = !isDeparture && activeNode?.id === arrivalId ? 1 - smoothstep(.88, 1, u) : 1;
+    activeNode?.visuals.setReveal(reveal);
+    if (!activeNode) summonedFace ??= dial.mount(ritualFx.astrolabeTilt);
+    if (summonedFace) summonedFace.visible = !activeNode;
+    const face = activeNode?.visuals.face ?? summonedFace;
+    const seconds = elapsed + ritual.elapsed * 2;
+    if (!activeNode) {
+      face.material.uniforms.uTime.value = seconds;
+      face.material.uniforms.uSpin.value = seconds;
+      face.material.uniforms.uResonance.value = 1;
+    }
+    face.rotation.z = seconds * .065;
+    face.material.opacity = .93 * reveal;
+    dial.focus(face, seconds, 1);
     ritualFx.group.visible = true;
     ritualFx.group.position.set(anchor[0], anchor[1], anchor[2]);
     ritualFx.astrolabePivot.rotation.y = portalYaw;
@@ -1181,7 +766,7 @@ export function createTeleportFormations({
 
     // 司南双指针动态校位：起阵阶段疾旋寻星，锁定天顶方位后激发冲霄金虹！
     const needleSweep = 1.0 - Math.pow(1.0 - clamp(u / 0.36, 0, 1), 2.8);
-    const settleSpin = u > 0.505 ? (1.0 - smoothstep(0.505, 0.88, u)) * 1.8 : 0.0;
+    const settleSpin = u > RITUAL_HANDOFF ? (1.0 - smoothstep(RITUAL_HANDOFF, 0.88, u)) * 1.8 : 0.0;
     assets.ritualUniforms.uNeedleMain.value = Math.PI * 0.5 - (1.0 - needleSweep) * TAU * 1.65 + settleSpin;
     assets.ritualUniforms.uNeedleSub.value = -Math.PI * 0.25 + (1.0 - needleSweep) * TAU * 1.15 - settleSpin * 0.75 + ritual.elapsed * 0.45;
 
@@ -1208,10 +793,10 @@ export function createTeleportFormations({
       ritualFx.shockwaveGroup.rotation.y = ritual.elapsed * 1.4;
       assets.ritualUniforms.uWaveOpacity.value = Math.sin(pulse * Math.PI) * 0.68;
     } else {
-      const landT = clamp((u - 0.505) / 0.495, 0, 1);
+      const landT = clamp((u - RITUAL_HANDOFF) / (1 - RITUAL_HANDOFF), 0, 1);
       const fadeOut = 1 - smoothstep(0.78, 1.0, u);
       assets.ritualUniforms.uIntensity.value = (0.62 + 0.58 * (1 - landT * 0.35)) * fadeOut;
-      assets.ritualUniforms.uHaloExpand.value = THREE.MathUtils.lerp(1.12, 1.0, smoothstep(0.505, 0.85, u));
+      assets.ritualUniforms.uHaloExpand.value = THREE.MathUtils.lerp(1.12, 1.0, smoothstep(RITUAL_HANDOFF, 0.85, u));
 
       const vortexR = THREE.MathUtils.lerp(0.78, 1.38, smoothstep(0.52, 0.96, u));
       ritualFx.vortexMesh.scale.set(vortexR, THREE.MathUtils.lerp(1.58, 0.72, landT), vortexR);
@@ -1219,7 +804,7 @@ export function createTeleportFormations({
 
       ritualFx.helixGroup.visible = true;
       ritualFx.helixGroup.rotation.y = -ritual.elapsed * 4.4;
-      ritualFx.helixGroup.position.y = 7.5 + (1 - smoothstep(0.505, 0.82, u)) * 12.0;
+      ritualFx.helixGroup.position.y = 7.5 + (1 - smoothstep(RITUAL_HANDOFF, 0.82, u)) * 12.0;
       ritualFx.helixGroup.scale.set(0.92 + landT * 0.22, 1.12 - landT * 0.30, 0.92 + landT * 0.22);
 
       const shockT = clamp((u - 0.62) / 0.38, 0, 1);
@@ -1249,12 +834,12 @@ export function createTeleportFormations({
     ritualFx.ritualMoteGeo.attributes.position.needsUpdate = true;
   }
 
-  function triggerRitual(sourcePos, sourceNode, targetNode, duration = 2.45) {
+  function triggerRitual(sourcePos, sourceNode, targetNode, duration = 2.45, startElapsed = 0) {
     if (!targetNode) return null;
     const origin = Array.isArray(sourcePos) ? [...sourcePos] : [...targetNode.position];
     ritual = {
       active: true,
-      elapsed: 0,
+      elapsed: clamp(startElapsed, 0, Math.max(0.4, duration)),
       duration: Math.max(0.4, duration),
       progress: 0,
       phase: 1,
@@ -1264,7 +849,7 @@ export function createTeleportFormations({
       targetNode,
       targetId: targetNode.id,
     };
-    arrivalCooldown = ritual.duration + 1.8;
+    arrivalCooldown = ritual.duration - ritual.elapsed + 1.8;
     activePromptNode = null;
     applyRitualVisuals();
     return ritual;
@@ -1326,7 +911,7 @@ export function createTeleportFormations({
       attunedSet.add(targetId);
       persistAttuned();
     }
-    latchedNodeId = targetId || null;
+    arrivalId = latchedNodeId = targetId || null;
     arrivalCooldown = Math.max(arrivalCooldown, 1.8);
   }
 
@@ -1367,13 +952,21 @@ export function createTeleportFormations({
         nearest = node;
       }
 
-      const isRitualSource = Boolean(ritual?.active && ritual.progress < 0.52 && ritual.sourceNode?.id === node.id);
-      const isRitualTarget = Boolean(ritual?.active && ritual.progress >= 0.48 && ritual.targetNode?.id === node.id);
+      const isRitualSource = ritual?.active && ritual.progress < RITUAL_HANDOFF && ritual.sourceNode === node;
+      const isRitualTarget = ritual?.active && ritual.progress >= RITUAL_HANDOFF && ritual.targetNode === node;
       const closeEnough = distXZ < 1650 || isRitualSource || isRitualTarget;
-      node.visuals.group.visible = distXZ < 1850 || isRitualSource || isRitualTarget;
+      // The capital gate sits directly above Xuande Gate on the opening
+      // sightline. Reveal it on approach or when explicitly summoned.
+      let reveal = nearOnly && !ritual?.active ? 1 - smoothstep(64, 104, dist3D) : 1;
+      if (!ritual?.active && node.id === arrivalId) {
+        const clear = smoothstep(12, 21.5, Math.hypot(distXZ, absDy * 1.45));
+        reveal *= clear;
+        if (clear === 1) arrivalId = null;
+      }
+      if (!ritual?.active) node.visuals.group.visible = distXZ < 1850 && reveal > 0;
       if (!node.visuals.group.visible) continue;
 
-      const targetRes = (isRitualSource || isRitualTarget) ? 1.0 : smoothstep(56, 14, dist3D);
+      const targetRes = (isRitualSource || isRitualTarget) ? 1.0 : 1 - smoothstep(14, 56, dist3D);
       node.resonance += (targetRes - node.resonance) * Math.min(1, dt * 5);
 
       let ritualBoost = 0;
@@ -1387,14 +980,15 @@ export function createTeleportFormations({
       }
 
       const v = node.visuals;
-      const spinPhase = elapsed * (1.0 + node.resonance * 1.45) + node.ritualSpinPhase;
-      v.portalMat.uniforms.uTime.value = elapsed;
-      v.portalMat.uniforms.uSpin.value = spinPhase;
-      v.portalMat.uniforms.uResonance.value = node.resonance;
+      node.spin += dt * (1.0 + node.resonance * 1.45);
+      const spinPhase = node.spin + node.ritualSpinPhase;
+      v.face.material.uniforms.uTime.value = elapsed;
+      v.face.material.uniforms.uSpin.value = spinPhase;
+      v.face.material.uniforms.uResonance.value = node.resonance;
 
       let desiredYaw = node.arrivalYaw;
       if (!isRitualSource && !isRitualTarget && distXZ > 34) {
-        const toPlayerYaw = Math.atan2(nx - px, -(nz - pz));
+        const toPlayerYaw = Math.atan2(px - nx, pz - nz);
         const altYaw = toPlayerYaw + Math.PI;
         const d1 = Math.abs(((toPlayerYaw - node.arrivalYaw + Math.PI) % TAU + TAU) % TAU - Math.PI);
         const d2 = Math.abs(((altYaw - node.arrivalYaw + Math.PI) % TAU + TAU) % TAU - Math.PI);
@@ -1405,9 +999,16 @@ export function createTeleportFormations({
       v.currentYaw = dt > 0 ? lerpAngle(v.currentYaw, desiredYaw, Math.min(1, dt * 4.5)) : desiredYaw;
       v.portalWheel.rotation.y = v.currentYaw;
 
-      const distScale = 1.0 + smoothstep(85, 420, dist3D) * 0.46;
-      v.portalWheel.scale.setScalar(distScale);
-      v.portalWheel.position.y = 2.65 + Math.sin(elapsed * 1.35 + node.x * 0.01) * 0.22;
+      if (ritual?.active) {
+        v.portalWheel.scale.setScalar(1);
+        v.portalWheel.position.y = 2.65;
+      } else {
+        v.portalWheel.scale.setScalar(1.0 + smoothstep(85, 420, dist3D) * 0.46);
+        v.portalWheel.position.y = 2.65 + Math.sin(elapsed * 1.35 + node.x * 0.01) * 0.22;
+        v.face.rotation.z = elapsed * .065;
+        v.face.material.opacity = (.61 + .32 * node.resonance) * reveal;
+        v.setReveal(reveal);
+      }
 
       v.vortexSwirlGroup.rotation.z = -spinPhase * 0.42;
       v.baseMistDisc.rotation.y = spinPhase * 0.22;
@@ -1443,6 +1044,21 @@ export function createTeleportFormations({
     if (ritual && ritual.active) {
       activePromptNode = null;
       return null;
+    }
+
+    // Share the rig across all gates. Keep its slow patrol independent of the
+    // departure/landing state so merely flying past never triggers travel.
+    const near = nearestDist3D < (nearOnly ? 96 : 165) && nearest?.visuals.group.visible ? nearest : null;
+    const yaw = near?.visuals.currentYaw ?? 0;
+    dial.focus(near?.visuals.face, elapsed, near?.resonance);
+    guardian.visible = (playing || modalOpen) && !!near && nearestDist3D < 96 && arrivalCooldown <= 0;
+    if (guardian.visible) {
+      if (dragon.root.parent !== guardian) guardian.add(dragon.root);
+      guardian.position.fromArray(near.position);
+      const glow = near.visuals.reveal * (1 - smoothstep(55, 96, nearestDist3D));
+      assets.ritualUniforms.uIntensity.value = glow * (.68 + .25 * near.resonance);
+      assets.ritualUniforms.uTime.value = elapsed;
+      dragon.updatePose(.25, elapsed * .23, yaw);
     }
 
     if (latchedNodeId) {
@@ -1484,7 +1100,7 @@ export function createTeleportFormations({
   return {
     root,
     nodes,
-    specs: TELEPORT_FORMATION_SPECS,
+    specs,
     update,
     snapshot,
     getFormationById,

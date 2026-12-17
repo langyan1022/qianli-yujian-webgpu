@@ -18,6 +18,7 @@ import {
   smoothstep as tslSmoothstep,
 } from 'three/tsl';
 import { SongStandardNodeMaterial } from './tsl/material-base.js';
+import { courtRobes } from './song-court-colours.js';
 import { GLOBAL_WIND_UNIFORMS } from './wind-field.js';
 
 const TAU = Math.PI * 2;
@@ -1428,8 +1429,8 @@ export function normalizeSongHumanParams(opts = {}) {
     )),
   };
 
-  const palette = isEmpress ? [0x2a7662]
-    : isEmperor ? [0xc89328]
+  const palette = isEmpress ? [courtRobes.empress]
+    : isEmperor ? [courtRobes.emperor]
     : isWoman ? SONG_WOMAN_PALETTE
     : isTaoist ? SONG_TAOIST_PALETTE
     : isMonk ? SONG_MONK_PALETTE
@@ -1445,8 +1446,7 @@ export function normalizeSongHumanParams(opts = {}) {
 
   const hat = opts.hat ?? (role === 'traveler' || role === 'fisherman' || role === 'rafter' || role === 'farmer');
   const headgear = opts.headgear || (
-    isEmperor ? 'emperorCrown'
-    : isEmpress ? 'phoenixCrown'
+    isEmpress ? 'phoenixCrown'
     : isImperial ? 'imperialHelmet'
     : isSoldier ? 'soldierHelmet'
     : isOfficial ? 'officialFutou'
@@ -2413,7 +2413,11 @@ function buildStaticHumanTemplates(params) {
 
 export function buildParametricSongFigure(opts = {}) {
   const params = normalizeSongHumanParams(opts);
-  const tpl = buildStaticHumanTemplates(params);
+  const tpl = opts.portraitOnly ? {
+    clothGeo: buildParametricHeadGeometry({
+      ...params.face, presetKey: params.face.preset, isFemale: params.gender === 'female',
+    }),
+  } : buildStaticHumanTemplates(params);
   const mats = getSongHumanPBRMaterials();
 
   const group = new THREE.Group();

@@ -1,77 +1,176 @@
+@font-face {
+  font-family: "Bianliang Brush";
+  src: url("/assets/bianliang-brush.woff2") format("woff2");
+  font-display: swap;
+}
+
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body, #bianliang-app {
   width: 100%; height: 100%; overflow: hidden;
-  background: radial-gradient(circle at 50% 36%, #f2e5c6, #d9c398 68%, #b99e6e);
+  background: #102731;
   font-family: "STKaiti", "KaiTi", "Songti SC", "Noto Serif SC", "Microsoft YaHei", serif;
   user-select: none;
 }
+
 #bl-boot {
   position: fixed; inset: 0; z-index: 80;
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
   overflow: hidden;
-  background: radial-gradient(circle at 50% 34%, #f6ebd1 0%, #e4d1a8 62%, #c9af7d 100%);
-  color: #2b1d14; text-align: center; padding: 24px;
-  transition: opacity 0.45s ease, visibility 0.45s ease;
+  background: linear-gradient(136deg, #0f2e3e, #305464 56%, #0c222a);
+  color: #fff2cf;
+  transition: opacity .46s ease, visibility .46s;
 }
 #bl-boot.is-done { opacity: 0; visibility: hidden; pointer-events: none; }
-#bl-boot .bl-boot-bg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-#bl-boot .bl-boot-mist {
-  position: absolute; inset: auto -12% 10% -12%; height: 220px; pointer-events: none;
-  background: radial-gradient(ellipse at 50% 50%, rgba(252, 245, 224, 0.78), rgba(245, 232, 198, 0.28) 58%, transparent 80%);
-  animation: blMistDrift 5.5s ease-in-out infinite alternate;
+#bl-boot.is-done .bl-boot-lights i { animation-play-state: paused; }
+
+.bl-boot-bg, #bl-boot::after {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none;
 }
-@keyframes blMistDrift {
-  0% { transform: translateX(-2.5%) scaleY(0.95); opacity: 0.75; }
-  100% { transform: translateX(2.5%) scaleY(1.06); opacity: 0.96; }
+.bl-boot-bg { object-fit: cover; object-position: 56% 22%; }
+#bl-boot::after {
+  content: "";
+  background:
+    linear-gradient(0deg, #04151cf5, #061a22bb 8%, transparent 24%),
+    linear-gradient(90deg, #051e2999, #061e2b4a 17%, transparent 36%);
 }
-#bl-boot .bl-boot-card {
-  position: relative; z-index: 2; width: min(640px, calc(100vw - 36px));
-  padding: 32px 36px 26px;
-  background: linear-gradient(180deg, rgba(250, 242, 220, 0.92), rgba(240, 226, 194, 0.90));
-  border-top: 2px solid #9d2e23; border-bottom: 2px solid #9d2e23;
-  box-shadow: 0 22px 58px rgba(48, 24, 14, 0.24), inset 0 0 0 1px rgba(176, 134, 62, 0.35);
-  backdrop-filter: blur(6px);
-  animation: blCardReveal 0.65s ease-out;
+
+.bl-boot-lights i {
+  position: absolute; top: 29%; left: 30%;
+  width: 1.05vmin; height: 1.42vmin;
+  border-radius: 47% 47% 38% 38% / 18% 18% 80% 80%;
+  background: radial-gradient(ellipse at 50% 86%, #ffffcf 10%, #ffb35a 37%, #e46537 85%);
+  box-shadow: 0 0 .7vmin .1vmin #ffa35472, 0 0 1.5vmin .5vmin #ffa35430;
+  animation: bl-rise 16s ease-in-out infinite alternate;
 }
-@keyframes blCardReveal {
-  from { opacity: 0; transform: translateY(14px) scale(0.985); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+.bl-boot-lights i + i {
+  top: 35%; left: 34%; width: .55vmin; height: .8vmin;
+  animation-delay: -6s;
 }
-#bl-boot .bl-boot-kicker {
-  font-size: 12px; letter-spacing: 0.28em; color: #7c5630; margin-bottom: 10px;
+@keyframes bl-rise {
+  from { transform: translate(0, 0) rotate(-4deg); opacity: .66; }
+  to { transform: translate(2.4vw, -15vh) rotate(8deg); opacity: .94; }
 }
-#bl-boot .bl-boot-brand {
-  display: flex; align-items: baseline; justify-content: center; flex-wrap: wrap; gap: 14px;
-  margin-bottom: 18px;
+
+.bl-boot-brand {
+  position: absolute; z-index: 1;
+  top: max(14vh, env(safe-area-inset-top));
+  left: max(8vw, env(safe-area-inset-left));
+  display: flex; flex-direction: row-reverse; align-items: flex-end;
+  gap: .22em;
+  font-size: min(11.6vh, 8.8vw);
+  text-shadow: 0 .04em .14em #05152283;
 }
-#bl-boot .bl-boot-title {
-  font-size: clamp(42px, 6vw, 62px); font-weight: 700; letter-spacing: 0.16em;
-  color: #7c1f17; text-shadow: 0 2px 12px rgba(255, 248, 226, 0.85); line-height: 1.08;
+.bl-boot-title, .bl-boot-sub, .bl-boot-seal {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  white-space: nowrap;
 }
-#bl-boot .bl-boot-sub {
-  font-size: clamp(20px, 2.8vw, 28px); letter-spacing: 0.22em; color: #36574c; font-weight: 600;
+.bl-boot-title {
+  font: 400 1em/1 "Bianliang Brush", "STKaiti", "KaiTi", serif;
+  letter-spacing: .075em;
+  color: #fff3d2;
 }
-#bl-boot .bl-boot-seal {
-  display: inline-block; align-self: center; padding: 3px 7px;
-  border: 1.5px solid #a22a20; border-radius: 2px;
-  background: rgba(162, 42, 32, 0.92); color: #fdf3dc;
-  font-size: 11px; letter-spacing: 0.16em; line-height: 1.25;
-  transform: translateY(-4px); box-shadow: 0 2px 8px rgba(128, 28, 20, 0.26);
+.bl-boot-colophon {
+  display: flex; flex-direction: column; align-items: center;
+  font-size: max(13px, .208em);
+  margin-bottom: .7em;
 }
-#bl-boot .bl-boot-verse {
-  font-size: 13px; letter-spacing: 0.18em; color: #5b432c; margin-bottom: 18px;
+.bl-boot-colophon::before {
+  content: ""; height: 3em; width: 1px; margin-bottom: 1em;
+  background: linear-gradient(transparent, #fccb7b);
 }
-#bl-boot .bl-boot-bar {
-  width: 100%; height: 6px; border-radius: 999px; overflow: hidden;
-  background: rgba(124, 92, 48, 0.18); border: 1px solid rgba(154, 118, 56, 0.28);
-  margin-bottom: 10px;
+.bl-boot-sub { letter-spacing: .36em; color: #ffdf9d; }
+.bl-boot-seal {
+  display: flex; flex-direction: column;
+  margin-top: .72em; padding: .14em;
+  background: #ad3423; color: #ffebc4;
+  border-radius: 8% 5% 7% 4%;
+  outline: .05em solid #f9d4a199; outline-offset: -.13em;
+  font: .94em/.97 "Bianliang Brush", "STKaiti", "KaiTi", serif;
+  text-shadow: none; transform: rotate(-3deg);
 }
-#bl-boot .bl-boot-fill {
-  width: 10%; height: 100%; border-radius: 999px;
-  background: linear-gradient(90deg, #9d2e23, #d49a34, #f1cf74);
-  transition: width 0.28s ease-out;
+
+.bl-boot-status {
+  position: absolute; z-index: 1;
+  left: max(6.5vw, env(safe-area-inset-left));
+  right: max(6.5vw, env(safe-area-inset-right));
+  bottom: max(4.5vh, env(safe-area-inset-bottom));
+  font-size: clamp(16px, 2.2vmin, 46px);
+  text-shadow: 0 2px 6px #06171d;
 }
-#bl-boot .bl-boot-status {
-  display: flex; align-items: center; justify-content: space-between;
-  font-size: 12.5px; letter-spacing: 0.10em; color: #543e29;
+.bl-boot-bar {
+  height: max(2px, .195vh);
+  background: #f5e3be4d;
+}
+/* Keep the boat, the luminous edge and the numeral on the same frame,
+   including when building the city ties up the main thread. */
+#bl-boot-fill {
+  position: relative;
+  height: 100%; width: 1%;
+  background: linear-gradient(90deg, #bb874c, #ffcb79 86%, #fff0c1);
+  box-shadow: 0 0 .5em #ffbc5866;
+}
+#bl-boot-fill::after {
+  content: ""; position: absolute; right: 0; top: 50%;
+  width: .28em; height: .28em;
+  background: #fff9d6; box-shadow: 0 0 .45em .09em #ffb743;
+  transform: translate(50%, -50%) rotate(45deg);
+}
+.bl-boot-boat {
+  position: absolute; bottom: .16em; right: 0;
+  width: min(3.1em, 12vw);
+  transform: translateX(50%);
+  color: #ffe3a0;
+  filter: drop-shadow(0 1px 3px #07161c);
+}
+.bl-boot-caption {
+  display: flex; align-items: center; gap: .84em;
+  margin-top: .7em;
+  white-space: nowrap;
+}
+#bl-boot-stage { color: #ffdd9b; letter-spacing: .18em; }
+#bl-boot-detail {
+  display: flex; align-items: center; gap: 1.06em;
+  color: #f9efda; letter-spacing: .1em; font-size: .8em;
+}
+#bl-boot-detail::before {
+  content: ""; background: #e6b767;
+  width: .28em; height: .28em; transform: rotate(45deg);
+}
+#bl-boot-pct {
+  margin-left: auto; color: #ffdf9f;
+  font: 1.35em/1.16 Georgia, "Times New Roman", serif;
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: .045em;
+}
+
+/* On very wide panels the bridge, barges and water fill the crop. */
+@media (min-aspect-ratio: 5/2) {
+  .bl-boot-bg { object-position: 56% 52%; }
+}
+@media (max-aspect-ratio: 6/5) {
+  .bl-boot-brand { top: max(9vh, env(safe-area-inset-top)); left: max(6vw, env(safe-area-inset-left)); }
+  #bl-boot::after {
+    background:
+      linear-gradient(0deg, #04151cf5, #061a22bb 9%, transparent 26%),
+      radial-gradient(ellipse 42% 71% at 6% 26%, #051b29bc, transparent);
+  }
+  .bl-boot-lights { display: none; }
+}
+@media (orientation: portrait) {
+  .bl-boot-bg { object-position: 61% center; }
+  .bl-boot-brand { font-size: min(13vw, 8.3vh); }
+}
+@media (max-width: 600px) {
+  #bl-boot-detail { display: none; }
+}
+@media (max-height: 460px) {
+  .bl-boot-colophon { font-size: 11px; }
+  .bl-boot-colophon::before { height: 1em; }
+  .bl-boot-status { bottom: max(3vh, env(safe-area-inset-bottom)); }
+  .bl-boot-caption { margin-top: .42em; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #bl-boot { transition: none; }
+  .bl-boot-lights i { animation: none; }
 }

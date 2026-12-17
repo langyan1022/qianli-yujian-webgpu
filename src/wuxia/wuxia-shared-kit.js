@@ -1,4 +1,6 @@
 import * as THREE from 'three/webgpu';
+import { plaqueGlyphs } from '../plaque.js';
+import { courtSlabs, packedCourtyard } from '../tsl/settlement-node.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { worldToScrollX } from '../scroll-world.js';
 import {
@@ -415,7 +417,7 @@ const WONDER_GLYPHS = {
 function makePlaqueDataTexture(chars, bgHex, fgHex, borderHex, { vertical = false } = {}) {
   const n = chars.length;
   // 横匾一律自右向左书写（BoxGeometry 前后大面 u=1 为观者右侧，u=0 为观者左侧，反转字符排入左->右槽位即得正统右起横匾！）
-  const ordered = vertical ? chars : [...chars].reverse();
+  const ordered = plaqueGlyphs(chars, vertical);
 
   // 浏览器端采用 256×128 POT 楷书/宋体金箔匾额 CanvasTexture（兼顾清晰字迹与 4× 更快的显存上传）
   if (typeof document !== 'undefined') {
@@ -738,7 +740,8 @@ export function getWonderMaterials() {
     tentTrimCrimson: new THREE.MeshStandardMaterial({ color: 0x922a24, roughness: 0.74, map: archTex.plasterMap, bumpMap: archTex.plasterMap, bumpScale: 0.012 }),
     tentTrimIndigo: new THREE.MeshStandardMaterial({ color: 0x2b4860, roughness: 0.76, map: archTex.plasterMap, bumpMap: archTex.plasterMap, bumpScale: 0.012 }),
     commandTentCloth: new THREE.MeshStandardMaterial({ color: 0xd0be98, roughness: 0.80, map: archTex.plasterMap, bumpMap: archTex.plasterMap, bumpScale: 0.016 }),
-    paradeSand: new THREE.MeshStandardMaterial({ color: 0xc2ac7e, roughness: 0.94, map: archTex.plasterMap, bumpMap: archTex.plasterMap, bumpScale: 0.028 }),
+    paradeSand: packedCourtyard(),
+    courtyardStone: courtSlabs(),
     steelBlade: new THREE.MeshStandardMaterial({ color: 0xc4ccd2, roughness: 0.28, metalness: 0.80 }),
     ironDark: new THREE.MeshStandardMaterial({ color: 0x30353a, roughness: 0.52, metalness: 0.58 }),
     redTassel: new THREE.MeshStandardMaterial({ color: 0xbc2b26, roughness: 0.68, map: archTex.thatchMap, bumpMap: archTex.thatchBump, bumpScale: 0.012 }),
@@ -757,20 +760,6 @@ export function getWonderMaterials() {
     archeryTarget: new THREE.MeshStandardMaterial({
       map: makeArcheryTargetTexture(),
       roughness: 0.82,
-    }),
-    peachBarkAncient: new THREE.MeshStandardMaterial({ color: 0x3d2a25, roughness: 0.92, map: archTex.woodGrainMap, bumpMap: archTex.woodGrainBump, bumpScale: 0.036 }),
-    peachBark: new THREE.MeshStandardMaterial({ color: 0x4e352e, roughness: 0.88, map: archTex.woodGrainMap, bumpMap: archTex.woodGrainBump, bumpScale: 0.030 }),
-    peachBarkYoung: new THREE.MeshStandardMaterial({ color: 0x68483d, roughness: 0.84, map: archTex.woodGrainMap, bumpMap: archTex.woodGrainBump, bumpScale: 0.024 }),
-    peachBlossomCrimson: new THREE.MeshStandardMaterial({ color: 0xd14c74, roughness: 0.72, side: THREE.DoubleSide }),
-    peachBlossomDeep: new THREE.MeshStandardMaterial({ color: 0xe47191, roughness: 0.72, side: THREE.DoubleSide }),
-    peachBlossomSoft: new THREE.MeshStandardMaterial({ color: 0xf4a8be, roughness: 0.70, side: THREE.DoubleSide }),
-    peachBlossomPale: new THREE.MeshStandardMaterial({ color: 0xfce4ec, roughness: 0.68, side: THREE.DoubleSide }),
-    petalDrift: new THREE.MeshStandardMaterial({
-      color: 0xf29ab4,
-      roughness: 0.86,
-      transparent: true,
-      opacity: 0.82,
-      side: THREE.DoubleSide,
     }),
     baguaJade: new THREE.MeshStandardMaterial({ color: 0x5c8074, roughness: 0.52, metalness: 0.08 }),
     yinDarkStone: new THREE.MeshStandardMaterial({ color: 0x2a3136, roughness: 0.62 }),
@@ -859,13 +848,6 @@ export function getWonderMaterials() {
       roughness: 0.88,
       side: THREE.DoubleSide,
     }),
-    willowBark: new THREE.MeshStandardMaterial({ color: 0x4b3d2e, roughness: 0.91 }),
-    willowFrond: new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      roughness: 0.82,
-      side: THREE.DoubleSide,
-    }),
     beaconFlame: new THREE.MeshStandardMaterial({
       color: 0xffcf6e,
       emissive: new THREE.Color(0xff5e18),
@@ -885,163 +867,11 @@ export function getWonderMaterials() {
 }
 
 // ============================================================================
-// 2. 精细化几何体缓存：老·中·青·幼多树龄宋画夹叶桃花冠（绝不用球体！）、多树种古木、战马、梅花鹿、春燕
+// Shared landscape and animal meshes. Orchard trees use the spring atlas.
 // ============================================================================
 let cachedWonderGeoms = null;
 export function getWonderGeometries() {
   if (cachedWonderGeoms) return cachedWonderGeoms;
-
-  const buildLimbInto = (arr, p0, p1, r0, r1, segs = 6) => {
-    const v0 = new THREE.Vector3(...p0);
-    const v1 = new THREE.Vector3(...p1);
-    const dir = v1.clone().sub(v0);
-    const len = dir.length();
-    const cyl = new THREE.CylinderGeometry(r1, r0, len, segs);
-    const mid = v0.clone().addScaledVector(dir, 0.5);
-    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
-    cyl.applyQuaternion(q);
-    cyl.translate(mid.x, mid.y, mid.z);
-    arr.push(cyl);
-  };
-
-  // 1A) 千年虬干古桃（苍劲板根 + 卧龙斜倚粗干 + 八道盘曲横展老枝 + 九团层叠繁花云盖，绝无圆球感！）
-  const ancTrunkParts = [];
-  for (let r = 0; r < 4; r++) {
-    const ra = (r / 4) * TAU + 0.45;
-    buildLimbInto(ancTrunkParts, [Math.cos(ra) * 0.56, -0.20, Math.sin(ra) * 0.56], [Math.cos(ra) * 0.14, 0.58, Math.sin(ra) * 0.14], 0.16, 0.11, 5);
-  }
-  buildLimbInto(ancTrunkParts, [0, -0.18, 0], [0.32, 1.32, 0.12], 0.36, 0.27, 8);
-  buildLimbInto(ancTrunkParts, [0.30, 1.24, 0.10], [-0.18, 2.38, -0.16], 0.25, 0.18, 7);
-  buildLimbInto(ancTrunkParts, [-0.16, 2.30, -0.15], [0.46, 3.45, 0.18], 0.17, 0.10, 6);
-  const ancBoughs = [
-    [[0.26, 1.18, 0.08], [1.65, 2.05, 0.62], [2.42, 2.48, 0.92], 0.16, 0.09, 0.048],
-    [[0.22, 1.42, 0.06], [-1.52, 2.28, 0.78], [-2.28, 2.68, 1.16], 0.15, 0.085, 0.045],
-    [[-0.10, 2.05, -0.10], [-1.38, 2.96, -1.15], [-2.05, 3.35, -1.68], 0.14, 0.08, 0.042],
-    [[-0.08, 2.18, -0.12], [1.28, 3.12, -1.08], [1.96, 3.52, -1.58], 0.135, 0.078, 0.040],
-    [[0.18, 2.85, 0.04], [1.45, 3.78, 0.88], [2.02, 4.05, 1.24], 0.12, 0.07, 0.038],
-    [[0.22, 2.95, 0.06], [-0.95, 3.92, 0.64], [-1.42, 4.22, 0.96], 0.115, 0.068, 0.036],
-    [[0.42, 3.38, 0.16], [0.58, 4.36, -0.46], [0.72, 4.65, -0.78], 0.10, 0.06, 0.034],
-  ];
-  ancBoughs.forEach(([p0, p1, p2, r0, r1, r2]) => {
-    buildLimbInto(ancTrunkParts, p0, p1, r0, r1, 6);
-    buildLimbInto(ancTrunkParts, p1, p2, r1, r2, 5);
-  });
-  const ancientPeachTrunkGeom = mergeGeometries(ancTrunkParts, false);
-  ancTrunkParts.forEach(g => g.dispose());
-
-  const ancBlossomParts = [];
-  const ancHubs = [
-    [2.32, 2.56, 0.88, 1.18],
-    [-2.18, 2.76, 1.12, 1.14],
-    [-1.96, 3.44, -1.62, 1.12],
-    [1.88, 3.60, -1.52, 1.10],
-    [1.94, 4.12, 1.18, 1.16],
-    [-1.36, 4.28, 0.92, 1.14],
-    [0.68, 4.72, -0.74, 1.22],
-    [0.12, 3.88, 0.08, 1.36],
-    [-0.45, 3.15, 0.24, 1.20],
-  ];
-  ancHubs.forEach(([hx, hy, hz, sc], hIdx) => {
-    for (let i = 0; i < 10; i++) {
-      const a = (i / 10) * TAU + hIdx * 0.63;
-      const rad = (0.20 + (i % 4) * 0.24) * sc;
-      const px = hx + Math.cos(a) * rad;
-      const py = hy + ((i % 4) - 1.5) * 0.15 * sc;
-      const pz = hz + Math.sin(a) * rad;
-      const disc = new THREE.CylinderGeometry(0.38 * sc, 0.24 * sc, 0.065 * sc, 5);
-      disc.rotateX((hash2(hIdx + 11, i) - 0.5) * 0.62);
-      disc.rotateZ((hash2(i, hIdx + 17) - 0.5) * 0.62);
-      disc.rotateY(a);
-      disc.translate(px, py, pz);
-      ancBlossomParts.push(disc);
-    }
-  });
-  const ancientPeachBlossomGeom = mergeGeometries(ancBlossomParts, false);
-  ancBlossomParts.forEach(g => g.dispose());
-
-  // 1B) 盛年繁花大桃（盘虬曲折桃树主干 + 六向鹿角侧枝 + 六团饱满五瓣绯桃云簇）
-  const trunkParts = [];
-  buildLimbInto(trunkParts, [0, -0.15, 0], [0.18, 1.35, 0.06], 0.22, 0.16, 7);
-  buildLimbInto(trunkParts, [0.18, 1.30, 0.06], [0.34, 2.48, -0.08], 0.15, 0.10, 6);
-  buildLimbInto(trunkParts, [0.16, 1.28, 0.05], [-0.94, 2.38, 0.46], 0.11, 0.055, 5);
-  buildLimbInto(trunkParts, [0.30, 2.02, -0.04], [1.24, 2.98, 0.40], 0.098, 0.046, 5);
-  buildLimbInto(trunkParts, [0.32, 2.26, -0.06], [-0.28, 3.26, -0.98], 0.092, 0.042, 5);
-  buildLimbInto(trunkParts, [0.34, 2.44, -0.08], [0.46, 3.56, 0.62], 0.086, 0.038, 5);
-  buildLimbInto(trunkParts, [0.24, 1.78, 0.02], [0.68, 2.66, -0.78], 0.088, 0.042, 5);
-  const peachTrunkGeom = mergeGeometries(trunkParts, false);
-  trunkParts.forEach(g => g.dispose());
-
-  const blossomParts = [];
-  const crownHubs = [
-    [-0.98, 2.45, 0.48, 0.96],
-    [1.28, 3.05, 0.42, 1.06],
-    [-0.30, 3.32, -1.02, 0.98],
-    [0.48, 3.64, 0.64, 1.10],
-    [0.72, 2.72, -0.82, 0.92],
-    [0.14, 3.20, 0.04, 1.18],
-  ];
-  crownHubs.forEach(([hx, hy, hz, sc], hIdx) => {
-    for (let i = 0; i < 9; i++) {
-      const a = (i / 9) * TAU + hIdx * 0.7;
-      const rad = (0.18 + (i % 3) * 0.26) * sc;
-      const px = hx + Math.cos(a) * rad;
-      const py = hy + ((i % 4) - 1.5) * 0.14 * sc;
-      const pz = hz + Math.sin(a) * rad;
-      const disc = new THREE.CylinderGeometry(0.35 * sc, 0.22 * sc, 0.06 * sc, 5);
-      disc.rotateX((hash2(hIdx, i) - 0.5) * 0.65);
-      disc.rotateZ((hash2(i, hIdx + 3) - 0.5) * 0.65);
-      disc.rotateY(a);
-      disc.translate(px, py, pz);
-      blossomParts.push(disc);
-    }
-  });
-  const peachBlossomGeom = mergeGeometries(blossomParts, false);
-  blossomParts.forEach(g => g.dispose());
-
-  // 1C) 稚龄幼桃 / 新栽小桃株（纤秀挺拔幼干 + 四枝斜逸新梢 + 疏朗清新初绽花蕾簇）
-  const youngTrunkParts = [];
-  buildLimbInto(youngTrunkParts, [0, -0.10, 0], [0.05, 0.98, 0.02], 0.092, 0.064, 6);
-  buildLimbInto(youngTrunkParts, [0.05, 0.94, 0.02], [-0.04, 1.82, -0.03], 0.062, 0.036, 5);
-  buildLimbInto(youngTrunkParts, [0.04, 0.88, 0.02], [0.54, 1.72, 0.26], 0.048, 0.024, 5);
-  buildLimbInto(youngTrunkParts, [0.02, 1.16, 0.01], [-0.52, 1.94, 0.22], 0.045, 0.022, 5);
-  buildLimbInto(youngTrunkParts, [-0.02, 1.38, -0.02], [0.22, 2.18, -0.48], 0.042, 0.020, 5);
-  const youngPeachTrunkGeom = mergeGeometries(youngTrunkParts, false);
-  youngTrunkParts.forEach(g => g.dispose());
-
-  const youngBlossomParts = [];
-  const youngHubs = [
-    [0.56, 1.78, 0.28, 0.58],
-    [-0.54, 2.00, 0.24, 0.62],
-    [0.24, 2.24, -0.50, 0.60],
-    [-0.04, 1.98, -0.02, 0.68],
-  ];
-  youngHubs.forEach(([hx, hy, hz, sc], hIdx) => {
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * TAU + hIdx * 0.85;
-      const rad = (0.14 + (i % 2) * 0.22) * sc;
-      const disc = new THREE.CylinderGeometry(0.32 * sc, 0.20 * sc, 0.05 * sc, 5);
-      disc.rotateX((hash2(hIdx + 31, i) - 0.5) * 0.70);
-      disc.rotateZ((hash2(i, hIdx + 37) - 0.5) * 0.70);
-      disc.rotateY(a);
-      disc.translate(hx + Math.cos(a) * rad, hy + ((i % 3) - 1) * 0.13 * sc, hz + Math.sin(a) * rad);
-      youngBlossomParts.push(disc);
-    }
-  });
-  const youngPeachBlossomGeom = mergeGeometries(youngBlossomParts, false);
-  youngBlossomParts.forEach(g => g.dispose());
-
-  // 1D) 树下缤纷「落英花毯」贴地花瓣簇几何体
-  const driftParts = [];
-  for (let i = 0; i < 9; i++) {
-    const a = (i / 9) * TAU + 0.3;
-    const r = i === 0 ? 0 : (0.34 + (i % 3) * 0.32);
-    const petalPatch = new THREE.CylinderGeometry(0.28 + (i % 2) * 0.12, 0.32 + (i % 2) * 0.12, 0.018, 5);
-    petalPatch.rotateY(a * 1.7);
-    petalPatch.translate(Math.cos(a) * r, 0.025 + (i % 2) * 0.008, Math.sin(a) * r);
-    driftParts.push(petalPatch);
-  }
-  const petalDriftGeom = mergeGeometries(driftParts, false);
-  driftParts.forEach(g => g.dispose());
 
   // 3) 参天古樟巨木（带八字板状盘根 + 虬曲粗壮主干 + 六向横展巨枝）& 分层翠盖叶簇
   const camphorParts = [];
@@ -1134,229 +964,6 @@ export function getWonderGeometries() {
   const swallowGeom = mergeGeometries(swParts, false);
   swParts.forEach(g => g.dispose());
 
-  // 6) 江南拂水垂柳几何体（绝不用球体！向水微倾苍劲柳干 + 五道拱曲探水主枝 + 48 缕悬垂至水面之柳丝嫩叶帘幕）
-  const wTrunkParts = [];
-  const pushWillowLimb = (p0, p1, r0, r1, segs = 6) => {
-    const v0 = new THREE.Vector3(...p0);
-    const v1 = new THREE.Vector3(...p1);
-    const dir = v1.clone().sub(v0);
-    const len = dir.length();
-    const cyl = new THREE.CylinderGeometry(r1, r0, len, segs);
-    const mid = v0.clone().addScaledVector(dir, 0.5);
-    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
-    cyl.applyQuaternion(q);
-    cyl.translate(mid.x, mid.y, mid.z);
-    wTrunkParts.push(cyl);
-  };
-  // 主干向 +X（临水侧）袅娜斜倚，分生五道拱形柔枝
-  pushWillowLimb([0, -0.18, 0], [0.22, 1.55, 0.04], 0.24, 0.17, 7);
-  pushWillowLimb([0.22, 1.50, 0.04], [0.48, 2.88, -0.02], 0.17, 0.12, 7);
-  const willowBoughs = [
-    [[0.44, 2.72, 0.0], [1.75, 4.15, 0.36], [2.42, 4.48, 0.58]],
-    [[0.44, 2.76, 0.0], [1.42, 4.35, -0.95], [1.96, 4.62, -1.42]],
-    [[0.46, 2.82, 0.0], [0.25, 4.55, 1.48], [0.42, 4.78, 2.08]],
-    [[0.42, 2.68, -0.02], [-0.96, 4.25, 0.72], [-1.48, 4.45, 1.12]],
-    [[0.42, 2.74, -0.04], [-0.82, 4.32, -1.05], [-1.32, 4.52, -1.56]],
-  ];
-  willowBoughs.forEach(([a, b, c]) => {
-    pushWillowLimb(a, b, 0.105, 0.062, 6);
-    pushWillowLimb(b, c, 0.062, 0.032, 5);
-  });
-  const willowTrunkGeom = mergeGeometries(wTrunkParts, false);
-  wTrunkParts.forEach(g => g.dispose());
-
-  // 92 缕纤细拂水柳丝帘（28 缕冠顶蓬松短柳梢 + 64 缕修长悬垂柔丝细绦，宽度收窄至真实柳叶丝缕，彻底告别宽芦苇叶感！）
-  const cTop = new THREE.Color(0x235232);
-  const cMid = new THREE.Color(0x488642);
-  const cTip = new THREE.Color(0x86bf52);
-  const cTmp = new THREE.Color();
-  const frondPos = [], frondCol = [], frondIdx = [];
-  for (let i = 0; i < 92; i++) {
-    const isCrownTuft = i < 28;
-    const bIdx = i % willowBoughs.length;
-    const [baseB, midB, tipB] = willowBoughs[bIdx];
-    const along = isCrownTuft ? (0.08 + hash2(i, 67) * 0.72) : (0.20 + hash2(i, 71) * 0.80);
-    const spreadA = hash2(i, 73) * TAU;
-    const spreadR = isCrownTuft ? (0.10 + hash2(i, 79) * 0.48) : (0.14 + hash2(i, 79) * 0.68);
-    const anchor0 = isCrownTuft ? baseB : midB;
-    const ox = THREE.MathUtils.lerp(anchor0[0], tipB[0], along) + Math.cos(spreadA) * spreadR;
-    const oy = THREE.MathUtils.lerp(anchor0[1], tipB[1], along) + (hash2(i, 83) - 0.32) * 0.38;
-    const oz = THREE.MathUtils.lerp(anchor0[2], tipB[2], along) + Math.sin(spreadA) * spreadR;
-    const dropLen = isCrownTuft
-      ? (0.95 + hash2(i, 89) * 0.85)
-      : (2.65 + hash2(i, 89) * 1.30);
-    const driftX = (isCrownTuft ? 0.12 : 0.26) + (hash2(i, 97) - 0.5) * 0.18;
-    const driftZ = (hash2(i, 101) - 0.5) * 0.22;
-    const ribbonYaw = spreadA + (i % 2 === 0 ? 0.45 : 1.95);
-    const sx = -Math.sin(ribbonYaw), sz = Math.cos(ribbonYaw);
-    const segs = isCrownTuft ? 4 : 6;
-    const baseV = frondPos.length / 3;
-    for (let s = 0; s <= segs; s++) {
-      const t = s / segs;
-      const curve = t * t;
-      const microWave = Math.sin(t * Math.PI * 1.5 + i * 0.7) * 0.045 * t;
-      const px = ox + driftX * curve + sx * microWave;
-      const py = oy - dropLen * t;
-      const pz = oz + driftZ * curve + sz * microWave;
-      const halfW = s === segs
-        ? 0.006
-        : (isCrownTuft
-          ? (0.036 + 0.026 * Math.sin(t * Math.PI))
-          : (0.030 + 0.026 * Math.sin(t * Math.PI)));
-      if (t < 0.5) cTmp.copy(cTop).lerp(cMid, t * 2.0);
-      else cTmp.copy(cMid).lerp(cTip, (t - 0.5) * 2.0);
-      frondPos.push(px - sx * halfW, py, pz - sz * halfW);
-      frondCol.push(cTmp.r, cTmp.g, cTmp.b);
-      frondPos.push(px + sx * halfW, py, pz + sz * halfW);
-      frondCol.push(cTmp.r, cTmp.g, cTmp.b);
-      if (s > 0) {
-        const r0 = baseV + (s - 1) * 2;
-        const r1 = baseV + s * 2;
-        frondIdx.push(r0, r1, r0 + 1, r0 + 1, r1, r1 + 1);
-      }
-    }
-  }
-  const willowCurtainGeom = new THREE.BufferGeometry();
-  willowCurtainGeom.setAttribute('position', new THREE.Float32BufferAttribute(frondPos, 3));
-  willowCurtainGeom.setAttribute('color', new THREE.Float32BufferAttribute(frondCol, 3));
-  willowCurtainGeom.setIndex(frondIdx);
-  willowCurtainGeom.computeVertexNormals();
-
-  // 附加多树龄多形态柳树几何（百年卧波疙瘩古柳 / 双干分叉连理垂柳 / 纤秀低矮初植嫩柳）
-  const buildCustomWillowPair = (trunkSegs, boughs, strandCount, dropMin, dropSpan, seedOff) => {
-    const tParts = [];
-    trunkSegs.forEach(([p0, p1, r0, r1, segs]) => buildLimbInto(tParts, p0, p1, r0, r1, segs ?? 6));
-    boughs.forEach(([a, b, c, r0 = 0.095, r1 = 0.055, r2 = 0.028]) => {
-      buildLimbInto(tParts, a, b, r0, r1, 6);
-      buildLimbInto(tParts, b, c, r1, r2, 5);
-    });
-    const tGeom = mergeGeometries(tParts, false);
-    tParts.forEach(g => g.dispose());
-
-    const fPos = [], fCol = [], fIdx = [];
-    for (let i = 0; i < strandCount; i++) {
-      const isTuft = i < Math.floor(strandCount * 0.30);
-      const [baseB, midB, tipB] = boughs[i % boughs.length];
-      const along = isTuft ? (0.10 + hash2(i + seedOff, 67) * 0.72) : (0.18 + hash2(i + seedOff, 71) * 0.82);
-      const spA = hash2(i + seedOff, 73) * TAU;
-      const spR = isTuft ? (0.10 + hash2(i + seedOff, 79) * 0.44) : (0.14 + hash2(i + seedOff, 79) * 0.65);
-      const anc = isTuft ? baseB : midB;
-      const ox = THREE.MathUtils.lerp(anc[0], tipB[0], along) + Math.cos(spA) * spR;
-      const oy = THREE.MathUtils.lerp(anc[1], tipB[1], along) + (hash2(i + seedOff, 83) - 0.32) * 0.35;
-      const oz = THREE.MathUtils.lerp(anc[2], tipB[2], along) + Math.sin(spA) * spR;
-      const dLen = isTuft ? (0.85 + hash2(i + seedOff, 89) * 0.75) : (dropMin + hash2(i + seedOff, 89) * dropSpan);
-      const dX = (isTuft ? 0.12 : 0.28) + (hash2(i + seedOff, 97) - 0.5) * 0.18;
-      const dZ = (hash2(i + seedOff, 101) - 0.5) * 0.22;
-      const rYaw = spA + (i % 2 === 0 ? 0.45 : 1.95);
-      const sx = -Math.sin(rYaw), sz = Math.cos(rYaw);
-      const segs = isTuft ? 4 : 6;
-      const bV = fPos.length / 3;
-      for (let s = 0; s <= segs; s++) {
-        const t = s / segs;
-        const mWave = Math.sin(t * Math.PI * 1.5 + i * 0.7) * 0.045 * t;
-        const px = ox + dX * t * t + sx * mWave;
-        const py = oy - dLen * t;
-        const pz = oz + dZ * t * t + sz * mWave;
-        const hW = s === segs ? 0.006 : (0.032 + 0.026 * Math.sin(t * Math.PI));
-        if (t < 0.5) cTmp.copy(cTop).lerp(cMid, t * 2.0);
-        else cTmp.copy(cMid).lerp(cTip, (t - 0.5) * 2.0);
-        fPos.push(px - sx * hW, py, pz - sz * hW, px + sx * hW, py, pz + sz * hW);
-        fCol.push(cTmp.r, cTmp.g, cTmp.b, cTmp.r, cTmp.g, cTmp.b);
-        if (s > 0) {
-          const r0 = bV + (s - 1) * 2, r1 = bV + s * 2;
-          fIdx.push(r0, r1, r0 + 1, r0 + 1, r1, r1 + 1);
-        }
-      }
-    }
-    const cGeom = new THREE.BufferGeometry();
-    cGeom.setAttribute('position', new THREE.Float32BufferAttribute(fPos, 3));
-    cGeom.setAttribute('color', new THREE.Float32BufferAttribute(fCol, 3));
-    cGeom.setIndex(fIdx);
-    cGeom.computeVertexNormals();
-    return [tGeom, cGeom];
-  };
-
-  // 形态 A：百年盘根卧水古柳（粗壮瘤节斜干大幅度横探水面 + 浓密长垂丝）
-  const [ancientWillowTrunkGeom, ancientWillowCurtainGeom] = buildCustomWillowPair(
-    [
-      [[-0.38, -0.18, 0.25], [0.0, 0.45, 0.0], 0.16, 0.11, 5],
-      [[-0.32, -0.18, -0.28], [0.0, 0.45, 0.0], 0.16, 0.11, 5],
-      [[0, -0.18, 0], [0.92, 1.55, 0.08], 0.36, 0.27, 8],
-      [[0.88, 1.48, 0.08], [2.15, 2.75, -0.06], 0.26, 0.18, 7],
-    ],
-    [
-      [[2.05, 2.68, -0.05], [3.35, 3.85, 0.42], [4.08, 4.02, 0.68], 0.14, 0.08, 0.04],
-      [[2.05, 2.68, -0.05], [3.05, 4.05, -0.95], [3.65, 4.22, -1.45], 0.13, 0.075, 0.038],
-      [[1.55, 2.25, 0.02], [1.65, 3.95, 1.48], [1.95, 4.25, 2.08], 0.12, 0.07, 0.035],
-      [[1.35, 2.05, 0.04], [0.35, 3.85, -1.25], [0.05, 4.18, -1.78], 0.11, 0.065, 0.032],
-      [[2.10, 2.72, -0.06], [2.45, 4.48, 0.12], [2.85, 4.82, 0.22], 0.12, 0.07, 0.035],
-    ],
-    108, 3.05, 1.45, 200,
-  );
-
-  // 形态 B：双干连理分叉柳（低处分叉成一高一斜双干）
-  const [twinWillowTrunkGeom, twinWillowCurtainGeom] = buildCustomWillowPair(
-    [
-      [[0, -0.15, 0], [0.16, 0.92, 0.0], 0.27, 0.21, 7],
-      [[0.14, 0.86, 0.0], [0.88, 2.65, 0.56], 0.17, 0.11, 6],
-      [[0.14, 0.86, 0.0], [-0.32, 3.15, -0.58], 0.18, 0.11, 6],
-    ],
-    [
-      [[0.85, 2.58, 0.54], [2.05, 3.95, 0.95], [2.62, 4.22, 1.25]],
-      [[0.85, 2.58, 0.54], [1.65, 4.08, -0.18], [2.15, 4.35, -0.45]],
-      [[-0.30, 3.08, -0.55], [0.45, 4.58, -1.35], [0.78, 4.85, -1.82]],
-      [[-0.30, 3.08, -0.55], [-1.35, 4.45, -0.35], [-1.85, 4.68, -0.18]],
-    ],
-    88, 2.55, 1.25, 400,
-  );
-
-  // 形态 C：新栽纤秀嫩柳株（细干疏丝，高约成树六成）
-  const [youngWillowTrunkGeom, youngWillowCurtainGeom] = buildCustomWillowPair(
-    [
-      [[0, -0.12, 0], [0.22, 1.68, 0.03], 0.13, 0.085, 6],
-    ],
-    [
-      [[0.20, 1.62, 0.02], [0.95, 2.68, 0.35], [1.32, 2.92, 0.52], 0.065, 0.038, 0.02],
-      [[0.20, 1.62, 0.02], [0.68, 2.78, -0.58], [0.98, 3.02, -0.86], 0.060, 0.036, 0.02],
-      [[0.18, 1.58, 0.02], [-0.52, 2.65, 0.38], [-0.78, 2.88, 0.58], 0.058, 0.034, 0.018],
-    ],
-    52, 1.65, 0.85, 600,
-  );
-
-  // 双干斜叉盛花壮桃树几何（第四种桃树形态，与卧龙古桃、单干大桃、初绽幼桃共同构成四态桃林！）
-  const twinPeachTParts = [];
-  buildLimbInto(twinPeachTParts, [0, -0.14, 0], [0.08, 0.78, 0.02], 0.24, 0.18, 7);
-  buildLimbInto(twinPeachTParts, [0.06, 0.72, 0.02], [0.96, 2.18, 0.42], 0.14, 0.085, 6);
-  buildLimbInto(twinPeachTParts, [0.06, 0.72, 0.02], [-0.78, 2.45, -0.36], 0.145, 0.088, 6);
-  buildLimbInto(twinPeachTParts, [0.92, 2.12, 0.40], [1.78, 3.05, 0.86], 0.08, 0.04, 5);
-  buildLimbInto(twinPeachTParts, [0.85, 2.02, 0.36], [0.82, 3.12, -0.55], 0.075, 0.038, 5);
-  buildLimbInto(twinPeachTParts, [-0.74, 2.38, -0.34], [-1.58, 3.35, -0.78], 0.082, 0.04, 5);
-  buildLimbInto(twinPeachTParts, [-0.68, 2.28, -0.30], [-0.45, 3.48, 0.65], 0.075, 0.038, 5);
-  const twinPeachTrunkGeom = mergeGeometries(twinPeachTParts, false);
-  twinPeachTParts.forEach(g => g.dispose());
-
-  const twinPeachBParts = [];
-  [
-    [1.76, 3.12, 0.86, 1.04],
-    [0.82, 3.18, -0.56, 0.96],
-    [-1.56, 3.42, -0.78, 1.08],
-    [-0.45, 3.55, 0.66, 1.02],
-    [0.12, 2.85, 0.08, 0.92],
-  ].forEach(([hx, hy, hz, sc], hIdx) => {
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * TAU + hIdx * 0.75;
-      const rad = (0.18 + (i % 3) * 0.25) * sc;
-      const disc = new THREE.CylinderGeometry(0.35 * sc, 0.22 * sc, 0.058 * sc, 5);
-      disc.rotateX((hash2(hIdx + 51, i) - 0.5) * 0.65);
-      disc.rotateZ((hash2(i, hIdx + 57) - 0.5) * 0.65);
-      disc.rotateY(a);
-      disc.translate(hx + Math.cos(a) * rad, hy + ((i % 3) - 1) * 0.14 * sc, hz + Math.sin(a) * rad);
-      twinPeachBParts.push(disc);
-    }
-  });
-  const twinPeachBlossomGeom = mergeGeometries(twinPeachBParts, false);
-  twinPeachBParts.forEach(g => g.dispose());
-
   // 真实三维微曲桃瓣薄片几何体（心形微凹瓣尖 + 舟状弧度，100% 取代方块粒子 THREE.Points！）
   const singlePetalFlakeGeom = new THREE.BufferGeometry();
   singlePetalFlakeGeom.setAttribute('position', new THREE.Float32BufferAttribute([
@@ -1379,28 +986,11 @@ export function getWonderGeometries() {
   singlePetalFlakeGeom.computeVertexNormals();
 
   cachedWonderGeoms = {
-    ancientPeachTrunkGeom,
-    ancientPeachBlossomGeom,
-    twinPeachTrunkGeom,
-    twinPeachBlossomGeom,
-    peachTrunkGeom,
-    peachBlossomGeom,
-    youngPeachTrunkGeom,
-    youngPeachBlossomGeom,
-    petalDriftGeom,
     singlePetalFlakeGeom,
     ancientCamphorTrunkGeom,
     ancientCamphorCrownGeom,
     fernGeom,
     swallowGeom,
-    willowTrunkGeom,
-    willowCurtainGeom,
-    ancientWillowTrunkGeom,
-    ancientWillowCurtainGeom,
-    twinWillowTrunkGeom,
-    twinWillowCurtainGeom,
-    youngWillowTrunkGeom,
-    youngWillowCurtainGeom,
   };
   return cachedWonderGeoms;
 }
@@ -1524,9 +1114,9 @@ export function buildSculptedWarhorse({ wm, seed = 1, saddled = true }) {
   add(rg.horseMane, wm.horseMane, [0, 0.32, 0.12], [0.52, 0, 0], neckPivot, false);
   // 可动马尾枢轴
   const tailPivot = new THREE.Group();
-  tailPivot.position.set(0, 1.18, -0.78);
+  tailPivot.position.set(0, 1.32, -0.737);
   g.add(tailPivot);
-  add(rg.horseTail, wm.horseMane, [0, -0.28, -0.14], [-0.28, 0, 0], tailPivot, false);
+  add(rg.horseTail, wm.horseMane, [0, -0.34, -0.108], [0.28, 0, 0], tailPivot, false);
   // 四条可动关节健硕马腿与铁蹄
   const legPivots = [];
   for (const [lx, lz] of [[-0.19, 0.52], [0.19, 0.52], [-0.19, -0.50], [0.19, -0.50]]) {

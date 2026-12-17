@@ -34,8 +34,12 @@ function auditWalkableRamps(world) {
       const ly = e.yStart + (e.yEnd - e.yStart) * u;
       v3.set(lx, 0, lz).applyMatrix4(e.group.matrixWorld);
       const expectedY = e.worldY0 + ly * e.scaleY;
-      const actualY = world.surfaceYAt(v3.x, v3.z);
-      if (actualY < expectedY - 0.16) {
+      // A street query without a foot height deliberately stays in the yard.
+      // On a switchback sample the actual tread with the approaching foot.
+      // The two flights at the same XZ must *both* pass the clearance check.
+      const tread = e.treadHeight?.(lx, lz);
+      const actualY = world.surfaceYAt(v3.x, v3.z, Number.isFinite(tread) ? expectedY - 0.08 : undefined);
+      if (!Number.isFinite(actualY) || actualY < expectedY - 0.16) {
         yMismatches++;
       }
       for (const b of world.colliders) {

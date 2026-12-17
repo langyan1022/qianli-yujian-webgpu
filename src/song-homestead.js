@@ -1,4 +1,8 @@
 import * as THREE from 'three/webgpu';
+import { hingeGate, layFlagstones } from './world/yard-entrance.js';
+import { layWorkCourt } from './world/work-court.js';
+import { storeRice } from './world/rice-ricks.js';
+import {layFieldstone} from './world/fieldstone.js';
 
 const TAU = Math.PI * 2;
 const hash = (a, b = 0) => {
@@ -155,6 +159,7 @@ export function buildAuthenticThatchRoof(
     else if (stylePick < 0.84) style = 'hip-gable';
     else style = 'hip';
   }
+  group.userData.thatchStyle=style;
 
   // 通用：沿任意四边形坡面 [topL -> topR] 至 [botL -> botR] 构建带厚草阶梯断口的平直/微曲叠压草坡（四坡独立法线，棱线分明！）
   const addQuadThatchCourse = (topL, topR, botL, botR, stepThick, tierMat, uScale = 4.0, segU = 10, segV = 3) => {
@@ -416,7 +421,7 @@ export function buildAuthenticThatchRoof(
         breakY - 0.04,
         height + 0.04,
         breakZ + 0.14,
-        bambooMat,
+        darkWoodMat,
         true,
       );
     }
@@ -639,22 +644,46 @@ export function buildAuthenticHaystack(parent, hx, hg, hz, hs, mats, helpers) {
   return grp;
 }
 
-// 构建大尺度、不规则自然围合、多材质（树枝柴篱 / 青竹编篱 / 斑驳黄泥墙 / 乱石矮垣 / 折角漏窗墙）农家院落系统！
-export function buildSpaciousIrregularCourtyard({
-  group,
-  x,
-  z,
-  size,
-  angle,
-  baseY,
-  variant,
-  isThatchHouse,
-  mats,
-  groundAt,
-  options = {},
-  helpers: { mesh, box, beam, roof },
+// The builder appends houses as plots are accepted. Index the original
+// centre exclusion discs once, instead of scanning the map for each post.
+const plotIndexes = new WeakMap();
+function existingPlots(buildings) {
+  let index = plotIndexes.get(buildings);
+  if (!index || index.count > buildings.length || (index.count && index.last !== buildings[index.count-1])) {
+    index = { count:0, cells:new Map() };
+    plotIndexes.set(buildings, index);
+  }
+  const r = Math.sqrt(10.5);
+  while (index.count < buildings.length) {
+    const b = index.last = buildings[index.count++];
+    const p = b?.group?.position;
+    if (!p) continue;
+    for (let i=Math.floor((p.x-r)/12);i<=Math.floor((p.x+r)/12);i++) {
+      for (let j=Math.floor((p.z-r)/12);j<=Math.floor((p.z+r)/12);j++) {
+        const key = i*65536+j;
+        if (!index.cells.has(key)) index.cells.set(key, []);
+        index.cells.get(key).push(p);
+      }
+    }
+  }
+  return index.cells;
+}
+function nearExistingHouse(cells, x, z) {
+  const entries = cells?.get(Math.floor(x/12)*65536+Math.floor(z/12));
+  if (!entries) return false;
+  for (const p of entries) if ((p.x-x)**2+(p.z-z)**2 < 10.5) return true;
+  return false;
+}
+
+export function planCourtyard({
+  x,z,size,angle,baseY,variant,isThatchHouse,groundAt,options = {},
 }) {
   const userScale = options.courtyardScale ?? 1.0;
+  const design = options.design;
+  const checkYard = design || options.checkYard;
+  const threshold = design ? design.approach + .29 * design.steps : 1.85;
+  const shoulder = design ? design.half + .14 : 2.26;
+  const gateHalf = design ? 1.148 : .92;
   const seed = hash(Math.round(x * 3.7), Math.round(z * 5.3));
 
   // 选择院墙材质类型：彻底改变过去满眼死板白盒子的局面！
@@ -676,12 +705,17 @@ export function buildSpaciousIrregularCourtyard({
     wallStyle = seed < 0.5 ? 'branch' : 'bamboo';
   }
 
-  // 自适应多级院落尺度探测：空旷处自动舒展为近 10m 宽 × 7m 深的恢弘不规则农家大院（包裹房屋两侧耳院！），邻路或近邻时优雅收束
-  const candidateTiers = userScale >= 0.9
-    ? [1.0 * userScale, 0.72 * userScale, 0.50]
-    : [userScale, 0.50];
+  // Leave room for the central approach. Near a road try a broad shallow
+  // court, near a neighbour try a narrower deep court before reducing both.
+  const yard = design?.yardSize;
+  const candidateTiers = design ? [
+    [1.12*yard,1.14*yard], [.78*yard,1.08*yard], [1.08*yard,.84*yard],
+    [.58*yard,.96*yard], [1.01*yard,.65*yard], [.65*yard,.72*yard],
+    [.93*yard,.49*yard], [.46*yard,.62*yard], [.48*yard,.42*yard],
+    [.76*yard,.34*yard], [.32*yard,.40*yard], [.48*yard,.28*yard],
+  ] : (userScale >= .9 ? [userScale, .72*userScale, .5] : [userScale, .5]).map(k=>[k,k]);
 
-  const existingBuildings = groundAt.buildingsRef ?? [];
+  const centers = groundAt.buildingsRef && existingPlots(groundAt.buildingsRef);
   const existingRoads = groundAt.roadsRef ?? [];
   const cosA = Math.cos(angle), sinA = Math.sin(angle);
   const toWorld = (u, v) => [
@@ -693,36 +727,39 @@ export function buildSpaciousIrregularCourtyard({
   let chosenSamples = null;
   let chosenScale = 0;
 
-  for (const tierS of candidateTiers) {
-    // 围绕房屋两侧向屋前大片空地自然外扩的不规则 9 折点多边形轮廓（绝非死板矩形！）
-    const halfW = 2.35 + 2.45 * tierS; // tierS=1.0 时 u 达 ±4.8 -> 9.6m 宽大院！
-    const frontD = 1.85 + 4.55 * tierS; // tierS=1.0 时 v 达 6.4m 深！
-    const sideBackV = tierS >= 0.82 ? -0.45 : 0.95; // 大院从房屋两侧中腰即开始自然环抱！
+  for (const [breadth, tierS] of candidateTiers) {
+    const halfW = design ? Math.min(shoulder + .42 + 2.72*breadth, (options.yardWidth ?? 14.3)*.5) : 2.35 + 2.45*breadth;
+    const frontD = design ? Math.max(threshold+1.37, design.front + 1.32 + 6.84*tierS) : 1.85 + 4.55*tierS;
+    const sideBackV = design ? (breadth > .78 ? -.32 : design.front - .62) : tierS >= .82 ? -.45 : .95;
     const gateShift = (seed - 0.5) * 1.15 * tierS; // 院门自然偏心歪斜，极具乡野真趣
 
     const jitter = (idx, amp) => (hash(x * 0.13 + idx * 7.1, z * 0.17 + idx * 3.3) - 0.5) * amp * tierS;
 
     // 从屋左侧墙腰出发 -> 左前折角 -> 左前弧折 -> 院门左柱 -> [门阙] -> 院门右柱 -> 右前弧折 -> 右前折角 -> 屋右侧墙腰
     const leftPts = [
-      [-2.26, sideBackV],
+      [-shoulder, sideBackV],
       [-(halfW * 0.94) + jitter(1, 0.45), sideBackV + (frontD - sideBackV) * 0.34 + jitter(2, 0.35)],
       [-halfW + jitter(3, 0.52), sideBackV + (frontD - sideBackV) * 0.74 + jitter(4, 0.38)],
       [-(halfW * 0.56) + gateShift * 0.5 + jitter(5, 0.35), frontD + jitter(6, 0.36)],
-      [gateShift - 0.92, frontD + 0.16 * tierS + jitter(7, 0.22)],
+      [gateShift - gateHalf, frontD + 0.16 * tierS + jitter(7, 0.22)],
     ];
     const rightPts = [
-      [gateShift + 0.92, frontD + 0.12 * tierS + jitter(8, 0.22)],
+      [gateShift + gateHalf, frontD + 0.12 * tierS + jitter(8, 0.22)],
       [(halfW * 0.56) + gateShift * 0.5 + jitter(9, 0.35), frontD - 0.08 * tierS + jitter(10, 0.36)],
       [halfW + jitter(11, 0.52), sideBackV + (frontD - sideBackV) * 0.70 + jitter(12, 0.38)],
       [(halfW * 0.94) + jitter(13, 0.45), sideBackV + (frontD - sideBackV) * 0.32 + jitter(14, 0.35)],
-      [2.26, sideBackV],
+      [shoulder, sideBackV],
     ];
 
     const allVerts = [...leftPts, ...rightPts];
     const samples = [];
     let blocked = false;
-
-    // 检测全部折点、围墙边段与内部网格：严禁入水、严禁侵占瀑布溪流、严禁过陡坡面、严禁撞入邻屋或截断任何道路！
+    // An arrival should be able to stand outside the wicket and turn.
+    if (design) {
+      const [mx,mz]=toWorld(gateShift,frontD+.64);
+      if (groundAt.collisionGuard?.obbOverlapsObstacle(mx,mz,.84,.89,angle,.22,'all'))continue;
+      if (groundAt(mx,mz)<.68 || groundAt.isInPaddy?.(mx,mz,.5)) continue;
+    }
     const guard = groundAt.collisionGuard ?? null;
     const polyClosed = [...allVerts];
     for (let vi = 0; vi < polyClosed.length && !blocked; vi++) {
@@ -737,6 +774,7 @@ export function buildSpaciousIrregularCourtyard({
 
       if (guard) {
         if (guard.pointNearRoad(wx, wz, 0.85)) { blocked = true; break; }
+        if (checkYard && guard.pointInObstacle(wx,wz,.21,'all')) { blocked = true; break; }
       } else {
         for (let ri = 0; ri < existingRoads.length; ri++) {
           const r = existingRoads[ri];
@@ -751,19 +789,14 @@ export function buildSpaciousIrregularCourtyard({
         if (blocked) break;
       }
 
-      for (let bi = 0; bi < existingBuildings.length; bi++) {
-        const ob = existingBuildings[bi];
-        if (!ob?.group) continue;
-        const dx = ob.group.position.x - wx, dz = ob.group.position.z - wz;
-        if (dx * dx + dz * dz < 10.5) { blocked = true; break; }
-      }
-      if (blocked) break;
+      if (nearExistingHouse(centers, wx, wz)) { blocked = true; break; }
 
       // 同时检测相邻折点连线中点，杜绝院墙跨过道路或切入近邻稻田而两端折点恰好落在外侧
       if (vi > 0 && vi !== leftPts.length) {
         const [pu, pv] = polyClosed[vi - 1];
         const [mx, mz] = toWorld((u + pu) * 0.5, (v + pv) * 0.5);
-        if ((guard ? guard.pointNearRoad(mx, mz, 0.75) : false) || (!options.allowPaddyOverlap && groundAt.isInPaddy?.(mx, mz, 1.0))) {
+        if ((checkYard && guard?.segmentHitsObstacle(wx,wz,...toWorld(pu,pv),.15,'all')) ||
+            (guard ? guard.pointNearRoad(mx, mz, 0.75) : false) || (!options.allowPaddyOverlap && groundAt.isInPaddy?.(mx, mz, 1.0))) {
           blocked = true;
           break;
         }
@@ -774,11 +807,13 @@ export function buildSpaciousIrregularCourtyard({
     for (let r = 0; r <= 3 && !blocked; r++) {
       for (let c = 0; c <= 3; c++) {
         const u = (c / 3 - 0.5) * halfW * 1.85;
-        const v = 1.65 + (r / 3) * (frontD - 1.65);
+        const behind = design?.front ?? 1.65;
+        const v = behind + (r / 3) * (frontD - behind);
         const [wx, wz] = toWorld(u, v);
         const wg = groundAt(wx, wz);
         if (wg < 0.65 || groundAt.isNearWaterfall?.(wx, wz, 8.5)) { blocked = true; break; }
         if (guard && guard.pointNearRoad(wx, wz, 0.65)) { blocked = true; break; }
+        if (checkYard && (guard?.pointInObstacle(wx,wz,.21,'all') || groundAt.isInPaddy?.(wx,wz,.66))) { blocked=true; break; }
         samples.push(wg);
       }
     }
@@ -789,18 +824,29 @@ export function buildSpaciousIrregularCourtyard({
     if (baseY - minG <= 1.05 && maxG - minG <= 0.92) {
       chosenPoly = { leftPts, rightPts, allVerts, halfW, frontD, sideBackV, gateShift };
       chosenSamples = samples;
-      chosenScale = tierS;
+      chosenScale = design ? Math.min(1.15,.32+.32*breadth+.46*tierS) : tierS;
       break;
     }
   }
 
   if (!chosenPoly) return null;
 
+  return { wallStyle, chosenPoly, chosenScale, chosenSamples, toWorld, seed, threshold, gateHalf };
+}
+
+export function buildSpaciousIrregularCourtyard(params) {
+  const {group, size, angle, baseY, isThatchHouse, mats, groundAt,
+    options={}, helpers:{mesh,box,beam,roof}} = params;
+  const {design} = options;
+  const survey = params.survey ?? planCourtyard(params);
+  if (!survey) return null;
+  const {wallStyle, chosenPoly, chosenScale, chosenSamples, toWorld, seed, threshold, gateHalf} = survey;
   const { leftPts, rightPts, allVerts, halfW, frontD, gateShift } = chosenPoly;
   group.userData.courtyardStyle = wallStyle;
   const courtyardFootprint = allVerts.map(([u, v]) => toWorld(u, v));
   groundAt.collisionGuard?.registerPolygonObstacle(courtyardFootprint, {
     kind: 'courtyard',
+    ref:{outline:courtyardFootprint,style:wallStyle,scale:size},
     yaw: angle,
   });
   const minYardG = Math.min(...chosenSamples);
@@ -815,25 +861,29 @@ export function buildSpaciousIrregularCourtyard({
   const mudMat = mats.mudWall ?? mats.sand;
   const bambooMat = mats.reed ?? timberMat;
 
-  // 1. 院内局部夯土晒场垫坪与蜿蜒曲折的青石板汀步小径（直通偏心柴门，自然接壤绿草地，不再铺死板方砖块！）
-  const stepCount = Math.max(3, Math.round((frontD - 1.7) / 0.82));
-  for (let s = 0; s < stepCount; s++) {
-    const t = (s + 0.5) / stepCount;
-    const sv = THREE.MathUtils.lerp(1.85, frontD - 0.15, t);
-    const su = gateShift * Math.pow(t, 1.25) + Math.sin(t * Math.PI) * (seed - 0.5) * 0.42;
-    const gy = localGroundY(su, sv);
-    const stone = box(
-      group,
-      [0.68 + (s % 2) * 0.16, 0.07, 0.44 + ((s + 1) % 2) * 0.08],
-      [su, gy + 0.035, sv],
-      s % 3 === 0 ? mats.slate : mats.rock,
-    );
-    stone.rotation.y = (hash(s, 7) - 0.5) * 0.35;
+  if (design) {
+    design.gate = {x:gateShift, z:frontD, width:gateHalf*2, halfW, threshold};
+    hingeGate(design.gate,leftPts.at(-1),rightPts[0],localGroundY,wallStyle,seed);
+    layFlagstones(design,localGroundY,0,threshold,gateShift,frontD-.08,seed);
+  } else {
+    const stepCount = Math.max(3, Math.round((frontD - threshold + .15) / 0.82));
+    for (let s = 0; s < stepCount; s++) {
+      const t = (s + 0.5) / stepCount;
+      const sv = THREE.MathUtils.lerp(threshold, frontD - 0.15, t);
+      const su = gateShift * Math.pow(t, 1.25) + Math.sin(t * Math.PI) * (seed - 0.5) * 0.42;
+      const gy = localGroundY(su, sv);
+      const stone = box(
+        group,
+        [0.68 + (s % 2) * 0.16, 0.07, 0.44 + ((s + 1) % 2) * 0.08],
+        [su, gy + 0.035, sv],
+        s % 3 === 0 ? mats.slate : mats.rock,
+      );
+      stone.rotation.y = (hash(s, 7) - 0.5) * 0.35;
+    }
   }
-  // 偏侧晒场圆润夯土坪
-  if (chosenScale >= 0.68) {
+  if (!design && chosenScale >= 0.68) {
     const padU = gateShift > 0 ? -halfW * 0.44 : halfW * 0.44;
-    const padV = 1.95 + (frontD - 1.95) * 0.48;
+    const padV = threshold + .1 + (frontD - threshold - .1) * 0.48;
     const padG = localGroundY(padU, padV);
     mesh(group, SHARED_DISC_11, mudMat, [padU, padG + 0.02, padV], [1.38 * chosenScale * 1.18, 0.08, 1.38 * chosenScale * 0.92]);
   }
@@ -890,8 +940,11 @@ export function buildSpaciousIrregularCourtyard({
           const bu = THREE.MathUtils.lerp(u0, u1, kt);
           const bv = THREE.MathUtils.lerp(v0, v1, kt);
           const bg = THREE.MathUtils.lerp(g0, g1, kt);
-          const bh = 1.02 + hash(chainSeed + k, i * 17) * 0.36;
-          beam(group, [bu, bg - 0.14, bv], [bu, bg + bh, bv], 0.036, k % 3 === 0 ? mats.woodLight : bambooMat, 5);
+          // A corner belongs to one rail only. Gate ends share the thicker upright.
+          if(design && (i>1 && k===0 || chainSeed===11 && i===pts.length-1 && k===postSteps || chainSeed===29 && i===1 && k===0))continue;
+          const bh = 1.022 + hash(chainSeed + k, i * 17) * .34;
+          if(design) (design.canes??=[]).push([bu,bg,bv,yaw,bh]);
+          beam(group, [bu, bg - .14, bv], [bu, bg + bh, bv], design?.033:.036, k % 3 === 0 ? mats.woodLight : bambooMat, 5);
         }
         for (const railH of [0.26, 0.62, 0.98]) {
           beam(group, [u0, g0 + railH, v0], [u1, g1 + railH, v1], 0.024, bambooMat, 5);
@@ -922,27 +975,8 @@ export function buildSpaciousIrregularCourtyard({
         thatchCap.rotation.y = yaw;
         thatchCap.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.04;
       } else if (wallStyle === 'stone') {
-        // 【山野乱石毛石垒墙】：大小错落、青灰褐三色相间的河卵石与山石垒砌矮墙！
-        const wallH = 0.84 + (hash(chainSeed, i * 5) - 0.5) * 0.16;
-        const core = box(group, [segLen + 0.10, Math.max(0.4, avgSegG + wallH * 0.78 - minSegG), 0.32], [midU, (minSegG + avgSegG + wallH * 0.78) * 0.5, midV], mats.rock);
-        core.rotation.y = yaw;
-        const boulderCnt = Math.max(3, Math.round(segLen / 0.52));
-        const rockPalette = [mats.rock, mats.jadeRock ?? mats.rock, mats.slate];
-        for (let b = 0; b < boulderCnt; b++) {
-          const bt = (b + 0.5) / boulderCnt;
-          const bu = THREE.MathUtils.lerp(u0, u1, bt);
-          const bv = THREE.MathUtils.lerp(v0, v1, bt);
-          const bg = THREE.MathUtils.lerp(g0, g1, bt);
-          const rSize = 0.20 + hash(b * 13, i + chainSeed) * 0.11;
-          const cobble = mesh(
-            group,
-            SHARED_DODECA,
-            rockPalette[(b + i) % rockPalette.length],
-            [bu, bg + wallH * 0.82, bv],
-            [rSize * 1.15, rSize * 0.68, rSize * 0.95],
-          );
-          cobble.rotation.set(hash(b, 1) * 0.5, yaw + hash(b, 2) * 0.6, hash(b, 3) * 0.4);
-        }
+        const wallH = .84 + (hash(chainSeed, i*5) - .5)*.16;
+        layFieldstone(group,[u0,g0,v0],[u1,g1,v1],wallH,chainSeed*19+i);
       } else {
         // 【折角青砖漏窗粉墙院】（仅限城镇或大户瓦宅）：青石须弥座 + 粉墙 + 什锦空透漏窗 + 黛瓦压脊
         const wallH = 1.24;
@@ -984,53 +1018,63 @@ export function buildSpaciousIrregularCourtyard({
   const gGateY = localGroundY(gMidU, gMidV);
   const gateYaw = Math.atan2(-(grV - glV), grU - glU);
 
+  const headroom = design ? .437 : 0;
   if (wallStyle === 'branch' || wallStyle === 'stone') {
     // 粗犷原木立桩 + 半敞开的树枝编织歪柴扉
     beam(group, [glU, gGateY - 0.15, glV], [glU - 0.05, gGateY + 1.38, glV], 0.058, timberMat, 6);
     beam(group, [grU, gGateY - 0.15, grV], [grU + 0.06, gGateY + 1.34, grV], 0.058, timberMat, 6);
-    const wicket = new THREE.Group();
-    wicket.position.set(glU + 0.08, gGateY, glV);
-    wicket.rotation.y = gateYaw + 0.58; // 半敞迎客
-    group.add(wicket);
-    for (let s = 0; s < 5; s++) {
-      beam(wicket, [0.16 + s * 0.18, 0.10, 0], [0.18 + s * 0.18, 0.98 + (s % 2) * 0.08, 0], 0.022, timberMat, 4);
+    if (!design) {
+      const wicket = new THREE.Group();
+      wicket.position.set(glU + 0.08, gGateY, glV);
+      wicket.rotation.y = gateYaw + .58; // 半敞迎客
+      group.add(wicket);
+      for (let s = 0; s < 5; s++) {
+        beam(wicket, [0.16 + s * 0.18, 0.10, 0], [0.18 + s * 0.18, 0.98 + (s % 2) * 0.08, 0], 0.022, timberMat, 4);
+      }
+      beam(wicket, [0.05, 0.28, 0], [0.96, 0.32, 0], 0.022, mats.wood, 4);
+      beam(wicket, [0.05, 0.78, 0], [0.96, 0.74, 0], 0.022, mats.wood, 4);
     }
-    beam(wicket, [0.05, 0.28, 0], [0.96, 0.32, 0], 0.022, mats.wood, 4);
-    beam(wicket, [0.05, 0.78, 0], [0.96, 0.74, 0], 0.022, mats.wood, 4);
   } else if (wallStyle === 'bamboo') {
     // 青竹双柱瓜藤花拱门 + 竹编柴扉
-    beam(group, [glU, gGateY - 0.15, glV], [glU, gGateY + 2.08, glV], 0.052, bambooMat, 6);
-    beam(group, [grU, gGateY - 0.15, grV], [grU, gGateY + 2.08, grV], 0.052, bambooMat, 6);
-    beam(group, [glU - 0.15, gGateY + 2.02, glV], [grU + 0.15, gGateY + 2.02, grV], 0.044, bambooMat, 6);
-    beam(group, [glU - 0.10, gGateY + 1.82, glV], [grU + 0.10, gGateY + 1.82, grV], 0.032, mats.woodLight, 5);
+    beam(group, [glU, gGateY - 0.15, glV], [glU, gGateY + headroom + 2.08, glV], 0.052, bambooMat, 6);
+    beam(group, [grU, gGateY - 0.15, grV], [grU, gGateY + headroom + 2.08, grV], 0.052, bambooMat, 6);
+    beam(group, [glU - 0.15, gGateY + headroom + 2.02, glV], [grU + 0.15, gGateY + headroom + 2.02, grV], 0.044, bambooMat, 6);
+    beam(group, [glU - 0.10, gGateY + headroom + 1.82, glV], [grU + 0.10, gGateY + headroom + 1.82, grV], 0.032, mats.woodLight, 5);
     // 门顶攀爬翠绿丝瓜/扁豆藤叶
-    mesh(group, SHARED_DODECA, mats.foliage, [gMidU - 0.32, gGateY + 2.08, gMidV], [0.34 * 1.35, 0.34 * 0.58, 0.34 * 0.95]);
-    mesh(group, SHARED_DODECA, mats.foliage, [gMidU + 0.38, gGateY + 2.02, gMidV], [0.28 * 1.15, 0.28 * 0.52, 0.28 * 0.88]);
-    const leafGate = box(group, [0.82, 0.96, 0.04], [glU + 0.36, gGateY + 0.52, glV + 0.28], mats.woodLight);
-    leafGate.rotation.y = gateYaw + 0.52;
+    if (design) design.gate.vine = [gMidU,gGateY+headroom+2.08,gMidV,gateYaw,Math.hypot(grU-glU,grV-glV)/2.296];
+    else {
+      mesh(group, SHARED_DODECA, mats.foliage, [gMidU - 0.32, gGateY + headroom + 2.08, gMidV], [0.34 * 1.35, 0.34 * 0.58, 0.34 * 0.95]);
+      mesh(group, SHARED_DODECA, mats.foliage, [gMidU + 0.38, gGateY + headroom + 2.02, gMidV], [0.28 * 1.15, 0.28 * 0.52, 0.28 * 0.88]);
+      const leafGate = box(group, [0.82, 0.96, 0.04], [glU + 0.36, gGateY + 0.52, glV + 0.28], mats.woodLight);
+      leafGate.rotation.y = gateYaw + .52;
+    }
   } else if (wallStyle === 'mud') {
     // 原木门框 + 披茅草农家小门楼 + 半掩木板门
-    beam(group, [glU, gGateY - 0.16, glV], [glU, gGateY + 1.92, glV], 0.068, timberMat, 6);
-    beam(group, [grU, gGateY - 0.16, grV], [grU, gGateY + 1.92, grV], 0.068, timberMat, 6);
-    beam(group, [glU - 0.18, gGateY + 1.88, glV], [grU + 0.18, gGateY + 1.88, grV], 0.062, timberMat, 6);
-    const mudHood = buildAuthenticThatchRoof(group, 2.25, 1.05, 0.46, [gMidU, gGateY + 1.92, gMidV], mats, mats.thatchDark ?? mats.thatch, { mesh, beam, box }, mudMat, { style: 'gable' });
+    beam(group, [glU, gGateY - 0.16, glV], [glU, gGateY + headroom + 1.92, glV], 0.068, timberMat, 6);
+    beam(group, [grU, gGateY - 0.16, grV], [grU, gGateY + headroom + 1.92, grV], 0.068, timberMat, 6);
+    beam(group, [glU - 0.18, gGateY + headroom + 1.88, glV], [grU + 0.18, gGateY + headroom + 1.88, grV], 0.062, timberMat, 6);
+    const mudHood = buildAuthenticThatchRoof(group, design?2.96:2.25, 1.05, 0.46, [gMidU, gGateY + headroom + 1.92, gMidV], mats, mats.thatchDark ?? mats.thatch, { mesh, beam, box }, mudMat, { style: 'gable' });
     mudHood.rotation.y = gateYaw;
-    const plankLeaf = box(group, [0.78, 1.42, 0.05], [glU + 0.38, gGateY + 0.74, glV + 0.25], timberMat);
-    plankLeaf.rotation.y = gateYaw + 0.48;
+    if (!design) {
+      const plankLeaf = box(group, [0.78, 1.42, 0.05], [glU + 0.38, gGateY + 0.74, glV + 0.25], timberMat);
+      plankLeaf.rotation.y = gateYaw + .48;
+    }
   } else {
     // 粉墙黛瓦独立门楼
-    beam(group, [glU, gGateY - 0.16, glV], [glU, gGateY + 2.05, glV], 0.068, mats.darkWood, 6);
-    beam(group, [grU, gGateY - 0.16, grV], [grU, gGateY + 2.05, grV], 0.068, mats.darkWood, 6);
-    beam(group, [glU - 0.12, gGateY + 1.98, glV], [grU + 0.12, gGateY + 1.98, grV], 0.065, mats.darkWood, 6);
-    roof(group, 2.38, 1.12, 0.48, [gMidU, gGateY + 2.02, gMidV], mats);
-    const leftLeaf = box(group, [0.74, 1.52, 0.05], [glU + 0.36, gGateY + 0.80, glV + 0.22], mats.darkWood);
-    leftLeaf.rotation.y = gateYaw + 0.44;
+    beam(group, [glU, gGateY - 0.16, glV], [glU, gGateY + headroom + 2.05, glV], 0.068, mats.darkWood, 6);
+    beam(group, [grU, gGateY - 0.16, grV], [grU, gGateY + headroom + 2.05, grV], 0.068, mats.darkWood, 6);
+    beam(group, [glU - 0.12, gGateY + headroom + 1.98, glV], [grU + 0.12, gGateY + headroom + 1.98, grV], 0.065, mats.darkWood, 6);
+    roof(group, design?3.04:2.38, 1.12, 0.48, [gMidU, gGateY + headroom + 2.02, gMidV], mats);
+    if (!design) {
+      const leftLeaf = box(group, [0.74, 1.52, 0.05], [glU + 0.36, gGateY + 0.80, glV + 0.22], mats.darkWood);
+      leftLeaf.rotation.y = gateYaw + .44;
+    }
   }
 
   // 4. 充实丰盛的大院田园生活陈设（依院落面积错落布置在房屋左右耳院与前庭，彻底填满空旷感！）
   if (chosenScale >= 0.65) {
     const leftU = -halfW * 0.56, rightU = halfW * 0.56;
-    const midV = 2.2 + (frontD - 2.2) * 0.46;
+    const midV = threshold + .35 + (frontD - threshold - .35) * 0.46;
     const gLeft = localGroundY(leftU, midV);
     const gRight = localGroundY(rightU, midV);
 
@@ -1049,39 +1093,52 @@ export function buildSpaciousIrregularCourtyard({
       for (let row = 0; row < (chosenScale >= 0.9 ? 3 : 2); row++) {
         const rv = midV - 0.65 + row * 0.72;
         const rg = localGroundY(leftU, rv);
+        if (design) {
+          design.rows ??= [];
+          design.rows.push([leftU,rg+.027,rv,.034*Math.sin(seed*7+row),chosenScale]);
+          continue;
+        }
         box(group, [1.58 * chosenScale, 0.13, 0.48], [leftU, rg + 0.06, rv], mudMat);
         for (const vu of [-0.52, 0, 0.52]) {
           mesh(group, SHARED_DODECA, mats.foliage, [leftU + vu * chosenScale, rg + 0.20, rv], [0.17 * 1.18, 0.17 * 0.68, 0.17 * 1.05]);
         }
       }
       // 院角袖珍束腰草垛（大院专属农家烟火味！）
-      if (chosenScale >= 0.85) {
-        const rickU = -halfW * 0.72, rickV = 1.25;
+      if (chosenScale >= .85 && design)storeRice(design,allVerts,localGroundY,seed);
+      else if (chosenScale >= .85) {
+        const rickU = -halfW * .71, rickV = 1.25;
         buildAuthenticHaystack(group, rickU, localGroundY(rickU, rickV), rickV, 0.56, mats, { mesh, beam });
       }
 
-      // 乡野大院右侧：大圆苇席晒谷场 + 青石手推小磨 / 竹竿晾晒架 + 大小酱菜陶瓮群
-      mesh(group, SHARED_DISC_11, mats.thatch, [rightU, gRight + 0.03, midV], [0.95 * chosenScale, 0.05, 0.95 * chosenScale]);
-      if (seed > 0.45) {
-        // 青石手推小石磨
-        const mu = rightU - 0.35, mv = midV + 1.05, mg = localGroundY(mu, mv);
-        mesh(group, SHARED_MILL_10, mats.rock, [mu, mg + 0.21, mv], [0.35, 0.42, 0.35]);
-        mesh(group, SHARED_MILL_10, mats.slate, [mu, mg + 0.46, mv], [0.46, 0.10, 0.46]);
-        mesh(group, SHARED_MILL_10, mats.rock, [mu, mg + 0.59, mv], [0.34, 0.18, 0.34]);
-        beam(group, [mu + 0.18, mg + 0.62, mv], [mu + 0.58, mg + 0.72, mv + 0.25], 0.026, timberMat, 5);
-      } else {
-        // 双竹叉晾晒衣布横竿
-        const lu0 = rightU - 0.75, lu1 = rightU + 0.75, lv = midV + 1.05;
-        const lg = localGroundY(rightU, lv);
-        beam(group, [lu0, lg, lv], [lu0, lg + 1.78, lv], 0.032, bambooMat, 5);
-        beam(group, [lu1, lg, lv], [lu1, lg + 1.78, lv], 0.032, bambooMat, 5);
-        beam(group, [lu0 - 0.15, lg + 1.72, lv], [lu1 + 0.15, lg + 1.72, lv], 0.026, bambooMat, 5);
-        box(group, [0.76, 0.92, 0.03], [rightU, lg + 1.22, lv], mats.wall);
+      if(design){
+        layWorkCourt(design,allVerts,seed,chosenScale,localGroundY);
+      }else{
+        // 乡野大院右侧：大圆苇席晒谷场 + 青石手推小磨 / 竹竿晾晒架 + 大小酱菜陶瓮群
+        mesh(group, SHARED_DISC_11, mats.thatch, [rightU, gRight + 0.03, midV], [0.95 * chosenScale, 0.05, 0.95 * chosenScale]);
+        if (seed > 0.45) {
+          // 青石手推小石磨
+          const mu = rightU - 0.35, mv = midV + 1.05, mg = localGroundY(mu, mv);
+          mesh(group, SHARED_MILL_10, mats.rock, [mu, mg + 0.21, mv], [0.35, 0.42, 0.35]);
+          mesh(group, SHARED_MILL_10, mats.slate, [mu, mg + 0.46, mv], [0.46, 0.10, 0.46]);
+          mesh(group, SHARED_MILL_10, mats.rock, [mu, mg + 0.59, mv], [0.34, 0.18, 0.34]);
+          beam(group, [mu + 0.18, mg + 0.62, mv], [mu + 0.58, mg + 0.72, mv + 0.25], 0.026, timberMat, 5);
+        } else {
+          // 双竹叉晾晒衣布横竿
+          const lu0 = rightU - 0.75, lu1 = rightU + 0.75, lv = midV + 1.05;
+          const lg = localGroundY(rightU, lv);
+          beam(group, [lu0, lg, lv], [lu0, lg + 1.78, lv], 0.032, bambooMat, 5);
+          beam(group, [lu1, lg, lv], [lu1, lg + 1.78, lv], 0.032, bambooMat, 5);
+          beam(group, [lu0 - 0.15, lg + 1.72, lv], [lu1 + 0.15, lg + 1.72, lv], 0.026, bambooMat, 5);
+          box(group, [0.76, 0.92, 0.03], [rightU, lg + 1.22, lv], mats.wall);
+        }
       }
       // 檐角错落陶水缸与酱坛
-      const jarU = 2.55, jarV = 1.65, jg = localGroundY(jarU, jarV);
-      mesh(group, SHARED_JAR_8, timberMat, [jarU, jg + 0.26, jarV], [0.24, 0.52, 0.24]);
-      mesh(group, SHARED_JAR_8, mats.darkWood, [jarU + 0.42, jg + 0.19, jarV + 0.22], [0.18, 0.38, 0.18]);
+      const jarU = design ? design.half-.79 : 2.55, jarV = design ? threshold+.05 : 1.65, jg = localGroundY(jarU, jarV);
+      if (design) design.jars = [jarU,jg,jarV,.12];
+      else {
+        mesh(group, SHARED_JAR_8, timberMat, [jarU, jg + 0.26, jarV], [0.24, 0.52, 0.24]);
+        mesh(group, SHARED_JAR_8, mats.darkWood, [jarU + 0.42, jg + 0.19, jarV + 0.22], [0.18, 0.38, 0.18]);
+      }
     }
   }
 

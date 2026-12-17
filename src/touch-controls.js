@@ -32,15 +32,16 @@ export function createTouchControls({
   onZoom,
   onPause,
   onCycleCamera,
+  onToggleCruise,
   isOrbitActive,
 }) {
   const events = createEventScope();
   const forced = new URLSearchParams(location.search).has('touch');
   const coarse = matchMedia('(pointer: coarse)').matches;
-  let stored = false;
-  try { stored = localStorage.getItem('qianli-touch') === '1'; } catch (error) { stored = false; }
-  let active = forced || stored || coarse;
-  const state = { forward: 1, turn: 0, pitch: 0, lift: 0, boost: false, brake: false };
+  let stored = null;
+  try { stored = localStorage.getItem('qianli-touch'); } catch { /* Use device default. */ }
+  let active = forced || (stored === null ? coarse : stored === '1');
+  const state = { forward: 0, turn: 0, pitch: 0, lift: 0, boost: false, brake: false };
 
   const root = document.createElement('div');
   root.className = 'touch-controls';
@@ -62,7 +63,7 @@ export function createTouchControls({
         <span class="touch-btn-icon" aria-hidden="true">↑</span>
         <strong>上升</strong>
       </button>
-      <button class="touch-button touch-thrust is-on" type="button" aria-pressed="true" aria-label="切换巡航前飞与悬停">
+      <button class="touch-button touch-thrust" type="button" aria-pressed="false" aria-label="切换巡航前飞与悬停">
         <span class="touch-btn-icon touch-thrust-icon" aria-hidden="true">剑</span>
         <strong class="touch-thrust-label">前飞</strong>
       </button>
@@ -100,7 +101,10 @@ export function createTouchControls({
   boostMeter.style.strokeDasharray = `${RING_CIRCUMFERENCE.toFixed(2)}`;
   boostMeter.style.strokeDashoffset = '0';
 
-  let thrust = true;
+  let thrust = false;
+  let travel = 'flight';
+  let cruising = false;
+  let jumpPending = false;
   let boostHeld = false;
   let liftHeld = false;
   let lowerHeld = false;
@@ -119,18 +123,50 @@ export function createTouchControls({
       sensitivity = savedSens;
     }
   } catch (error) { /* 本地存储不可用时采用默认灵敏度 */ }
-  let lastStickTapAt = 0;
-
   function syncForwardState() {
-    // 按住「疾飞」时即使处于悬停档也自动给油前飞，松开恢复原巡航档位，杜绝空按不走！
-    state.forward = (thrust || boostHeld) ? 1 : 0;
+    if (travel === 'flight') state.forward = thrust || boostHeld ? 1 : 0;
+    else state.forward = boostHeld && state.pitch >= 0 ? 1 : state.pitch;
   }
 
   function refreshThrust() {
-    thrustButton.classList.toggle('is-on', thrust);
-    thrustButton.setAttribute('aria-pressed', String(thrust));
-    thrustLabel.textContent = thrust ? '前飞' : '悬停';
+    const flying = travel === 'flight';
+    const moving = flying ? thrust : cruising;
+    thrustButton.classList.toggle('is-on', moving);
+    thrustButton.setAttribute('aria-pressed', String(moving));
+    thrustLabel.textContent = flying ? (moving ? '悬停' : '前飞') : (moving ? '停桨' : '巡航');
     syncForwardState();
+  }
+
+  function setTouringMode({ mode, boatAutoCruise, carriageAutoCruise }) {
+    cruising = Boolean(mode === 'boat' ? boatAutoCruise : carriageAutoCruise);
+    if (travel !== mode) {
+      travel = mode;
+      thrust = false;
+      reset();
+    }
+    const flying = mode === 'flight', walking = mode === 'walk';
+    root.dataset.travel = mode;
+    const stickText = flying ? '转向 · 俯仰' : '转向 · 进退';
+    stick.setAttribute('aria-label', stickText + '摇杆');
+    stick.querySelector('.touch-stick-label').textContent = stickText;
+    root.querySelector('.touch-actions').setAttribute('aria-label', flying ? '御剑飞行操作键' : walking ? '漫步操作键' : '泛舟操作键');
+    liftButton.hidden = !flying && !walking;
+    liftButton.querySelector('strong').textContent = walking ? '跳跃' : '上升';
+    liftButton.setAttribute('aria-label', walking ? '跳跃' : '按住上升');
+    lowerButton.hidden = !flying;
+    thrustButton.hidden = walking;
+    thrustButton.setAttribute('aria-label', flying ? '切换巡航前飞与悬停' : '切换自动行舟');
+    thrustButton.querySelector('.touch-thrust-icon').textContent = flying ? '剑' : '舟';
+    boostButton.setAttribute('aria-label', flying ? '按住疾飞加速' : walking ? '按住疾跑' : '按住加速');
+    boostButton.querySelector('.touch-boost-label').textContent = flying ? '疾飞' : walking ? '疾跑' : '加速';
+    refreshThrust();
+  }
+
+  function takeJump() {
+    // A tap can start and end between two rendered frames.
+    const jump = active && visible && travel === 'walk' && jumpPending;
+    jumpPending = false;
+    return jump;
   }
 
   function measureStickBase() {
@@ -191,14 +227,6 @@ export function createTouchControls({
     event.preventDefault();
     event.stopPropagation();
 
-    const now = performance.now();
-    if (event.isTrusted && now - lastStickTapAt < 260) {
-      // 双击左摇杆亦可快捷切换巡航/悬停
-      lastStickTapAt = 0;
-    } else {
-      lastStickTapAt = now;
-    }
-
     stickPointer = event.pointerId;
     stick.style.transform = '';
     measureStickBase();
@@ -233,7 +261,9 @@ export function createTouchControls({
     // 横向转向为主时抑制拇指自然圆弧运动带来的细微俯仰串扰
     const effDy = Math.abs(dx) > Math.abs(dy) * 1.65 ? dy * 0.62 : dy;
     targetTurn = clamp(shapeAxis(dx) * BASE_TURN_GAIN * sensitivity, -1, 1);
-    targetPitch = clamp(shapeAxis(-effDy) * BASE_PITCH_GAIN * sensitivity, -1, 1);
+    targetPitch = travel === 'flight'
+      ? clamp(shapeAxis(-effDy) * BASE_PITCH_GAIN * sensitivity, -1, 1)
+      : shapeAxis(-effDy);
     if (stickPointer !== null && state.turn === 0 && targetTurn !== 0) {
       state.turn = targetTurn * 0.35;
     }
@@ -263,23 +293,26 @@ export function createTouchControls({
   }
 
   const refreshLift = () => { state.lift = liftHeld ? 1 : lowerHeld ? -1 : 0; };
-  hold(liftButton, next => { liftHeld = next; refreshLift(); });
+  hold(liftButton, next => {
+    if (travel === 'walk' && next) jumpPending = true;
+    liftHeld = travel === 'flight' && next;
+    refreshLift();
+  });
   hold(lowerButton, next => { lowerHeld = next; refreshLift(); });
   hold(boostButton, next => {
     boostHeld = next;
     state.boost = next;
-    if (next && !thrust) {
-      thrust = true;
-      refreshThrust();
-    } else {
-      syncForwardState();
-    }
+    syncForwardState();
   });
 
   thrustButton.addEventListener('click', event => {
     event.preventDefault();
     event.stopPropagation();
     haptic(10);
+    if (travel !== 'flight') {
+      if (travel === 'boat') onToggleCruise?.();
+      return;
+    }
     thrust = !thrust;
     refreshThrust();
   }, { signal: events.signal });
@@ -406,7 +439,9 @@ export function createTouchControls({
     active = Boolean(value);
     document.body.classList.toggle('touch-mode', active);
     root.classList.toggle('is-visible', visible && active);
-    if (active) refreshThrust(); else reset();
+    thrust = false;
+    reset();
+    refreshThrust();
     try { localStorage.setItem('qianli-touch', active ? '1' : '0'); } catch (error) { /* 本地存储不可用时只在本次会话生效 */ }
   }
   function reset() {
@@ -414,6 +449,7 @@ export function createTouchControls({
     liftHeld = false;
     lowerHeld = false;
     boostHeld = false;
+    jumpPending = false;
     state.lift = 0;
     state.boost = false;
     syncForwardState();
@@ -437,6 +473,7 @@ export function createTouchControls({
     state.pitch += (targetPitch - state.pitch) * (1 - Math.exp(-safeDt * pitchRate));
     if (Math.abs(state.turn) < 0.002 && targetTurn === 0) state.turn = 0;
     if (Math.abs(state.pitch) < 0.002 && targetPitch === 0) state.pitch = 0;
+    if (travel !== 'flight') syncForwardState();
   }
 
   function setSensitivity(next) {
@@ -464,14 +501,17 @@ export function createTouchControls({
   }
 
   document.body.classList.toggle('touch-mode', active);
-  refreshThrust();
+  setTouringMode({ mode:'flight' });
   setVisible(false);
   return {
     get active() { return active; },
     get enabled() { return active; },
+    get interactive() { return active && visible; },
     get sensitivity() { return sensitivity; },
     setSensitivity,
     setEnabled,
+    setTouringMode,
+    takeJump,
     state,
     introduced: false,
     setVisible,

@@ -1,4 +1,13 @@
 import * as THREE from 'three/webgpu';
+import { computeWeldedSmoothNormals, bakeSkinnedClipToMorphTargets, bakeCrowdPose } from './world/morph-bake.js';
+export { computeWeldedSmoothNormals, bakeSkinnedClipToMorphTargets };
+import { streamCrowdPose } from './world/morph-stream.js';
+import { walkingCrowd, walkDriver } from './tsl/walking-crowd.js';
+export { walkingCrowd };
+import { captureClipPose } from './world/clip-pose.js';
+import { carriageRanges } from './world/carriage-detail.js';
+import { courtRobes } from './song-court-colours.js';
+import { paceWalker } from './world/walker-pace.js';
 import {
   Fn,
   If,
@@ -17,6 +26,7 @@ import {
   uniform,
   attribute,
   positionLocal,
+  normalLocal,
   texture,
   materialReference,
   diffuseColor,
@@ -24,10 +34,12 @@ import {
   instanceColor,
 } from 'three/tsl';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
+import { createGroundShade, projectLocalContacts } from './ground-shade.js';
 import { createSongGLTFLoader, downscaleMaterialTextures } from './gltf-loader-factory.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { SongStandardNodeMaterial, makeClothMaskDiffuseResolver } from './tsl/material-base.js';
 import { precompileObjectAsync } from './tsl/webgpu-core.js';
+import { coachBlocks } from './tsl/outdoor-blocks.js';
 import {
   computeCitizenParametricDNA,
   attachParametricRigKit,
@@ -67,10 +79,29 @@ export function releaseAsyncAssetPacksAfterBoot() {
 export function waitForAsyncBootGate() {
   return _bootGatePromise || Promise.resolve();
 }
-// 每次后台 CPU 蒙皮烘焙之间必须跨越一次真实 requestAnimationFrame 帧绘制，绝不阻塞主渲染循环导致 0 FPS 假死！
-export const yieldMacro = () => (typeof requestAnimationFrame === 'function'
-  ? new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 10)))
-  : new Promise(resolve => setTimeout(resolve, 0)));
+// A transfer already owns the upload budget. Keep existing actors and
+// their animations live, but defer the next model, bitmap or pose batch.
+// Each realm has its own module instance, so a parked scroll cannot hold
+// up the population at the other end of the portal.
+let paused, resume;
+export function pauseCrowdStreaming(value) {
+  if (value) {
+    if (!paused) paused = new Promise(resolve => { resume = resolve; });
+  } else if (paused) {
+    paused = null;
+    resume();
+    resume = null;
+  }
+}
+export async function waitForCrowdStream() {
+  while (paused) await paused;
+}
+export async function yieldMacro() {
+  await new Promise(resolve => typeof requestAnimationFrame === 'function'
+    ? requestAnimationFrame(() => setTimeout(resolve, 10))
+    : setTimeout(resolve, 0));
+  await waitForCrowdStream();
+}
 
 /**
  * 程序化生成宋代丝绸暗纹织锦 & 动物皮毛/羽翎 PBR 法线/凹凸/粗糙度贴图（零外网依赖、Node 测试安全！）
@@ -129,62 +160,6 @@ export function createSongCrowdPBRTextures() {
 
   cachedPBRTextures = { silkBump, silkRough, furBump };
   return cachedPBRTextures;
-}
-
-/**
- * 对非索引或扁平化几何体按空间位置自动焊接法线（平滑折面硬棱，保留拓扑索引不变以兼容所有 Morph Targets！）
- */
-export function computeWeldedSmoothNormals(posAttr, indexAttr = null, outNormalArray = null, quant = 2000) {
-  const vCount = posAttr.count;
-  const normals = outNormalArray || new Float32Array(vCount * 3);
-  normals.fill(0);
-
-  const ax = 0, ay = 0, az = 0;
-  const pA = new THREE.Vector3();
-  const pB = new THREE.Vector3();
-  const pC = new THREE.Vector3();
-  const cb = new THREE.Vector3();
-  const ab = new THREE.Vector3();
-
-  const triCount = indexAttr ? Math.floor(indexAttr.count / 3) : Math.floor(vCount / 3);
-  for (let t = 0; t < triCount; t++) {
-    const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
-    const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
-    const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
-    pA.fromBufferAttribute(posAttr, i0);
-    pB.fromBufferAttribute(posAttr, i1);
-    pC.fromBufferAttribute(posAttr, i2);
-    cb.subVectors(pC, pB);
-    ab.subVectors(pA, pB);
-    cb.cross(ab);
-    normals[i0 * 3] += cb.x; normals[i0 * 3 + 1] += cb.y; normals[i0 * 3 + 2] += cb.z;
-    normals[i1 * 3] += cb.x; normals[i1 * 3 + 1] += cb.y; normals[i1 * 3 + 2] += cb.z;
-    normals[i2 * 3] += cb.x; normals[i2 * 3 + 1] += cb.y; normals[i2 * 3 + 2] += cb.z;
-  }
-
-  // 按量化空间坐标聚合共位顶点法线，彻底消除 flatShading 硬棱！
-  const buckets = new Map();
-  for (let i = 0; i < vCount; i++) {
-    const key = `${Math.round(posAttr.getX(i) * quant)},${Math.round(posAttr.getY(i) * quant)},${Math.round(posAttr.getZ(i) * quant)}`;
-    let acc = buckets.get(key);
-    if (!acc) {
-      acc = [0, 0, 0];
-      buckets.set(key, acc);
-    }
-    acc[0] += normals[i * 3];
-    acc[1] += normals[i * 3 + 1];
-    acc[2] += normals[i * 3 + 2];
-  }
-  for (let i = 0; i < vCount; i++) {
-    const key = `${Math.round(posAttr.getX(i) * quant)},${Math.round(posAttr.getY(i) * quant)},${Math.round(posAttr.getZ(i) * quant)}`;
-    const acc = buckets.get(key);
-    const len = Math.hypot(acc[0], acc[1], acc[2]) || 1;
-    normals[i * 3] = acc[0] / len;
-    normals[i * 3 + 1] = acc[1] / len;
-    normals[i * 3 + 2] = acc[2] / len;
-  }
-  void ax; void ay; void az;
-  return normals;
 }
 
 /**
@@ -449,123 +424,6 @@ export function normalizeMorphGLBGeometry(rawGeo, {
 }
 
 /**
- * 骨骼动画（FBX / GLB SkinnedMesh + AnimationClip）运行时自动烘焙为 WebGPU InstancedMesh Morph Targets！
- * 融合 webgl_loader_fbx.html 与 webgl_instancing_morph.html：任何骨骼模型加载后只需 1 个 Draw Call 即可实例化几百个！
- */
-export function bakeSkinnedClipToMorphTargets(rootObj, skinnedMesh, clip, {
-  numFrames = 12,
-  targetHeight = 0.62,
-  rotY = 0,
-  alignMinYToZero = true,
-  weldQuant = 400,
-  bakeMorphNormals = true,
-} = {}) {
-  const srcGeo = skinnedMesh.geometry;
-  const posAttr = srcGeo.attributes.position;
-  const vCount = posAttr.count;
-  const mixer = new THREE.AnimationMixer(rootObj);
-  const action = mixer.clipAction(clip);
-  action.play();
-
-  const dur = Math.max(0.05, clip.duration);
-  const sampledFrames = [];
-  const tmpV = new THREE.Vector3();
-  const meshWorldMat = new THREE.Matrix4();
-
-  // 1) 采样每一帧的蒙皮变形顶点（经 mesh.applyBoneTransform + worldMatrix 精确求值）
-  let minX = Infinity, maxX = -Infinity;
-  let minY = Infinity, maxY = -Infinity;
-  let minZ = Infinity, maxZ = -Infinity;
-  let globalMinY = Infinity;
-
-  for (let f = 0; f < numFrames; f++) {
-    const t = (f / numFrames) * dur;
-    mixer.setTime(t);
-    rootObj.updateMatrixWorld(true);
-    skinnedMesh.skeleton.update();
-    meshWorldMat.copy(skinnedMesh.matrixWorld);
-
-    const frameArr = new Float32Array(vCount * 3);
-    for (let i = 0; i < vCount; i++) {
-      tmpV.fromBufferAttribute(posAttr, i);
-      skinnedMesh.applyBoneTransform(i, tmpV);
-      tmpV.applyMatrix4(meshWorldMat);
-      frameArr[i * 3] = tmpV.x;
-      frameArr[i * 3 + 1] = tmpV.y;
-      frameArr[i * 3 + 2] = tmpV.z;
-      if (tmpV.y < globalMinY) globalMinY = tmpV.y;
-      if (f === 0) {
-        if (tmpV.x < minX) minX = tmpV.x; if (tmpV.x > maxX) maxX = tmpV.x;
-        if (tmpV.y < minY) minY = tmpV.y; if (tmpV.y > maxY) maxY = tmpV.y;
-        if (tmpV.z < minZ) minZ = tmpV.z; if (tmpV.z > maxZ) maxZ = tmpV.z;
-      }
-    }
-    sampledFrames.push(frameArr);
-  }
-  mixer.stopAllAction();
-
-  // 2) 归一化至真实米制尺寸并构建相对 Morph Targets + 平滑法线增量（全局最低点对齐 y=0，彻底杜绝奔跑爪足陷地！）
-  const scale = (targetHeight && (maxY - minY) > 1e-4) ? targetHeight / (maxY - minY) : 1.0;
-  const cx = (minX + maxX) * 0.5;
-  const cy = alignMinYToZero ? globalMinY : (minY + maxY) * 0.5;
-  const cz = (minZ + maxZ) * 0.5;
-  const cosR = Math.cos(rotY);
-  const sinR = Math.sin(rotY);
-
-  const transformArr = (srcArr) => {
-    const out = new Float32Array(vCount * 3);
-    for (let i = 0; i < vCount; i++) {
-      const x0 = (srcArr[i * 3] - cx) * scale;
-      const y0 = (srcArr[i * 3 + 1] - cy) * scale;
-      const z0 = (srcArr[i * 3 + 2] - cz) * scale;
-      out[i * 3] = x0 * cosR + z0 * sinR;
-      out[i * 3 + 1] = y0;
-      out[i * 3 + 2] = -x0 * sinR + z0 * cosR;
-    }
-    return out;
-  };
-
-  const basePosArr = transformArr(sampledFrames[0]);
-  const bakedGeo = new THREE.BufferGeometry();
-  const basePosAttr = new THREE.Float32BufferAttribute(basePosArr, 3);
-  bakedGeo.setAttribute('position', basePosAttr);
-  if (srcGeo.index) bakedGeo.setIndex(srcGeo.index.clone());
-  if (srcGeo.attributes.uv) bakedGeo.setAttribute('uv', srcGeo.attributes.uv.clone());
-  if (srcGeo.attributes.color) bakedGeo.setAttribute('color', srcGeo.attributes.color.clone());
-
-  const baseNormArr = computeWeldedSmoothNormals(basePosAttr, bakedGeo.index, null, weldQuant);
-  bakedGeo.setAttribute('normal', new THREE.Float32BufferAttribute(baseNormArr, 3));
-
-  const morphPositions = [];
-  const morphNormals = [];
-  const fNormTmp = bakeMorphNormals ? new Float32Array(vCount * 3) : null;
-  for (let f = 0; f < numFrames; f++) {
-    const fPosArr = f === 0 ? basePosArr : transformArr(sampledFrames[f]);
-    const posDelta = new Float32Array(vCount * 3);
-    for (let k = 0; k < vCount * 3; k++) posDelta[k] = fPosArr[k] - basePosArr[k];
-    morphPositions.push(new THREE.Float32BufferAttribute(posDelta, 3));
-
-    if (bakeMorphNormals && fNormTmp) {
-      const fPosAttr = new THREE.Float32BufferAttribute(fPosArr, 3);
-      computeWeldedSmoothNormals(fPosAttr, bakedGeo.index, fNormTmp, weldQuant);
-      const normDelta = new Float32Array(vCount * 3);
-      for (let k = 0; k < vCount * 3; k++) normDelta[k] = fNormTmp[k] - baseNormArr[k];
-      morphNormals.push(new THREE.Float32BufferAttribute(normDelta, 3));
-    }
-  }
-
-  bakedGeo.morphAttributes.position = morphPositions;
-  if (bakeMorphNormals && morphNormals.length === morphPositions.length) {
-    bakedGeo.morphAttributes.normal = morphNormals;
-  }
-  bakedGeo.morphTargetsRelative = true;
-  bakedGeo.computeBoundingBox();
-  bakedGeo.computeBoundingSphere();
-
-  return { geometry: bakedGeo, scale, offset: new THREE.Vector3(-cx * scale, -cy * scale, -cz * scale) };
-}
-
-/**
  * 骨骼动画重定向并自动烘焙至 Morph Targets（参考 webgpu_animation_retargeting.html！）
  * 可将任意 Mixamo / 通用骨骼动作剪辑重定向到自定义宋代人物 SkinnedMesh 上！
  */
@@ -752,6 +610,7 @@ export function bakeProceduralHumanWalkMorphs(baseGeo, {
  * - setPhase(slotIndex, u01, amp) O(1) 直写双相邻关键帧平滑插值权重，零对象分配！
  */
 export function createInstancedMorphDriver(instancedMesh) {
+  if(instancedMesh.walkCycle)return walkDriver(instancedMesh);
   const morphPos = instancedMesh.geometry?.morphAttributes?.position;
   const frameCount = morphPos ? morphPos.length : 0;
   if (frameCount === 0) return null;
@@ -851,6 +710,15 @@ export function createMorphInstancedPBRMaterial({
   return mat;
 }
 
+// Pool bindings are refreshed before the renderer traverses the scene.
+// A hidden slot may contain dozens of animated bones. Its first visible
+// frame propagates the new root transform through the entire skeleton.
+class RigSlot extends THREE.Group {
+  updateMatrixWorld(force) {
+    if (this.visible) super.updateMatrixWorld(force);
+  }
+}
+
 /**
  * 近景真骨骼 SkinnedMesh LOD 池（参考 webgl_loader_fbx.html！）：
  * 自动将距离相机最近的一圈动物/NPC 替换为真实骨骼驱动的 SkinnedMesh + AnimationMixer，
@@ -892,7 +760,7 @@ export function createNearSkinnedLODPool({
         }
       }
     });
-    const holder = new THREE.Group();
+    const holder = new RigSlot();
     holder.visible = false;
     clone.scale.setScalar(baseScale);
     clone.position.y = yOffset;
@@ -1022,7 +890,7 @@ export function loadRealCreatureAssetPack(manifestUrl = './assets/creatures/mani
         try {
           await yieldMacro();
           const loaded = await loadModelFile(cfg.url);
-          await downscaleMaterialTextures(loaded.scene, { mapMax: 512, normMax: 512, ormMax: 256 });
+          await downscaleMaterialTextures(loaded.scene, { beforeResize: waitForCrowdStream, mapMax: 512, normMax: 512, ormMax: 256 });
           let primaryMesh = null;
           let skinnedMesh = null;
           loaded.scene.traverse(o => {
@@ -1038,7 +906,8 @@ export function loadRealCreatureAssetPack(manifestUrl = './assets/creatures/mani
               let bakeMesh = skinnedMesh;
               let bakeClip = clip;
               let lod1Loaded = null;
-              if (cfg.lod1Url) {
+              const distant = await streamCrowdPose(cfg, true);
+              if (!distant && cfg.lod1Url) {
                 try {
                   await yieldMacro();
                   lod1Loaded = await loadModelFile(cfg.lod1Url);
@@ -1056,14 +925,10 @@ export function loadRealCreatureAssetPack(manifestUrl = './assets/creatures/mani
                 }
               }
               await yieldMacro();
-              const vCount = bakeMesh.geometry?.attributes?.position?.count || 0;
-              const baked = bakeSkinnedClipToMorphTargets(bakeScene, bakeMesh, bakeClip, {
-                numFrames: Math.min(cfg.numFrames ?? 10, 10),
-                targetHeight: cfg.targetHeight ?? 0.60,
-                rotY: cfg.rotY ?? 0,
-                alignMinYToZero: cfg.alignMinYToZero !== false,
-                bakeMorphNormals: vCount <= 1200,
-              });
+              const baked = distant ?? bakeCrowdPose(bakeScene,bakeMesh,bakeClip,cfg,null,true);
+              // One 2048-wide morph layout for both dog and wolf. Padding
+              // leaves their indices, bounds and the animated faces intact.
+              if(baked?.geometry)padIndexedMorphGeometry(baked.geometry,2048);
               const srcMap = skinnedMesh.material?.map || null;
               const srcNormalMap = skinnedMesh.material?.normalMap || null;
               const srcRoughnessMap = skinnedMesh.material?.roughnessMap || null;
@@ -1418,9 +1283,7 @@ export function buildSeatedRiderGeometryFromHuman(humanEntry, {
   const shiftZ = saddleZ - pelvisWorld.z * baseScale;
 
   for (let i = 0; i < vCount; i++) {
-    v.fromBufferAttribute(srcPos, i);
-    skinned.applyBoneTransform(i, v);
-    v.applyMatrix4(matW);
+    skinned.getVertexAttribute('position',i,v).applyMatrix4(matW);
     let x = v.x * baseScale;
     let y = v.y * baseScale + shiftY;
     let z = v.z * baseScale + shiftZ;
@@ -1499,15 +1362,20 @@ export function createHumanNearSkinnedLODPool({
       tintStrength,
       archetypeKey: archTag,
     });
+    const casters = [];
     clone.traverse(o => {
       if (o.isMesh) {
+        if (o.isSkinnedMesh) {
+          casters.push(o);
+          o.layers.enable(30);
+        }
         o.castShadow = false;
         o.receiveShadow = true;
         o.frustumCulled = false;
         o.material = slotMat;
       }
     });
-    const holder = new THREE.Group();
+    const holder = new RigSlot();
     holder.visible = false;
     clone.scale.setScalar(baseScale);
     clone.position.y = yOffset;
@@ -1528,8 +1396,8 @@ export function createHumanNearSkinnedLODPool({
     }
     const paramKit = attachParametricRigKit(clone, archTag);
     slots.push({
-      holder,
-      mixer,
+      holder, casters,
+      mixer, advance: captureClipPose(paramKit.bones),
       walkAct,
       idleAct,
       paramKit,
@@ -1558,7 +1426,7 @@ export function createHumanNearSkinnedLODPool({
   const chosenSet = new Set();
   const refToSlot = new Map();
 
-  const update = (dt, candidates) => {
+  const update = (dt, candidates, walkingShadows = false) => {
     occupiedRefs.clear();
     chosenSet.clear();
     if (!poolAttached) return occupiedRefs;
@@ -1613,6 +1481,7 @@ export function createHumanNearSkinnedLODPool({
 
       occupiedRefs.add(c.ref);
       slot.holder.visible = true;
+      for (const caster of slot.casters) caster.castShadow = walkingShadows && c.d2 < 16 * 16;
       slot.holder.position.set(c.x, c.y, c.z);
       slot.holder.rotation.set(0, c.yaw, 0);
       const dna = c.dna || null;
@@ -1643,7 +1512,8 @@ export function createHumanNearSkinnedLODPool({
       if (freshlyBound) {
         slot.walkWeight = targetWalkW;
         if (slot.walkAct && walkClip) {
-          slot.walkAct.time = (((c.phase || 0) / (Math.PI * 2)) % 1 + 1) % 1 * (walkClip.duration || 1.0);
+          const gait = walkClip.strideMeters && Number.isFinite(c.gait) ? c.gait : (c.phase || 0) / (Math.PI * 2);
+          slot.walkAct.time = ((gait % 1 + 1) % 1) * (walkClip.duration || 1);
         }
         if (slot.idleAct && idleClip) {
           slot.idleAct.time = (((c.phase || 0) / (Math.PI * 2)) % 1 + 1) % 1 * (idleClip.duration || 2.0);
@@ -1654,15 +1524,31 @@ export function createHumanNearSkinnedLODPool({
 
       if (slot.walkAct) {
         slot.walkAct.setEffectiveWeight(slot.walkWeight);
-        slot.walkAct.timeScale = (c.animSpeed ?? 1.05) * (dna ? dna.strideSpeedMul : 1.0);
+        // Fitted clips carry their ground distance per cycle. Keep their
+        // stance foot fixed as stature, pace and world scale change.
+        const stride = walkClip?.strideMeters;
+        if (c.distanceClock) {
+          slot.walkAct.time = c.gait * walkClip.duration;
+          slot.walkAct.timeScale = 0;
+        } else {
+          slot.walkAct.timeScale = c.isMoving && stride && c.metresPerSecond > 0
+            ? c.metresPerSecond * walkClip.duration / (stride * finalScale * baseScale)
+            : (c.animSpeed ?? 1.05) * (dna ? dna.strideSpeedMul : 1);
+        }
       }
       if (slot.idleAct) {
         slot.idleAct.setEffectiveWeight(1.0 - slot.walkWeight);
         slot.idleAct.timeScale = 0.85 * (dna ? dna.strideSpeedMul : 1.0);
       }
-      slot.mixer.update(dt);
+      slot.advance(slot.mixer,dt);
+      if(slot.paramKit?.teaCup && !c.seat)slot.paramKit.teaCup.visible=false;
+      if (slot.paramKit?.seedlings) slot.paramKit.seedlings.visible=false;
       if (dna && slot.paramKit) {
         applyParametricDNAFrame(slot.paramKit, dna, freshlyBound);
+      }
+      if (c.choreography) {
+        applyPerformanceChoreography(slot.holder.children[0], slot.paramKit,
+          c.choreography, c.elapsed, c.phase, c.effort, c.brush, c.seat);
       }
     }
 
@@ -1737,6 +1623,8 @@ const padIndexedMorphGeometry = (geo, padTo = 4096) => {
   return geo;
 };
 
+export const palaceHumanManifest='./assets/humans/palace/manifest.json';
+
 export function loadRealSongHumanPack(manifestUrlOrOpts = './assets/humans/manifest.json', maybeOpts = null) {
   if (typeof window === 'undefined' || typeof fetch !== 'function') {
     return Promise.resolve(null);
@@ -1798,16 +1686,18 @@ export function loadRealSongHumanPack(manifestUrlOrOpts = './assets/humans/manif
       // 每批错峰下载 2 套并在贴图降采样与 CPU 蒙皮烘焙前让出事件循环，每批完成立即通过 onBatch 渐进推送！
       const BATCH_SIZE = 2;
       for (let bi = 0; bi < entries.length; bi += BATCH_SIZE) {
+        await waitForCrowdStream();
         const batch = entries.slice(bi, bi + BATCH_SIZE);
         const loadedBatch = await Promise.all(batch.map(async ([key, cfg]) => {
           try {
-            const [gltf, lod1Gltf] = await Promise.all([
+            const [gltf, distant] = await Promise.all([
               new Promise((resolve, reject) => gltfLoader.load(cfg.url, resolve, undefined, reject)),
-              cfg.lod1Url
-                ? new Promise(resolve => gltfLoader.load(cfg.lod1Url, resolve, undefined, () => resolve(null)))
-                : Promise.resolve(null),
+              streamCrowdPose(cfg),
             ]);
-            return { key, cfg, gltf, lod1Gltf };
+            const lod1Gltf = !distant && cfg.lod1Url
+              ? await new Promise(resolve => gltfLoader.load(cfg.lod1Url, resolve, undefined, () => resolve(null)))
+              : null;
+            return { key, cfg, gltf, lod1Gltf, distant };
           } catch (err) {
             console.warn(`[song-human-pipeline] 加载 ${key} (${cfg.url}) 失败，保持程序化回退:`, err?.message || err);
             return null;
@@ -1816,7 +1706,7 @@ export function loadRealSongHumanPack(manifestUrlOrOpts = './assets/humans/manif
         let batchAdded = 0;
         for (const item of loadedBatch) {
           if (!item?.gltf) continue;
-          const { key, cfg, gltf, lod1Gltf } = item;
+          const { key, cfg, gltf, lod1Gltf, distant } = item;
           try {
             let skinnedMesh = null;
             gltf.scene.traverse(o => {
@@ -1824,9 +1714,11 @@ export function loadRealSongHumanPack(manifestUrlOrOpts = './assets/humans/manif
             });
             if (!skinnedMesh) continue;
 
-            await downscaleMaterialTextures(gltf.scene, { mapMax: 512, normMax: 512, ormMax: 256 });
+            const cloth = cfg.tailoring === 'courtyard';
+            await downscaleMaterialTextures(gltf.scene, { beforeResize: waitForCrowdStream, mapMax: cloth ? 1024 : 512, normMax: 512, ormMax: 256 });
             const walkClip = gltf.animations?.find(a => a.name === (cfg.walkClip || 'Walk')) || gltf.animations?.[0] || null;
             const idleClip = gltf.animations?.find(a => a.name === (cfg.idleClip || 'Idle')) || walkClip;
+            if (cfg.strideMeters && walkClip) walkClip.strideMeters = cfg.strideMeters;
             const srcMaterial = skinnedMesh.material;
             if (srcMaterial?.map) srcMaterial.map.colorSpace = THREE.SRGBColorSpace;
 
@@ -1846,25 +1738,28 @@ export function loadRealSongHumanPack(manifestUrlOrOpts = './assets/humans/manif
 
             await yieldMacro();
             // Keep exact 1:1 real-world Blender metric scale (targetHeight: null) so SkinnedMesh & Morph match seamlessly!
-            const baked = morphWalkClip
-              ? bakeSkinnedClipToMorphTargets(morphScene, morphSkinned, morphWalkClip, {
-                  numFrames: 10,
-                  targetHeight: null,
-                  rotY: 0,
-                  alignMinYToZero: true,
-                  weldQuant: 2000,
-                  bakeMorphNormals: false,
-                })
-              : null;
+            // Gesture-only casts drive both tiers with the same live skeleton.
+            const baked = distant ?? (!cfg.rigOnly && morphWalkClip
+              ? bakeCrowdPose(morphScene,morphSkinned,morphWalkClip,cfg,
+                  morphScene === gltf.scene ? idleClip :
+                    lod1Gltf.animations?.find(a=>a.name === (cfg.idleClip || 'Idle')))
+              : null);
             if (baked?.geometry) {
               padIndexedMorphGeometry(baked.geometry, 4096);
             }
 
-            // 立即释放仅用于烘焙的 LOD1 临时纹理与几何，防止 25 套重复 1024px 贴图驻留显存！
+            // Tailored costumes deliberately share the bind pose,
+            // joint order and atlas between tiers. Keep just their small skin
+            // geometry for live IK at range. Textures are still released.
+            const joints=distant?.joints??(cloth&&morphSkinned!==skinnedMesh
+              ?morphSkinned.skeleton.bones.map(b=>b.name):null);
+            const sameSkeleton=joints&&skinnedMesh.skeleton.bones.length===joints.length
+              &&skinnedMesh.skeleton.bones.every((b,i)=>joints[i]===b.name);
+            const distantGeometry=sameSkeleton?(distant?.skin??morphSkinned.geometry):null;
             if (lod1Gltf) {
               lod1Gltf.scene.traverse(o => {
                 if (o.isMesh) {
-                  o.geometry?.dispose?.();
+                  if(o.geometry!==distantGeometry)o.geometry?.dispose?.();
                   const ms = Array.isArray(o.material) ? o.material : [o.material];
                   for (const m of ms) {
                     if (!m) continue;
@@ -1882,6 +1777,7 @@ export function loadRealSongHumanPack(manifestUrlOrOpts = './assets/humans/manif
               id: key,
               kind: 'skinned',
               sourceScene: gltf.scene,
+              distantGeometry,
               srcMaterial,
               walkClip,
               idleClip,
@@ -1889,6 +1785,7 @@ export function loadRealSongHumanPack(manifestUrlOrOpts = './assets/humans/manif
               baseScale: 1.0,
               yOffset: baked?.offset?.y ?? 0,
               targetHeight: cfg.targetHeight ?? 1.75,
+              strideMeters: cfg.strideMeters,
             };
             result[key] = entryObj;
             state.partial[key] = entryObj;
@@ -1956,6 +1853,7 @@ let pooledPackRequested = false;
 let pooledHumanPack = null;
 let pooledSceneMounted = false;
 let pooledGroupRoot = null;
+let pooledContacts = null;
 const pooledArchBuckets = new Map();
 const _pWorldPos = new THREE.Vector3();
 const _pDummy = new THREE.Object3D();
@@ -2022,7 +1920,10 @@ function pickPooledHumanArchetype(role = 'villager', seed = 1, carrying = false)
     pool = ['song-woman', 'song-woman-tan', 'song-peasant-woman', 'song-elder-woman', 'song-elder-matron'];
     dnaRole = 'townsfolk';
   } else if (r === 'farmer' || r === 'fisherman' || r === 'rafter' || r === 'porter' || r === 'laborer' || r === 'groom' || r === 'sailor' || r === 'boatman' || r === 'woodcutter' || r === 'forester' || r === 'herder' || r === 'shepherd') {
-    pool = carrying ? ['song-porter', 'song-laborer'] : ['song-laborer', 'song-porter', 'song-commoner'];
+    // A yoked load occupies the right hand. Leave the hands clear for
+    // handling a boat, reins and the chore-specific tools.
+    pool = r === 'porter' || (r === 'laborer' && carrying)
+      ? ['song-porter'] : ['song-laborer', 'song-commoner'];
     dnaRole = 'porter';
   } else if (r === 'kiteflier') {
     pool = ['song-commoner', 'song-scholar', 'song-lady'];
@@ -2112,7 +2013,7 @@ function ensurePooledBucket(archId, pack) {
     tintStrength,
     archetypeKey: archId,
   });
-  const inst = new THREE.InstancedMesh(hEntry.geometry.clone(), mat, cap);
+  const inst = walkingCrowd(hEntry.geometry, mat, cap);
   inst.name = `pooled-world-human-morph-${archId}`;
   inst.frustumCulled = false;
   inst.receiveShadow = true;
@@ -2123,7 +2024,7 @@ function ensurePooledBucket(archId, pack) {
     inst.instanceColor.setUsage(THREE.DynamicDrawUsage);
     inst.instanceColor.needsUpdate = true;
   }
-  // 必须在 inst.count === cap 时初始化 morphTexture，随后归零隐藏并异步预编译管线后再挂入场景！
+  // Initialise the complete buffer before hiding this group for warmup.
   const driver = createInstancedMorphDriver(inst);
   inst.count = 0;
   inst.visible = false;
@@ -2170,8 +2071,8 @@ export function registerPooledWorldHuman(placeholderGroup, {
   const dna = computeCitizenParametricDNA(Math.abs(Math.floor(seed * 31 + 17)), dnaRole, archId);
   const resolvedRobeColor = robeColor ?? robeHex;
   if (resolvedRobeColor != null) dna.primaryTint = resolvedRobeColor;
-  else if (String(role).toLowerCase() === 'emperor') dna.primaryTint = 0xd49a2a;
-  else if (String(role).toLowerCase() === 'empress') dna.primaryTint = 0x2f8a74;
+  else if (String(role).toLowerCase() === 'emperor') dna.primaryTint = courtRobes.emperor;
+  else if (String(role).toLowerCase() === 'empress') dna.primaryTint = courtRobes.empress;
   const rec = {
     placeholder: placeholderGroup,
     archId,
@@ -2285,7 +2186,19 @@ function updateProceduralFigureDistanceCull(camPos) {
   }
 }
 
-function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
+export function preparePooledContacts(scene) {
+  if(!pooledWorldHumans.length)return;
+  if(!pooledSceneMounted){
+    pooledGroupRoot = new THREE.Group();
+    pooledGroupRoot.name = 'pooled-world-humans-lod';
+    scene.add(pooledGroupRoot);
+    pooledSceneMounted = true;
+  }
+  pooledContacts ??= createGroundShade(pooledGroupRoot,512,'local-traveller-contacts',{opacity:.66,walker:true});
+  return pooledContacts.mesh;
+}
+
+function updatePooledWorldHumans(dt, camPos, maxDist = 48, light = null) {
   updateProceduralFigureDistanceCull(camPos);
   if (!pooledHumanPack || !pooledWorldHumans.length) return;
 
@@ -2293,10 +2206,7 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
     for (let i = 0; i < pooledWorldHumans.length; i++) {
       const sc = findSceneRoot(pooledWorldHumans[i].placeholder);
       if (sc) {
-        pooledGroupRoot = new THREE.Group();
-        pooledGroupRoot.name = 'pooled-world-humans-lod';
-        sc.add(pooledGroupRoot);
-        pooledSceneMounted = true;
+        preparePooledContacts(sc);
         break;
       }
     }
@@ -2352,6 +2262,8 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
   const NEAR_R = Math.min(22, Math.max(18, maxDist * 0.65));
   const NEAR_R2 = NEAR_R * NEAR_R;
   const FAR_R2 = POOLED_HUMAN_DRAW_DIST_R2;
+  const shadows = Boolean(light?.walkingShadows);
+  const view=light?.view;
 
   // 近景真骨骼池适度扩充：令街肆/教坊廊客近景 10 人同屏保持真骨骼生动呼吸与招手（绝无半身呆立塑像感！）
   let lazyCreatedThisFrame = 0;
@@ -2367,14 +2279,14 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
     // 已建桶且已完成首次挂载同步后，按 4 帧轮巡刷新（低速静止时近景骨骼动画仍保持 60fps 全速播放，远景 Morph 动画省 75% CPU 遍历；
     // 若近景真骨骼接管集合发生变化，则立即穿透重排 Morph 槽位，杜绝跨界双绘或隐身帧！）
     let nearUpdatedInThrottle = false;
-    if (bk && bk.syncedAfterMount && pooledTick > 6 && camSpeed < 12 && ((bIdx % 4) !== (pooledTick % 4)) && !bk.records?.some(r => r.isMovingParent)) {
+    if (!view?.changed && bk && bk.syncedAfterMount && pooledTick > 6 && camSpeed < 12 && ((bIdx % 4) !== (pooledTick % 4)) && !bk.records?.some(r => r.isMovingParent)) {
       bk.prevOccupied.clear();
       for (const r of bk.occupied) bk.prevOccupied.add(r);
       if (!isFastFlight && bk.nearPool && bk.nearCands.length > 0 && pooledSkinnedBudgetLeft > 0) {
         const candsForPool = bk.nearCands.length > pooledSkinnedBudgetLeft
           ? bk.nearCands.slice(0, pooledSkinnedBudgetLeft)
           : bk.nearCands;
-        bk.occupied = bk.nearPool.update(dt, candsForPool);
+        bk.occupied = bk.nearPool.update(dt, candsForPool, shadows);
         pooledSkinnedBudgetLeft = Math.max(0, pooledSkinnedBudgetLeft - bk.occupied.size);
         nearUpdatedInThrottle = true;
       } else if (bk.nearPool && bk.occupied.size > 0) {
@@ -2395,7 +2307,7 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
       for (let i = 0; i < recs.length; i++) {
         const rec = recs[i];
         const ph = rec.placeholder;
-        if (!ph.parent) continue;
+        if (!ph.parent || !isBranchVisible(ph)) continue;
         if (!rec.initWorld || rec.isMovingParent) {
           ph.updateWorldMatrix(true, false);
           rec.initWorld = true;
@@ -2430,7 +2342,7 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
     for (let i = 0; i < recs.length; i++) {
       const rec = recs[i];
       const ph = rec.placeholder;
-      if (!ph.parent) continue;
+      if (!ph.parent || !isBranchVisible(ph)) continue;
 
       // 始终实时读取 ph.matrixWorld（对移动竹筏/楼船/渔舟上的艄公与乘客同步刷新父级世界矩阵），彻底杜绝船走人留、凌空漂浮或立于水面！
       if (!rec.initWorld || rec.isMovingParent) {
@@ -2446,7 +2358,7 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
       const dz = rec.wz - cz;
       const d2 = dx * dx + dz * dz;
       if (hasCam && d2 > FAR_R2) continue;
-      if (!isBranchVisible(ph)) continue;
+      if (view && !view.sees(rec.wx,rec.wy+1,rec.wz,2.63)) continue;
 
       rec.yaw = Math.atan2(e[8], e[10]);
       if (!rec.scInit) {
@@ -2455,6 +2367,7 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
         rec.scInit = true;
       }
 
+      if (rec.isWalker) paceWalker(rec, pooledElapsed, bk.hEntry?.strideMeters);
       bk.visibleRecs.push(rec);
       if (d2 <= NEAR_R2) {
         bk.nearCands.push({
@@ -2467,9 +2380,12 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
           tint: rec.dna.primaryTint,
           tintStrength: bk.tintStrength,
           dna: rec.dna,
-          isMoving: rec.isWalker,
+          isMoving: rec.isWalker && rec.metresPerSecond > 0,
+          distanceClock: rec.isWalker,
+          choreography: ph.userData.welcome?.motion,
+          elapsed: ph.userData.welcome?.elapsed,
+          gait: rec.gait,
           phase: rec.phase,
-          animSpeed: rec.isWalker ? 0.96 : 0.84,
           d2,
         });
       }
@@ -2506,7 +2422,7 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
           });
         }
         if (bk.nearPool) {
-          bk.occupied = bk.nearPool.update(dt, candsForPool);
+          bk.occupied = bk.nearPool.update(dt, candsForPool, shadows);
           pooledSkinnedBudgetLeft = Math.max(0, pooledSkinnedBudgetLeft - bk.occupied.size);
         }
       } else if (bk.nearPool) {
@@ -2518,6 +2434,7 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
     // 阶段 3：基于本帧最新 bk.occupied 装填剩余非真骨骼人物的 Morph 实例槽位，并在交接变化时强制提交 morphTexture！
     const colArr = bk.inst.instanceColor?.array;
     let active = 0;
+    let nearbyStride = false;
     for (let i = 0; i < bk.visibleRecs.length; i++) {
       const rec = bk.visibleRecs[i];
       if (bk.occupied.has(rec)) {
@@ -2547,7 +2464,8 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
         colArr[active * 3 + 2] = _pColor.b;
       }
       if (bk.driver) {
-        bk.driver.setPhase(active, rec.isWalker ? (pooledElapsed * 0.95 + rec.phase * 0.35) : 0, rec.isWalker ? 1.0 : 0.0);
+        bk.driver.setPhase(active, rec.gait ?? 0, rec.effort ?? 0);
+        if (rec.isWalker && (rec.wx-cx)**2+(rec.wz-cz)**2 < 42**2) nearbyStride = true;
       }
       if (!rec.hiddenProc) {
         hidePlaceholderProceduralMeshes(rec.placeholder, rec.isMovingParent);
@@ -2568,11 +2486,14 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48) {
         bk.inst.instanceColor.addUpdateRange?.(0, active * 3);
         bk.inst.instanceColor.needsUpdate = true;
       }
-      if (bk.driver && ((bIdx % 3) === (pooledTick % 3) || pooledTick < 4 || !bk.syncedAfterMount || occupiedChanged)) {
+      if (bk.driver && (bk.inst.walkCycle || nearbyStride || (bIdx % 3) === (pooledTick % 3) || pooledTick < 4 || !bk.syncedAfterMount || occupiedChanged)) {
         bk.driver.commit();
       }
     }
     bk.syncedAfterMount = true;
+  }
+  if (light && hasCam) {
+    projectLocalContacts(pooledContacts,pooledArchBuckets.values(),cx,cz,light);
   }
   if (lazyCreatedThisFrame > 0) {
     pooledNextBucketTime = pooledElapsed + 0.04;
@@ -2706,7 +2627,8 @@ function mountShowcaseActor(rec, pack) {
     idleAct.time = ((rec.seed || 0) * 0.43) % Math.max(0.1, entry.idleClip.duration || 2.0);
     idleAct.timeScale = 0.85 * dna.strideSpeedMul;
   }
-  mixer.update(0.016);
+  rec.advance = captureClipPose(paramKit.bones);
+  rec.advance(mixer, .016);
   applyParametricDNAFrame(paramKit, dna, true);
   if (rec.perfMode) applyPerformanceChoreography(clone, paramKit, rec.perfMode, pooledElapsed, rec.seed);
   anchor.updateMatrixWorld(true);
@@ -2771,10 +2693,10 @@ export function registerSkinnedShowcaseActor(placeholderGroup, {
   requestShowcaseHumanPack();
 }
 
-export function updateSkinnedShowcaseActors(dt, camPos = null, maxDist = 48) {
+export function updateSkinnedShowcaseActors(dt, camPos = null, maxDist = 48, light = null) {
   const safeDt = Math.min(Math.max(dt, 0), 0.1);
   if (pooledWorldHumans.length || distanceCulledFigures.length) {
-    updatePooledWorldHumans(safeDt, camPos, maxDist);
+    updatePooledWorldHumans(safeDt, camPos, maxDist, light);
   } else if (camPos && Number.isFinite(camPos.x) && Number.isFinite(camPos.z)) {
     if (Number.isFinite(pooledPrevCamX) && safeDt > 1e-4) {
       const sp = Math.hypot(camPos.x - pooledPrevCamX, camPos.z - pooledPrevCamZ) / safeDt;
@@ -2836,7 +2758,7 @@ export function updateSkinnedShowcaseActors(dt, camPos = null, maxDist = 48) {
     if (rec.anchor) rec.anchor.visible = vis;
     else if (rec.clone) rec.clone.visible = vis;
     if (!rec.mixer || !vis || (camPos && d2 > animR2)) continue;
-    rec.mixer.update(safeDt);
+    rec.advance(rec.mixer, safeDt);
     if (rec.paramKit && rec.dna) {
       applyParametricDNAFrame(rec.paramKit, rec.dna, false);
     }
@@ -2847,10 +2769,7 @@ export function updateSkinnedShowcaseActors(dt, camPos = null, maxDist = 48) {
 }
 
 // ============================================================================
-// Blender 5.2 六款不同形制北宋雕刻马车 WebGPU 原生 TSL 材质与异步资产加载器
-// - 精确依据 Blender 实测轮轴坐标 (wheelCenterY, wheelCenterZ, wheelRadius, wheelMinX)
-//   在 GPU localPositionNode 中实时驱动双侧木轮真实物理滚转（ω = v / R，驻车稳停！）
-// - 支持 Q1 (uv.x >= 0.5 && uv.y >= 0.5) 选择性车篷/紫帷染色，木构/车轮/鎏金轴毂保持 100% 原生 PBR！
+// 车身和车轮共享一套材质。车轮有独立的顶点标记，右下象限的锦缎可逐车染色。
 // ============================================================================
 export function createSongCarriagePBRMaterial(srcMat, {
   timeUniform = null,
@@ -2863,6 +2782,7 @@ export function createSongCarriagePBRMaterial(srcMat, {
   wheelMinX = 0.65,
   carriageKey = '',
 } = {}) {
+  const articulated = srcMat?.userData?.coachWheelMask === true;
   const srcMap = srcMat?.map || null;
   if (srcMap) {
     srcMap.colorSpace = THREE.SRGBColorSpace;
@@ -2883,79 +2803,55 @@ export function createSongCarriagePBRMaterial(srcMat, {
     color: 0xffffff,
     map: srcMap,
     normalMap: srcMat?.normalMap || null,
-    normalScale: new THREE.Vector2(0.60, 0.60),
+    normalScale: articulated ? new THREE.Vector2(.74,.74) : new THREE.Vector2(.60, .60),
     roughnessMap: srcMat?.roughnessMap || null,
     metalnessMap: srcMat?.metalnessMap || null,
     roughness: srcMat?.roughnessMap ? 1.0 : 0.68,
     metalness: srcMat?.metalnessMap ? 1.0 : 0.06,
-    vertexColors: false,
+    vertexColors: articulated,
     side: THREE.DoubleSide,
   });
   mat._wheelParams = new THREE.Vector4(wheelCenterY, wheelCenterZ, wheelRadius * 2.18, wheelMinX);
   mat._wheelMaxDZ = wheelRadius * 1.15;
   mat._tintStrength = tintStrength;
-  mat.customProgramCacheKey = () => cacheKey;
+  mat.customProgramCacheKey = () => articulated ? cacheKey+'-joinery' : cacheKey;
   mat.userData.uWheelAngle = uWheelAngle;
   mat.userData.uMoveAmp = uMoveAmp;
 
-  // GPU 物理车轮滚转 + 行进中柔和车厢悬架微晃！
   const refWheelParams = materialReference('_wheelParams', 'vec4');
   const refWheelMaxDZ = materialReference('_wheelMaxDZ', 'float');
   const wY = refWheelParams.x;
   const wZ = refWheelParams.y;
-  const wMaxY = refWheelParams.z;
-  const wMinX = refWheelParams.w;
-  const wMaxDZ = refWheelMaxDZ;
-
-  if (isInstanced) {
-    const aVehAnim = attribute('aVehAnim', 'vec4');
-    mat.localPositionNode = Fn(() => {
-      const p = positionLocal.toVar();
-      const orig = positionLocal;
-      const vPhase = aVehAnim.x;
-      const vRate = aVehAnim.y;
-      const vAmp = aVehAnim.z;
-      const wheelAng = aVehAnim.w;
-      const moveMask = clamp(vAmp.mul(5.0), 0.0, 1.0);
-
-      const isWheel = abs(orig.x).greaterThan(wMinX)
-        .and(orig.y.lessThan(wMaxY))
-        .and(abs(orig.z.sub(wZ)).lessThan(wMaxDZ));
-
-      If(isWheel, () => {
-        const dy = orig.y.sub(wY);
-        const dz = orig.z.sub(wZ);
-        const cw = cos(wheelAng);
-        const sw = sin(wheelAng);
-        p.y.assign(wY.add(dy.mul(cw)).sub(dz.mul(sw)));
-        p.z.assign(wZ.add(dy.mul(sw)).add(dz.mul(cw)));
-      }).ElseIf(orig.y.greaterThan(wY.mul(0.85)), () => {
-        const bounce = sin(uTime.mul(vRate).add(vPhase).mul(2.0)).mul(0.015).mul(moveMask);
-        p.y.addAssign(bounce);
-      });
-      return p;
+  const rig = isInstanced ? attribute('aVehAnim', 'vec4') : null;
+  const roll = rig ? rig.w : uWheelAngle;
+  mat.localPositionNode = Fn(() => {
+    const p = positionLocal.toVar();
+    const orig = positionLocal;
+    // The mask is constant over each triangle, including the interior
+    // sidewall, axle collar and the projecting hub. Old external packs
+    // without _WHEEL retain their bounds-based fallback.
+    const rotating = articulated ? attribute('_wheel', 'float').greaterThan(.5)
+      : abs(orig.x).greaterThan(refWheelParams.w)
+        .and(orig.y.lessThan(refWheelParams.z))
+        .and(abs(orig.z.sub(wZ)).lessThan(refWheelMaxDZ));
+    If(rotating, () => {
+      const dy = orig.y.sub(wY), dz = orig.z.sub(wZ);
+      const cw = cos(roll), sw = sin(roll);
+      p.y.assign(wY.add(dy.mul(cw)).sub(dz.mul(sw)));
+      p.z.assign(wZ.add(dy.mul(sw)).add(dz.mul(cw)));
+      if (articulated) {
+        const n = normalLocal.toVar();
+        normalLocal.assign(vec3(n.x,n.y.mul(cw).sub(n.z.mul(sw)),n.y.mul(sw).add(n.z.mul(cw))));
+      }
     });
-  } else {
-    mat.localPositionNode = Fn(() => {
-      const p = positionLocal.toVar();
-      const orig = positionLocal;
-      const isWheel = abs(orig.x).greaterThan(wMinX)
-        .and(orig.y.lessThan(wMaxY))
-        .and(abs(orig.z.sub(wZ)).lessThan(wMaxDZ));
-
-      If(isWheel, () => {
-        const dy = orig.y.sub(wY);
-        const dz = orig.z.sub(wZ);
-        const cw = cos(uWheelAngle);
-        const sw = sin(uWheelAngle);
-        p.y.assign(wY.add(dy.mul(cw)).sub(dz.mul(sw)));
-        p.z.assign(wZ.add(dy.mul(sw)).add(dz.mul(cw)));
-      }).ElseIf(orig.y.greaterThan(wY.mul(0.85)), () => {
-        p.y.addAssign(sin(uTime.mul(9.5)).mul(0.014).mul(uMoveAmp));
-      });
-      return p;
+    // The new seat, deck, poles and shafts share a single rigid frame.
+    if(!articulated) If(rotating.not().and(orig.y.greaterThan(wY.mul(.85))), () => {
+      const motion = rig ? sin(uTime.mul(rig.y).add(rig.x).mul(2.0)).mul(.015).mul(clamp(rig.z.mul(5),0,1))
+        : sin(uTime.mul(9.5)).mul(.014).mul(uMoveAmp);
+      p.y.addAssign(motion);
     });
-  }
+    return p;
+  });
 
   if (srcMap && hasTintZone && isInstanced) {
     const refTintStr = materialReference('_tintStrength', 'float');
@@ -2967,7 +2863,8 @@ export function createSongCarriagePBRMaterial(srcMat, {
       const canopyMask = step(0.5, uvc.x).mul(step(0.5, uvc.y));
       const targetTint = hasInstCol ? instanceColor.rgb : vec3(1.0, 1.0, 1.0);
       const lum = dot(rawTex, vec3(0.299, 0.587, 0.114));
-      const tinted = mix(rawTex, targetTint.mul(clamp(lum.mul(1.28), 0.30, 1.32)), refTintStr);
+      const brightness = articulated ? clamp(lum.mul(2.45),.067,.76) : clamp(lum.mul(1.28),.30,1.32);
+      const tinted = mix(rawTex, targetTint.mul(brightness), articulated ? refTintStr.mul(.72) : refTintStr);
       return mix(rawTex, tinted, canopyMask);
     };
   } else if (srcMap && isInstanced) {
@@ -2991,21 +2888,37 @@ export function loadRealSongCarriagePack(manifestUrl = './assets/carriages/manif
   if (cachedCarriagePackPromise) return cachedCarriagePackPromise;
 
   const gltfLoader = createSongGLTFLoader();
+  coachBlocks(gltfLoader);
+  // All six authored models reference the same files. Share both the
+  // decoded images and their GPU texture wrappers across GLTF parsers.
+  let joineryMaterial;
+  gltfLoader.register(parser=>({
+    name:'SongCoachSurfaces',
+    loadMaterial(index) {
+      if(!parser.json.materials[index]?.extras?.coachWheelMask)return null;
+      return joineryMaterial??=parser.loadMaterial(index);
+    },
+  }));
   cachedCarriagePackPromise = waitForAsyncBootGate()
     .then(() => fetch(manifestUrl))
     .then(res => (res.ok ? res.json() : null))
     .then(async manifest => {
       if (!manifest?.carriages) return null;
       const result = {};
+      const distance = manifest.distanceUrl ? await fetch(manifest.distanceUrl)
+        .then(r=>r.ok ? r.arrayBuffer() : null)
+        .then(buffer=>buffer && new Uint16Array(buffer))
+        .catch(()=>null) : null;
       const entries = Object.entries(manifest.carriages);
       for (let ci = 0; ci < entries.length; ci += 1) {
+        await waitForCrowdStream();
         const slice = entries.slice(ci, ci + 1);
         await Promise.all(slice.map(async ([key, cfg]) => {
           try {
             const gltf = await new Promise((resolve, reject) => {
               gltfLoader.load(cfg.url, resolve, undefined, reject);
             });
-            await downscaleMaterialTextures(gltf.scene, { mapMax: 512, normMax: 512, ormMax: 256 });
+            if(!joineryMaterial)await downscaleMaterialTextures(gltf.scene, { beforeResize: waitForCrowdStream, mapMax: 512, normMax: 512, ormMax: 256 });
             let mesh = null;
             gltf.scene.traverse(o => { if (o.isMesh && !mesh) mesh = o; });
             if (!mesh?.geometry) return;
@@ -3016,6 +2929,7 @@ export function loadRealSongCarriagePack(manifestUrl = './assets/carriages/manif
               label: cfg.label || key,
               role: cfg.role || 'merchant',
               geometry: mesh.geometry,
+              levels: carriageRanges(distance,cfg.distanceRanges,mesh.geometry),
               srcMaterial,
               hasTintZone: Boolean(cfg.hasTintZone),
               wheelCenterY: cfg.wheelCenterY ?? 0.58,
@@ -3038,11 +2952,51 @@ export function loadRealSongCarriagePack(manifestUrl = './assets/carriages/manif
   return cachedCarriagePackPromise;
 }
 
-export function createMorphPipelineWarmupGroup(dummyTex, dummyNormTex) {
+// A fresh WebGPU device is created on entering the capital. Both devices
+// need their own examples of the skin, accessory and walking pipelines.
+// Three drops a pipeline when its last owner is disposed. Detach after
+// compilation and keep the tiny owners until the realm releases its device.
+export function createStreetWarmup() {
+  function pixel(bytes) {
+    const map = new THREE.DataTexture(new Uint8Array(bytes), 1, 1, THREE.RGBAFormat);
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.minFilter = THREE.LinearMipmapLinearFilter;
+    map.magFilter = THREE.LinearFilter;
+    map.generateMipmaps = true;
+    map.needsUpdate = true;
+    return map;
+  }
+  const color = pixel([255,255,255,255]);
+  color.colorSpace = THREE.SRGBColorSpace;
+  const normal = pixel([128,128,255,255]);
+  const orm = pixel([255,192,0,255]);
+  const group = createMorphPipelineWarmupGroup(color, normal, orm);
+  function dispose() {
+    group.removeFromParent();
+    const resources = new Set([color,normal,orm]);
+    group.traverse(o => {
+      if (!o.isMesh) return;
+      if (o.skeleton) resources.add(o.skeleton);
+      if (o.walkCycle) resources.add(o.walkCycle);
+      if (o.isInstancedMesh) resources.add(o);
+      resources.add(o.geometry);
+      if (Array.isArray(o.material)) o.material.forEach(m => resources.add(m));
+      else resources.add(o.material);
+    });
+    for (const resource of resources) resource.dispose();
+  }
+  return { group, color, normal, dispose };
+}
+
+export function createMorphPipelineWarmupGroup(dummyTex, dummyNormTex, dummyORM = dummyNormTex) {
   const g = new THREE.Group();
   g.name = 'async-warmup-morph-carriages';
 
-  const makeTriGeo = ({ withVehAttr = false, withColor = false, withColor1 = false, morphFrames = 0, padTo = 0, withSkin = false, idx32 = false } = {}) => {
+  // Match the live glTF types and dynamic instance streams. Three
+  // includes these layouts, the joint count and the morph texture stride
+  // in the shader or render pipeline, even for a three-vertex sample.
+  const makeTriGeo = ({ withVehAttr=false, withColor=false, packedColor=false,
+    morphFrames=0, padTo=0, morphNormals=false, withSkin=false, idx32=false } = {}) => {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0], 3));
     geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
@@ -3050,14 +3004,15 @@ export function createMorphPipelineWarmupGroup(dummyTex, dummyNormTex) {
     if (withColor) {
       geo.setAttribute('color', new THREE.Float32BufferAttribute([1, 1, 1, 1, 1, 1, 1, 1, 1], 3));
     }
-    if (withColor1) {
-      geo.setAttribute('color_1', new THREE.Float32BufferAttribute([1, 1, 1, 1, 1, 1, 1, 1, 1], 3));
+    if (packedColor) {
+      geo.setAttribute('color',new THREE.Uint16BufferAttribute(new Uint16Array(12).fill(65535),4,true));
     }
     if (withVehAttr) {
-      geo.setAttribute('aVehAnim', new THREE.InstancedBufferAttribute(new Float32Array([0, 0, 0, 0]), 4));
+      geo.setAttribute('_wheel', new THREE.Float32BufferAttribute([0,1,0],1));
+      geo.setAttribute('aVehAnim', new THREE.InstancedBufferAttribute(new Float32Array(4),4).setUsage(THREE.DynamicDrawUsage));
     }
     if (withSkin) {
-      geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4));
+      geo.setAttribute('skinIndex', new THREE.Uint8BufferAttribute(new Uint8Array(12),4));
       geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], 4));
     }
     geo.setIndex(idx32 ? new THREE.Uint32BufferAttribute([0, 1, 2], 1) : [0, 1, 2]);
@@ -3067,6 +3022,7 @@ export function createMorphPipelineWarmupGroup(dummyTex, dummyNormTex) {
         mPos.push(new THREE.Float32BufferAttribute(new Float32Array(9), 3));
       }
       geo.morphAttributes.position = mPos;
+      if (morphNormals) geo.morphAttributes.normal = mPos.map(a=>a.clone());
       geo.morphTargetsRelative = true;
     }
     if (padTo > 3) {
@@ -3075,52 +3031,40 @@ export function createMorphPipelineWarmupGroup(dummyTex, dummyNormTex) {
     return geo;
   };
 
-  for (const hasTintZone of [true, false]) {
-    const cMat = createSongCarriagePBRMaterial({
-      map: dummyTex,
-      normalMap: dummyNormTex,
-      roughnessMap: dummyTex,
-      metalnessMap: dummyTex,
-    }, { isInstanced: true, hasTintZone });
-    const cInst = new THREE.InstancedMesh(
-      makeTriGeo({ withVehAttr: true, withColor: true, withColor1: true }),
-      cMat,
-      1,
-    );
-    cInst.setMatrixAt(0, new THREE.Matrix4());
-    cInst.setColorAt(0, new THREE.Color(0xffffff));
-    cInst.castShadow = false;
-    cInst.receiveShadow = true;
-    cInst.frustumCulled = false;
-    g.add(cInst);
+  const detail={map:dummyTex,normalMap:dummyNormTex,roughnessMap:dummyORM,metalnessMap:dummyORM};
+  function instance(geo,mat,{tint=true,dynamicTint=false,receive=true,walker=false}={}){
+    const mesh=walker?walkingCrowd(geo,mat,1):new THREE.InstancedMesh(geo,mat,1);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    if(tint){
+      mesh.setColorAt(0,new THREE.Color(0xffffff));
+      if(dynamicTint)mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    }
+    const frames=geo.morphAttributes.position?.length;
+    if(frames&&!mesh.walkCycle)mesh.setMorphAt(0,{morphTargetInfluences:new Array(frames).fill(0)});
+    mesh.receiveShadow=receive;
+    mesh.frustumCulled=false;
+    g.add(mesh);
   }
-
-  const hMat = createSongHumanPBRMaterial({ map: dummyTex }, { isInstancedMorph: true });
-  const hGeo = makeTriGeo({ withColor: true, morphFrames: 10, padTo: 4096 });
-  const hInst = new THREE.InstancedMesh(hGeo, hMat, 1);
-  hInst.setMatrixAt(0, new THREE.Matrix4());
-  hInst.setColorAt(0, new THREE.Color(0xffffff));
-  hInst.setMorphAt(0, { morphTargetInfluences: new Array(10).fill(0) });
-  hInst.receiveShadow = true;
-  hInst.frustumCulled = false;
-  g.add(hInst);
-
-  const birdMat = createMorphInstancedPBRMaterial({ bumpMap: dummyTex, doubleSide: true, vertexColors: true });
-  const birdInst = new THREE.InstancedMesh(makeTriGeo({ withColor: true, morphFrames: 12, padTo: 512 }), birdMat, 1);
-  birdInst.setMatrixAt(0, new THREE.Matrix4());
-  birdInst.setMorphAt(0, { morphTargetInfluences: new Array(12).fill(0) });
-  birdInst.receiveShadow = false;
-  birdInst.frustumCulled = false;
-  g.add(birdInst);
-
-  const beastMat = createMorphInstancedPBRMaterial({ bumpMap: dummyTex, doubleSide: false, vertexColors: true });
-  const beastInst = new THREE.InstancedMesh(makeTriGeo({ withColor: true, morphFrames: 15, padTo: 1024 }), beastMat, 1);
-  beastInst.setMatrixAt(0, new THREE.Matrix4());
-  beastInst.setColorAt(0, new THREE.Color(0xffffff));
-  beastInst.setMorphAt(0, { morphTargetInfluences: new Array(15).fill(0) });
-  beastInst.receiveShadow = true;
-  beastInst.frustumCulled = false;
-  g.add(beastInst);
+  for(const hasTintZone of [true,false]){
+    const coach=createSongCarriagePBRMaterial({...detail,userData:{coachWheelMask:true}},{hasTintZone});
+    instance(makeTriGeo({withVehAttr:true,withColor:true,idx32:true}),coach);
+  }
+  instance(makeTriGeo({packedColor:true,morphFrames:10,morphNormals:true,padTo:4096}),
+    createSongHumanPBRMaterial(detail,{isInstancedMorph:true}),{dynamicTint:true,walker:true});
+  instance(makeTriGeo({withColor:true}),createSongHumanPBRMaterial(detail,{isStaticInstanced:true}),
+    {dynamicTint:true});
+  const feather={bumpMap:dummyTex,doubleSide:true,vertexColors:true};
+  instance(makeTriGeo({withColor:true,morphFrames:12,morphNormals:true,padTo:512}),
+    createMorphInstancedPBRMaterial(feather),{tint:false,receive:false});
+  instance(makeTriGeo({withColor:true,morphFrames:15,morphNormals:true,padTo:1024}),
+    createMorphInstancedPBRMaterial({bumpMap:dummyTex}));
+  // Fox has an unindexed skin. Only indexed quadrupeds can share a
+  // padded width without adding faces to their draw range.
+  const fox=makeTriGeo({morphFrames:10,padTo:1728});
+  fox.setIndex(null);
+  instance(fox,createMorphInstancedPBRMaterial({textureMap:dummyTex,bumpMap:dummyNormTex}));
+  instance(makeTriGeo({morphFrames:10,padTo:2048}),
+    createMorphInstancedPBRMaterial({textureMap:dummyTex,normalMap:dummyNormTex,roughnessMap:dummyORM}));
 
   const addSkinnedStub = (boneCount, mat, geoOpts = {}) => {
     const bones = [];
@@ -3149,14 +3093,10 @@ export function createMorphPipelineWarmupGroup(dummyTex, dummyNormTex) {
   cSkMat.customProgramCacheKey = () => 'creature-skinned-pbr-11112';
   addSkinnedStub(40, cSkMat);
 
-  const hSkMat = createSongHumanPBRMaterial({
-    map: dummyTex,
-    normalMap: dummyNormTex,
-    roughnessMap: dummyTex,
-    metalnessMap: dummyTex,
-  }, { isInstancedMorph: false, isStaticInstanced: false });
-  addSkinnedStub(20, hSkMat, { withColor: true, idx32: false });
-  addSkinnedStub(20, hSkMat, { withColor: true, idx32: true });
+  const hSkMat=createSongHumanPBRMaterial(detail);
+  addSkinnedStub(20,hSkMat,{withColor:true});
+  addSkinnedStub(20,hSkMat,{packedColor:true});
+  addSkinnedStub(25,hSkMat,{packedColor:true});
   g.add(createParametricAccessoryWarmupGroup());
 
   return g;

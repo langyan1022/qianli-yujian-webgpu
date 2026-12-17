@@ -1,135 +1,15 @@
 import * as THREE from 'three/webgpu';
 import { worldToScrollX } from './scroll-world.js';
-import { buildSongFigure, buildAnimatedSongWalker } from './song-creatures.js';
-import {
-  getWaterfrontPropMaterials,
-  addCatenaryRope,
-  addRopeWrappedBollard,
-  addWickerFishTrap,
-  addSwanNeckDockLantern,
-} from './waterfront-kit.js';
+import { oppositeBank, nearLane } from './world/river-crossing.js';
+import {relayStation,reserveStation} from './world/relay-plan.js';
+import {waymarks} from './world/waymarks.js';
+import { planLanding, reserveLanding } from './world/ferry-plan.js';
+import { quayPoint } from './world/fishing-plan.js';
 
 const TAU = Math.PI * 2;
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-
-function createBannerTexture(charText = '驛', bgHex = '#efe3c6', borderHex = '#27425c', inkHex = '#3a2216') {
-  const w = 64, h = 128;
-  const data = new Uint8Array(w * h * 4);
-  const bg = new THREE.Color(bgHex);
-  const border = new THREE.Color(borderHex);
-  const ink = new THREE.Color(inkHex);
-
-  // 12×12 正统繁体宋楷点阵纹章（「驛」：馬+睪；「津」：氵+聿，DataTexture 自顶向下翻转 Y 确保字迹正立）
-  const glyphMap = charText === '津'
-    ? [
-        '010000011000',
-        '110001111110',
-        '000000011000',
-        '010011111111',
-        '110001011010',
-        '000001111110',
-        '010000011000',
-        '010001111110',
-        '110000011000',
-        '100011111111',
-        '000000011000',
-        '000000011000',
-      ]
-    : [
-        '111110111111',
-        '101010101101',
-        '111110111111',
-        '101010001000',
-        '111110111111',
-        '100000001000',
-        '111110011110',
-        '000010001000',
-        '101010111111',
-        '101110001000',
-        '010110001000',
-        '000100001000',
-      ];
-
-  for (let y = 0; y < h; y++) {
-    const ty = h - 1 - y; // 令 y=0 对应旗幡顶端 (v=1)，y=h-1 对应下摆流苏 (v=0)
-    for (let x = 0; x < w; x++) {
-      const idx = (ty * w + x) * 4;
-      const onBorder = x < 5 || x >= w - 5 || y < 12 || y >= h - 14 || (y >= h - 22 && (x + y) % 8 < 3);
-      let c = onBorder ? border : bg;
-
-      const gx = Math.floor((x - 11) / 3.5);
-      const gy = Math.floor((y - 28) / 5.4);
-      if (!onBorder && gy >= 0 && gy < glyphMap.length && gx >= 0 && gx < glyphMap[0].length) {
-        if (glyphMap[gy][gx] === '1') c = ink;
-      }
-
-      const weave = 0.96 + ((x * 7 + y * 13) % 5) * 0.015;
-      data[idx] = clamp(Math.round(c.r * 255 * weave), 0, 255);
-      data[idx + 1] = clamp(Math.round(c.g * 255 * weave), 0, 255);
-      data[idx + 2] = clamp(Math.round(c.b * 255 * weave), 0, 255);
-      data[idx + 3] = 255;
-    }
-  }
-  const tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-function buildPackHorseMesh(mats, transportMats, seed = 1) {
-  const g = new THREE.Group();
-  const coatMat = seed % 2 === 0 ? transportMats.chestnutHorse : transportMats.dappleHorse;
-  const darkMat = transportMats.leatherDark;
-  const packMat = transportMats.packCloth;
-
-  const part = (geo, mat, pos, rot = null, sc = null) => {
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set(...pos);
-    if (rot) m.rotation.set(...rot);
-    if (sc) m.scale.set(...sc);
-    m.castShadow = false;
-    m.receiveShadow = true;
-    g.add(m);
-    return m;
-  };
-
-  // 躯干、颈部、马首与鬃毛
-  part(new THREE.CapsuleGeometry(0.32, 0.92, 5, 8), coatMat, [0, 1.06, 0], [Math.PI * 0.5, 0, 0]);
-  part(new THREE.CylinderGeometry(0.15, 0.22, 0.58, 7), coatMat, [0, 1.40, 0.52], [0.55, 0, 0]);
-  part(new THREE.BoxGeometry(0.22, 0.24, 0.48), coatMat, [0, 1.62, 0.78], [0.38, 0, 0]);
-  part(new THREE.BoxGeometry(0.06, 0.48, 0.14), darkMat, [0, 1.46, 0.44], [0.55, 0, 0]);
-  // 马耳与马尾
-  for (const sx of [-0.07, 0.07]) {
-    part(new THREE.ConeGeometry(0.04, 0.13, 5), coatMat, [sx, 1.78, 0.68], [0.2, 0, sx * -1.2]);
-  }
-  part(new THREE.CylinderGeometry(0.04, 0.08, 0.56, 6), darkMat, [0, 0.96, -0.64], [-0.36, 0, 0]);
-
-  // 鞍鞯与两侧急递文书/商旅驮囊
-  part(new THREE.BoxGeometry(0.74, 0.18, 0.58), darkMat, [0, 1.36, -0.02]);
-  for (const sx of [-0.38, 0.38]) {
-    part(new THREE.BoxGeometry(0.24, 0.36, 0.52), packMat, [sx, 1.18, -0.02], [0, 0, sx > 0 ? -0.12 : 0.12]);
-  }
-
-  // 四肢（支持动态行走摆腿）
-  const legs = [];
-  for (const [lx, lz] of [[-0.17, 0.38], [0.17, 0.38], [-0.17, -0.38], [0.17, -0.38]]) {
-    const legPivot = new THREE.Group();
-    legPivot.position.set(lx, 0.90, lz);
-    const legMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.05, 0.88, 6), coatMat);
-    legMesh.position.y = -0.44;
-    legPivot.add(legMesh);
-    const hoof = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.064, 0.09, 6), darkMat);
-    hoof.position.y = -0.86;
-    legPivot.add(hoof);
-    g.add(legPivot);
-    legs.push(legPivot);
-  }
-
-  return { group: g, legs };
-}
 
 export function createSongTransportSystem({
-  root,
+  root: worldRoot,
   mats,
   boatMaterials,
   islandSurfaces = [],
@@ -139,40 +19,25 @@ export function createSongTransportSystem({
   roads,
   boats,
   southShuttles = [],
+  shoreRoutes = [],
   pilingWaterPoints = [],
   placedSites = [],
   mountainSanctuaries = null,
   builders,
 }) {
-  const { ribbon, box, beam, roof, consolidate, createBoat } = builders;
+  const { ribbon, beam, consolidate, createBoat } = builders;
+  // A pass that hides couriers and flags must never hide the landscape.
+  const root = new THREE.Group();
+  root.name = 'song-transport-system';
+  worldRoot.add(root);
   const staticGroup = new THREE.Group();
   staticGroup.name = 'song-transport-system-static';
   root.add(staticGroup);
 
-  const wfMats = getWaterfrontPropMaterials(mats);
-  const postBannerTex = createBannerTexture('驛', '#efe2c2', '#26425b', '#412316');
-  const ferryBannerTex = createBannerTexture('津', '#e8efee', '#1f4952', '#1c2f36');
-
-  const transportMats = {
-    stoneBase: new THREE.MeshStandardMaterial({ color: 0x6b706d, roughness: 0.92 }),
-    stoneLight: new THREE.MeshStandardMaterial({ color: 0xb7b8b0, roughness: 0.84 }),
-    stoneDark: new THREE.MeshStandardMaterial({ color: 0x4b504e, roughness: 0.94 }),
+  const signs=waymarks(root);
+  const transportMats={
     cypressDark: new THREE.MeshStandardMaterial({ color: 0x433022, roughness: 0.86 }),
     cedarWarm: new THREE.MeshStandardMaterial({ color: 0x7b5638, roughness: 0.82 }),
-    slateTile: new THREE.MeshStandardMaterial({ color: 0x353c42, roughness: 0.78 }),
-    plasterWall: new THREE.MeshStandardMaterial({ color: 0xebe5d8, roughness: 0.88 }),
-    postBanner: new THREE.MeshStandardMaterial({ map: postBannerTex, roughness: 0.85, side: THREE.DoubleSide }),
-    ferryBanner: new THREE.MeshStandardMaterial({ map: ferryBannerTex, roughness: 0.85, side: THREE.DoubleSide }),
-    beaconGlow: new THREE.MeshStandardMaterial({
-      color: 0xffdf9e,
-      emissive: 0xffaa44,
-      emissiveIntensity: 0.78,
-      roughness: 0.45,
-    }),
-    chestnutHorse: new THREE.MeshStandardMaterial({ color: 0x6e4127, roughness: 0.86 }),
-    dappleHorse: new THREE.MeshStandardMaterial({ color: 0x9b8e7e, roughness: 0.86 }),
-    leatherDark: new THREE.MeshStandardMaterial({ color: 0x2e2118, roughness: 0.88 }),
-    packCloth: new THREE.MeshStandardMaterial({ color: 0x5c7267, roughness: 0.90 }),
   };
 
   const islandPiers = [];
@@ -181,8 +46,7 @@ export function createSongTransportSystem({
   const feederRoads = [];
   const postStations = [];
   const riverBeacons = [];
-  const couriers = [];
-  const swayingBanners = [];
+  const dispatches=[];
   const newSites = [];
 
   // 预提取全卷现有建筑及院落包围包络，确保新增岛内步道、村落支线与津渡引道 100% 零压房（roadHouseOverlaps === 0）
@@ -242,7 +106,7 @@ export function createSongTransportSystem({
   }
 
   function isOpenWater(x, z, radius = 5.2, maxGround = -0.23) {
-    if (groundAt(x, z) > maxGround) return false;
+    if (groundAt(x, z)>maxGround || groundAt.nearFishingWharf?.(x,z,radius)) return false;
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * TAU;
       if (groundAt(x + Math.cos(a) * radius, z + Math.sin(a) * radius) > maxGround + 0.03) return false;
@@ -312,144 +176,19 @@ export function createSongTransportSystem({
     return built;
   }
 
-  // 营建宋制青石驳岸穿桩栈桥渡口码头（含待渡方亭/津渡招幌、缠绳缆桩、鹅颈风灯与停泊乌篷渡舟）
-  function buildSongFerryPier({
-    shoreX,
-    shoreZ,
-    tipX,
-    tipZ,
-    withWaitingPavilion = true,
-    withMooredBoat = true,
-    seed = 1,
-  }) {
-    const dx = tipX - shoreX, dz = tipZ - shoreZ;
-    const pierLen = Math.hypot(dx, dz);
-    if (pierLen < 6.5 || pierLen > 34) return null;
-    const dirX = dx / pierLen, dirZ = dz / pierLen;
-    const sideX = -dirZ, sideZ = dirX;
-    const yaw = Math.atan2(dirX, dirZ);
-
-    const shoreY = Math.max(0.75, groundAt(shoreX, shoreZ));
-    const deckEndY = 1.46;
-    const deckStartY = clamp(shoreY + 0.14, 1.05, 2.25);
-    const pierWidth = 2.65;
-
-    // 1) 岸头青石驳岸踏道台座
-    const headDrop = Math.max(1.15, deckStartY - groundAt(shoreX, shoreZ) + 0.85);
-    const headBase = box(
-      staticGroup,
-      [pierWidth + 1.1, headDrop, 3.2],
-      [shoreX - dirX * 0.9, deckStartY - headDrop * 0.5, shoreZ - dirZ * 0.9],
-      transportMats.stoneBase,
-    );
-    headBase.rotation.y = yaw;
-    const headCap = box(
-      staticGroup,
-      [pierWidth + 0.8, 0.14, 2.9],
-      [shoreX - dirX * 0.9, deckStartY + 0.05, shoreZ - dirZ * 0.9],
-      transportMats.stoneLight,
-    );
-    headCap.rotation.y = yaw;
-    groundAt.addPavedZone?.(shoreX - 3.6, shoreX + 3.6, shoreZ - 3.6, shoreZ + 3.6);
-
-    // 2) 穿桩楠木栈桥甲板与纵横梁架
-    const segCount = Math.max(5, Math.ceil(pierLen / 2.2));
-    const pierSamples = [];
-    for (let i = 0; i <= segCount; i++) {
-      const t = i / segCount;
-      pierSamples.push([
-        THREE.MathUtils.lerp(shoreX, tipX, t),
-        THREE.MathUtils.lerp(deckStartY, deckEndY, t),
-        THREE.MathUtils.lerp(shoreZ, tipZ, t),
-      ]);
+  // Waiting sheds, boarding stages, footpaths and traffic share this survey.
+  function buildSongFerryPier({shoreX,shoreZ,tipX,tipZ,withWaitingPavilion,withMooredBoat,seed}){
+    const plan=planLanding(shoreX,shoreZ,tipX,tipZ,groundAt,seed,withWaitingPavilion);
+    const {s:dirX,c:dirZ,yaw,d,landAnchor:anchor}=plan;
+    if(d<6.5||d>34)return null;
+    const centre=quayPoint(plan,0,(plan.rear+plan.front)/2);
+    if(plan.covered&&(pointHitsBuildingEnvelope(centre.x,centre.z,4.42)||
+        groundAt.collisionGuard?.pointInObstacle(centre.x,centre.z,3.037))){
+      return buildSongFerryPier({shoreX,shoreZ,tipX,tipZ,withWaitingPavilion:false,withMooredBoat,seed});
     }
-    ribbon(staticGroup, pierSamples, pierWidth, mats.woodLight ?? transportMats.cedarWarm, 0, 1);
-
-    for (let i = 1; i < pierSamples.length; i++) {
-      const a = pierSamples[i - 1], b = pierSamples[i];
-      const segL = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-      const midX = (a[0] + b[0]) * 0.5, midY = (a[1] + b[1]) * 0.5, midZ = (a[2] + b[2]) * 0.5;
-      const plank = box(staticGroup, [pierWidth, 0.16, segL * 0.94], [midX, midY - 0.09, midZ], mats.wood ?? transportMats.cedarWarm);
-      plank.rotation.y = yaw;
-      for (const sSign of [-1, 1]) {
-        const off = sSign * (pierWidth * 0.5 - 0.14);
-        beam(
-          staticGroup,
-          [a[0] + sideX * off, a[1] - 0.20, a[2] + sideZ * off],
-          [b[0] + sideX * off, b[1] - 0.20, b[2] + sideZ * off],
-          0.068,
-          transportMats.cypressDark,
-          6,
-        );
-      }
-    }
-
-    // 栈桥水下群桩、绿苔桩套与系船缠绳木桩
-    const pileSteps = Math.max(3, Math.floor(pierLen / 4.2));
-    let prevBollardL = null, prevBollardR = null;
-    for (let p = 1; p <= pileSteps; p++) {
-      const t = p / pileSteps;
-      const px = THREE.MathUtils.lerp(shoreX, tipX, t);
-      const pz = THREE.MathUtils.lerp(shoreZ, tipZ, t);
-      const py = THREE.MathUtils.lerp(deckStartY, deckEndY, t);
-      const gHere = groundAt(px, pz);
-      const inWater = gHere < 0.08;
-
-      for (const sSign of [-1, 1]) {
-        const bx = px + sideX * sSign * (pierWidth * 0.5 - 0.12);
-        const bz = pz + sideZ * sSign * (pierWidth * 0.5 - 0.12);
-        const topY = p >= pileSteps - 1 ? py + 0.62 : py + 0.26;
-        const botY = Math.min(-0.85, gHere - 0.45);
-        if (p === pileSteps) {
-          addRopeWrappedBollard(staticGroup, bx, botY, topY, bz, 0.125, mats);
-        } else {
-          beam(staticGroup, [bx, botY, bz], [bx, topY, bz], 0.11, transportMats.cypressDark, 6);
-          if (inWater) {
-            beam(staticGroup, [bx, -0.38, bz], [bx, 0.36, bz], 0.13, wfMats.wetMossTimber, 7);
-          }
-        }
-        if (inWater) pilingWaterPoints.push([bx, 0, bz, 0.13]);
-
-        if (p >= pileSteps - 1) {
-          const topPt = [bx, topY - 0.08, bz];
-          if (sSign < 0) {
-            if (prevBollardL) addCatenaryRope(staticGroup, prevBollardL, topPt, 0.14, 0.020, wfMats.hempRope, 6);
-            prevBollardL = topPt;
-          } else {
-            if (prevBollardR) addCatenaryRope(staticGroup, prevBollardR, topPt, 0.14, 0.020, wfMats.hempRope, 6);
-            prevBollardR = topPt;
-          }
-        }
-      }
-      if (inWater && p < pileSteps) {
-        const lx = px - sideX * (pierWidth * 0.46), lz = pz - sideZ * (pierWidth * 0.46);
-        const rx = px + sideX * (pierWidth * 0.46), rz = pz + sideZ * (pierWidth * 0.46);
-        beam(staticGroup, [lx, 0.16, lz], [rx, py - 0.20, rz], 0.048, mats.wood ?? transportMats.cedarWarm, 5);
-      }
-    }
-
-    // 栈桥端头鹅颈风灯与竹编鱼篓点景
-    addSwanNeckDockLantern(
-      staticGroup,
-      tipX + sideX * (pierWidth * 0.44),
-      deckEndY,
-      tipZ + sideZ * (pierWidth * 0.44),
-      dirX,
-      dirZ,
-      mats,
-      true,
-    );
-    addWickerFishTrap(
-      staticGroup,
-      tipX - sideX * (pierWidth * 0.34) - dirX * 1.1,
-      deckEndY + 0.14,
-      tipZ - sideZ * (pierWidth * 0.34) - dirZ * 1.1,
-      yaw + 0.4,
-      0,
-      0.86,
-      mats,
-    );
-
+    const landAnchor=[anchor.x,anchor.z];
+    reserveLanding(plan,groundAt,pilingWaterPoints);
+    const sideX=-dirZ,sideZ=dirX;
     // 津渡招幌旗杆（「津」字水埠望旗）
     const poleX = shoreX + sideX * 2.15 - dirX * 0.6;
     const poleZ = shoreZ + sideZ * 2.15 - dirZ * 0.6;
@@ -463,116 +202,27 @@ export function createSongTransportSystem({
       transportMats.cedarWarm,
       5,
     );
-    const flagMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.86, 1.55), transportMats.ferryBanner);
-    flagMesh.position.set(poleX + dirX * 0.56, poleG + 3.48, poleZ + dirZ * 0.56);
-    flagMesh.rotation.y = Math.atan2(-dirZ, dirX);
-    flagMesh.castShadow = false;
-    root.add(flagMesh);
-    swayingBanners.push({ mesh: flagMesh, baseRotY: flagMesh.rotation.y, phase: seed * 1.7 });
+    signs.hang(poleX+dirX*.56,poleG+4.265,poleZ+dirZ*.56,yaw,seed*1.7);
 
-    // 3) 岸畔飞檐待渡凉亭（大中型洲渚与陆岸渡口配置）
-    let landAnchor = [shoreX - dirX * 1.8, shoreZ - dirZ * 1.8];
-    if (withWaitingPavilion) {
-      const pavX = shoreX - dirX * 4.4 + sideX * 0.4;
-      const pavZ = shoreZ - dirZ * 4.4 + sideZ * 0.4;
-      const pavG = groundAt(pavX, pavZ);
-      if (
-        pavG >= 0.85 &&
-        !pointHitsBuildingEnvelope(pavX, pavZ, 4.6) &&
-        !groundAt.collisionGuard?.pointInObstacle(pavX, pavZ, 2.8)
-      ) {
-        const pavFloorY = pavG + 0.22;
-        const pavGrp = new THREE.Group();
-        pavGrp.position.set(pavX, pavFloorY, pavZ);
-        pavGrp.rotation.y = yaw;
-        staticGroup.add(pavGrp);
-
-        box(pavGrp, [3.6, 0.56, 3.6], [0, -0.22, 0], transportMats.stoneBase);
-        box(pavGrp, [3.36, 0.12, 3.36], [0, 0.06, 0], transportMats.stoneLight);
-        for (const cx of [-1.28, 1.28]) {
-          for (const cz of [-1.28, 1.28]) {
-            beam(pavGrp, [cx, 0.12, cz], [cx, 2.48, cz], 0.095, transportMats.cypressDark, 7);
-          }
-        }
-        for (const sSign of [-1, 1]) {
-          box(pavGrp, [0.34, 0.34, 2.2], [sSign * 1.16, 0.28, 0], transportMats.cedarWarm);
-        }
-        roof(pavGrp, 4.45, 4.45, 1.48, [0, 2.52, 0], mats, transportMats.slateTile);
-        groundAt.addPavedZone?.(pavX - 2.6, pavX + 2.6, pavZ - 2.6, pavZ + 2.6);
-        groundAt.collisionGuard?.registerObstacle({
-          x: pavX,
-          z: pavZ,
-          width: 3.8,
-          depth: 3.8,
-          yaw,
-          kind: 'ferry-pavilion',
-          ref: pavGrp,
-        });
-
-        const traveler = buildSongFigure({
-          role: seed % 2 === 0 ? 'scholar' : 'farmer',
-          carrying: true,
-          hat: seed % 2 === 1,
-          scale: 0.98,
-          seed: 2100 + seed * 11,
-        });
-        traveler.position.set(pavX + dirX * 0.4, pavFloorY + 0.12, pavZ + dirZ * 0.4);
-        traveler.rotation.y = yaw;
-        root.add(traveler);
-        landAnchor = [pavX - dirX * 2.5, pavZ - dirZ * 2.5];
+    let mooredBoat=null;
+    if(withMooredBoat&&createBoat&&boatMaterials){
+      // Tie up alongside, clear of the basin used by the through ferry.
+      for(const [u,v] of [[-3.227,-1.47],[3.227,-1.47],[-3.227,-.326],[3.227,-.326]]){
+        const {x:bx,z:bz}=quayPoint(plan,u,d+v);
+        if(!isOpenWater(bx,bz,4.78,-.214))continue;
+        mooredBoat=createBoat(boatMaterials,{canopy:true,action:'idle'});
+        mooredBoat.scale.setScalar(.92);
+        mooredBoat.position.set(bx,.25,bz);
+        mooredBoat.rotation.y=yaw;
+        Object.assign(mooredBoat.userData,{origin:mooredBoat.position.clone(),phase:seed*.9,speed:0});
+        root.add(mooredBoat);
+        boats.push(mooredBoat);
+        plan.tied={u,v};
+        break;
       }
     }
-
-    // 4) 栈桥外侧真实深水停泊乌篷渡船（严格校验 groundAt < -0.24 杜绝搁浅！）
-    let mooredBoat = null;
-    if (withMooredBoat && createBoat && boatMaterials) {
-      const boatCandidates = [
-        [tipX + sideX * 3.1 + dirX * 1.6, tipZ + sideZ * 3.1 + dirZ * 1.6, yaw + Math.PI * 0.06],
-        [tipX - sideX * 3.1 + dirX * 1.6, tipZ - sideZ * 3.1 + dirZ * 1.6, yaw - Math.PI * 0.06],
-        [tipX + dirX * 5.2, tipZ + dirZ * 5.2, yaw + Math.PI * 0.5],
-      ];
-      for (const [bx, bz, byaw] of boatCandidates) {
-        if (isOpenWater(bx, bz, 5.4, -0.24)) {
-          mooredBoat = createBoat(boatMaterials, { canopy: true, action: 'idle' });
-          mooredBoat.scale.setScalar(0.92);
-          mooredBoat.position.set(bx, 0.25, bz);
-          mooredBoat.rotation.y = byaw;
-          Object.assign(mooredBoat.userData, {
-            origin: mooredBoat.position.clone(),
-            phase: seed * 0.9,
-            speed: 0,
-          });
-          root.add(mooredBoat);
-          boats.push(mooredBoat);
-          addCatenaryRope(
-            staticGroup,
-            [tipX + sideX * (pierWidth * 0.44), deckEndY + 0.46, tipZ + sideZ * (pierWidth * 0.44)],
-            [bx - dirX * 0.9, 0.76, bz - dirZ * 0.9],
-            0.24,
-            0.020,
-            wfMats.hempRope,
-            7,
-          );
-          break;
-        }
-      }
-    }
-
-    colliders.push({
-      type: 'box',
-      min: [Math.min(shoreX, tipX) - 1.5, 0.8, Math.min(shoreZ, tipZ) - 1.5],
-      max: [Math.max(shoreX, tipX) + 1.5, deckStartY + 0.35, Math.max(shoreZ, tipZ) + 1.5],
-    });
-
     return {
-      shoreX,
-      shoreZ,
-      tipX,
-      tipZ,
-      dirX,
-      dirZ,
-      landAnchor,
-      mooredBoat,
+      shoreX, shoreZ, tipX, tipZ, dirX, dirZ, landAnchor, mooredBoat, plan,
     };
   }
 
@@ -643,6 +293,7 @@ export function createSongTransportSystem({
       const tx = surface.x + dirX * waterR;
       const tz = surface.z + dirZ * waterR;
 
+      if (groundAt.collisionGuard?.segmentHitsObstacle(sx,sz,tx,tz,2.7,'all'))continue;
       if (pointHitsBuildingEnvelope(sx, sz, 4.2)) continue;
       if (groundAt.collisionGuard?.pointInObstacle(sx, sz, 3.2)) continue;
       // 避开既有船只 12m 内，防止与吊脚水村原停泊渔舟重叠
@@ -679,6 +330,7 @@ export function createSongTransportSystem({
     if (!pier) return;
 
     islandPiers.push({
+      seed: idx,
       islandX: surface.x,
       islandZ: surface.z,
       houses: memberBuildings.length,
@@ -738,128 +390,82 @@ export function createSongTransportSystem({
       routeSafeTransportRoad(wps, 1.95, mats.flagstoneRoad ?? mats.gravelRoad, 0.70);
     }
 
-    // 搜索对岸陆路接驳码头与 100% 连续深水横水渡航线
-    if (ferryRoutes.length < 9) {
-      let oppShore = null;
-      let oppWaterTip = null;
-      for (let d = 58; d <= 360; d += 4) {
-        const px = bestRay.tx + bestRay.dirX * d;
-        const pz = bestRay.tz + bestRay.dirZ * d;
-        const g = groundAt(px, pz);
-        if (g < -0.22) {
-          oppWaterTip = [px, pz, d];
-        } else if (g >= 0.90 && oppWaterTip && d - oppWaterTip[2] <= 24) {
-          // 确认对岸不是另一座极小沙洲，而是大片陆岸或大型洲岛，且避开主城墙内
-          const inlandX = px + bestRay.dirX * 18;
-          const inlandZ = pz + bestRay.dirZ * 18;
-          if (
-            groundAt(inlandX, inlandZ) >= 0.95 &&
-            groundAt(px, pz) <= 4.6 &&
-            !isInsideUrbanWalledCity(px, pz) &&
-            !pointHitsBuildingEnvelope(px, pz, 5.0) &&
-            !groundAt.collisionGuard?.pointInObstacle(px, pz, 3.8) &&
-            !mainlandPiers.some(mp => Math.hypot(mp.shoreX - px, mp.shoreZ - pz) < 95)
-          ) {
-            oppShore = [px, pz];
-          }
-          break;
-        } else if (g >= -0.15) {
-          // 中途遇到浅滩阻隔则放弃直线渡船
-          break;
+  });
+
+  // Finish both shores before planning a crossing. Existing settlements,
+  // boats and ramps get first use of the channel. Space routes by reach
+  // so the first islands in map order cannot consume the whole service.
+  const serviced=[];
+  [...islandPiers].sort((a,b)=>b.houses-a.houses).forEach(pier=>{
+    if (serviced.some(x=>Math.abs(x-pier.shoreX)<485)) return;
+    const crossing = oppositeBank(pier, {
+      ground: groundAt, boats, shuttles: [...southShuttles,...shoreRoutes],
+      blocked: (x,z) => isInsideUrbanWalledCity(x,z) || pointHitsBuildingEnvelope(x,z,5.4),
+      piers: [...islandPiers, ...mainlandPiers],
+    });
+    if (!crossing) return;
+    const { shoreX, shoreZ, tipX, tipZ, from: ferryFrom, to: ferryTo, length: channelLen } = crossing;
+    const mPier = buildSongFerryPier({
+      shoreX, shoreZ, tipX, tipZ, withWaitingPavilion:true, withMooredBoat:false, seed:120+pier.seed,
+    });
+    if (!mPier) return;
+    serviced.push(pier.shoreX);
+    mainlandPiers.push(mPier);
+    newSites.push({kind:'ferry-pier', scrollX:Math.round(worldToScrollX(shoreX)), x:shoreX, z:shoreZ, houses:0});
+    // 将对岸接驳码头并入陆上主干路网
+    let nearestMainRoad = null;
+    let bestMRD = 240;
+    for (const r of roads) {
+      for (let s = 0; s < (r?.samples?.length ?? 0); s += 3) {
+        const pt = r.samples[s];
+        const d = Math.hypot(pt[0] - mPier.landAnchor[0], pt[2] - mPier.landAnchor[1]);
+        if (d > 8 && d < bestMRD) {
+          bestMRD = d;
+          nearestMainRoad = [pt[0], pt[2]];
         }
       }
-
-      if (oppShore && oppWaterTip) {
-        const mTipX = oppWaterTip[0] - bestRay.dirX * 3.0;
-        const mTipZ = oppWaterTip[1] - bestRay.dirZ * 3.0;
-        const ferryFrom = [bestRay.tx + bestRay.dirX * 7.5, bestRay.tz + bestRay.dirZ * 7.5];
-        const ferryTo = [mTipX - bestRay.dirX * 7.5, mTipZ - bestRay.dirZ * 7.5];
-        const channelLen = Math.hypot(ferryTo[0] - ferryFrom[0], ferryTo[1] - ferryFrom[1]);
-
-        let channelAllDeep = channelLen >= 40 && isOpenWater(mTipX, mTipZ, 5.2, -0.24);
-        if (channelAllDeep) {
-          for (let s = 0; s <= 24; s++) {
-            const t = s / 24;
-            const cx = THREE.MathUtils.lerp(ferryFrom[0], ferryTo[0], t);
-            const cz = THREE.MathUtils.lerp(ferryFrom[1], ferryTo[1], t);
-            if (!isOpenWater(cx, cz, 4.2, -0.22)) {
-              channelAllDeep = false;
-              break;
-            }
-          }
-        }
-
-        if (channelAllDeep) {
-          const mPier = buildSongFerryPier({
-            shoreX: oppShore[0],
-            shoreZ: oppShore[1],
-            tipX: mTipX,
-            tipZ: mTipZ,
-            withWaitingPavilion: true,
-            withMooredBoat: false,
-            seed: 120 + idx,
-          });
-          if (mPier) {
-            mainlandPiers.push(mPier);
-            // 将对岸接驳码头并入陆上主干路网
-            let nearestMainRoad = null;
-            let bestMRD = 240;
-            for (const r of roads) {
-              for (let s = 0; s < (r?.samples?.length ?? 0); s += 3) {
-                const pt = r.samples[s];
-                const d = Math.hypot(pt[0] - mPier.landAnchor[0], pt[2] - mPier.landAnchor[1]);
-                if (d > 8 && d < bestMRD) {
-                  bestMRD = d;
-                  nearestMainRoad = [pt[0], pt[2]];
-                }
-              }
-            }
-            if (nearestMainRoad) {
-              const dryPath = true;
-              let canLink = dryPath;
-              for (let k = 1; k <= 7; k++) {
-                const t = k / 8;
-                const lx = THREE.MathUtils.lerp(mPier.landAnchor[0], nearestMainRoad[0], t);
-                const lz = THREE.MathUtils.lerp(mPier.landAnchor[1], nearestMainRoad[1], t);
-                if (groundAt(lx, lz) < 0.78) { canLink = false; break; }
-              }
-              if (canLink) {
-                routeSafeTransportRoad([mPier.landAnchor, nearestMainRoad], 2.25, mats.gravelRoad ?? mats.dirtRoad, 0.75);
-              }
-            }
-
-            // 生成往返横水渡船并挂载入 southShuttles
-            if (createBoat && boatMaterials) {
-              const initPhase = (ferryRoutes.length * 1.15) % TAU;
-              const initT = (Math.sin(initPhase) + 1) * 0.5;
-              const shuttleBoat = createBoat(boatMaterials, { canopy: true, action: 'pole' });
-              shuttleBoat.scale.setScalar(0.94);
-              shuttleBoat.position.set(
-                THREE.MathUtils.lerp(ferryFrom[0], ferryTo[0], initT),
-                0.25,
-                THREE.MathUtils.lerp(ferryFrom[1], ferryTo[1], initT),
-              );
-              Object.assign(shuttleBoat.userData, {
-                origin: shuttleBoat.position.clone(),
-                phase: initPhase,
-                speed: 0,
-              });
-              root.add(shuttleBoat);
-              boats.push(shuttleBoat);
-              const routeRec = {
-                boat: shuttleBoat,
-                from: ferryFrom,
-                to: ferryTo,
-                routeLen: channelLen,
-                phase: initPhase,
-                linearSpeed: 0.96,
-              };
-              southShuttles.push(routeRec);
-              ferryRoutes.push(routeRec);
-            }
-          }
-        }
+    }
+    if (nearestMainRoad) {
+      let canLink = true;
+      for (let k = 1; k <= 7; k++) {
+        const t = k / 8;
+        const lx = THREE.MathUtils.lerp(mPier.landAnchor[0], nearestMainRoad[0], t);
+        const lz = THREE.MathUtils.lerp(mPier.landAnchor[1], nearestMainRoad[1], t);
+        if (groundAt(lx, lz) < 0.78) { canLink = false; break; }
       }
+      if (canLink) {
+        routeSafeTransportRoad([mPier.landAnchor, nearestMainRoad], 2.25, mats.gravelRoad ?? mats.dirtRoad, 0.75);
+      }
+    }
+
+    // 生成往返横水渡船并挂载入 southShuttles
+    if (createBoat && boatMaterials) {
+      const initPhase = (ferryRoutes.length * 1.15) % TAU;
+      const initT = (Math.sin(initPhase) + 1) * 0.5;
+      const shuttleBoat = createBoat(boatMaterials, { canopy: true, action: 'pole' });
+      shuttleBoat.scale.setScalar(0.94);
+      shuttleBoat.position.set(
+        THREE.MathUtils.lerp(ferryFrom[0], ferryTo[0], initT),
+        0.25,
+        THREE.MathUtils.lerp(ferryFrom[1], ferryTo[1], initT),
+      );
+      Object.assign(shuttleBoat.userData, {
+        origin: shuttleBoat.position.clone(),
+        phase: initPhase,
+        speed: 0,
+      });
+      root.add(shuttleBoat);
+      boats.push(shuttleBoat);
+      const routeRec = {
+        boat: shuttleBoat,
+        from: ferryFrom,
+        to: ferryTo,
+        routeLen: channelLen,
+        phase: initPhase,
+        linearSpeed: 1.36, startDock:pier.plan, endDock:mPier.plan,
+      };
+      southShuttles.push(routeRec);
+      ferryRoutes.push(routeRec);
     }
   });
 
@@ -986,7 +592,6 @@ export function createSongTransportSystem({
         const tLen = Math.hypot(tx, tz);
         if (tLen < 1.0) continue;
         const nx = -tz / tLen, nz = tx / tLen;
-        const roadYaw = Math.atan2(-nx, -nz);
 
         for (const side of [1, -1]) {
           const sx = pt[0] + nx * side * 7.8;
@@ -1013,7 +618,7 @@ export function createSongTransportSystem({
           bestCandidate = {
             sx,
             sz,
-            roadPt: pt,
+            roadWidth:r.width??2.1,
             yaw: side > 0 ? Math.atan2(-nx, -nz) : Math.atan2(nx, nz),
             minG,
             maxG,
@@ -1024,55 +629,17 @@ export function createSongTransportSystem({
     }
 
     if (!bestCandidate) return;
-    const { sx, sz, yaw, minG, maxG, roadSamples } = bestCandidate;
-    const floorY = maxG + 0.18;
-    const skirtH = Math.max(0.75, floorY - minG + 0.55);
-
-    const stGrp = new THREE.Group();
-    stGrp.position.set(sx, floorY, sz);
-    stGrp.rotation.y = yaw;
-    staticGroup.add(stGrp);
-
-    // 青石阶基与官道接驳前坪
-    box(stGrp, [8.4, skirtH, 6.2], [0, -skirtH * 0.5, 0.4], transportMats.stoneBase);
-    box(stGrp, [8.0, 0.14, 5.8], [0, 0.07, 0.4], transportMats.stoneLight);
-    groundAt.addPavedZone?.(sx - 6.2, sx + 6.2, sz - 6.2, sz + 6.2);
-
-    // 三间敞轩茶寮驿舍（后壁与山墙粉墙黛瓦，前廊敞开设茶案坐凳）
-    box(stGrp, [6.8, 2.55, 0.24], [0, 1.38, -1.95], transportMats.plasterWall);
-    for (const side of [-1, 1]) {
-      box(stGrp, [0.24, 2.55, 3.6], [side * 3.3, 1.38, -0.25], transportMats.plasterWall);
-    }
-    for (const cx of [-3.3, -1.1, 1.1, 3.3]) {
-      for (const cz of [-1.95, 1.55]) {
-        beam(stGrp, [cx, 0.12, cz], [cx, 2.68, cz], 0.105, transportMats.cypressDark, 7);
-      }
-    }
-    box(stGrp, [6.9, 0.18, 3.7], [0, 2.68, -0.2], transportMats.cypressDark);
-    roof(stGrp, 8.2, 5.2, 1.62, [0, 2.76, -0.2], mats, transportMats.slateTile);
-
-    // 驿舍茶柜、方桌与条凳
-    box(stGrp, [1.85, 0.82, 0.62], [-1.9, 0.52, -1.2], transportMats.cedarWarm);
-    for (const tx of [0.6, 2.2]) {
-      box(stGrp, [0.92, 0.66, 0.92], [tx, 0.44, -0.15], transportMats.cedarWarm);
-      box(stGrp, [0.82, 0.36, 0.28], [tx, 0.28, 0.65], transportMats.cypressDark);
-    }
-
-    // 官道旁拴马青石桩、饮马石槽与系拴驿马
-    box(stGrp, [1.45, 0.46, 0.56], [-2.85, 0.34, 2.45], transportMats.stoneDark);
-    for (const px of [-3.75, -1.95]) {
-      box(stGrp, [0.22, 0.96, 0.22], [px, 0.58, 2.45], transportMats.stoneLight);
-      addMeshSphere(stGrp, 0.14, transportMats.stoneDark, [px, 1.12, 2.45]);
-    }
-    // 宋制里程指路石碑（立于前坪路侧）
-    box(stGrp, [0.92, 0.28, 0.44], [3.35, 0.26, 2.55], transportMats.stoneDark);
-    box(stGrp, [0.72, 1.52, 0.20], [3.35, 1.12, 2.55], transportMats.stoneLight);
-    box(stGrp, [0.88, 0.20, 0.34], [3.35, 1.94, 2.55], transportMats.slateTile);
+    const {sx,sz,yaw,roadSamples,roadWidth}=bestCandidate;
+    const p=relayStation(sx,sz,yaw,pIdx,groundAt);
+    reserveStation(p,groundAt);
+    postStations.push(p);
+    dispatches.push({site:p,samples:roadSamples,width:roadWidth});
+    const floorY=p.y;
 
     // 高耸「驿」字招幌望杆与夜航风灯
     const cYaw = Math.cos(yaw), sYaw = Math.sin(yaw);
     const toStationWorld = (lx, lz) => [sx + lx * cYaw + lz * sYaw, sz - lx * sYaw + lz * cYaw];
-    const [flagWx, flagWz] = toStationWorld(3.55, 2.15);
+    const [flagWx,flagWz]=toStationWorld(4.825,2.369);
     beam(staticGroup, [flagWx, floorY - 0.2, flagWz], [flagWx, floorY + 5.35, flagWz], 0.075, transportMats.cypressDark, 7);
     beam(
       staticGroup,
@@ -1082,95 +649,7 @@ export function createSongTransportSystem({
       transportMats.cedarWarm,
       5,
     );
-    const postFlag = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 1.78), transportMats.postBanner);
-    postFlag.position.set(flagWx + sYaw * 0.62, floorY + 4.22, flagWz + cYaw * 0.62);
-    postFlag.rotation.y = yaw + Math.PI * 0.5;
-    postFlag.castShadow = false;
-    root.add(postFlag);
-    swayingBanners.push({ mesh: postFlag, baseRotY: postFlag.rotation.y, phase: pIdx * 1.3 });
-
-    // 系马桩旁骏马与茶博士、歇脚行商
-    const [horseWx, horseWz] = toStationWorld(-2.85, 1.75);
-    const horseObj = buildPackHorseMesh(mats, transportMats, pIdx);
-    horseObj.group.position.set(horseWx, floorY + 0.14, horseWz);
-    horseObj.group.rotation.y = yaw + Math.PI * 0.46;
-    root.add(horseObj.group);
-
-    const host = buildSongFigure({ role: 'merchant', carrying: false, hat: false, scale: 1.0, seed: 2500 + pIdx * 13 });
-    const [hostWx, hostWz] = toStationWorld(-1.85, -0.45);
-    host.position.set(hostWx, floorY + 0.14, hostWz);
-    host.rotation.y = yaw;
-    root.add(host);
-
-    const courierGuest = buildSongFigure({ role: 'scholar', carrying: true, hat: true, scale: 1.0, seed: 2600 + pIdx * 13 });
-    const [cgWx, cgWz] = toStationWorld(0.65, 0.35);
-    courierGuest.position.set(cgWx, floorY + 0.14, cgWz);
-    courierGuest.rotation.y = yaw + Math.PI;
-    root.add(courierGuest);
-
-    groundAt.collisionGuard?.registerObstacle({
-      x: sx,
-      z: sz,
-      width: 8.8,
-      depth: 6.6,
-      yaw,
-      kind: 'post-station',
-      ref: stGrp,
-    });
-    colliders.push({
-      type: 'box',
-      min: [sx - 4.4, floorY - 0.4, sz - 3.4],
-      max: [sx + 4.4, floorY + 3.8, sz + 3.4],
-    });
-
-    // 在该主干官道上派出往返急递驮马与行商挑夫
-    if (roadSamples.length >= 14) {
-      const segs = [];
-      let acc = 0;
-      for (let k = 1; k < roadSamples.length; k++) {
-        const a = roadSamples[k - 1], b = roadSamples[k];
-        const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-        if (len > 0.1) {
-          segs.push({ a, b, len, start: acc });
-          acc += len;
-        }
-      }
-      if (acc >= 36) {
-        const packMule = buildPackHorseMesh(mats, transportMats, 30 + pIdx);
-        packMule.group.position.set(...roadSamples[2]);
-        root.add(packMule.group);
-        couriers.push({
-          ...packMule,
-          isHorse: true,
-          segs,
-          totalLen: acc,
-          progress: (pIdx * 19.5) % acc,
-          speed: 1.45,
-          walkDist: pIdx * 3.1,
-        });
-
-        const groom = buildAnimatedSongWalker({
-          role: 'farmer',
-          carrying: true,
-          hat: true,
-          scale: 1.0,
-          seed: 2800 + pIdx * 17,
-        });
-        groom.group.position.set(...roadSamples[1]);
-        root.add(groom.group);
-        couriers.push({
-          ...groom,
-          isHorse: false,
-          segs,
-          totalLen: acc,
-          progress: Math.max(0, ((pIdx * 19.5) % acc) - 2.6),
-          speed: 1.45,
-          walkDist: pIdx * 3.1 + 1.2,
-        });
-      }
-    }
-
-    postStations.push({ id: `song-post-station-${pIdx + 1}`, x: sx, y: floorY, z: sz });
+    signs.hang(flagWx+sYaw*.62,floorY+5.14,flagWz+cYaw*.62,yaw,pIdx*1.3,true);
     newSites.push({
       kind: 'post-station',
       scrollX: Math.round(worldToScrollX(sx)),
@@ -1187,12 +666,13 @@ export function createSongTransportSystem({
     [-7400, 210], [-4850, 220], [-2100, 140], [-120, 45],
     [1380, 145], [3580, 185], [5200, 240], [7250, 150],
   ];
+  const activeLanes=[...southShuttles,...shoreRoutes];
   beaconProbes.forEach(([bx0, bz0], bIdx) => {
     let chosenZ = null;
     for (let shift = 0; shift <= 160; shift += 16) {
       for (const sSign of [1, -1]) {
         const zTry = bz0 + (shift === 0 ? 0 : sSign * shift);
-        if (isOpenWater(bx0, zTry, 8.5, -0.28)) {
+        if (isOpenWater(bx0, zTry, 8.5, -0.28)&&!activeLanes.some(r=>nearLane(bx0,zTry,r,7))) {
           chosenZ = zTry;
           break;
         }
@@ -1201,103 +681,36 @@ export function createSongTransportSystem({
     }
     if (chosenZ === null) return;
 
-    for (const [ox, oz] of [[-0.45, -0.45], [0.45, -0.45], [-0.45, 0.45], [0.45, 0.45]]) {
-      beam(staticGroup, [bx0 + ox, -1.8, chosenZ + oz], [bx0 + ox * 0.55, 2.55, chosenZ + oz * 0.55], 0.085, transportMats.cypressDark, 6);
-      pilingWaterPoints.push([bx0 + ox, 0, chosenZ + oz, 0.09]);
+    for(const u of [-.583,.583])for(const v of [-.583,.583]){
+      pilingWaterPoints.push([bx0+u,0,chosenZ+v,.104]);
     }
-    box(staticGroup, [1.15, 0.14, 1.15], [bx0, 2.58, chosenZ], transportMats.cedarWarm);
-    const lantern = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.52, 6), transportMats.beaconGlow);
-    lantern.position.set(bx0, 2.92, chosenZ);
-    lantern.castShadow = false;
-    staticGroup.add(lantern);
-    roof(staticGroup, 1.55, 1.55, 0.58, [bx0, 3.20, chosenZ], mats, transportMats.slateTile);
-    riverBeacons.push({ x: bx0, z: chosenZ, index: bIdx });
+    groundAt.collisionGuard?.registerObstacle({x:bx0,z:chosenZ,width:1.72,depth:1.72,
+      kind:'river-beacon',ref:{userData:{hasPhysicalWalls:true}}});
+    riverBeacons.push({x:bx0,z:chosenZ,index:bIdx,yaw:0});
   });
 
-  function addMeshSphere(parent, radius, mat, pos) {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(radius, 7, 6), mat);
-    m.position.set(...pos);
-    m.castShadow = false;
-    parent.add(m);
-    return m;
-  }
-
   consolidate(staticGroup);
-
-  let transportTime = 0;
-  function update(dt) {
-    if (!(dt > 0)) return;
-    transportTime += dt;
-
-    for (let i = 0; i < swayingBanners.length; i++) {
-      const b = swayingBanners[i];
-      b.mesh.rotation.y = b.baseRotY + Math.sin(transportTime * 1.85 + b.phase) * 0.14;
-      b.mesh.rotation.z = Math.sin(transportTime * 2.4 + b.phase) * 0.04;
-    }
-
-    for (let i = 0; i < couriers.length; i++) {
-      const c = couriers[i];
-      const cycle = c.totalLen * 2;
-      c.progress = (c.progress + dt * c.speed) % cycle;
-      c.walkDist += dt * c.speed;
-      const forward = c.progress <= c.totalLen;
-      const d = forward ? c.progress : (cycle - c.progress);
-      let seg = c.segs[0];
-      for (let s = 0; s < c.segs.length; s++) {
-        if (d >= c.segs[s].start && d <= c.segs[s].start + c.segs[s].len) {
-          seg = c.segs[s];
-          break;
-        }
-      }
-      const u = clamp((d - seg.start) / seg.len, 0, 1);
-      const px = THREE.MathUtils.lerp(seg.a[0], seg.b[0], u);
-      const py = THREE.MathUtils.lerp(seg.a[1], seg.b[1], u);
-      const pz = THREE.MathUtils.lerp(seg.a[2], seg.b[2], u);
-      const dirSign = forward ? 1 : -1;
-      c.group.position.set(px, py + 0.02, pz);
-      c.group.rotation.y = Math.atan2((seg.b[0] - seg.a[0]) * dirSign, (seg.b[2] - seg.a[2]) * dirSign);
-
-      const stride = Math.sin(c.walkDist * 2.9) * 0.28;
-      if (c.isHorse && c.legs?.length >= 4) {
-        c.legs[0].rotation.x = stride;
-        c.legs[1].rotation.x = -stride;
-        c.legs[2].rotation.x = -stride;
-        c.legs[3].rotation.x = stride;
-      } else {
-        if (c.legs) {
-          c.legs[0].rotation.x = stride;
-          c.legs[1].rotation.x = -stride;
-        }
-        if (c.arms) {
-          c.arms[0].rotation.x = -stride * 0.5;
-          c.arms[1].rotation.x = stride * 0.5;
-        }
-      }
-    }
+  let transportTime=0;
+  function update(dt,eye,wind=.1){
+    if(!(dt>0))return;
+    transportTime+=dt;
+    signs.update(transportTime,eye,wind);
   }
 
-  const dynamicExclusions = [
-    ...swayingBanners.map(b => b.mesh),
-    ...couriers.map(c => c.group),
-    ...root.children.filter(ch => ch?.userData?.isTransportDynamic),
-  ];
-  // 收集本系统直接挂入 root 的静态驿马与待渡人物，免被 root consolidate 误吞或投影异常
-  const allAddedToRoot = root.children.filter(ch => (
-    swayingBanners.some(b => b.mesh === ch) ||
-    couriers.some(c => c.group === ch)
-  ));
+  const dynamicExclusions=signs.flags.map(b=>b.mesh);
 
   return {
     root,
     staticGroup,
     islandPiers,
     mainlandPiers,
+    piers:[...islandPiers,...mainlandPiers].map(b=>b.plan),
     ferryRoutes,
     feederRoads,
-    postStations,
+    postStations,dispatches,
     riverBeacons,
     placedSites: newSites,
-    dynamicExclusions: allAddedToRoot.length ? allAddedToRoot : dynamicExclusions,
+    dynamicExclusions,
     update,
   };
 }

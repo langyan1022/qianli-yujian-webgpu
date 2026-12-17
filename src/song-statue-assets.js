@@ -1,6 +1,10 @@
 import * as THREE from 'three/webgpu';
+import { carvedLimestone } from './tsl/carved-limestone.js';
+import {modelBlocks} from './tsl/surface-blocks.js';
+import {supportsModelBlocks} from './tsl/webgpu-core.js';
 import { createSongGLTFLoader, downscaleMaterialTextures } from './gltf-loader-factory.js';
 import { SongStandardNodeMaterial } from './tsl/material-base.js';
+import { readSculptureDetail, sculptureMask, sculptureLevels } from './world/sculpture-detail.js';
 import { precompileObjectAsync } from './tsl/webgpu-core.js';
 import { waitForAsyncBootGate } from './instanced-morph-pipeline.js';
 
@@ -26,6 +30,12 @@ export const SONG_STATUE_MANIFEST = Object.freeze({
     url: './assets/statues/statue-sanqing-imperial.glb?v=1',
     label: '皇家三清尊神',
   }),
+  'hall-attendant': Object.freeze({
+    url: './assets/statues/statue-hall-attendant.glb?v=1',
+    label: '灵官殿彩塑护法',
+    compact: true,
+    materialFrom: 'sanqing-imperial',
+  }),
   'sanqing-mountain': Object.freeze({
     url: './assets/statues/statue-sanqing-mountain.glb?v=1',
     label: '名山三清尊神',
@@ -37,6 +47,19 @@ export const SONG_STATUE_MANIFEST = Object.freeze({
   'shakyamuni-solo': Object.freeze({
     url: './assets/statues/statue-shakyamuni-solo.glb?v=1',
     label: '释迦牟尼佛',
+  }),
+  'gate-lion-curl': Object.freeze({
+    url: './assets/statues/statue-gate-lion-curl.glb?v=1',
+    label: '宣德门卷鬃石狮', limestone:true,
+  }),
+  'gate-lion-flow': Object.freeze({
+    url: './assets/statues/statue-gate-lion-flow.glb?v=1',
+    label: '宣德门顺鬃石狮', limestone:true,
+  }),
+  'plaza-sage': Object.freeze({
+    url: './assets/statues/statue-plaza-sage.glb?v=1',
+    materialFrom: 'confucius',
+    label: '礼乐台石像',
   }),
   confucius: Object.freeze({
     url: './assets/statues/statue-confucius.glb?v=1',
@@ -61,7 +84,7 @@ export const SONG_STATUE_MANIFEST = Object.freeze({
 });
 
 const statueCache = new Map();
-const mountStats = { requested: 0, mounted: 0, failed: 0, byKey: {}, lastError: null };
+const mountStats = { requested: 0, mounted: 0, transitions: 0, failed: 0, byKey: {}, lastError: null };
 let _precompileChain = Promise.resolve();
 let _activeLoads = 0;
 const _loadWaiters = [];
@@ -114,6 +137,7 @@ export function getMountedStatueStats() {
   return {
     requested: mountStats.requested,
     mounted: mountStats.mounted,
+    transitions: mountStats.transitions,
     failed: mountStats.failed,
     byKey: { ...mountStats.byKey },
     lastError: mountStats.lastError,
@@ -156,7 +180,7 @@ function upgradeStatueMaterial(srcMat) {
   });
   mat.customProgramCacheKey = () => `statue-pbr-${hasMap ? 1 : 0}${hasNorm ? 1 : 0}${hasRough ? 1 : 0}${hasMetal ? 1 : 0}${hasAo ? 1 : 0}`;
   mat.needsUpdate = true;
-  return mat;
+  return sculptureMask(mat);
 }
 
 export function createStatueWarmupGroup(dummyTex, dummyNormTex) {
@@ -206,11 +230,27 @@ export function loadSongStatueAsset(key) {
 
   const p = (async () => {
     await waitForAsyncBootGate();
+    // Resolve the shared atlas before occupying a model load slot. Otherwise
+    // several dependants could all hold a slot while waiting on their source.
+    let atlas;
+    if (spec.materialFrom) {
+      const source = await loadSongStatueAsset(spec.materialFrom);
+      source?.template.traverse(o => {
+        if (!atlas && o.isMesh && o.material?.map) atlas = o.material;
+      });
+      if (!atlas) {
+        mountStats.lastError = 'statue-atlas:' + spec.materialFrom;
+        return null;
+      }
+    }
     await acquireLoadSlot();
     try {
       await yieldNextFrame();
+      const topology = spec.compact ? null : fetch('./assets/statues/tiers/'+key+'.bin?v=1')
+        .then(r=>r.ok?r.arrayBuffer():null).catch(()=>null);
       const rawAsset = await new Promise(resolve => {
         const loader = createSongGLTFLoader();
+        if(key==='confucius' && supportsModelBlocks())modelBlocks(loader,'sage');
         loader.load(
           spec.url,
           gltf => resolve({ ok: true, gltf }),
@@ -239,9 +279,9 @@ export function loadSongStatueAsset(key) {
       root.traverse(obj => {
         if (!obj.isMesh || !obj.geometry) return;
         if (!obj.geometry.attributes.normal) obj.geometry.computeVertexNormals();
-        obj.material = Array.isArray(obj.material)
+        obj.material = spec.limestone ? sculptureMask(carvedLimestone()) : atlas ?? (Array.isArray(obj.material)
           ? obj.material.map(upgradeStatueMaterial)
-          : upgradeStatueMaterial(obj.material);
+          : upgradeStatueMaterial(obj.material));
         obj.castShadow = false;
         obj.receiveShadow = true;
         obj.userData.noConsolidate = true;
@@ -252,6 +292,8 @@ export function loadSongStatueAsset(key) {
         return null;
       }
 
+      const lower=meshCount===1&&topology
+        ? readSculptureDetail(await topology,root.getObjectByProperty('isMesh',true).geometry) : null;
       const template = new THREE.Group();
       template.name = `statue-template-${key}`;
       root.scale.multiplyScalar(invH);
@@ -263,12 +305,18 @@ export function loadSongStatueAsset(key) {
       root.updateMatrix();
       template.add(root);
 
-      await downscaleMaterialTextures(root, { mapMax: 768, normMax: 512, ormMax: 256 });
+      // The outdoor carving shares the indoor model's original atlas.
+      // Preserve the 2K colour and normals on the 99-metre landmark.
+      if (!atlas) await downscaleMaterialTextures(root, key === 'confucius'
+        ? { mapMax: 2048, normMax: 2048, ormMax: 1024 }
+        : key === 'sanqing-imperial'
+        ? { mapMax: 1536, normMax: 1536, ormMax: 512 }
+        : { mapMax: 768, normMax: 512, ormMax: 256 });
       await yieldNextFrame();
       await (_precompileChain = _precompileChain.then(() => precompileObjectAsync(template)).catch(() => {}));
       return {
         key,
-        template,
+        template, lower,
         dims: {
           x: size.x * invH,
           y: 1.0,
@@ -359,11 +407,15 @@ export function mountSongSculptedStatue(parent, {
       if (maxDepth && asset.dims.z > 0.05) {
         sc = Math.min(sc, maxDepth / asset.dims.z);
       }
-      const inst = asset.template.clone(true);
-      inst.scale.setScalar(sc);
+      const near = asset.template.clone(true);
+      near.scale.setScalar(sc);
       // 关键修复：先保持 matrixAutoUpdate / matrixWorldAutoUpdate 为 true 算出完整世界矩阵，再冻结以防全部神像留在原点 (0,0,0)！
       socket.matrixAutoUpdate = true;
       socket.matrixWorldAutoUpdate = true;
+      socket.updateWorldMatrix(true,false);
+      const height=sc*socket.matrixWorld.getMaxScaleOnAxis();
+      const inst=sculptureLevels(near,asset.lower,height);
+      if(inst.isLOD)mountStats.transitions++;
       inst.traverse(o => {
         o.matrixAutoUpdate = true;
         o.matrixWorldAutoUpdate = true;
@@ -383,9 +435,11 @@ export function mountSongSculptedStatue(parent, {
         o.matrixWorldAutoUpdate = false;
       });
 
-      if (sc <= 12) {
+      if (height <= 12 && !SONG_STATUE_MANIFEST[key].limestone) {
         socket.getWorldPosition(_tmpStatuePos);
-        const maxDist = 340;
+        // These small sculptures are indoors. Keep a generous margin through
+        // open doorways, without drawing whole interior groups from the river.
+        const maxDist = Math.min(340, Math.max(118, height * 34));
         const entry = { socket, wx: _tmpStatuePos.x, wz: _tmpStatuePos.z, maxDistSq: maxDist * maxDist };
         _culledStatues.push(entry);
         if (Number.isFinite(_lastStatueVx)) {

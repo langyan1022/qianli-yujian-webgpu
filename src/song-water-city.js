@@ -1,5 +1,9 @@
 import * as THREE from 'three/webgpu';
+import { streetHorizon } from './world/street-horizon.js';
+import { finishBuild } from './world/build-sections.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { bridgeCells, quayFooting, stoneSpan, timberSpan } from './world/canal-floor.js';
+import { registerParapets } from './world/settlement-footing.js';
 import { worldToScrollX } from './scroll-world.js';
 import { buildSongFigure, buildAnimatedSongWalker } from './song-creatures.js';
 import {
@@ -52,6 +56,10 @@ import {
   buildSongWallParapets,
   buildSongRampartTower,
 } from './song-city-wall-kit.js';
+import {jinxiLinks,posternHalf} from './world/jinxi-links.js';
+import {addJinxiGates} from './world/jinxi-gates.js';
+import {panmenVault} from './world/panmen.js';
+import {jinxiQuays,quayHeight} from './world/jinxi-quays.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -243,7 +251,11 @@ export function buildJiangnanWupengBoat({ mats, seed = 1, hasPassenger = true })
 // ============================================================================
 // 主构建器：江南平江式双棋盘水陆大城 —— 「锦溪水城」
 // ============================================================================
-export function createSongWaterCity({
+export function createSongWaterCity(options) {
+  return finishBuild(waterCitySteps(options));
+}
+
+export function* waterCitySteps({
   root: worldRoot,
   mats,
   groundAt,
@@ -301,17 +313,20 @@ export function createSongWaterCity({
   };
 
   const bridges = [];
+  const spans = bridgeCells();
   const walkers = [];
   const canalTraffic = [];
+  const skyline = streetHorizon(.27);
   let totalBuildings = 0;
   let multiStoryCount = 0;
   let totalWaterCityBoats = 0;
-  const quayStrips = [];
+  const quayStrips = quayFooting(groundAt.collisionGuard,colliders);
 
   // 拱桥/折梁桥/伸臂木桥桥面 + 花岗条石驳岸压顶 + 岛坊青石板街面统一行走高度查询（彻底杜绝人车陷入石板或穿桥底而过！）
   function cityWalkHeightAt(wx, wz, { allowWater = false } = {}) {
     const rawG = groundAt(wx, wz);
     let bestY = allowWater ? rawG : Math.max(0.85, rawG);
+    bestY=Math.max(bestY,groundAt.roadTop?.(wx,wz)??-Infinity);
 
     // 1) 城内与北关岛坊青石铺装板顶面（y = g + 0.055）
     if (rawG >= 1.55 && groundAt.isInPavedZone?.(wx, wz, 0.35)) {
@@ -319,7 +334,7 @@ export function createSongWaterCity({
     }
 
     // 2) 跨曲水拱桥/折梁桥/廊桥桥面及两端 1.45m 八字引道踏跺斜坡（支持任意切向转角 br.yaw！）
-    for (const br of bridges) {
+    for (const br of spans.at(wx,wz)) {
       const dx = wx - br.x;
       const dz = wz - br.z;
       const ux = br.ux ?? (br.axis === 'z' ? 0 : 1);
@@ -330,24 +345,17 @@ export function createSongWaterCity({
         let deckY;
         if (absAlong <= br.halfSpan) {
           const u = absAlong / br.halfSpan;
-          deckY = (br.deckYAt ? br.deckYAt(u) : (br.baseY + (1 - u * u) * br.archRise)) + 0.17;
+          deckY = (br.deckYAt ? br.deckYAt(u) : (br.baseY + (1 - u * u) * br.archRise)) + br.capHeight;
         } else {
           const rampT = 1 - (absAlong - br.halfSpan) / 1.55;
-          const endDeckY = (br.deckYAt ? br.deckYAt(1) : br.baseY) + 0.17;
+          const endDeckY = (br.deckYAt ? br.deckYAt(1) : br.baseY) + br.capHeight;
           deckY = THREE.MathUtils.lerp(Math.max(bestY, br.baseY), endDeckY, clamp(rampT, 0, 1));
         }
         if (deckY > bestY) bestY = deckY;
       }
     }
 
-    // 3) 五纵五横水巷两侧 2.85m 宽花岗条石驳岸压顶面（topY = landG + 0.19，彻底根治孩童与撑伞仕女半身陷于石驳岸！）
-    for (let i = 0; i < quayStrips.length; i++) {
-      const q = quayStrips[i];
-      if (wx < q.minX || wx > q.maxX || wz < q.minZ || wz > q.maxZ) continue;
-      if (q.topY > bestY) bestY = q.topY;
-    }
-
-    return bestY;
+    return Math.max(bestY,quayStrips.height(wx,wz),quayHeight(wx,wz,rawG));
   }
 
   // ============================================================================
@@ -490,8 +498,19 @@ export function createSongWaterCity({
     { bx: 4244, bz: evalJinxiSouthMoatZ(4244), yaw: Math.PI * 0.5 + Math.atan(evalJinxiSouthMoatZ(4244.5) - evalJinxiSouthMoatZ(4243.5)), style: 'granite-trapezoid', halfSpan: 10.2, kind: 'moat' },
     { bx: 4328, bz: evalJinxiSouthMoatZ(4328), yaw: Math.PI * 0.5 + Math.atan(evalJinxiSouthMoatZ(4328.5) - evalJinxiSouthMoatZ(4327.5)), style: 'moon-bluestone', halfSpan: 10.2, kind: 'moat' },
   ];
+  // 车马大街顺接两岸。桥身加长以跨过斜向河岸，预留双向车道和廊下步道。
+  for (const plan of longBridgePlan) {
+    if (![782, 980, 1040].includes(plan.bz)) continue;
+    plan.halfSpan += Math.max(.9, Math.abs(Math.tan(plan.yaw)) * 5.2);
+    plan.yaw = 0;
+    plan.halfWidth = plan.style === 'gallery-pavilion' ? 5.08 : 4.66;
+  }
   const allBridgePlans = [...longBridgePlan, ...crossBridgePlan, ...moatBridgePlan];
+  // The two postern bridges are placed with the landmarks, after the
+  // banks. Leave their openings in the stone rail on BOTH sides of the
+  // moat so the site search and pedestrians see the same clear crossing.
   const isNearPlannedBridge = (px, pz, pad = 4.6) =>
+    jinxiLinks.some(({tx,tz,wallX}) => Math.abs(px-tx) < Math.abs(wallX-tx) && Math.abs(pz-tz) < posternHalf) ||
     allBridgePlans.some(b => Math.hypot(px - b.bx, pz - b.bz) < b.halfSpan + pad * 0.5);
 
   let landingCount = 0;
@@ -516,17 +535,7 @@ export function createSongWaterCity({
     addAshlarRevetmentBlock(staticGroup, [quayDepth, topY - 0.42, len + 0.28], [wallCx, 0.36 + (topY - 0.42) * 0.5, wallCz], yaw, jnMats.graniteQuay, 2.4);
     addAshlarRevetmentBlock(staticGroup, [quayDepth + 0.22, 0.22, len + 0.36], [capCx, topY + 0.06, capCz], yaw, jnMats.bridgeStone, 2.2);
 
-    const cosY = Math.abs(Math.cos(yaw));
-    const sinY = Math.abs(Math.sin(yaw));
-    const qHalfX = cosY * (quayDepth * 0.56) + sinY * (len * 0.54);
-    const qHalfZ = sinY * (quayDepth * 0.56) + cosY * (len * 0.54);
-    quayStrips.push({
-      minX: capCx - qHalfX,
-      maxX: capCx + qHalfX,
-      minZ: capCz - qHalfZ,
-      maxZ: capCz + qHalfZ,
-      topY: topY + 0.18,
-    });
+    quayStrips.add(capCx,capCz,quayDepth+.22,len+.36,yaw,topY+.17);
 
     let hasLanding = false;
     if (withLanding && landingCount < 58 && !isNearPlannedBridge(mx, mz, 5.5)) {
@@ -566,6 +575,7 @@ export function createSongWaterCity({
     if (!hasLanding && !isNearPlannedBridge(mx, mz, 3.2)) {
       const rx = mx - waterNx * 0.18;
       const rz = mz - waterNz * 0.18;
+      quayStrips.rail(rx,rz,.21,len+.08,yaw,topY+.16,topY+.635);
       addMesh(staticGroup, new THREE.BoxGeometry(0.14, 0.12, len * 0.96), jnMats.bridgeStone, [rx, topY + 0.23, rz], [0, yaw, 0]);
       addMesh(staticGroup, new THREE.BoxGeometry(0.09, 0.24, len * 0.86), jnMats.paleGranite, [rx, topY + 0.42, rz], [0, yaw, 0]);
       addMesh(staticGroup, new THREE.BoxGeometry(0.17, 0.09, len + 0.08), jnMats.paleGranite, [rx, topY + 0.59, rz], [0, yaw, 0]);
@@ -715,13 +725,16 @@ export function createSongWaterCity({
   }
 
   // ============================================================================
+  yield [0.12, '正在修筑城墙与水陆并列的城门'];
   // 2. 《平江图》望州城墙与盘门式水陆并列城门体系
   //    （高 8.40m 收分顺丁青砖州城墙 + 外侧雉堞射孔垛口 + 内侧女墙 + 18 座水关 + 6 座重檐旱门 + 16 座马面敌台）
   // ============================================================================
   const wallHeight = WATER_CITY_SPEC.wallHeight; // 8.40m（宋制二丈七尺五寸州府城垣）
   const wallBottomThick = 4.68;
+  const footingHalf = (wallBottomThick + .36) * .5;
   const wallTopThick = 3.84;
 
+  const waterVault=panmenVault(2.32+wallHeight);
   function buildArchedWaterGate(gx, gz, alongX = true, outwardSign = -1, hasTower = false) {
     // alongX=true：墙沿 X，局部 +Z 为世界 +Z；alongX=false：rotation.y = -PI/2，局部 +Z 为世界 -X
     const g = new THREE.Group();
@@ -731,9 +744,9 @@ export function createSongWaterCity({
     staticGroup.add(g);
 
     const localOutZ = alongX ? Math.sign(outwardSign) : -Math.sign(outwardSign);
-    const clearHalf = 5.6; // 净宽 11.2m，乌篷船与江南画舫从容穿行！
-    const pierW = 3.8;
-    const gateD = 4.8;
+    const {half:clearHalf,wing:pierW,depth:gateD,crown}=waterVault;
+    addMesh(g,waterVault.shell,jnMats.cityBrick,[0,0,0]);
+    waterVault.place(g,colliders);
     const topY = 2.32 + wallHeight;
     const walkTopY = topY + 0.24;
     const totalW = clearHalf * 2 + pierW * 2;
@@ -741,19 +754,16 @@ export function createSongWaterCity({
     for (const side of [-1, 1]) {
       const px = side * (clearHalf + pierW * 0.5);
       box(g, [pierW + 0.36, 2.4, gateD + 0.5], [px, 0.3, 0], jnMats.graniteQuay);
-      addBatteredBrickBlock(g, [pierW, topY - 1.35, gateD], [px, (topY + 1.35) * 0.5, 0], jnMats.cityBrick, { batterRatio: 0.88 });
-      addMesh(g, new THREE.CylinderGeometry(1.4, 1.6, 3.2, 4), jnMats.graniteQuay, [px, 1.0, 2.7], [0, Math.PI * 0.25, 0]);
-      addMesh(g, new THREE.CylinderGeometry(1.4, 1.6, 3.2, 4), jnMats.graniteQuay, [px, 1.0, -2.7], [0, Math.PI * 0.25, 0]);
+      // Keep the raised sluice guides in the reveals, clear of the boat path.
+      box(g,[.109,.96,.19],[side*(clearHalf-.04),1.91,0],jnMats.portcullisIron);
+      for(const lip of [-2.7,2.7]){
+        const top=1.4,base=1.6,h=3.2;
+        addMesh(g,new THREE.CylinderGeometry(top,base,h,4),jnMats.graniteQuay,
+          [px,1,lip],[0,Math.PI*.25,0]);
+        quayStrips.cutwater(alongX?gx+px:gx-lip,alongX?gz+lip:gz+px,top,base,1+h*.5,1-h*.5);
+      }
     }
 
-    for (let k = -6; k <= 6; k++) {
-      const u = k / 6;
-      const ax = u * clearHalf;
-      const archY = 2.05 + (1 - u * u) * 2.40;
-      const fillH = Math.max(0.55, topY - archY);
-      addBatteredBrickBlock(g, [1.95, fillH, gateD * 0.90], [ax, archY + fillH * 0.5, 0], jnMats.cityBrick, { batterRatio: 0.94 });
-      box(g, [1.98, 0.28, gateD + 0.14], [ax, archY, 0], jnMats.bridgeStone);
-    }
     box(g, [totalW + 0.24, 0.24, gateD + 0.20], [0, topY + 0.12, 0], jnMats.bluestonePave);
     buildSongWallParapets(g, {
       len: totalW,
@@ -767,11 +777,6 @@ export function createSongWaterCity({
       box,
     });
 
-    for (let ix = -clearHalf + 0.7; ix <= clearHalf - 0.7; ix += 0.85) {
-      addMesh(g, new THREE.CylinderGeometry(0.04, 0.04, 1.30, 6), jnMats.portcullisIron, [ix, 4.30, 0]);
-    }
-    box(g, [clearHalf * 2 - 0.8, 0.14, 0.18], [0, 3.74, 0], jnMats.portcullisIron);
-
     if (hasTower) {
       buildSongRampartTower(g, {
         width: 11.8,
@@ -784,20 +789,18 @@ export function createSongWaterCity({
         roofTileMat: jnMats.blackTile,
       });
     }
-    // 水关两侧墩台 + 拱顶以上城墙与水关楼碰撞盒（留出 11.2m × 4.3m 航道与低空穿行净空！）
+    // 券顶以上和两岸用整段碰撞，券肩随拱腹收窄。
     const uTop = hasTower ? walkTopY + 7.2 : walkTopY + 0.85;
     for (const side of [-1, 1]) {
       const px = side * (clearHalf + pierW * 0.5);
-      if (alongX) {
-        colliders.push({ type: 'box', min: [gx + px - pierW * 0.5, -1.0, gz - gateD * 0.52], max: [gx + px + pierW * 0.5, walkTopY + 0.85, gz + gateD * 0.52] });
-      } else {
-        colliders.push({ type: 'box', min: [gx - gateD * 0.52, -1.0, gz - px - pierW * 0.5], max: [gx + gateD * 0.52, walkTopY + 0.85, gz - px + pierW * 0.5] });
-      }
+      const cx=alongX?gx+px:gx,cz=alongX?gz:gz+px;
+      colliders.push({type:'obb',tag:'water-gate',cx,cz,hx:pierW*.5+.18,hz:gateD*.5+.25,
+        cos:alongX?1:0,sin:alongX?0:-1,minY:-1,maxY:walkTopY+.85});
     }
     if (alongX) {
-      colliders.push({ type: 'box', min: [gx - totalW * 0.5, 4.45, gz - gateD * 0.5], max: [gx + totalW * 0.5, uTop, gz + gateD * 0.5] });
+      colliders.push({ type: 'box', min: [gx - totalW * 0.5, crown, gz - gateD * 0.5], max: [gx + totalW * 0.5, uTop, gz + gateD * 0.5] });
     } else {
-      colliders.push({ type: 'box', min: [gx - gateD * 0.5, 4.45, gz - totalW * 0.5], max: [gx + gateD * 0.5, uTop, gz + totalW * 0.5] });
+      colliders.push({ type: 'box', min: [gx - gateD * 0.5, crown, gz - totalW * 0.5], max: [gx + gateD * 0.5, uTop, gz + totalW * 0.5] });
     }
   }
 
@@ -896,12 +899,14 @@ export function createSongWaterCity({
     buildArchedWaterGate(westX, wz, false, -1, false);
     buildArchedWaterGate(eastX, ez, false, 1, false);
   }
+  waterVault.finish(staticGroup);
   buildLandCityGate(4244, northZ, true, -1, false);
   buildLandCityGate(4328, northZ, true, -1, true);
   buildLandCityGate(4244, southZ, true, 1, false);
   buildLandCityGate(4328, southZ, true, 1, true);
   buildLandCityGate(westX, 1010, false, -1, true);
   buildLandCityGate(eastX, 1010, false, 1, true);
+  const watch=addJinxiGates(cityRoot,staticGroup,jnMats,colliders,box,addMesh);
 
   const mamianSentrySpots = [];
   function addMamianBastion(bx, bz, outNx, outNz) {
@@ -963,6 +968,7 @@ export function createSongWaterCity({
   }
 
   // 连接所有水关与旱门的四面州城墙（主墙在马面处精确留出 outerGapRanges 豁口，角楼处留 endInset，零垛口穿插！）
+  const wallSegRecords=[];
   function buildWallSpanAlongX(zWall, xA, xB, outwardNz) {
     const len = xB - xA;
     if (len < 2) return null;
@@ -972,6 +978,7 @@ export function createSongWaterCity({
     const walkTopY = topY + 0.24;
     const segGrp = new THREE.Group();
     segGrp.position.set(mx, 0, zWall);
+    wallSegRecords.push({x0:xA,z0:zWall,x1:xB,z1:zWall,walkTopY,baseBot:g0-.425});
     staticGroup.add(segGrp);
 
     const outerGapRanges = [];
@@ -1015,6 +1022,8 @@ export function createSongWaterCity({
         addMamianBastion(xA + len * 0.72, zWall, 0, Math.sign(outwardNz));
       }
     }
+    colliders.push({type:'box',tag:'jinxi-wall-footing',
+      min:[xA-.12,g0-.425,zWall-footingHalf],max:[xB+.12,g0+1.125,zWall+footingHalf]});
     colliders.push({ type: 'box', min: [xA, g0 - 0.5, zWall - 2.35], max: [xB, walkTopY + 0.85, zWall + 2.35] });
     return walkTopY;
   }
@@ -1028,6 +1037,7 @@ export function createSongWaterCity({
     const walkTopY = topY + 0.24;
     const segGrp = new THREE.Group();
     segGrp.position.set(xWall, 0, mz);
+    wallSegRecords.push({x0:xWall,z0:zA,x1:xWall,z1:zB,walkTopY,baseBot:g0-.425});
     segGrp.rotation.y = -Math.PI * 0.5; // 局部 +Z 指向世界 -X，局部 +X 指向世界 +Z！
     staticGroup.add(segGrp);
 
@@ -1061,6 +1071,8 @@ export function createSongWaterCity({
     if (len >= 34) {
       addMamianBastion(xWall, mz, Math.sign(outwardNx), 0);
     }
+    colliders.push({type:'box',tag:'jinxi-wall-footing',
+      min:[xWall-footingHalf,g0-.425,zA-.12],max:[xWall+footingHalf,g0+1.125,zB+.12]});
     colliders.push({ type: 'box', min: [xWall - 2.35, g0 - 0.5, zA], max: [xWall + 2.35, walkTopY + 0.85, zB] });
     return walkTopY;
   }
@@ -1079,10 +1091,11 @@ export function createSongWaterCity({
     if (end > cur + 2.0) spans.push([cur, end]);
     return spans;
   };
-  const northXSpans = computeWallSpans(westX, eastX, [...northWaterGateXs.map(x => [x, 9.4]), [4244, 8.8], [4328, 8.8]]);
-  const southXSpans = computeWallSpans(westX, eastX, [...southWaterGateXs.map(x => [x, 9.4]), [4244, 8.8], [4328, 8.8]]);
-  const westZSpans = computeWallSpans(northZ, southZ, [...westWaterGateZs.map(z => [z, 9.4]), [1010, 8.8]]);
-  const eastZSpans = computeWallSpans(northZ, southZ, [...eastWaterGateZs.map(z => [z, 9.4]), [1010, 8.8]]);
+  const northXSpans = computeWallSpans(westX, eastX, [...northWaterGateXs.map(x => [x, waterVault.extent]), [4244, 8.8], [4328, 8.8]]);
+  const southXSpans = computeWallSpans(westX, eastX, [...southWaterGateXs.map(x => [x, waterVault.extent]), [4244, 8.8], [4328, 8.8]]);
+  const posterns=x=>jinxiLinks.filter(b=>b.wallX===x).map(b=>[b.tz,posternHalf]);
+  const westZSpans = computeWallSpans(northZ, southZ, [...westWaterGateZs.map(z => [z, waterVault.extent]), [1010, 8.8], ...posterns(westX)]);
+  const eastZSpans = computeWallSpans(northZ, southZ, [...eastWaterGateZs.map(z => [z, waterVault.extent]), [1010, 8.8], ...posterns(eastX)]);
   for (const [xa, xb] of northXSpans) buildWallSpanAlongX(northZ, xa, xb, -1);
   for (const [xa, xb] of southXSpans) buildWallSpanAlongX(southZ, xa, xb, 1);
   for (const [za, zb] of westZSpans) buildWallSpanAlongZ(westX, za, zb, -1);
@@ -1120,25 +1133,24 @@ export function createSongWaterCity({
   }
 
   // ============================================================================
+  yield [0.22, '正在连接锦溪两岸的桥梁'];
   // 3. 二十七座江南四制古桥：青石薄墩半圆月洞桥、重檐粉墙烟雨廊桥、苏式白麻三折石梁桥、乌木朱栏伸臂木拱桥
   //    （全部保持中央主航道净高 > 4.2m、净宽 > 10.6m，画舫乌篷畅行无阻！）
   // ============================================================================
-  function buildJiangnanBridge(bx, bz, yawOrAxis = 0, style = 'moon-bluestone', customHalfSpan = 9.8) {
+  function buildJiangnanBridge(bx, bz, yawOrAxis = 0, style = 'moon-bluestone', customHalfSpan = 9.8, avenueWidth) {
     const yaw = typeof yawOrAxis === 'number' ? yawOrAxis : (yawOrAxis === 'z' ? Math.PI * 0.5 : 0);
     const halfSpan = customHalfSpan;
     const isRoofedGallery = style === 'gallery-pavilion';
     const isGraniteTrapezoid = style === 'granite-trapezoid';
     const isTimberCantilever = style === 'timber-cantilever';
-    const halfWidth = isRoofedGallery ? 2.22 : isGraniteTrapezoid ? 1.86 : 1.76;
+    const halfWidth = avenueWidth ?? (isRoofedGallery ? 2.22 : isGraniteTrapezoid ? 1.86 : 1.76);
     const baseY = 2.34;
     const archRise = isGraniteTrapezoid ? 2.28 : isTimberCantilever ? 2.36 : 2.50;
 
     // u ∈ [0, 1] 为距桥心的归一化半跨比
-    const deckYAt = isGraniteTrapezoid
-      ? (u) => (u <= 0.34 ? baseY + archRise : THREE.MathUtils.lerp(baseY + archRise, baseY, (u - 0.34) / 0.66))
-      : isTimberCantilever
-        ? (u) => (u <= 0.26 ? baseY + archRise * (1 - u * 0.22) : THREE.MathUtils.lerp(baseY + archRise * 0.94, baseY, (u - 0.26) / 0.74))
-        : (u) => baseY + (1 - u * u) * archRise;
+    const stone = isGraniteTrapezoid && stoneSpan(halfSpan,baseY,archRise);
+    const timber=isTimberCantilever&&timberSpan(halfSpan,baseY,archRise);
+    const deckYAt=stone?stone.y:timber?timber.y:u=>baseY+(1-u*u)*archRise;
 
     const g = new THREE.Group();
     g.name = `jiangnan-bridge-${style}`;
@@ -1158,13 +1170,17 @@ export function createSongWaterCity({
 
     if (isGraniteTrapezoid) {
       // 【形制 A：苏式白麻花岗岩三折石梁桥】
-      // 双座近岸破浪棱形花岗石壁墩（设在 ±5.65m，留出中央 11.3m 宽深水航道！）+ 中央三道巨型花岗石梁 + 斜坡条石阶
-      const crownY = baseY + archRise;
+      // 破水墩支承在斜梁下。盖石高度取外缘最低点，不能高出斜坡。
+      const {pier,crown,outer,capTop}=stone;
+      const crownY=baseY+archRise;
       for (const side of [-1, 1]) {
-        const px = side * 5.65;
-        const pierH = crownY - 0.24 - (-1.15);
-        box(g, [0.86, pierH, halfWidth * 2 + 0.28], [px, -1.15 + pierH * 0.5, 0], jnMats.paleGranite);
-        box(g, [1.18, 0.24, halfWidth * 2 + 0.52], [px, crownY - 0.24, 0], jnMats.bridgeStone);
+        const px = side * pier;
+        const pierH = capTop - .22 + 1.15;
+        box(g,[.86,pierH,halfWidth*2+.28],[px,-1.15+pierH*.5,0],jnMats.paleGranite);
+        box(g,[1.18,.24,halfWidth*2+.52],[px,capTop-.12,0],jnMats.bridgeStone);
+        const cos=Math.cos(yaw),sin=Math.sin(yaw);
+        colliders.push({type:'obb',tag:'bridge-pier',cx:bx+px*cos,cz:bz-px*sin,hx:.46,hz:halfWidth+.32,
+          cos,sin,minY:-1.15,maxY:capTop-.16});
         // 上下游三角破浪分水尖石棱
         for (const czSign of [-1, 1]) {
           addMesh(
@@ -1176,9 +1192,15 @@ export function createSongWaterCity({
           );
         }
       }
-      // 中跨三道整块白麻花岗石大梁
-      for (const gz of [-halfWidth * 0.72, 0, halfWidth * 0.72]) {
-        box(g, [11.6, 0.38, 0.52], [0, crownY - 0.22, gz], jnMats.paleGranite);
+      // 三根承重梁与折点对齐，斜段压到两侧墩帽上。
+      const drop=crownY-deckYAt(outer/halfSpan);
+      const pitch=Math.atan2(drop,outer-crown);
+      for(const gz of [-halfWidth*.72,0,halfWidth*.72]){
+        box(g,[2*crown+.08,.38,.52],[0,crownY-.284,gz],jnMats.paleGranite);
+        for(const side of [-1,1]){
+          addMesh(g,new THREE.BoxGeometry(Math.hypot(outer-crown,drop)+.08,.38,.52),
+            jnMats.paleGranite,[side*(outer+crown)*.5,crownY-.284-drop*.5,gz],[0,0,-side*pitch]);
+        }
       }
       const segs = 18;
       for (let i = 0; i < segs; i++) {
@@ -1188,8 +1210,9 @@ export function createSongWaterCity({
         const pitch = Math.atan2(y1 - y0, x1 - x0);
         const segLen = Math.hypot(x1 - x0, y1 - y0);
         addMesh(g, new THREE.BoxGeometry(segLen + 0.08, 0.24, halfWidth * 2 + 0.12), jnMats.paleGranite, [xm, ym - 0.08, 0], [0, 0, pitch]);
-        if (Math.abs(s0) > 0.35) {
-          box(g, [segLen * 0.55, 0.08, halfWidth * 2 - 0.24], [xm, ym + 0.04, 0], jnMats.bridgeStone);
+        if (Math.abs(s0+s1)>.67) {
+          addMesh(g,new THREE.BoxGeometry(segLen*.55,.064,halfWidth*2-.24),
+            jnMats.bridgeStone,[xm,ym+.045,0],[0,0,pitch]);
         }
         for (const rz of [-halfWidth + 0.14, halfWidth - 0.14]) {
           addMesh(g, new THREE.BoxGeometry(segLen * 0.90, 0.46, 0.11), jnMats.bridgeStone, [xm, ym + 0.32, rz], [0, 0, pitch]);
@@ -1223,14 +1246,19 @@ export function createSongWaterCity({
           addMesh(g, new THREE.BoxGeometry(lenR + 0.08, 0.20, 0.18), ribMat, [(x0 + x1) * 0.5, (y0 + y1) * 0.5, tz], [0, 0, Math.atan2(dyR, dxR)]);
         }
       }
-      const segs = 18;
-      for (let i = 0; i < segs; i++) {
-        const s0 = (i / segs) * 2 - 1, s1 = ((i + 1) / segs) * 2 - 1;
+      // Cross-laid planks, with a narrow drainage gap above the dark ties.
+      for(const [i,p] of timber.boards.entries()){
+        const board=(i*31+Math.floor(bx)+Math.floor(bz))%7;
+        addMesh(g,new THREE.BoxGeometry(p.length,p.thickness,halfWidth*2+.06),
+          board===1||board===4?jnMats.cedarWood:jnMats.oiledTeak,[p.x,p.y,0],[0,0,p.pitch]);
+      }
+      for(let i=0;i<18;i++){
+        const s0=timber.node(i),s1=timber.node(i+1);
         const x0 = s0 * halfSpan, x1 = s1 * halfSpan, xm = (x0 + x1) * 0.5;
         const y0 = deckYAt(Math.abs(s0)), y1 = deckYAt(Math.abs(s1)), ym = (y0 + y1) * 0.5;
         const pitch = Math.atan2(y1 - y0, x1 - x0);
         const segLen = Math.hypot(x1 - x0, y1 - y0);
-        addMesh(g, new THREE.BoxGeometry(segLen + 0.06, 0.20, halfWidth * 2 + 0.18), i % 2 === 0 ? jnMats.oiledTeak : jnMats.cedarWood, [xm, ym - 0.06, 0], [0, 0, pitch]);
+        addMesh(g, new THREE.BoxGeometry(segLen + 0.06, 0.20, halfWidth * 2 + 0.18), jnMats.cedarWood, [xm, ym - 0.06, 0], [0, 0, pitch]);
         for (const rz of [-halfWidth + 0.12, halfWidth - 0.12]) {
           addMesh(g, new THREE.BoxGeometry(segLen + 0.05, 0.08, 0.12), jnMats.vermilionWood, [xm, ym + 0.86, rz], [0, 0, pitch]);
           addMesh(g, new THREE.BoxGeometry(segLen + 0.04, 0.06, 0.08), jnMats.oiledTeak, [xm, ym + 0.46, rz], [0, 0, pitch]);
@@ -1323,10 +1351,11 @@ export function createSongWaterCity({
       // 【形制 D：重檐粉墙黛瓦烟雨廊桥】桥顶加筑粉墙圆洞窗耳壁、朱漆廊柱、美人靠长椅、重檐歇山瓦顶与红纱宫灯！
       if (isRoofedGallery) {
         const topDeckY = baseY + archRise + 0.16;
+        const headroom = avenueWidth ? 1.53 : 0;
         for (const px of [-3.8, -1.3, 1.3, 3.8]) {
           const py = deckYAt(Math.abs(px) / halfSpan);
           for (const pz of [-halfWidth + 0.24, halfWidth - 0.24]) {
-            const colH = topDeckY + 2.58 - py;
+            const colH = topDeckY + 2.58 + headroom - py;
             addMesh(g, new THREE.CylinderGeometry(0.105, 0.12, colH, 8), jnMats.vermilionWood, [px, py + colH * 0.5, pz]);
           }
         }
@@ -1340,11 +1369,11 @@ export function createSongWaterCity({
         for (const pz of [-halfWidth + 0.26, halfWidth - 0.26]) {
           box(g, [7.9, 0.16, 0.34], [0, topDeckY + 0.42, pz], jnMats.vermilionWood);
           box(g, [7.9, 0.28, 0.08], [0, topDeckY + 0.78, pz + Math.sign(pz) * 0.14], jnMats.vermilionWood);
-          box(g, [8.1, 0.22, 0.18], [0, topDeckY + 2.50, pz], jnMats.vermilionWood);
-          addMesh(g, new THREE.SphereGeometry(0.18, 8, 6), wfMats.lanternCore ?? jnMats.silkCrimson, [0, topDeckY + 2.16, pz]);
+          box(g, [8.1, 0.22, 0.18], [0, topDeckY + headroom + 2.50, pz], jnMats.vermilionWood);
+          addMesh(g, new THREE.SphereGeometry(0.18, 8, 6), wfMats.lanternCore ?? jnMats.silkCrimson, [0, topDeckY + headroom + 2.16, pz]);
         }
-        roof(g, 10.2, halfWidth * 2 + 1.6, 1.42, [0, topDeckY + 2.64, 0], mats, jnMats.blackTile);
-        roof(g, 6.0, halfWidth * 2 + 2.0, 1.75, [0, topDeckY + 3.68, 0], mats, jnMats.blackTile);
+        roof(g, 10.2, halfWidth * 2 + 1.6, 1.42, [0, topDeckY + headroom + 2.64, 0], mats, jnMats.blackTile);
+        roof(g, 6.0, halfWidth * 2 + 2.0, 1.75, [0, topDeckY + headroom + 3.68, 0], mats, jnMats.blackTile);
       }
     }
 
@@ -1359,14 +1388,18 @@ export function createSongWaterCity({
       halfWidth,
       baseY,
       archRise,
+      // Walk on the crown of the planks and treads.
+      capHeight:timber?timber.capHeight:isGraniteTrapezoid?.067:.075,
       style,
       deckYAt,
     });
+    spans.add(bridges.at(-1));
+    registerParapets(bridges.at(-1),groundAt.collisionGuard,colliders);
   }
 
-  // 建造全城 58+ 座顺应蜿蜒曲水切线方向的江南四制古桥（桥心精确落于曲线运河中心线，桥轴严格垂直于局部河道切线！）
+  // 窄巷桥顺应河道切线，车马桥顺应街道。
   for (const plan of allBridgePlans) {
-    buildJiangnanBridge(plan.bx, plan.bz, plan.yaw, plan.style, plan.halfSpan);
+    buildJiangnanBridge(plan.bx, plan.bz, plan.yaw, plan.style, plan.halfSpan, plan.halfWidth);
   }
   // 四门外接柔弯护城河石桥的双岸青石引道
   const sm4244 = evalJinxiSouthMoatZ(4244);
@@ -1385,7 +1418,7 @@ export function createSongWaterCity({
   groundAt.addPavedZone?.(4323, 4333, southZ - 6, sm4328 + 26);
 
   // 逐岛分段主干石板街路注册到 roads：严格在古桥引道与曲线水巷驳岸收束断开，100% 杜绝平铺石板路悬空跨越曲水！
-  const isInsideAnyBridgeSpan = (px, pz) => bridges.some(br => {
+  const isInsideAnyBridgeSpan = (px, pz) => spans.at(px,pz).some(br => {
     const dx = px - br.x, dz = pz - br.z;
     const along = Math.abs(dx * br.ux + dz * br.uz);
     const across = Math.abs(-dx * br.uz + dz * br.ux);
@@ -1427,7 +1460,7 @@ export function createSongWaterCity({
     [848, 4138, 4412],
     [848, 4540, 4582],
     [871.5, 4442, 4508], // 尚書第南临水正门青石街沿
-    [926, 4308, 4582],
+    [926, 4308, 4589.653],
     [942.0, 4216, 4272], // 平江知州牙城宣化门南广场前街
     [980, 4138, 4582],
     [1010, 4128, 4236],
@@ -1444,8 +1477,9 @@ export function createSongWaterCity({
     [1172, 4540, 4582],
     [782, 4212, 4508],
   ]) {
-    addJinxiDryStreet(xStart, zRoad, xEnd, zRoad, 4.2, 'jinxi-water-city-street');
+    addJinxiDryStreet(xStart, zRoad, xEnd, zRoad, [782,980,1040].includes(zRoad) ? 8.7 : 4.2, 'jinxi-water-city-street');
   }
+  addJinxiDryStreet(4130.374,926,4158,926,2.496,'jinxi-west-lane');
   for (const [xRoad, zStart, zEnd, rWidth] of [
     [4158, 824, 1196, 3.6],
     [4204.2, 1077, 1195, 3.8],
@@ -1465,6 +1499,7 @@ export function createSongWaterCity({
   groundAt.collisionGuard?.syncRoads();
 
   // ============================================================================
+  yield [0.35, '正在修建州府与烟雨湖畔的园林'];
   // 4. 《平江图》规制坐北朝南「平江知州府牙城子城」、钟鼓楼、坐北朝南「锦溪府学文庙」+ 达官显贵甲第与三十六岛坊楼阁！
   // ============================================================================
   // 中央水心荡北侧岛坊对称「临水晨钟楼」与「临水暮鼓楼」（严格坐北朝南 yaw=0！）
@@ -1524,27 +1559,51 @@ export function createSongWaterCity({
   });
   if (jinxiWenmiao) totalBuildings += 4;
 
-  // 江南粉墙黛瓦五岳朝天「封火马头墙」装饰山墙助手
-  function addJiangnanMatouGable(x, y, z, yaw, depth = 5.2) {
-    const g = new THREE.Group();
-    g.position.set(x, y, z);
-    g.rotation.y = yaw;
+  // Derive both fire walls and shop fittings from the actual house frame.
+  // A fixed offset used to leave the gable freestanding in the next lane.
+  function finishJinxiHouse(rec,idx,hasSign) {
+    const gable=idx%2===0;
+    if(!gable&&!hasSign)return;
+    const g=new THREE.Group();
+    g.position.copy(rec.group.position);
+    g.rotation.copy(rec.group.rotation);
+    g.scale.copy(rec.group.scale);
     staticGroup.add(g);
-    for (const side of [-2.85, 2.85]) {
-      for (const [dz, h] of [[-depth * 0.32, 3.85], [0, 4.35], [depth * 0.32, 3.55]]) {
-        box(g, [0.24, h, depth * 0.34], [side, h * 0.5, dz], jnMats.whitePlaster);
-        box(g, [0.34, 0.14, depth * 0.38], [side, h + 0.07, dz], jnMats.blackTile);
+    const h=rec.metrics.wallHeight;
+    if(gable) {
+      // The short house has two stone cheeks at ±2.04. Seat the other
+      // pair against the plaster, inside the same 4.6 × 3.6 foundation.
+      const x=rec.variant===4?2.04:2.144;
+      for(const side of [-x,x]){
+        const courses=[[-1.18,h+.845],[0,h+1.448],[1.18,h+.732]];
+        for(const [z,top] of courses){
+          box(g,[.244,top,1.18],[side,top*.5,z],jnMats.whitePlaster);
+          box(g,[.292,.108,1.205],[side,top+.054,z],jnMats.graniteQuay);
+          box(g,[.368,.094,1.292],[side,top+.154,z],jnMats.blackTile);
+        }
       }
     }
+    if(!hasSign)return;
+    const scale=g.scale.x;
+    const plaqueMat=lmSignMats.plaqueShopSet[idx%lmSignMats.plaqueShopSet.length];
+    const bannerMat=lmSignMats.bannerShopSet[idx%lmSignMats.bannerShopSet.length];
+    box(g,[1.51,.456,.161],[0,h-.44,1.655],jnMats.oiledTeak);
+    box(g,[1.38,.358,.045],[0,h-.44,1.752],plaqueMat);
+    const u=(rec.variant===4?1.58:1.914)*(gable?1:-1);
+    const top=h-.167;
+    const drop=Math.min(.99,top-2.105/scale);
+    box(g,[.092,.657,.139],[u,top-.239,1.635],jnMats.oiledTeak);
+    box(g,[.072,.079,1.17],[u,top,2.175],jnMats.oiledTeak);
+    if(drop>.21)box(g,[.474,drop,.024],[u,top-drop*.5,2.706],bannerMat);
   }
 
   // 中央水心荡四角「烟雨飞虹四大名楼」（4F~5F 江南重檐飞阁，稳坐有机莲叶水心荡四隅干岸！）+ 四道凌波跨河「拱形天桥」！
   const km = getSongArchKitMaterials();
   const centralGrandTowerCoords = [
-    [4337.0, 987.5, Math.PI * 0.5, 5, 401],
-    [4383.0, 987.5, -Math.PI * 0.5, 5, 402],
-    [4337.0, 1032.5, Math.PI * 0.5, 4, 403],
-    [4383.0, 1032.5, -Math.PI * 0.5, 4, 404],
+    [4337.0, 991.4, Math.PI * 0.5, 5, 401],
+    [4383.0, 991.4, -Math.PI * 0.5, 5, 402],
+    [4337.0, 1028.6, Math.PI * 0.5, 4, 403],
+    [4383.0, 1028.6, -Math.PI * 0.5, 4, 404],
   ];
   {
     const builtTowers = centralGrandTowerCoords.map(([tx, tz, tyaw, tstories, tseed]) => {
@@ -1552,6 +1611,7 @@ export function createSongWaterCity({
       // 水际整石驳岸护基深扎河床，稳托百尺崇楼
       box(staticGroup, [12.6, baseY + 1.4, 11.2], [tx, (baseY - 1.4) * 0.5, tz], jnMats.graniteQuay);
       const t = buildSongGrandTower({
+        guard: groundAt.collisionGuard,
         parent: staticGroup,
         x: tx,
         y: baseY,
@@ -1569,8 +1629,8 @@ export function createSongWaterCity({
       groundAt.collisionGuard?.registerObstacle({
         x: tx,
         z: tz,
-        width: 11.4,
-        depth: 10.0,
+        width: (tstories===5?10.4:9.8)+2.12,
+        depth: (tstories===5?8.8:8.4)+2.12,
         yaw: tyaw,
         kind: 'grand-tower',
         ref: t.group,
@@ -1586,8 +1646,8 @@ export function createSongWaterCity({
     // 1) 北跨中央御河拱形天桥
     buildSongArchedSkybridge({
       parent: staticGroup,
-      p0: [4337.0 + 4.2, 987.5],
-      p1: [4383.0 - 4.2, 987.5],
+      p0: [4337.0 + 4.2, 991.4],
+      p1: [4383.0 - 4.2, 991.4],
       deckY: skyDeckEW,
       archRise: 2.85,
       width: 3.4,
@@ -1600,8 +1660,8 @@ export function createSongWaterCity({
     // 2) 南跨中央御河拱形天桥
     buildSongArchedSkybridge({
       parent: staticGroup,
-      p0: [4337.0 + 4.1, 1032.5],
-      p1: [4383.0 - 4.1, 1032.5],
+      p0: [4337.0 + 4.1, 1028.6],
+      p1: [4383.0 - 4.1, 1028.6],
       deckY: skyDeckSouth,
       archRise: 2.75,
       width: 3.4,
@@ -1614,8 +1674,8 @@ export function createSongWaterCity({
     // 3) 西跨水心荡烟波拱形天桥（桥洞净高 > 11m，丝竹画舫与乌篷船从容穿行！）
     buildSongArchedSkybridge({
       parent: staticGroup,
-      p0: [4337.0, 987.5 + 4.4],
-      p1: [4337.0, 1032.5 - 4.2],
+      p0: [4337.0, 991.4 + 4.4],
+      p1: [4337.0, 1028.6 - 4.2],
       deckY: Math.min(tNW.floorY[2], tSW.floorY[2]),
       archRise: 3.05,
       width: 3.2,
@@ -1628,8 +1688,8 @@ export function createSongWaterCity({
     // 4) 东跨水心荡烟波拱形天桥
     buildSongArchedSkybridge({
       parent: staticGroup,
-      p0: [4383.0, 987.5 + 4.4],
-      p1: [4383.0, 1032.5 - 4.2],
+      p0: [4383.0, 991.4 + 4.4],
+      p1: [4383.0, 1028.6 - 4.2],
       deckY: Math.min(tNE.floorY[2], tSE.floorY[2]),
       archRise: 3.05,
       width: 3.2,
@@ -1667,17 +1727,12 @@ export function createSongWaterCity({
       const shoreY = 2.34;
       addMesh(lakeGroup, new THREE.BoxGeometry(1.65, shoreY + 1.55, segLen), jnMats.graniteQuay, [mx, (shoreY - 1.55) * 0.5, mz], [0, yaw, 0]);
       addMesh(lakeGroup, new THREE.BoxGeometry(1.86, 0.22, segLen + 0.10), jnMats.bridgeStone, [mx, shoreY + 0.08, mz], [0, yaw, 0]);
-      quayStrips.push({
-        minX: mx - 1.4,
-        maxX: mx + 1.4,
-        minZ: mz - 1.4,
-        maxZ: mz + 1.4,
-        topY: shoreY + 0.19,
-      });
+      quayStrips.add(mx,mz,1.86,segLen+.1,yaw,shoreY+.19);
       const nearNorthBridge = Math.abs(mx - 4250.0) < 2.8 && mz < 1086;
       const nearSouthBridge = Math.abs(mx - 4322.0) < 2.6 && mz > 1186;
       const nearEastXie = mx > 4339 && Math.abs(mz - 1104.0) < 6.4;
       if (!nearNorthBridge && !nearSouthBridge && !nearEastXie && s % 8 !== 3) {
+        quayStrips.rail(mx,mz,.14,segLen*.9,yaw,shoreY+.18,shoreY+.72);
         addMesh(lakeGroup, new THREE.BoxGeometry(0.14, 0.54, segLen * 0.90), jnMats.bridgeStone, [mx, shoreY + 0.45, mz], [0, yaw, 0]);
       }
     }
@@ -1717,13 +1772,7 @@ export function createSongWaterCity({
       addMesh(lakeGroup, new THREE.BoxGeometry(1.35, isleY + 1.45, segLen), jnMats.graniteQuay, [mx, (isleY - 1.45) * 0.5, mz], [0, yaw, 0]);
       addMesh(lakeGroup, new THREE.BoxGeometry(1.52, 0.20, segLen + 0.08), jnMats.bridgeStone, [mx, isleY + 0.06, mz], [0, yaw, 0]);
     }
-    quayStrips.push({
-      minX: ixMain - 15.0,
-      maxX: ixMain + 15.0,
-      minZ: izMain - 10.6,
-      maxZ: izMain + 10.6,
-      topY: isleY + 0.16,
-    });
+    quayStrips.add(ixMain,izMain,30.4,21.6,0,isleY+.16,'island');
     // 填平湖心岛驳岸内侧饱满芳草土丘，与花岗压顶石齐平，彻底消除“下陷石浴盆”！
     const mainIsleCap = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 1.04, 1.45, 32), mats.grass ?? mats.earth);
     mainIsleCap.scale.set(14.7, 1, 10.3);
@@ -1801,13 +1850,7 @@ export function createSongWaterCity({
       addMesh(lakeGroup, new THREE.BoxGeometry(1.22, subY + 1.38, segLen), jnMats.graniteQuay, [mx, (subY - 1.38) * 0.5, mz], [0, yaw, 0]);
       addMesh(lakeGroup, new THREE.BoxGeometry(1.38, 0.18, segLen + 0.06), jnMats.bridgeStone, [mx, subY + 0.06, mz], [0, yaw, 0]);
     }
-    quayStrips.push({
-      minX: ixSub - 9.2,
-      maxX: ixSub + 9.2,
-      minZ: izSub - 7.6,
-      maxZ: izSub + 7.6,
-      topY: subY + 0.15,
-    });
+    quayStrips.add(ixSub,izSub,18.8,15.6,0,subY+.15,'island');
     const subIsleCap = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 1.04, 1.40, 24), mats.grass ?? mats.earth);
     subIsleCap.scale.set(8.9, 1, 7.3);
     subIsleCap.position.set(ixSub, subY - 0.58, izSub);
@@ -1877,7 +1920,7 @@ export function createSongWaterCity({
       addMesh(xieG, xieRoof.trimGeom, km.cypressDark, [0, 0.15 + xh + 0.18, 0]);
       addMesh(xieG, new THREE.BoxGeometry(2.24, 0.54, 0.10), lmSignMats.plaqueYanyuXie, [0, 0.15 + xh - 0.16, 2.46]);
       addMesh(xieG, new THREE.BoxGeometry(2.24, 0.54, 0.10), lmSignMats.plaqueYanyuXie, [0, 0.15 + xh - 0.16, -2.46]);
-      quayStrips.push({ minX: xieX - 4.6, maxX: xieX + 4.6, minZ: xieZ - 4.6, maxZ: xieZ + 4.6, topY: xieY + 0.15 });
+      quayStrips.add(xieX,xieZ,9.2,9.2,0,xieY+.15);
     }
 
     // 5) 南北双座「九曲白麻石桥」（北岸七折通烟雨蓬莱洲，南岸五折通小瀛洲翠屿，全量注册入 quayStrips！）
@@ -1897,13 +1940,7 @@ export function createSongWaterCity({
         addMesh(lakeGroup, new THREE.CylinderGeometry(0.22, 0.26, zigDeckY + 1.4, 8), jnMats.graniteQuay, [bx, (zigDeckY - 1.4) * 0.5, bz]);
         addMesh(lakeGroup, new THREE.SphereGeometry(0.14, 8, 6), jnMats.bridgeStone, [bx - 0.98, zigDeckY + 0.72, bz]);
         addMesh(lakeGroup, new THREE.SphereGeometry(0.14, 8, 6), jnMats.bridgeStone, [bx + 0.98, zigDeckY + 0.72, bz]);
-        quayStrips.push({
-          minX: Math.min(ax, bx) - 1.5,
-          maxX: Math.max(ax, bx) + 1.5,
-          minZ: Math.min(az, bz) - 1.5,
-          maxZ: Math.max(az, bz) + 1.5,
-          topY: zigDeckY + 0.12,
-        });
+        quayStrips.add(mx,mz,2.25,segL,yaw,zigDeckY+.12,'span');
       }
     };
     buildZigzagLakeBridge([
@@ -1985,6 +2022,7 @@ export function createSongWaterCity({
   if (jinxiWasheTheater) totalBuildings += 2;
 
   const jinxiGentryManors = [];
+  yield [0.52, '正在搭建沿河宅院与坊市'];
   // 1) 城内达官显贵四进加东路私家山水园林甲第：「尚書第」(东北大坊) 与 「太師第」(东南大坊)，严格坐北朝南 yaw=0！
   for (const [aIdx, [ax, az, ascale, titleVariant]] of [
     [4478.0, 847.2, 0.94, 0],
@@ -2071,6 +2109,8 @@ export function createSongWaterCity({
     if (isInsideCentralBasin(x, z, 4.4)) return false;
     if (isInsideInnerLakeArea(x, z, 4.2)) return false;
     if (isOnJinxiStreetCorridor(x, z, 5.2)) return false;
+    const toAvenue = Math.min(Math.abs(z - 782), Math.abs(z - 980), Math.abs(z - 1040));
+    if (toAvenue < 8.04) return false;
     for (const [tx, tz] of centralGrandTowerCoords) {
       if (Math.hypot(x - tx, z - tz) < 9.8) return false;
     }
@@ -2123,7 +2163,7 @@ export function createSongWaterCity({
         width: (chosenStories === 3 ? 6.6 : 5.9) * scale,
         depth: (chosenStories === 3 ? 5.2 : 4.8) * scale,
         hasMatouWall: true,
-        hasHuanmen: chosenStories === 3 && !isOnJinxiStreetCorridor(x, z, 6.8),
+        hasHuanmen: chosenStories === 3 && toAvenue > 9.27 && !isOnJinxiStreetCorridor(x, z, 6.8),
         hasBanner: true,
         mats,
         groundAt,
@@ -2132,37 +2172,32 @@ export function createSongWaterCity({
         seed: idx,
       });
       if (shop) {
+        skyline.rectangle(...shop.solid);
         totalBuildings++;
         multiStoryCount++;
         return true;
       }
     }
 
+    let rec;
     try {
-      const rec = house(cityRoot, x, z, scale, mats, colliders, groundAt, yaw, 1.15, [0, 3, 4, 9][idx % 4], {
+      rec = house(cityRoot, x, z, scale, mats, colliders, groundAt, yaw, 1.15, [0, 3, 4, 9][idx % 4], {
         skipCourtyard: !allowCourtyard,
         courtyardScale: allowCourtyard ? 0.56 : 0.45,
         courtyardStyle: 'urban',
         isUrbanShop: !allowCourtyard,
       });
-      buildings.push(rec);
     } catch {
       return false;
     }
-    if (idx % 2 === 0) addJiangnanMatouGable(x, g, z, yaw, 4.8 * scale);
-    // 单层临街临河铺面悬挂宋式书丹匾额与外挑酒旗招幌
-    if (!allowCourtyard && idx % 3 !== 2) {
-      const cy = Math.cos(yaw), sy = Math.sin(yaw);
-      const frontDist = 2.05 * scale;
-      const plaqueMat = lmSignMats.plaqueShopSet[idx % lmSignMats.plaqueShopSet.length];
-      const bannerMat = lmSignMats.bannerShopSet[idx % lmSignMats.bannerShopSet.length];
-      addMesh(staticGroup, new THREE.BoxGeometry(1.36 * scale, 0.36 * scale, 0.06), plaqueMat, [x + sy * frontDist, g + 2.05 * scale, z + cy * frontDist], [0, yaw, 0]);
-      const sideSign = idx % 2 === 0 ? 1 : -1;
-      const poleBaseX = x + cy * sideSign * 1.95 * scale + sy * frontDist;
-      const poleBaseZ = z - sy * sideSign * 1.95 * scale + cy * frontDist;
-      addMesh(staticGroup, new THREE.BoxGeometry(0.05, 0.05, 1.05), km.cypressDark, [poleBaseX + sy * 0.50, g + 2.38 * scale, poleBaseZ + cy * 0.50], [0, yaw, 0]);
-      addMesh(staticGroup, new THREE.BoxGeometry(0.42, 1.08, 0.024), bannerMat, [poleBaseX + sy * 0.92, g + 1.80 * scale, poleBaseZ + cy * 0.92], [0, yaw, 0]);
+    // Only the uninterrupted plaster core. Courtyards, gables and the
+    // forecourt are never treated as walls.
+    if([0,3,4,9].includes(rec.variant)){
+      skyline.rectangle(x,z,1.62*scale,1.46*scale,Math.cos(yaw),Math.sin(yaw),
+        rec.baseY+.16*scale,rec.baseY+(rec.metrics.wallHeight-.06)*scale);
     }
+    buildings.push(rec);
+    finishJinxiHouse(rec,idx,!allowCourtyard&&idx%3!==2);
     totalBuildings++;
     return true;
   }
@@ -2197,6 +2232,7 @@ export function createSongWaterCity({
     }
   }
   // C) 有机河岛腹地密布严格「坐北朝南 (yaw=0)」江南合院民居与坊心商宅 + 巷口翠竹/古松/六角古井（消除外环坊块大片裸露灰坪！）
+  yield [0.65, '正在布置临水街巷与店铺'];
   for (let pz = 828; pz <= 1192; pz += 8.4) {
     const rowJitter = ((Math.round(pz) * 17) % 5) * 0.65;
     for (let px = 4138 + rowJitter; px <= 4582; px += 7.0) {
@@ -2235,6 +2271,9 @@ export function createSongWaterCity({
       } else {
         addMesh(staticGroup, new THREE.CylinderGeometry(0.62, 0.68, 0.56, 6), jnMats.graniteQuay, [px, gy + 0.28, pz]);
         addMesh(staticGroup, new THREE.CylinderGeometry(0.44, 0.44, 0.58, 6), jnMats.cityBrickDark, [px, gy + 0.29, pz]);
+        colliders.push({type:'box',tag:'quay-well',min:[px-.59,gy,pz-.68],max:[px+.59,gy+.58,pz+.68]});
+        groundAt.collisionGuard?.registerObstacle({x:px,z:pz,width:1.18,depth:1.36,
+          kind:'quay-well',blocksRoad:false,ref:{userData:{hasPhysicalWalls:true}}});
       }
     }
   }
@@ -2287,13 +2326,7 @@ export function createSongWaterCity({
       const qg = Math.max(2.15, groundAt(qx, 762));
       box(staticGroup, [qW + 0.16, qg + 1.55, 2.8], [qx, (qg - 1.55) * 0.5, 759.2], jnMats.graniteQuay);
       box(staticGroup, [qW + 0.22, 0.22, 3.0], [qx, qg + 0.06, 759.2], jnMats.bridgeStone);
-      quayStrips.push({
-        minX: qx - qW * 0.55,
-        maxX: qx + qW * 0.55,
-        minZ: 757.5,
-        maxZ: 760.9,
-        topY: qg + 0.17,
-      });
+      quayStrips.add(qx,759.2,qW+.22,3,0,qg+.17);
     }
   }
   const pierDeckY = 1.62;
@@ -2320,6 +2353,7 @@ export function createSongWaterCity({
   }
 
   // ============================================================================
+  yield [0.74, '正在安排画舫与城中行人'];
   // 5. 百舸争流！江南画舫、大楼船与乌篷船密集穿梭十八座水关与五纵五横水巷（42+ 艘！）
   // ============================================================================
   function registerSafeBoat(boatGroup, x, z, yaw = 0) {
@@ -2572,11 +2606,11 @@ export function createSongWaterCity({
 
   // 跨拱桥漫步的江南商旅、书生与挑担市民（严格沿有桥大街行走，绝不涉水穿屋）
   const civilianRoutes = [
-    [[4144, 980], [4192, 980], [4296, 980], [4360, 980], [4424, 980], [4528, 980], [4576, 980]],
-    [[4144, 1040], [4192, 1040], [4296, 1040], [4360, 1040], [4424, 1040], [4528, 1040], [4576, 1040]],
+    [[4310, 926], [4394, 926], [4562, 926]],
+    [[4206, 1077.2], [4296, 1077.2], [4347.5, 1077.2]],
     [[4394, 828], [4394, 884], [4394, 954], [4394, 1010], [4394, 1066], [4394, 1136], [4394, 1192]],
     [[4144, 848], [4192, 848], [4296, 848], [4360, 848], [4412, 848]],
-    [[4216, 782], [4296, 782], [4360, 782], [4424, 782], [4504, 782]],
+    [[4216, 1195], [4296, 1195], [4347.5, 1195]],
   ];
   civilianRoutes.forEach((rawPts, rIdx) => {
     const pts = groundAt.collisionGuard
@@ -2617,12 +2651,18 @@ export function createSongWaterCity({
     }
   });
 
+  yield [0.84, '正在整理锦溪的河岸与街坊'];
   consolidate(staticGroup);
+  const approaches=jinxiQuays(cityRoot,groundAt,colliders,box,jnMats);
 
   let cityTime = 0;
-  function update(dt) {
+  function update(dt,viewer=null,night=0) {
+    watch.night.value=night;
+    approaches.update(viewer);
     const step = Math.max(0, dt);
     cityTime += step;
+    const dist=viewer?Math.min(...jinxiLinks.map(b=>Math.hypot(viewer.x-b.wallX,viewer.z-b.tz))):0;
+    watch.glow(cityTime,night,dist,viewer);
     patrolController.update(step);
 
     // 更新穿城乌篷船与丝竹画舫航行（水巷交汇十字口主动停船礼让先入船只，彻底杜绝十字撞船！）
@@ -2692,12 +2732,14 @@ export function createSongWaterCity({
   return {
     root: cityRoot,
     staticGroup,
+    wallSegRecords, skyline,
     spec: WATER_CITY_SPEC,
     totalBuildings,
     multiStoryCount,
     bridgeCount: bridges.length,
     bridges,
     cityWalkHeightAt,
+    bankHeightAt: (x,z,r)=>quayStrips.height(x,z,r,true),
     bridgeDeckYAt: cityWalkHeightAt,
     walkSurfaceYAt: cityWalkHeightAt,
     boatCount: totalWaterCityBoats,
@@ -2711,7 +2753,9 @@ export function createSongWaterCity({
     },
     patrols: patrolController,
     placedSites,
+    streetLights:watch.lamps,
     dynamicExclusions: [
+      approaches.root,watch.mesh,watch.lanterns,
       patrolController.group,
       ...walkers.map(w => w.group),
       ...canalTraffic.map(v => v.boat),

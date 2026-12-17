@@ -1,6 +1,16 @@
 import * as THREE from 'three/webgpu';
-import { pass, float, Fn, vec3, vec4, select, min } from 'three/tsl';
+import { threeBuild } from '../engine-build.js';
+import { pass, float, Fn, vec3, vec4, select, min, dot, uniform, smoothstep, pmremTexture, renderGroup } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+import { ao } from 'three/addons/tsl/display/GTAONode.js';
+import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
+import { classifyGPUAdapter } from '../gpu-adapter.js';
+import { displayOptions, highDensityAA, renderRatio } from '../display-mode.js';
+import { StableLighting } from './stable-lights.js';
+import { edgeFilter } from './edge-filter.js';
+import { reserveView } from './view-warmup.js';
+import { landingView, sendLandingBuffers, withVisibleLeaves } from '../portal/landing-view.js';
+import { cloudBanks } from './cloud-banks.js';
 
 // ============================================================================
 // Three.js r188dev Native WebGPU Renderer, RenderPipeline (HDR Bloom) & PMREM IBL
@@ -11,47 +21,11 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
  * Automatically utilizes hardware WebGPU (WGSL) when supported, and falls back
  * transparently to Three.js's built-in TSL WebGL2 backend if WebGPU adapter is unavailable.
  */
-function classifyGPUAdapter(info = {}, fallbackName = '') {
-  const vendor = String(info.vendor || '').trim();
-  const architecture = String(info.architecture || '').trim();
-  const device = String(info.device || '').trim();
-  const description = String(info.description || fallbackName || '').trim();
-  const combined = `${vendor} ${architecture} ${device} ${description}`.toLowerCase();
-
-  const isSoftware = Boolean(info.isFallbackAdapter) || /swiftshader|llvmpipe|microsoft basic|warp|software/.test(combined);
-  const isNvidia = /nvidia|geforce|rtx|gtx|quadro|ampere|ada|turing|blackwell/.test(combined);
-  const isAmd = /\bamd\b|radeon|rdna/.test(combined);
-  const isIntel = /\bintel\b|iris|uhd|gen-12|xe-lp/.test(combined);
-  const isApple = /\bapple\b/.test(combined);
-
-  const isDiscrete = !isSoftware && (isNvidia || (isAmd && !/integrated|vega\s*[0-9]\b|610m|680m|780m/.test(combined)));
-  const isIntegrated = !isSoftware && !isDiscrete && (isIntel || isAmd);
-  const tier = isSoftware ? 'software' : (isDiscrete ? 'discrete' : (isApple ? 'apple' : (isIntegrated ? 'integrated' : 'unknown')));
-
-  let shortLabel = '';
-  if (isSoftware) shortLabel = '软件渲染';
-  else if (isNvidia) shortLabel = description && /rtx|gtx|geforce/i.test(description) ? description.replace(/^NVIDIA\s+/i, '').slice(0, 22) : 'NVIDIA 独显';
-  else if (isDiscrete && isAmd) shortLabel = 'AMD 独显';
-  else if (isIntel) shortLabel = 'Intel 核显';
-  else if (isApple) shortLabel = 'Apple GPU';
-  else if (vendor) shortLabel = vendor.toUpperCase();
-
-  return {
-    vendor,
-    architecture,
-    device,
-    description,
-    tier,
-    isDiscrete,
-    isIntegrated,
-    isSoftware,
-    shortLabel,
-  };
-}
 
 export async function createSongWebGPURenderer({
   canvas = undefined,
   antialias = true,
+  denseComposite = false,
   powerPreference = 'high-performance',
   maxPixelRatio = 2,
   toneMapping = THREE.ACESFilmicToneMapping,
@@ -60,17 +34,23 @@ export async function createSongWebGPURenderer({
   shadowMapType = THREE.PCFShadowMap,
   forceWebGL = false,
 } = {}) {
+  const display=displayOptions(globalThis.location?.search);
+  const density=globalThis.devicePixelRatio || 1;
+  const edges=denseComposite && antialias && !forceWebGL && highDensityAA(
+    globalThis.innerWidth,globalThis.innerHeight,renderRatio(density,maxPixelRatio,display.native),display.msaa);
   const params = {
-    antialias,
+    antialias:antialias && !edges,
     powerPreference,
     forceWebGL,
   };
   if (canvas) params.canvas = canvas;
 
   const renderer = new THREE.WebGPURenderer(params);
+  renderer.lighting = new StableLighting();
   await renderer.init();
 
   const isWebGPU = Boolean(renderer.backend?.isWebGPUBackend);
+  if(isWebGPU)batchSmallUniformWrites(renderer.backend);
 
   // 检测实际绑定的硬件 GPU（独显 vs 核显 vs 软件渲染）
   let rawAdapterInfo = renderer.backend?.device?.adapterInfo || null;
@@ -94,7 +74,8 @@ export async function createSongWebGPURenderer({
     ? Math.min(maxPixelRatio, 0.8)
     : (gpu.isIntegrated ? Math.min(maxPixelRatio, 1.0) : maxPixelRatio);
   const dpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1;
-  renderer.setPixelRatio(Math.min(dpr, effectiveMaxDpr));
+  renderer.setPixelRatio(renderRatio(dpr,effectiveMaxDpr,display.native && gpu.isDiscrete));
+  renderer.useEdgeFilter=edges && isWebGPU;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = toneMapping;
   renderer.toneMappingExposure = toneMappingExposure;
@@ -108,7 +89,7 @@ export async function createSongWebGPURenderer({
 
   if (typeof window !== 'undefined') {
     window.__webgpuInfo = {
-      revision: THREE.REVISION,
+      ...threeBuild(THREE.REVISION),
       isWebGPU,
       backend: isWebGPU ? 'webgpu' : 'webgl2-fallback',
       label: backendLabel,
@@ -120,11 +101,56 @@ export async function createSongWebGPURenderer({
 }
 
 // ============================================================================
-// WebGPU 零卡顿异步着色器管线预编译注册器（彻底根除疾飞途中同步 DXIL 编译 200~2900ms 冻结！）
+// WebGPU 异步预编译。按着色器布局去重，减少转镜时的同步编译。
 // ============================================================================
+// r188 issues a queue.writeBuffer for each disjoint dirty range. An
+// ordinary camera turn can cause hundreds of 4-16 byte writes. The CPU
+// owns the entire uniform block, including alignment gaps. An empty
+// range list sends that block in one operation. Never apply to storage
+// buffers, large arrays or the WebGL fallback.
+export function batchSmallUniformWrites(backend){
+  const update=backend.updateBinding;
+  if(!backend.isWebGPUBackend||typeof update!=='function')return;
+  backend.updateBinding=function(binding){
+    if(binding.isUniformsGroup&&binding.updateRanges.length>1&&binding.buffer.byteLength<=512){
+      binding.clearUpdateRanges();
+    }
+    return update.call(this,binding);
+  };
+}
+
+// Compiling against the canvas would reserve a second full-size HDR
+// colour/depth pair in addition to the scene pass (95 MiB at 4K).
+// r188 captures the target synchronously before it starts yielding.
+const sceneOutputs = new WeakMap();
+function compileView(renderer,object,camera,scene,progress) {
+  const output=sceneOutputs.get(renderer);
+  if(!output || renderer.getRenderTarget?.())return renderer.compileAsync(object,camera,scene,progress);
+  const target=output();
+  if(!target)return renderer.compileAsync(object,camera,scene,progress);
+  const face=renderer.getActiveCubeFace(),level=renderer.getActiveMipmapLevel();
+  // r188 keys RenderObjects by the nesting depth of their RenderContext.
+  // The HDR PassNode runs inside the output quad (depth 1). Only emulate
+  // that outer call while compileAsync captures the context synchronously.
+  // Other targets, direct draws and already nested calls keep their depth.
+  const outer=renderer._callDepth===-1;
+  try {
+    renderer.setRenderTarget(target);
+    if(outer)renderer._callDepth=0;
+    return renderer.compileAsync(object,camera,scene,progress);
+  } finally {
+    if(outer)renderer._callDepth=-1;
+    renderer.setRenderTarget(null,face,level);
+  }
+}
+
 let _activeCompileCtx = null;
 const _precompiledMatKeys = new Set();
 let _precompileQueue = Promise.resolve();
+
+export function supportsModelBlocks(renderer=_activeCompileCtx?.renderer) {
+  return renderer?.backend?.isWebGPUBackend && renderer.hasFeature?.('texture-compression-bc');
+}
 
 export function registerActiveWebGPUContext(renderer, scene, camera) {
   if (!renderer || !scene || !camera) return;
@@ -144,31 +170,60 @@ function getMatCompileTag(mat) {
   return `uuid:${mat.uuid}`;
 }
 
+function instanceLayout(object) {
+  const matrix=object?.instanceMatrix;
+  if (!matrix) return '-';
+  // Three r188 Instance.js normally binds reference attributes. Only the
+  // fallback for geometry that exceeds eight vertex buffers bakes a size.
+  const inputs = Object.keys(object.geometry.attributes).length + 1 + Number(!!object.instanceColor);
+  if (_activeCompileCtx?.renderer.isRenderer && inputs <= 8) {
+    return matrix.isStorageInstancedBufferAttribute ? 'rs' : 'ra';
+  }
+  const capacity = Math.max(1, matrix.count);
+  if (matrix.isStorageInstancedBufferAttribute) return 's' + capacity;
+  // Instance.js emits a fixed-size array<mat4x4f, N> in the UBO path.
+  // The draw count changes with visibility, the declared capacity does not.
+  const limit = _activeCompileCtx?.renderer.backend?.device?.limits?.maxUniformBufferBindingSize ?? 65536;
+  return capacity * 64 <= limit ? 'u' + capacity : 'a';
+}
+
 function getObjCompileTag(obj, mat) {
   const mTag = getMatCompileTag(mat);
   if (!mTag) return null;
   const geo = obj?.geometry;
-  const attrNames = geo?.attributes ? Object.keys(geo.attributes).sort().join(',') : '';
+  // GLB colour channels, skin indices and instance streams can differ
+  // from the boot samples even when the attribute names are identical.
+  const attrNames = geo?.attributes ? Object.keys(geo.attributes).sort().map(key=>{
+    const a=geo.attributes[key];
+    return [key,a.itemSize,a.array?.constructor.name,+!!a.normalized,
+      a.data?.stride||0,a.offset||0,a.meshPerAttribute||0].join(':');
+  }).join(',') : '';
   const idxBits = geo?.index ? (geo.index.array instanceof Uint32Array ? 32 : 16) : 0;
   const morphCnt = geo?.morphAttributes?.position?.length || 0;
+  const morphNormals = geo?.morphAttributes?.normal?.length || 0;
   const hasMorphTex = Boolean(obj?.morphTexture);
+  // Instanced morph nodes bind the mesh's own weights and vertex atlas.
+  // A representative compiles the GPU pipeline but cannot warm the next
+  // mesh's object-specific node state, even with identical material keys.
+  // Walkers share the build but still need to stage their own atlas and
+  // instance buffer before a whole village switches over in a single draw.
+  const owner = (hasMorphTex || obj?.walkCycle) && obj.isInstancedMesh ? '|O:'+obj.id : '';
   // Three.js WebGPU MorphNode 将几何顶点数编入 WGSL 顶点着色器常量，需按顶点数区分不同 Morph 原型！
   const morphVerts = hasMorphTex ? (geo?.attributes?.position?.count || 0) : 0;
   const hasInstCol = Boolean(obj?.instanceColor);
-  const instKind = obj?.isInstancedMesh
-    ? (obj.instanceMatrix?.isStorageInstancedBufferAttribute ? 's' : 'a')
-    : '-';
+  const instKind = instanceLayout(obj);
   const bones = obj?.skeleton?.bones?.length || 0;
   const recvSh = obj?.receiveShadow ? 1 : 0;
   const texSamp = mat.map ? `${mat.map.minFilter}:${mat.map.magFilter}:${mat.map.wrapS}:${mat.map.wrapT}` : '0';
   const mapSig = `${mat.map ? 1 : 0}${mat.normalMap ? 1 : 0}${mat.roughnessMap ? 1 : 0}${mat.metalnessMap ? 1 : 0}${mat.bumpMap ? 1 : 0}${mat.alphaMap ? 1 : 0}${mat.vertexColors ? 1 : 0}${mat.transparent ? 1 : 0}${mat.side ?? 0}`;
-  return `${mTag}|${mapSig}|T:${texSamp}|A:${attrNames}|X:${idxBits}|M:${morphCnt}:${morphVerts}|I:${instKind}|IC:${hasInstCol ? 1 : 0}|S:${obj?.isSkinnedMesh ? 1 : 0}:${bones}|R:${recvSh}|L:${obj?.isLine ? 1 : 0}|P:${obj?.isPoints ? 1 : 0}`;
+  const stream = obj?.instanceMatrix?.usage??0;
+  return `${mTag}|U:${stream}:${obj?.instanceColor?.usage??0}|${mapSig}|T:${texSamp}|A:${attrNames}|X:${idxBits}|M:${morphCnt}:${morphVerts}:${morphNormals}|I:${instKind}|IC:${hasInstCol ? 1 : 0}|S:${obj?.isSkinnedMesh ? 1 : 0}:${bones}|R:${recvSh}|L:${obj?.isLine ? 1 : 0}|P:${obj?.isPoints ? 1 : 0}${owner}`;
 }
 
 /**
  * 启动期统一异步预编译全场景 + 全特效 + 阴影通道管线（修复旧版 drawRange=0、视锥外漏编与远距 castShadow=false 漏编译问题！）
  */
-export async function precompileSceneMaterialsAsync(renderer, scene, camera, roots = [], { warmupShadows = false } = {}) {
+export async function precompileSceneMaterialsAsync(renderer, scene, camera, roots = [], { warmupShadows = false, visibleRoot = null, sampleStatic = false, onProgress = null } = {}) {
   if (!renderer || typeof renderer.compileAsync !== 'function' || !scene || !camera) return;
   const seenMats = new Set();
   const seenShadowKeys = new Set();
@@ -178,6 +233,7 @@ export async function precompileSceneMaterialsAsync(renderer, scene, camera, roo
   const touchedGroups = new Map();
   const touchedShadow = new Map();
   const touchedCull = new Map();
+  const staticLayouts = sampleStatic && !warmupShadows ? new Set() : null;
 
   const ensureVisibleChain = node => {
     let cur = node;
@@ -190,11 +246,14 @@ export async function precompileSceneMaterialsAsync(renderer, scene, camera, roo
     }
   };
 
-  const scanList = roots.length > 0 ? roots : [scene];
+  const scanList = visibleRoot ? [...roots, visibleRoot] : roots.length > 0 ? roots : [scene];
   for (let ri = 0; ri < scanList.length; ri++) {
     const rootNode = scanList[ri];
     if (!rootNode?.traverse) continue;
-    rootNode.traverse(obj => {
+    // Include off-axis scenery close to the spawn point, keeping the world's
+    // existing distance cull. Explicit hero/VFX roots still include hidden states.
+    const visit = rootNode === visibleRoot ? 'traverseVisible' : 'traverse';
+    rootNode[visit](obj => {
       if (!(obj.isMesh || obj.isInstancedMesh || obj.isSprite || obj.isPoints || obj.isLine)) return;
       if (obj.isWater) return;
       const ms = Array.isArray(obj.material) ? obj.material : [obj.material];
@@ -205,14 +264,30 @@ export async function precompileSceneMaterialsAsync(renderer, scene, camera, roo
         const m = ms[i];
         if (!m) continue;
         const tag = getObjCompileTag(obj, m);
+        // r188 uploads the entire geometry for every mesh it projects
+        // during compileAsync, even with a six-index draw range. In the
+        // capital, sample one leaf per exact material and vertex layout.
+        // Leave multi-material, animated, instanced and explicit warmups
+        // alone. The first real draw uses the actual street visibility.
+        if (staticLayouts && tag && rootNode===visibleRoot && obj.isMesh &&
+            !obj.isInstancedMesh && !obj.isSkinnedMesh && !obj.morphTargetInfluences &&
+            !obj.children.length && !Array.isArray(obj.material) && m.visible &&
+            obj.layers.test(camera.layers) && !touchedVis.has(obj) && !touchedCull.has(obj)) {
+          const layout=m.uuid+'|'+tag;
+          if (staticLayouts.has(layout)) {
+            touchedVis.set(obj,true);
+            obj.visible=false;
+            return;
+          }
+          staticLayouts.add(layout);
+          hasNew=true;
+        }
         if (tag && !seenMats.has(tag)) {
           seenMats.add(tag);
-          _precompiledMatKeys.add(tag);
           hasNew = true;
         }
         if (tag && mayCastShadow && !m.transparent && !seenShadowKeys.has(tag)) {
           seenShadowKeys.add(tag);
-          _precompiledMatKeys.add(`${tag}|SH:1`);
           if (!obj.castShadow) needsShadowCompile = true;
         }
       }
@@ -263,7 +338,11 @@ export async function precompileSceneMaterialsAsync(renderer, scene, camera, roo
   }
 
   try {
-    await renderer.compileAsync(scene, camera);
+    await compileView(renderer,scene,camera,null,onProgress);
+    if (_activeCompileCtx?.renderer === renderer) {
+      for (const tag of seenMats) _precompiledMatKeys.add(tag);
+      for (const tag of seenShadowKeys) _precompiledMatKeys.add(`${tag}|SH:1`);
+    }
     // WebGPU compileAsync 仅编译主相机管线，不执行阴影通道；若启用 warmupShadows，则在还原远距阴影状态前执行一次轻量阴影预热渲染，
     // 让远距竹林/桃林/静态地形块的 ShadowMaterial 管线及静态区块 GPU 缓冲在 96% 载入期一次预热完毕，彻底杜绝进城突发上传与编译卡顿！
     if (warmupShadows && touchedShadow.size > 0) {
@@ -280,7 +359,7 @@ export async function precompileSceneMaterialsAsync(renderer, scene, camera, roo
       }
     }
   } catch (err) {
-    console.warn('[WebGPU precompileSceneMaterialsAsync] 降级为按需编译:', err?.message || err);
+    console.warn('[WebGPU precompileSceneMaterialsAsync] 降级为按需编译', err?.stack || err);
   } finally {
     for (const [obj, prevSh] of touchedShadow.entries()) obj.castShadow = prevSh;
     for (const [geo, prevCounts] of touchedGroups.entries()) {
@@ -293,8 +372,85 @@ export async function precompileSceneMaterialsAsync(renderer, scene, camera, roo
   }
 }
 
+// Serialise camera cuts with the streamed characters below. Their warmup
+// temporarily changes culling, attachment and draw ranges.
+export function reserveScrollMaterials(world,camera,radius=480) {
+  // The opening panorama looks from 460 m behind the actual start point.
+  return reserveView(world.root,camera,getObjCompileTag,radius,world.player?.position);
+}
+
+// Only the prediction uses this coarser key. A street can have dozens
+// of separate material UUIDs for paint colours and shop signs using the
+// same vertex and texture layout. Never store this key in Three's cache
+// or suppress compilation for the real view (including custom nodes).
+function landingFamily(tag,mat) {
+  if (!tag.startsWith('uuid:')) return tag;
+  const key=mat.type+'|'+mat.name+'|'+(mat.alphaTest>0)+'|'+mat.blending;
+  return key+tag.slice(tag.indexOf('|U:'));
+}
+
+// Start after the destination is chosen. Capturing a short list of leaves
+// needs neither a second 4K render target nor a temporary camera change.
+export async function prepareLanding(renderer,scene,camera,root,target,active,paint) {
+  const resident=renderer.info?.memoryMap;
+  if (!renderer.backend?.isWebGPUBackend || !renderer.compileAsync || !resident) return;
+  await paint();
+  if (!active()) return;
+  const meshes=landingView(root,target,camera.aspect,resident);
+  if (!meshes.length) return;
+  const samples=new Map();
+  for (const mesh of meshes) {
+    if (mesh.children.length) continue;
+    const tag=getObjCompileTag(mesh,mesh.material);
+    if (_precompiledMatKeys.has(tag)) continue;
+    const family=landingFamily(tag,mesh.material);
+    const old=samples.get(family);
+    if (!old || old.geometry.attributes.position.count>mesh.geometry.attributes.position.count) {
+      samples.set(family,mesh);
+    }
+  }
+  // r188 snapshots each list before yielding. The landing shot must
+  // not queue behind the separate stream of offscreen actor imports.
+  const materials=withVisibleLeaves(samples.values(),group=>compileView(renderer,group,camera,scene));
+  await Promise.all([materials,sendLandingBuffers(renderer,meshes,active,paint)]);
+}
+
+// Only the real landing camera knows about compacted willow rows,
+// moving carts, shared house meshes and scenery beyond the map edge.
+// Catch their missing pipelines before the first visible view.
+export async function prepareLandingCamera(renderer,scene,camera,world) {
+  if (!renderer.backend?.isWebGPUBackend || !renderer.compileAsync) return;
+  // ReflectorNode.updateBefore would otherwise render the entire river
+  // synchronously, including the shaders we are about to warm.
+  world.setWaterMirrorEnabled(false);
+  try {
+    await compileView(renderer,scene,camera);
+  } finally {
+    world.setWaterMirrorEnabled(true);
+  }
+}
+
+export function prepareVisitMaterials(renderer, scene, camera, world, onProgress) {
+  const run=async()=>{
+    if (!renderer.backend?.isWebGPUBackend || !renderer.compileAsync) return;
+    const restore=reserveScrollMaterials(world,camera,395);
+    world.setWaterMirrorEnabled(false);
+    try {
+      await compileView(renderer,scene,camera,null,onProgress);
+      await world.paddyMirror?.prepare?.(renderer,camera);
+    } catch(err) {
+      console.warn('[WebGPU] 到达后按需准备近景',err);
+    } finally {
+      restore();
+      world.setWaterMirrorEnabled(true);
+    }
+  };
+  _precompileQueue=_precompileQueue.then(run,run);
+  return _precompileQueue;
+}
+
 /**
- * 异步后台预编译后挂载的懒加载 GLB 建筑/人物/马车对象（通过 WebGPU 原生 createRenderPipelineAsync 在后台线程编译，
+ * 异步后台预编译后挂载的懒加载 GLB 人物/马车对象（通过 WebGPU 原生 createRenderPipelineAsync 在后台线程编译，
  * 在对象真正切入画卷前离屏完成编译，彻底杜绝疾飞途中偶发 300~2400ms 同步编译冻屏！）
  */
 export function precompileObjectAsync(obj) {
@@ -329,6 +485,7 @@ export function precompileObjectAsync(obj) {
     if (!stillNew) return;
 
     const touchedVis = new Map();
+    const compiled = new Set();
     const touchedCount = [];
     const touchedDrawRange = new Map();
     const touchedGroups = new Map();
@@ -355,8 +512,8 @@ export function precompileObjectAsync(obj) {
       for (let i = 0; i < ms.length; i++) {
         const tag = getObjCompileTag(o, ms[i]);
         if (tag) {
-          _precompiledMatKeys.add(tag);
-          if (o.castShadow) _precompiledMatKeys.add(`${tag}|SH:1`);
+          compiled.add(tag);
+          if (o.castShadow) compiled.add(`${tag}|SH:1`);
         }
       }
       if (o.geometry) {
@@ -397,9 +554,12 @@ export function precompileObjectAsync(obj) {
     });
     ensureLocalVisibleChain(obj);
     try {
-      await renderer.compileAsync(obj, camera, scene);
+      await compileView(renderer,obj,camera,scene);
+      if (_activeCompileCtx?.renderer === renderer) {
+        for (const tag of compiled) _precompiledMatKeys.add(tag);
+      }
     } catch {
-      /* ignore */
+      // A failed variant stays eligible for a later warmup.
     } finally {
       for (let i = 0; i < touchedCount.length; i++) touchedCount[i][0].count = touchedCount[i][1];
       for (const [geo, prevCounts] of touchedGroups.entries()) {
@@ -417,106 +577,188 @@ export function precompileObjectAsync(obj) {
   return _precompileQueue;
 }
 
-/**
- * Builds a Three.js r188dev `THREE.RenderPipeline` with HDR Scene Pass +
- * Selective High-Threshold Bloom (makes lanterns, sunlit water glints,
- * golden Taiji formations, flight gates, and sword-qi trails glow silkily
- * without ever washing out the Song mineral landscape!).
- */
+// Use the same colour and depth attachments for the entire frame. The two
+// post effects never submit geometry again or add a normal pre-pass.
 export function createSongRenderPipeline(
-  renderer,
-  scene,
-  camera,
-  {
-    bloomStrength = 0.24,
-    bloomRadius = 0.42,
-    bloomThreshold = 0.88,
-    enabled = true,
-  } = {},
-) {
-  let renderPipeline = null;
-  let bloomNode = null;
-  let scenePass = null;
-  let active = Boolean(enabled);
-
-  if (active && renderer?.isWebGPURenderer) {
-    try {
-      renderPipeline = new THREE.RenderPipeline(renderer);
-      scenePass = pass(scene, camera);
-      const scenePassColor = scenePass.getTextureNode('output');
-      // 严防 NaN / Infinity / 极亮火萤高光污染 5 级 Bloom 高斯金字塔引发全屏刺眼白光爆闪！
-      const safeSceneColor = Fn(() => {
-        const c = scenePassColor;
-        const rOk = c.r.greaterThanEqual(0.0).and(c.r.lessThan(32.0));
-        const gOk = c.g.greaterThanEqual(0.0).and(c.g.lessThan(32.0));
-        const bOk = c.b.greaterThanEqual(0.0).and(c.b.lessThan(32.0));
-        return vec4(
-          select(rOk, c.r, float(0.0)),
-          select(gOk, c.g, float(0.0)),
-          select(bOk, c.b, float(0.0)),
-          c.a,
-        );
+  renderer,scene,camera,{
+    bloomStrength=.16,bloomRadius=.38,bloomThreshold=1.19,
+    enabled=true,available=renderer?.backend?.isWebGPUBackend===true,
+  }={},
+){
+  let active=Boolean(enabled);
+  let renderPipeline=null,bloomNode=null,scenePass=null,contact=null,filter=null;
+  const strength=uniform(.738),withVeil=uniform(0);
+  const pixels=new THREE.Vector2();
+  // Depth and scene colour always stay at the selected resolution. Limit
+  // only the soft, spatially filtered passes to their 1440p working set.
+  // Keep ratios fixed between resizes: no reallocations on a slow frame.
+  function sizeEffects(){
+    renderer.getDrawingBufferSize?.(pixels);
+    const scale=Math.min(1,Math.sqrt(3_686_400/Math.max(1,pixels.x*pixels.y)));
+    contact.resolutionScale=.5*scale;
+    bloomNode.setResolutionScale(scale/3);
+  }
+  sceneOutputs.set(renderer,()=>{
+    if(!active||!available)return;
+    prepare();
+    return scenePass?.renderTarget;
+  });
+  function prepare(){
+    if(renderPipeline||!available)return;
+    try{
+      renderPipeline=new THREE.RenderPipeline(renderer);
+      // Match the linear HDR target used by compileAsync. Three includes the
+      // colour space in WebGPU pipeline keys even for linear colour buffers.
+      scenePass=pass(scene,camera,{colorSpace:THREE.ColorManagement.workingColorSpace});
+      scenePass.renderTarget.samples=renderer.samples??0;
+      const colour=scenePass.getTextureNode('output');
+      const depth=scenePass.getTextureNode('depth');
+      const viewDepth=scenePass.getViewZNode().negate();
+      // Protect the bloom pyramid from non-finite highlights without
+      // turning bright windows or the solar disc into black pixels.
+      const safe=Fn(()=>{
+        const finite=c=>select(c.greaterThanEqual(0).and(c.lessThan(65504)),min(c,12),float(0));
+        return vec4(finite(colour.r),finite(colour.g),finite(colour.b),colour.a);
       })();
-      const bloomInput = vec4(min(safeSceneColor.rgb, vec3(2.0)), safeSceneColor.a);
-      bloomNode = bloom(bloomInput, bloomStrength, bloomRadius, bloomThreshold);
-      renderPipeline.outputNode = safeSceneColor.add(bloomNode);
-    } catch (err) {
-      console.warn('[WebGPU RenderPipeline] Falling back to direct renderer.render:', err);
-      renderPipeline = null;
-      bloomNode = null;
-      active = false;
+      contact=ao(depth,null,camera);
+      // GTAO gathers the nearest depth at each tap. Retain all twelve
+      // horizon samples and both bilateral passes at high density.
+      contact.samples.value=12;
+      contact.radius.value=.774;
+      contact.thickness.value=.428;
+      contact.distanceFallOff.value=1.47;
+      contact.scale.value=1.36;
+      filter=denoise(contact.getTextureNode(),{depth,camera,quality:'fast'});
+      filter.iterations=2;
+      const term=filter.getTextureNode().r;
+      const occlusion=select(term.greaterThanEqual(0).and(term.lessThanEqual(1)),term,float(1));
+      const farMask=smoothstep(14,76,viewDepth).oneMinus();
+      // Reduce darkening on sunlit surfaces and preserve emissive details.
+      const luminance=dot(safe.rgb,vec3(.213,.715,.072));
+      const direct=smoothstep(.16,1.25,luminance);
+      const indirect=direct.mul(.88).oneMinus();
+      // The half-float pass carries visible apparition coverage above
+      // alpha 1. GTAO sees the tree or railing BEHIND it. Let that
+      // shadow affect only the transmitted portion of the background.
+      const veil=smoothstep(1.0,1.792,safe.a).mul(withVeil);
+      const loss=occlusion.oneMinus().mul(strength).mul(farMask).mul(indirect).mul(veil.oneMinus());
+      const surface=renderer.useEdgeFilter ? edgeFilter(colour,safe) : safe;
+      const shaded=surface.rgb.mul(loss.oneMinus());
+      const bloomInput=vec4(min(safe.rgb,vec3(3.5)),safe.a);
+      bloomNode=bloom(bloomInput,bloomStrength,bloomRadius,bloomThreshold);
+      sizeEffects();
+      const air=cloudBanks(camera,depth,shaded.add(bloomNode.rgb));
+      renderPipeline.outputNode=vec4(air,safe.a.min(1));
+    }catch(err){
+      console.warn('[WebGPU RenderPipeline] using direct rendering:',err);
+      dispose();
+      available=false;
     }
   }
-
+  function dispose(){
+    renderPipeline?.dispose();
+    bloomNode?.dispose();
+    filter?.dispose();
+    contact?.dispose();
+    scenePass?.dispose();
+    renderPipeline=bloomNode=contact=filter=scenePass=null;
+  }
   return {
-    renderPipeline,
-    bloomNode,
-    scenePass,
-    isActive: () => active && renderPipeline !== null,
-    setBloom({ strength, radius, threshold } = {}) {
-      if (!bloomNode) return;
-      if (strength !== undefined) bloomNode.strength.value = strength;
-      if (radius !== undefined) bloomNode.radius.value = radius;
-      if (threshold !== undefined) bloomNode.threshold.value = threshold;
+    get renderPipeline(){return renderPipeline;},
+    get bloomNode(){return bloomNode;},
+    get scenePass(){return scenePass;},
+    get contact(){return contact;},
+    get filter(){return filter;},
+    strength,
+    isActive:()=>active&&renderPipeline!==null,
+    setBloom({strength,radius,threshold}={}){
+      bloomStrength=strength??bloomStrength;
+      bloomRadius=radius??bloomRadius;
+      bloomThreshold=threshold??bloomThreshold;
+      if(!bloomNode)return;
+      bloomNode.strength.value=bloomStrength;
+      bloomNode.radius.value=bloomRadius;
+      bloomNode.threshold.value=bloomThreshold;
     },
-    setEnabled(next) {
-      active = Boolean(next);
+    setEnabled(next){active=Boolean(next);},
+    releaseTargets(){
+      // Resize GPU attachments only. The nodes resize from the drawing
+      // buffer on the first return frame; retain cached shader pipelines.
+      scenePass?.setSize(2,2);
+      contact?.setSize(2,2);
+      filter?.setSize(2,2);
+      // Leave one texel in the smallest level of the bloom pyramid.
+      bloomNode?.setSize(64,64);
     },
-    render() {
-      if (active && renderPipeline) {
-        renderPipeline.render();
-      } else {
-        renderer.render(scene, camera);
+    render(veilVisible=false){
+      if(active&&available){
+        withVeil.value=veilVisible===true?1:0;
+        prepare();
+        if(renderPipeline){
+          sizeEffects();
+          renderPipeline.render();
+          return;
+        }
+      }
+      renderer.render(scene,camera);
+    },
+    dispose,
+  };
+}
+
+// The default scene intensity is an object uniform because individual
+// materials may supply their own envMap. Keep that path intact for them.
+// The time of day only scales the shared sky. Updating one render uniform
+// avoids rewriting every stone, beam and tile when the light changes.
+export function skyReflection(scene){
+  const strength=uniform(scene.environmentIntensity).setGroup(renderGroup);
+  function setMap(map){
+    // The material observer checks texture versions, which can both be
+    // zero for different targets. Rebind a *new* map through the scene
+    // node key. The normal time cycle reuses the same texture and shader.
+    if(scene.environment===map&&scene.environmentNode)return;
+    scene.environmentNode=pmremTexture(map).mul(strength);
+    scene.environment=map;
+    scene.environmentIntensity=1;
+  }
+  return {strength,setMap};
+}
+
+// Cities capture the changing sky repeatedly. Keep the six source faces,
+// blur filters and output cube alive between captures. A new target would
+// invalidate the environment bindings for every PBR draw in the city.
+export function createSkyBaker(renderer, skyMaterial) {
+  const scene = new THREE.Scene();
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(500, 24, 16), skyMaterial);
+  dome.frustumCulled = false;
+  scene.add(dome);
+  let pmrem = null;
+  return {
+    bake({ sigma = 0.035, near = 0.1, far = 2000, renderTarget = null } = {}) {
+      if (!renderer || typeof THREE.PMREMGenerator !== 'function') return null;
+      try {
+        pmrem ??= new THREE.PMREMGenerator(renderer);
+        return pmrem.fromScene(scene, sigma, near, far, { renderTarget });
+      } catch (err) {
+        console.warn('[WebGPU PMREM] Skipped IBL bake:', err);
+        return null;
       }
     },
     dispose() {
-      if (renderPipeline?.dispose) renderPipeline.dispose();
+      pmrem?.dispose();
+      pmrem = null;
+      dome.geometry.dispose();
     },
   };
 }
 
-/**
- * Bakes a real physically-filtered WebGPU PMREM IBL environment map directly from
- * a sky mesh (or a lightweight clone of its sky dome material) so bronze roofs,
- * glazed imperial tiles, silk robes, carved stone, and weapons reflect authentic
- * Song-painting sky light!
- */
-export function bakeSkyPMREM(renderer, skyMaterial, { sigma = 0.035, near = 0.1, far = 2000 } = {}) {
-  if (!renderer || typeof THREE.PMREMGenerator !== 'function') return null;
+// The main landscape bakes once, so only retain the filtered cube.
+export function bakeSkyPMREM(renderer, skyMaterial, options) {
+  const baker = createSkyBaker(renderer, skyMaterial);
   try {
-    const envScene = new THREE.Scene();
-    const envDome = new THREE.Mesh(new THREE.SphereGeometry(500, 24, 16), skyMaterial);
-    envDome.frustumCulled = false;
-    envScene.add(envDome);
-
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const rt = pmrem.fromScene(envScene, sigma, near, far);
-    pmrem.dispose();
-    envDome.geometry.dispose();
-    return rt;
-  } catch (err) {
-    console.warn('[WebGPU PMREM] Skipped IBL bake:', err);
-    return null;
+    return baker.bake(options);
+  } finally {
+    baker.dispose();
   }
 }
 

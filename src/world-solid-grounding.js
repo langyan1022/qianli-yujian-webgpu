@@ -1,4 +1,6 @@
 import * as THREE from 'three/webgpu';
+import { actorContact } from './world/actor-contact.js';
+import { collectTraffic } from './world/traffic-contacts.js';
 
 // ============================================================================
 // 全域真 3D 实体网格着地与穿模防线引擎 (src/world-solid-grounding.js)
@@ -52,20 +54,40 @@ function distSqPointToSeg2D(px, pz, ax, az, bx, bz) {
   return dx * dx + dz * dz;
 }
 
-function cylinderIntersectsSteepTri(px, pz, r, yLo, yHi, tri) {
-  if (tri.maxY < yLo || tri.minY > yHi) return false;
-  if (px + r < tri.minX || px - r > tri.maxX || pz + r < tri.minZ || pz - r > tri.maxZ) return false;
-  const nx = tri.nx, nz = tri.nz;
-  const nLen2 = nx * nx + nz * nz;
-  if (nLen2 < 0.05) return false;
-  const invN = 1 / Math.sqrt(nLen2);
-  const planeDist = Math.abs((px - tri.ax) * (nx * invN) + (pz - tri.az) * (nz * invN));
-  if (planeDist > r) return false;
-  const r2 = r * r;
-  if (distSqPointToSeg2D(px, pz, tri.ax, tri.az, tri.bx, tri.bz) <= r2) return true;
-  if (distSqPointToSeg2D(px, pz, tri.bx, tri.bz, tri.cx, tri.cz) <= r2) return true;
-  if (distSqPointToSeg2D(px, pz, tri.cx, tri.cz, tri.ax, tri.az) <= r2) return true;
-  return pointInTri2D(px, pz, tri.ax, tri.az, tri.bx, tri.bz, tri.cx, tri.cz) !== null;
+// A side face of an inclined pier or a timber can reach head height
+// several metres uphill while remaining below the local road. Clip it
+// to the body band before projecting. A clipped triangle has ≤5 corners.
+const bandX=new Float64Array(6),bandZ=new Float64Array(6);
+function addBandEdge(n,lo,hi,x0,y0,z0,x1,y1,z1){
+  if(y0>=lo&&y0<=hi){bandX[n]=x0;bandZ[n++]=z0;}
+  const dy=y1-y0;
+  if(!dy)return n;
+  for(let i=0;i<2;i++){
+    const t=((i===(dy>0?0:1)?lo:hi)-y0)/dy;
+    if(t>0&&t<1){
+      bandX[n]=x0+(x1-x0)*t;
+      bandZ[n++]=z0+(z1-z0)*t;
+    }
+  }
+  return n;
+}
+
+function cylinderIntersectsSteepTri(px,pz,r,yLo,yHi,tri){
+  if(tri.maxY<yLo||tri.minY>yHi)return false;
+  if(px+r<tri.minX||px-r>tri.maxX||pz+r<tri.minZ||pz-r>tri.maxZ)return false;
+  const {ax,ay,az,bx,by,bz,cx,cy,cz}=tri;
+  let n=addBandEdge(0,yLo,yHi,ax,ay,az,bx,by,bz);
+  n=addBandEdge(n,yLo,yHi,bx,by,bz,cx,cy,cz);
+  n=addBandEdge(n,yLo,yHi,cx,cy,cz,ax,ay,az);
+  let left=false,right=false;
+  for(let i=0,j=n-1;i<n;j=i++){
+    const x=bandX[j],z=bandZ[j],u=bandX[i],v=bandZ[i];
+    if(distSqPointToSeg2D(px,pz,x,z,u,v)<=r*r)return true;
+    const side=(u-x)*(pz-z)-(v-z)*(px-x);
+    if(side>1e-10)left=true;
+    if(side< -1e-10)right=true;
+  }
+  return n>=3&&left!==right;
 }
 
 function packCell(gx, gz) {
@@ -175,10 +197,18 @@ export function createSolidArchitectureGrounder(roots, {
   // 构建碰撞体 2D 网格索引
   for (let i = 0; i < colliders.length; i++) {
     const c = colliders[i];
-    if (!c) continue;
+    // Sloping roadbeds are sampled as floors. Their broad phase
+    // boxes would otherwise reach chest height halfway up a slope.
+    if (!c || c.isBridgeDeck) continue;
     let minX = 0, maxX = 0, minZ = 0, maxZ = 0;
     if (c.type === 'box' && c.min && c.max) {
       minX = c.min[0]; maxX = c.max[0]; minZ = c.min[2]; maxZ = c.max[2];
+    } else if (c.type==='obb'&&Number.isFinite(c.cx)) {
+      // Song buildings use Simulation's compact world axes. Include
+      // quarter-turns, whose world width is their original depth.
+      const rx=Math.abs(c.cos)*c.hx+Math.abs(c.sin)*c.hz;
+      const rz=Math.abs(c.cos)*c.hz+Math.abs(c.sin)*c.hx;
+      minX=c.cx-rx; maxX=c.cx+rx; minZ=c.cz-rz; maxZ=c.cz+rz;
     } else if (c.type === 'obb' && c.center && c.half) {
       const r = Math.hypot(c.half[0], c.half[2]);
       minX = c.center[0] - r; maxX = c.center[0] + r; minZ = c.center[2] - r; maxZ = c.center[2] + r;
@@ -188,10 +218,13 @@ export function createSolidArchitectureGrounder(roots, {
     } else {
       continue;
     }
-    const gx0 = Math.floor(minX / cellSize);
-    const gx1 = Math.floor(maxX / cellSize);
-    const gz0 = Math.floor(minZ / cellSize);
-    const gz1 = Math.floor(maxZ / cellSize);
+    // Body probes look up the centre cell only. Pad to cover probes
+    // straddling a grid line, including wide crowd route checks.
+    const pad=1.5;
+    const gx0 = Math.floor((minX-pad) / cellSize);
+    const gx1 = Math.floor((maxX+pad) / cellSize);
+    const gz0 = Math.floor((minZ-pad) / cellSize);
+    const gz1 = Math.floor((maxZ+pad) / cellSize);
     if ((gx1 - gx0) * (gz1 - gz0) > 1024) continue;
     for (let gx = gx0; gx <= gx1; gx++) {
       for (let gz = gz0; gz <= gz1; gz++) {
@@ -223,19 +256,19 @@ export function createSolidArchitectureGrounder(roots, {
   };
 
   // 查找脚底之上 0.18m~1.55m 内是否有吞没腰胸的实体台面（与审计器同口径）
-  const findSlabSwallowingFeet = (x, y, z) => {
+  const findSlabSwallowingFeet = (x, y, z, low = .18, high = 1.56) => {
     const list = flatGrid.get(packCell(Math.floor(x / cellSize), Math.floor(z / cellSize)));
     if (!list) return null;
     let best = -Infinity;
     let src = '';
     for (let i = 0; i < list.length; i++) {
       const tri = list[i];
-      if (tri.maxY <= y + 0.18 || tri.minY >= y + 1.58) continue;
+      if (tri.maxY <= y + low || tri.minY >= y + high) continue;
       if (x < tri.minX - 0.01 || x > tri.maxX + 0.01 || z < tri.minZ - 0.01 || z > tri.maxZ + 0.01) continue;
       const bary = pointInTri2D(x, z, tri.ax, tri.az, tri.bx, tri.bz, tri.cx, tri.cz);
       if (!bary) continue;
       const ty = bary[0] * tri.ay + bary[1] * tri.by + bary[2] * tri.cy;
-      if (ty > y + 0.18 && ty < y + 1.56 && ty > best) {
+      if (ty > y + low && ty < y + high && ty > best) {
         best = ty;
         src = tri.src;
       }
@@ -260,11 +293,11 @@ export function createSolidArchitectureGrounder(roots, {
     return best;
   };
 
-  const hitsSolidWall = (x, y, z, radius = 0.26) => {
+  const hitsSolidWall = (x, y, z, radius = 0.26, low = .40, high = 1.40) => {
     const gx = Math.floor(x / cellSize);
     const gz = Math.floor(z / cellSize);
-    const yLo = y + 0.40;
-    const yHi = y + 1.40;
+    const yLo = y + low;
+    const yHi = y + high;
     for (let dx = -1; dx <= 1; dx++) {
       for (let dz = -1; dz <= 1; dz++) {
         const list = wallGrid.get(packCell(gx + dx, gz + dz));
@@ -287,6 +320,11 @@ export function createSolidArchitectureGrounder(roots, {
       if (c.type === 'box' && c.min && c.max) {
         if (yHi < c.min[1] || yLo > c.max[1]) continue;
         if (x + radius > c.min[0] && x - radius < c.max[0] && z + radius > c.min[2] && z - radius < c.max[2]) return c;
+      } else if (c.type==='obb'&&Number.isFinite(c.cx)) {
+        if(yHi<c.minY||yLo>c.maxY)continue;
+        const dx=x-c.cx,dz=z-c.cz;
+        const u=dx*c.cos-dz*c.sin,v=dx*c.sin+dz*c.cos;
+        if(Math.abs(u)<c.hx+radius&&Math.abs(v)<c.hz+radius)return c;
       } else if (c.type === 'obb' && c.center && c.half) {
         if (yHi < c.center[1] - c.half[1] || yLo > c.center[1] + c.half[1]) continue;
         const dx = x - c.center[0], dz = z - c.center[2];
@@ -442,79 +480,65 @@ export function createStaticPersonGrid(crowdGroups, cellSize = 3.0) {
 export function resolveBianliangCrowdHeroCollision({
   x, y, z, heroRadius = 0.34,
   staticPersonIndex, pedGrid, pedCell, vehGrid, vehCell, surfaceYAt,
+  animals=null,animalTime=0,
 }) {
-  let cx = x, cz = z, hit = false;
-  const pushFromCircle = (ox, oy, oz, otherR) => {
-    if (Math.abs(oy - y) > 1.55) return;
-    const minD = heroRadius + otherR;
-    const dx = cx - ox, dz = cz - oz;
-    const d2 = dx * dx + dz * dz;
-    if (d2 >= minD * minD) return;
-    hit = true;
-    if (d2 > 1e-6) {
-      const d = Math.sqrt(d2);
-      const push = (minD - d) + 0.008;
-      cx += (dx / d) * push;
-      cz += (dz / d) * push;
-    } else {
-      cx += minD;
-    }
-  };
+  const {add,solve}=actorContact(x,y,z,heroRadius);
   const sGrid = staticPersonIndex.grid, sCell = staticPersonIndex.cellSize;
-  for (let iter = 0; iter < 3; iter++) {
-    const prevHit = hit;
-    hit = false;
-    const sgx = Math.floor(cx / sCell), sgz = Math.floor(cz / sCell);
-    for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
-      const cell = sGrid.get(((sgx + ox + 2048) << 12) | (sgz + oz + 2048));
-      if (!cell) continue;
-      for (let k = 0; k < cell.length; k++) pushFromCircle(cell[k].x, cell[k].y, cell[k].z, 0.32);
-    }
-    const pgx = Math.floor(cx / pedCell), pgz = Math.floor(cz / pedCell);
-    for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
-      const cell = pedGrid.get(((pgx + ox + 2048) << 12) | (pgz + oz + 2048));
-      if (!cell) continue;
-      for (let k = 0; k < cell.length; k++) {
-        const q = cell[k];
-        pushFromCircle(q.curX + (q._wOffX || 0) + (q._cOffX || 0), q.curY, q.curZ + (q._wOffZ || 0) + (q._cOffZ || 0), 0.32);
-      }
-    }
-    const vgx = Math.floor(cx / vehCell), vgz = Math.floor(cz / vehCell);
-    for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
-      const cell = vehGrid.get(((vgx + ox + 512) << 10) | (vgz + oz + 512));
-      if (!cell) continue;
-      for (let k = 0; k < cell.length; k++) {
-        const vc = cell[k];
-        pushFromCircle(vc.curX, surfaceYAt(vc.curX, vc.curZ), vc.curZ, vc.kind === 'carriage' ? 1.18 : 0.62);
-      }
-    }
-    if (!hit) { hit = prevHit; break; }
+  const sgx = Math.floor(x / sCell), sgz = Math.floor(z / sCell);
+  for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
+    const cell = sGrid.get(((sgx + ox + 2048) << 12) | (sgz + oz + 2048));
+    if (!cell) continue;
+    for (let k = 0; k < cell.length; k++) add(cell[k].x, cell[k].y, cell[k].z, 0.32);
   }
-  return { hit, x: cx, z: cz };
+  const pgx = Math.floor(x / pedCell), pgz = Math.floor(z / pedCell);
+  for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
+    const cell = pedGrid.get(((pgx + ox + 2048) << 12) | (pgz + oz + 2048));
+    if (!cell) continue;
+    for (let k = 0; k < cell.length; k++) {
+      const q = cell[k];
+      add(q.curX + (q._wOffX || 0) + (q._cOffX || 0), q.curY, q.curZ + (q._wOffZ || 0) + (q._cOffZ || 0), 0.32);
+    }
+  }
+  const vgx = Math.floor(x / vehCell), vgz = Math.floor(z / vehCell);
+  for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
+    const cell = vehGrid.get(((vgx + ox + 512) << 10) | (vgz + oz + 512));
+    if (!cell) continue;
+    for (let k = 0; k < cell.length; k++) {
+      const vc = cell[k];
+      if ((x-vc.curX)**2+(z-vc.curZ)**2 > 9**2) continue;
+      collectTraffic(vc,surfaceYAt(vc.curX,vc.curZ),add);
+    }
+  }
+  animals?.collect({x,z,add},animalTime);
+  return solve();
 }
 
 export function computePedestrianYieldTarget({
   p, x, y, z, yaw, heroPos, pedGrid, pedCell, grpDt, waterGuard, surfaceYAt, solidGrounder,
+  clearance=.936,lead=2.61,canMove=null,
 }) {
   let ctX = 0, ctZ = 0;
-  if (heroPos && heroPos.active && Math.abs(y - heroPos.y) < 1.5) {
-    const dxH = x - heroPos.x, dzH = z - heroPos.z;
-    const d2H = dxH * dxH + dzH * dzH;
-    const minH = 0.82;
-    if (d2H < minH * minH) {
-      if (d2H > 1e-4) {
-        const dH = Math.sqrt(d2H);
-        const push = minH - dH;
-        ctX += (dxH / dH) * push;
-        ctZ += (dzH / dH) * push;
-      } else {
-        ctX += Math.cos(yaw) * 0.65;
-        ctZ -= Math.sin(yaw) * 0.65;
-      }
+  // Plan a side step before the hands and shoulders touch. A radial push
+  // directly in front of a stopped visitor would send a walker backwards
+  // until the two centres cross, then teleport them to the opposite side.
+  const withHero=heroPos?.active && Math.abs(y-heroPos.y)<1.5;
+  const hx=withHero?x-heroPos.x:4,hz=withHero?z-heroPos.z:4;
+  let sidestep=0,rx=0,rz=0,along=4,lateral=0;
+  if(hx*hx+hz*hz<lead*lead+clearance*clearance+.61){
+    rx=Math.cos(yaw);rz=-Math.sin(yaw);
+    along=hz*rx-hx*rz;
+    lateral=hx*rx+hz*rz;
+    if(along> -lead&&along<2.172&&Math.abs(lateral)<clearance){
+      const side=p._passSide||Math.sign(lateral)||1;
+      const reach=along<0?lead:2.172;
+      const gain=1-THREE.MathUtils.smoothstep(Math.abs(along),.466,reach);
+      sidestep=(side*clearance-lateral)*gain;
+      p._passSide=side;
     }
   }
-  const pgx = Math.floor(x / pedCell), pgz = Math.floor(z / pedCell);
-  for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
+  if(!sidestep)p._passSide=0;
+  const pgx = Math.floor(x / (pedCell||8)), pgz = Math.floor(z / (pedCell||8));
+  if (pedGrid) for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
     const cell = pedGrid.get(((pgx + ox + 2048) << 12) | (pgz + oz + 2048));
     if (!cell) continue;
     for (let k = 0; k < cell.length; k++) {
@@ -531,20 +555,46 @@ export function computePedestrianYieldTarget({
     }
   }
   const ctLen = Math.hypot(ctX, ctZ);
-  if (ctLen > 0.72) { ctX *= 0.72 / ctLen; ctZ *= 0.72 / ctLen; }
-  const pcX = p._cOffX || 0, pcZ = p._cOffZ || 0;
-  if (ctX === 0 && ctZ === 0 && pcX === 0 && pcZ === 0) return null;
-  const dcx = ctX - pcX, dcz = ctZ - pcZ;
-  const dcLen = Math.hypot(dcx, dcz);
-  const frac = dcLen > 0.52 ? (0.52 / dcLen) : (ctX === 0 && ctZ === 0 ? Math.min(1, grpDt * 3.5) : 1.0);
-  p._cOffX = pcX + dcx * frac;
-  p._cOffZ = pcZ + dcz * frac;
-  if (Math.abs(p._cOffX) < 0.015 && Math.abs(p._cOffZ) < 0.015 && ctX === 0 && ctZ === 0) {
-    p._cOffX = 0; p._cOffZ = 0;
+  if(ctLen>.49){ctX*=.49/ctLen;ctZ*=.49/ctLen;}
+  const pcX=p._cOffX||0,pcZ=p._cOffZ||0;
+  if(!sidestep&&ctX===0&&ctZ===0&&pcX===0&&pcZ===0)return null;
+
+  function tryStep(offset){
+    const vx=ctX+rx*offset,vz=ctZ+rz*offset;
+    const dist=Math.hypot(vx-pcX,vz-pcZ);
+    const amount=Math.min(1,Math.max(.015,grpDt*1.355)/Math.max(dist,.001));
+    let dx=pcX+(vx-pcX)*amount,dz=pcZ+(vz-pcZ)*amount;
+    // Keep one shoulder clear even if another pedestrian enters the lane
+    // on this frame, or the player has arrived on top of the route.
+    if(offset && Math.abs(along)<.962){
+      const side=Math.sign(offset);
+      const edge=side*(lateral+dx*rx+dz*rz);
+      const guard=Math.sqrt(.962**2-along**2)*.87;
+      if(edge<guard){
+        dx+=rx*side*(guard-edge);
+        dz+=rz*side*(guard-edge);
+      }
+    }
+    if(!offset && Math.abs(dx)+Math.abs(dz)<.007 && !ctLen){dx=0;dz=0;}
+    const nx=x+dx,nz=z+dz;
+    if(waterGuard?.isOnForbiddenWater(nx,nz,.35))return null;
+    // An upper gallery and the room below share a footprint. Check
+    // the sidestep against the walker's current storey, not the yard.
+    const ny=p.court?.floor?.(nx,nz)??surfaceYAt(nx,nz,y);
+    if(!Number.isFinite(ny)||Math.abs(ny-y)>.39)return null;
+    if(solidGrounder&&(solidGrounder.hitsSolidWall(nx,ny,nz,.24)||solidGrounder.findSlabSwallowingFeet(nx,ny,nz)))return null;
+    if(canMove&&!canMove(nx,ny,nz))return null;
+    p._cOffX=dx;p._cOffZ=dz;
+    return {x:nx,y:ny,z:nz};
   }
-  const nx = x + p._cOffX, nz = z + p._cOffZ;
-  if (waterGuard.isOnForbiddenWater(nx, nz, 0.35)) return null;
-  const ny = surfaceYAt(nx, nz);
-  if (solidGrounder && (solidGrounder.hitsSolidWall(nx, ny, nz, 0.24) || solidGrounder.findSlabSwallowingFeet(nx, ny, nz))) return null;
-  return { x: nx, y: ny, z: nz };
+
+  const moved=tryStep(sidestep);
+  if(moved)return moved;
+  if(sidestep){
+    const opposite=tryStep(-p._passSide*clearance-lateral);
+    if(opposite){p._passSide*=-1;return opposite;}
+  }
+  // Never leave an invisible collider at an offset rejected by the renderer.
+  p._cOffX=p._cOffZ=p._passSide=0;
+  return null;
 }

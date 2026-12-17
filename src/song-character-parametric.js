@@ -1,4 +1,9 @@
 import * as THREE from 'three/webgpu';
+import { paperParasol,parasolPaper } from './world/paper-parasol.js';
+import { bendAtHips, reachGrip } from './world/household-grip.js';
+import { sitOnBench } from './world/bench-pose.js';
+import { plantRice } from './world/rice-planting.js';
+import { liftCup } from './world/travel-tea.js';
 
 // ============================================================================
 // 北宋人物「基础 GLB + 实时程序化参数微雕（体型骨骼 / 真实发丝贴片胡须 / 双层宋锦色谱 / 角色器物）」系统
@@ -31,6 +36,7 @@ function makeSeedRng(seed) {
 // 北宋历史雅致服饰色谱（按社会阶层区分，与《东京梦华录》公服制度一致！）
 export const SONG_ROLE_PALETTES = {
   // 北宋文官公服制度：三品以上紫、五品以上绯、七品以上绿、九品以上青（绝不使用御用明黄！）
+  courtClerk: [0x59726b, 0x556979, 0x696558, 0x6c7658, 0x46565a, 0x547477],
   courtOfficial: [0x5e2854, 0x9e2c24, 0x2f6348, 0x345d7e, 0x6f2d4c, 0x8e2824],
   // 北宋禁军重甲卫士：绛红/朱红/玄绛战袍
   imperialGuard: [0xa82a22, 0xb83426, 0x8e2420, 0x9c2e24],
@@ -444,12 +450,9 @@ function getSharedAccessoryGeos() {
   daoBlade.translate(0, 0.75, 0.01);
 
   // 5) 仕女「宋制油纸伞」
-  const paraShaft = new THREE.CylinderGeometry(0.010, 0.011, 1.18, 6);
-  paraShaft.translate(0, 0.56, 0);
-  const paraCanopy = new THREE.ConeGeometry(0.54, 0.22, 14, 1, true);
-  paraCanopy.translate(0, 1.12, 0);
+  const {pole:paraShaft,sheet:paraCanopy} = paperParasol();
   const paraCap = new THREE.CylinderGeometry(0.032, 0.045, 0.035, 8);
-  paraCap.translate(0, 1.23, 0);
+  paraCap.translate(0, 1.235, 0);
 
   // 6) 仕女「宋制纨扇团扇」
   const rfanHandle = new THREE.CylinderGeometry(0.006, 0.007, 0.22, 6);
@@ -560,17 +563,18 @@ function getSharedFlowerMat(hex) {
   }
   return m;
 }
-function getSharedPropColorMat(hex) {
-  const key = hex | 0;
+function getSharedPropColorMat(hex,canopy=false) {
+  const key = (hex | 0) + (canopy ? 0x1000000 : 0);
   let m = sharedDynamicPropMats.get(key);
   if (!m) {
     m = new THREE.MeshStandardMaterial({
-      color: key,
-      roughness: 0.56,
+      color: hex,
+      map: canopy ? parasolPaper() : null,
+      roughness: canopy ? .81 : .56,
       metalness: 0.02,
       side: THREE.DoubleSide,
     });
-    m.customProgramCacheKey = () => 'param-acc-opaque-ds-v1';
+    m.customProgramCacheKey = () => canopy ? 'param-oiled-plum-paper' : 'param-acc-opaque-ds-v1';
     sharedDynamicPropMats.set(key, m);
   }
   return m;
@@ -632,6 +636,7 @@ export function createParametricAccessoryWarmupGroup() {
     [geoIdx, sMats.silkSleeveMat],
     [geoIdx, getSharedBeardMat(0x3f3731, hairMaps)],
     [geoIdx, getSharedPropColorMat(0xdca83c)],
+    [geoIdx, getSharedPropColorMat(0xdca83c,true)],
   ];
   for (let i = 0; i < specs.length; i++) {
     const mesh = new THREE.Mesh(specs[i][0], specs[i][1]);
@@ -833,7 +838,9 @@ export function attachParametricRigKit(cloneRoot, archetypeId = '') {
     gParasol.visible = false;
     gParasol.position.set(0.02, 0.05, 0.02);
     gParasol.rotation.set(Math.PI - 0.14, 0, -0.14);
-    gParasol.add(new THREE.Mesh(geos.paraShaft, bambooMat), new THREE.Mesh(geos.paraCanopy, propColorMat), new THREE.Mesh(geos.paraCap, woodMat));
+    kit.parasol=new THREE.Mesh(geos.paraCanopy,getSharedPropColorMat(0xd86268,true));
+  kit.parasol.name='plum-paper-parasol';
+  gParasol.add(new THREE.Mesh(geos.paraShaft,bambooMat),kit.parasol,new THREE.Mesh(geos.paraCap,woodMat));
     handR.add(gParasol);
 
     const gRoundFan = new THREE.Group();
@@ -946,14 +953,14 @@ export function applyParametricDNAFrame(kit, dna, forceVisibility = false) {
   const { bones } = kit;
 
   if (bones.pelvis) {
-    bones.pelvis.scale.set(dna.waistWidth, 1.0, dna.torsoDepth);
+    // Leave both bending axes at unit scale below the waist so hip
+    // flexion can be counter-rotated at the thighs without foot sliding.
+    bones.pelvis.scale.set(dna.waistWidth, 1, 1);
   }
   if (bones.spine) {
     const invW = 1.0 / Math.max(0.8, dna.waistWidth);
-    const invD = 1.0 / Math.max(0.8, dna.torsoDepth);
     const midX = THREE.MathUtils.lerp(dna.waistWidth, dna.shoulderScale, 0.5) * invW;
-    const midZ = dna.torsoDepth * invD;
-    bones.spine.scale.set(midX, 1.0, midZ);
+    bones.spine.scale.set(midX, 1, dna.torsoDepth);
     if (Math.abs(dna.postureBendRad) > 0.002) {
       _postureQ.setFromAxisAngle(_xAxis, dna.postureBendRad);
       bones.spine.quaternion.multiply(_postureQ);
@@ -1002,6 +1009,7 @@ export function applyParametricDNAFrame(kit, dna, forceVisibility = false) {
     for (const [pName, grp] of Object.entries(kit.chestGroups || {})) {
       grp.visible = (pName === dna.propType);
     }
+    if (kit.parasol && dna.propType==='parasol')kit.parasol.material=getSharedPropColorMat(dna.propColor,true);
     if (kit.propColorMeshes?.length) {
       const m = getSharedPropColorMat(dna.propColor);
       kit.propColorMat = m;
@@ -1031,10 +1039,10 @@ function rotateBoneCharAxis(bone, cloneRoot, axX, axY, axZ, rad) {
   cloneRoot.getWorldQuaternion(_chCWQ);
   _chAx.set(axX, axY, axZ).normalize().applyQuaternion(_chCWQ);
   _chWQ.setFromAxisAngle(_chAx, rad);
-  bone.parent.getWorldQuaternion(_chPQ);
+  bone.parent.getWorldQuaternion(_chPQ).normalize();
   _chPQInv.copy(_chPQ).invert();
   _chDQ.copy(_chPQInv).multiply(_chWQ).multiply(_chPQ);
-  bone.quaternion.premultiply(_chDQ);
+  bone.quaternion.premultiply(_chDQ).normalize();
   bone.updateMatrixWorld(true);
 }
 
@@ -1048,11 +1056,11 @@ function aimBoneCharDir(cloneRoot, bone, child, lx, ly, lz, blend = 1.0) {
   _chCur.normalize();
   _chTgt.set(lx, ly, lz).normalize().applyQuaternion(_chCWQ);
   _chWQ.setFromUnitVectors(_chCur, _chTgt);
-  bone.parent.getWorldQuaternion(_chPQ);
+  bone.parent.getWorldQuaternion(_chPQ).normalize();
   _chPQInv.copy(_chPQ).invert();
   _chDQ.copy(_chPQInv).multiply(_chWQ).multiply(_chPQ);
   if (blend >= 0.999) {
-    bone.quaternion.premultiply(_chDQ);
+    bone.quaternion.premultiply(_chDQ).normalize();
   } else {
     _chPQ.copy(bone.quaternion).premultiply(_chDQ);
     bone.quaternion.slerp(_chPQ, blend);
@@ -1060,7 +1068,7 @@ function aimBoneCharDir(cloneRoot, bone, child, lx, ly, lz, blend = 1.0) {
   bone.updateMatrixWorld(true);
 }
 
-export function applyPerformanceChoreography(cloneRoot, kit, perfMode, time, seed = 1) {
+export function applyPerformanceChoreography(cloneRoot, kit, perfMode, time, seed = 1, effort = 1, brush = null, seat = null) {
   if (!cloneRoot || !kit?.bones || !perfMode) return;
   const b = kit.bones;
   const get = n => findBoneByName(b, n);
@@ -1076,7 +1084,164 @@ export function applyPerformanceChoreography(cloneRoot, kit, perfMode, time, see
   const fR = get('forearm.R');
   const hR = get('hand.R');
 
-  cloneRoot.updateMatrixWorld(true);
+  cloneRoot.updateWorldMatrix(true,true);
+  if (perfMode==='rest-on-bench' && seat) {
+    sitOnBench(cloneRoot,b);
+    const lap=(t+(seat.guest>0?4.1:0))%11.57;
+    const smooth=THREE.MathUtils.smoothstep;
+    const sip=smooth(lap,2.3,3.87)*(1-smooth(lap,5.06,6.61));
+    const tilt=smooth(lap,3.71,4.45)*(1-smooth(lap,4.64,5.11));
+    const beat=Math.max(0,Math.sin(t*.89))**3;
+    const look=(seat.look*.86+.127*Math.sin(.93*t))*(1-.71*sip);
+    const reply=seat.greets;
+    const wave=reply==null ? 0 : THREE.MathUtils.smoothstep(reply,.31,.72)
+      *(1-THREE.MathUtils.smoothstep(reply,1.54,2.22));
+    const nod=reply==null ? 0 : .251*Math.sin(Math.PI*THREE.MathUtils.smoothstep(reply,.34,1.12));
+    rotateBoneCharAxis(spine,cloneRoot,1,0,0,.081+.061*beat);
+    rotateBoneCharAxis(chest,cloneRoot,0,1,0,(look+seat.turn)*.28);
+    rotateBoneCharAxis(head,cloneRoot,0,1,0,look*.56+seat.turn*.67);
+    rotateBoneCharAxis(head,cloneRoot,1,0,0,nod-.083+.096*Math.cos(.91*t)+.18*sip-.281*tilt);
+    liftCup(cloneRoot,kit,seat,sip,tilt,t);
+    aimBoneCharDir(cloneRoot,uR,fR,-.24-.42*wave,-.94+.33*beat+.98*wave,.23+.11*beat+.19*wave);
+    aimBoneCharDir(cloneRoot,fR,hR,.36+.17*beat,-.56+.44*beat,.87);
+    if(wave>0)aimBoneCharDir(cloneRoot,fR,hR,Math.sin(reply*9.17)*.39,.94,.19,wave);
+    return;
+  }
+
+  if (perfMode === 'wave-back' || perfMode === 'porter-nod') {
+    // Time is relative to the player's gesture. Loaded shoulders stay level.
+    const nod = Math.sin(Math.PI * THREE.MathUtils.smoothstep(time, .36, 1.32));
+    rotateBoneCharAxis(head, cloneRoot, 1, 0, 0, nod * .26);
+    if (perfMode === 'porter-nod') return;
+    const reach = THREE.MathUtils.smoothstep(time, .33, .85) * (1 - THREE.MathUtils.smoothstep(time, 1.62, 2.28));
+    const wrist = Math.sin((time - .78) * 10) * .32;
+    rotateBoneCharAxis(chest, cloneRoot, 0, 1, 0, reach * .12);
+    aimBoneCharDir(cloneRoot, uR, fR, -.72, .04, .62, reach);
+    aimBoneCharDir(cloneRoot, fR, hR, wrist, .95, .15, reach);
+    return;
+  }
+
+  if (perfMode==='mill-grain' && brush) {
+    const size=cloneRoot.parent?.scale.y??1;
+    // A tall worker or one standing uphill needs to keep more weight
+    // over the fixed rim, even when the moving crank comes toward them.
+    let support=0;
+    if (brush.rim && uL && fL && hL) {
+      const upper=uL.getWorldPosition(_chA);
+      const arm=upper.distanceTo(fL.getWorldPosition(_chB)) + _chB.distanceTo(hL.getWorldPosition(_chTgt));
+      support=THREE.MathUtils.clamp(upper.y-brush.rim.tip.y-arm-.035,0,.165);
+    }
+    const bend=.47+.552*brush.reach+.78*Math.max(0,1-size)+support*(2.98-2.5*brush.reach);
+    bendAtHips(get('pelvis'),get('thigh.L'),get('thigh.R'),bend*.54);
+    rotateBoneCharAxis(spine,cloneRoot,1,0,0,bend*.31);
+    rotateBoneCharAxis(chest,cloneRoot,1,0,0,bend*.15);
+    rotateBoneCharAxis(head,cloneRoot,1,0,0,.22-bend*.23);
+    rotateBoneCharAxis(chest,cloneRoot,0,1,0,.12+brush.reach*.19);
+    rotateBoneCharAxis(get('clavicle.R'),cloneRoot,0,1,0,.12+brush.reach*.18);
+    reachGrip(cloneRoot,uR,fR,hR,brush,.006,-1);
+    if(brush.rim)reachGrip(cloneRoot,uL,fL,hL,brush.rim,0,1);
+    return;
+  }
+  if (brush) {
+    const height=cloneRoot.parent?.scale.y??1;
+    const sweep=Math.sin(time*3.1+seed)*effort;
+    bendAtHips(get('pelvis'),get('thigh.L'),get('thigh.R'),effort*.135);
+    rotateBoneCharAxis(spine,cloneRoot,1,0,0,effort*.12);
+    rotateBoneCharAxis(chest,cloneRoot,0,1,0,sweep*.18-.08);
+    rotateBoneCharAxis(head,cloneRoot,1,0,0,effort*.29);
+    reachGrip(cloneRoot,uL,fL,hL,brush,1.058*height,1);
+    if (perfMode==='sweep-yard') {
+      reachGrip(cloneRoot,uR,fR,hR,brush,1.27*height,-1);
+      return;
+    }
+  }
+
+  if (perfMode==='plant-rice') {
+    plantRice(cloneRoot,kit,t,effort);
+    return;
+  }
+  if (perfMode==='inspect-rice') {
+    const turn=effort*Math.sin(t*1.09);
+    const shade=effort*THREE.MathUtils.smoothstep(Math.sin(t*1.257),-.652,.393);
+    rotateBoneCharAxis(chest,cloneRoot,0,1,0,turn*.2);
+    rotateBoneCharAxis(head,cloneRoot,0,1,0,turn*.396);
+    rotateBoneCharAxis(head,cloneRoot,1,0,0,.237*effort);
+    aimBoneCharDir(cloneRoot,uR,fR,-.72,.012,.747,shade);
+    aimBoneCharDir(cloneRoot,fR,hR,.94,1,.092,shade);
+    return;
+  }
+  if (perfMode === 'tend-garden' || perfMode === 'tie-beans') {
+    const tying=perfMode==='tie-beans';
+    const pick=Math.sin(t*2.41), reach=.5-.5*Math.cos(t*1.32);
+    const bend=effort*(tying?.13:.66+reach*.48);
+    rotateBoneCharAxis(spine,cloneRoot,1,0,0,bend*.6);
+    rotateBoneCharAxis(chest,cloneRoot,1,0,0,bend*.4);
+    rotateBoneCharAxis(chest,cloneRoot,0,1,0,pick*.18*effort);
+    rotateBoneCharAxis(head,cloneRoot,1,0,0,(tying?-.19:.23)*effort);
+    for(const side of [-1,1]){
+      const a=pick*side;
+      const u=side===1?uL:uR, f=side===1?fL:fR, h=side===1?hL:hR;
+      aimBoneCharDir(cloneRoot,u,f,side*.14,tying?-.48:-.88,.35+a*.21,effort);
+      aimBoneCharDir(cloneRoot,f,h,-side*.59,(tying?.72:-.68)+a*.24,.62+a*.27,effort);
+    }
+    return;
+  }
+
+  if (perfMode==='watch-river') {
+    // Follow a boat with the gaze and shade the eyes while standing at the rail.
+    const glance=Math.sin(t*.73), lift=effort*THREE.MathUtils.smoothstep(Math.sin(t*.89),-.72,.41);
+    rotateBoneCharAxis(chest,cloneRoot,0,1,0,glance*.17*effort);
+    rotateBoneCharAxis(head,cloneRoot,0,1,0,glance*.29*effort);
+    rotateBoneCharAxis(head,cloneRoot,1,0,0,effort*.125);
+    aimBoneCharDir(cloneRoot,uR,fR,-.61,-.14,.8,lift);
+    aimBoneCharDir(cloneRoot,fR,hR,.47,1,-.18,lift);
+    return;
+  }
+  if (perfMode==='feed-horses') {
+    const spread=Math.sin(t*2.43),reach=.5-.5*Math.cos(t*2.43);
+    const bend=effort*(.31+.16*reach);
+    rotateBoneCharAxis(spine,cloneRoot,1,0,0,bend*.72);
+    rotateBoneCharAxis(chest,cloneRoot,1,0,0,bend*.49);
+    rotateBoneCharAxis(chest,cloneRoot,0,1,0,spread*effort*.22);
+    rotateBoneCharAxis(head,cloneRoot,1,0,0,effort*.24);
+    aimBoneCharDir(cloneRoot,uL,fL,.16,-.83,.58,effort);
+    aimBoneCharDir(cloneRoot,fL,hL,-.08,-.52,.83,effort);
+    aimBoneCharDir(cloneRoot,uR,fR,-.14+spread*.31,-.81,.41+.38*reach,effort);
+    aimBoneCharDir(cloneRoot,fR,hR,.24+spread*.5,-.41+.27*reach,.81,effort);
+    return;
+  }
+  if (perfMode==='serve-travellers' || perfMode==='brew-tea' || perfMode==='dry-harvest') {
+    const pot=perfMode!=='dry-harvest';
+    const reach=.5-.5*Math.cos(t*(pot?1.13:1.57));
+    const pick=Math.sin(t*(pot?1.13:3.14));
+    const bend=effort*(.24+reach*.27);
+    rotateBoneCharAxis(spine,cloneRoot,1,0,0,bend*.69);
+    rotateBoneCharAxis(chest,cloneRoot,1,0,0,bend*.45);
+    rotateBoneCharAxis(chest,cloneRoot,0,1,0,effort*.13*pick);
+    rotateBoneCharAxis(head,cloneRoot,1,0,0,effort*.22);
+    for (const side of [-1,1]) {
+      const u=side===1?uL:uR, f=side===1?fL:fR, h=side===1?hL:hR;
+      const beat=side*pick;
+      aimBoneCharDir(cloneRoot,u,f,side*.11,-.91,.32+beat*.25,effort);
+      aimBoneCharDir(cloneRoot,f,h,-side*.39+pick*.18,(pot?-.41:-.23)+beat*.37,.76+beat*.18,effort);
+    }
+    return;
+  }
+
+  if (perfMode === 'sort-tea') {
+    // Two staggered reaches over a raised basket. Keep both soles planted.
+    const lean = .5 - .5 * Math.cos(t * 1.32);
+    const pick = Math.sin(t * 2.64);
+    rotateBoneCharAxis(spine, cloneRoot, 1, 0, 0, .16 + lean * .28);
+    rotateBoneCharAxis(chest, cloneRoot, 1, 0, 0, .14 + lean * .16);
+    rotateBoneCharAxis(chest, cloneRoot, 0, 1, 0, pick * .095);
+    rotateBoneCharAxis(head, cloneRoot, 1, 0, 0, .24 - lean * .12);
+    aimBoneCharDir(cloneRoot, uL, fL, .11, -.84, .34 + pick * .18);
+    aimBoneCharDir(cloneRoot, uR, fR, -.11, -.84, .34 - pick * .18);
+    aimBoneCharDir(cloneRoot, fL, hL, -.52, -.35 + pick * .39, .72);
+    aimBoneCharDir(cloneRoot, fR, hR, .52, -.35 - pick * .39, .72);
+    return;
+  }
 
   if (perfMode === 'dance') {
     // 大宋《霓裳羽衣舞》：柔腰云手、左升右敛、顾盼生姿 + 水袖飞扬！

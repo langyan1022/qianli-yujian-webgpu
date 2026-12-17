@@ -7,80 +7,34 @@
     <meta name="description" content="在千里江山中追随白鹤，御剑穿桥、越峰、掠水，挑战最佳用时，也可以自在游览青绿山河。" />
     <title>千里江山 · 御剑行</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 fill=%22%23e8dfc8%22/%3E%3Cpath d=%22M8 44 L24 20 L34 34 L44 16 L56 44 Z%22 fill=%22%234f7d74%22/%3E%3C/svg%3E" />
-    <link rel="preload" href="/assets/painting-intro.webp" as="image" type="image/webp" fetchpriority="high" />
     <link rel="preload" href="/assets/MaShanZheng-Regular.ttf" as="font" type="font/ttf" crossorigin />
+    <link rel="preload" href="/assets/painting-intro.webp" as="image" />
     <link rel="stylesheet" href="/src/style.css" />
+    <link rel="stylesheet" href="/assets/gates/inscription.css">
+    <link rel="stylesheet" href="/src/scroll-menu.css" />
   </head>
   <body>
     <canvas id="game" aria-label="千里江山·御剑行，第三人称御剑游戏"></canvas>
-    <div id="boot" class="boot-screen" role="progressbar" aria-label="画卷载入进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="2" style="--boot-progress: 2%">
-      <svg class="boot-landscape" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
-        <defs>
-          <linearGradient id="boot-sky" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#f2ead4" />
-            <stop offset="52%" stop-color="#e5dbc0" />
-            <stop offset="100%" stop-color="#cfcaa8" />
-          </linearGradient>
-          <linearGradient id="boot-peak-far" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#5d8b8c" stop-opacity="0.46" />
-            <stop offset="100%" stop-color="#9cb2a6" stop-opacity="0.16" />
-          </linearGradient>
-          <linearGradient id="boot-peak-mid" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#2c6763" stop-opacity="0.68" />
-            <stop offset="58%" stop-color="#4e8470" stop-opacity="0.48" />
-            <stop offset="100%" stop-color="#b5be9e" stop-opacity="0.12" />
-          </linearGradient>
-          <linearGradient id="boot-peak-near" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#1b4d48" stop-opacity="0.82" />
-            <stop offset="55%" stop-color="#3c735c" stop-opacity="0.66" />
-            <stop offset="100%" stop-color="#8b9670" stop-opacity="0.28" />
-          </linearGradient>
-        </defs>
-        <rect width="1440" height="900" fill="url(#boot-sky)" />
-        <circle cx="1090" cy="210" r="88" fill="#efe2bc" opacity="0.68" />
-        <path d="M0 640 L140 505 L265 578 L420 420 L575 545 L735 390 L910 538 L1085 415 L1250 535 L1440 448 L1440 900 L0 900 Z" fill="url(#boot-peak-far)" />
-        <path d="M0 715 L110 612 L248 666 L390 508 L525 638 L685 476 L845 628 L1015 496 L1185 626 L1335 538 L1440 595 L1440 900 L0 900 Z" fill="url(#boot-peak-mid)" />
-        <path d="M0 792 L185 680 L330 748 L495 622 L650 742 L830 648 L995 748 L1170 636 L1340 735 L1440 692 L1440 900 L0 900 Z" fill="url(#boot-peak-near)" />
-      </svg>
-      <div class="boot-mist" aria-hidden="true"></div>
+    <div id="boot" class="boot-screen" role="progressbar" aria-label="画卷载入进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <div class="boot-painting" aria-hidden="true"></div>
+      <div class="boot-brand">
+        <h1 class="boot-title">千里江山</h1>
+        <span class="boot-seal">御剑行</span>
+      </div>
       <div class="boot-card">
-        <p class="boot-kicker">王希孟《千里江山图》意境重构 · 互动御剑长卷</p>
-        <div class="boot-brand">
-          <h1 class="boot-title">千里江山</h1>
-          <span class="boot-subtitle">御剑行</span>
-          <span class="boot-seal" aria-hidden="true">青绿千载</span>
+        <div class="boot-status-row">
+          <span class="boot-stage-label">展开画卷</span>
+          <span class="boot-metric-wrap">
+            <span class="boot-elapsed" aria-hidden="true">00:00</span>
+            <strong class="boot-percent">0%</strong>
+          </span>
         </div>
-        <div class="boot-progress-box">
-          <div class="boot-status-row">
-            <span class="boot-stage-wrap">
-              <i class="boot-spinner" aria-hidden="true"></i>
-              <span class="boot-stage-label">展卷初启 · 研墨调合石青石绿</span>
-            </span>
-            <span class="boot-metric-wrap">
-              <span class="boot-elapsed" aria-hidden="true">0.0s</span>
-              <strong class="boot-percent">2%</strong>
-            </span>
-          </div>
-          <div class="boot-scroll-bar" aria-hidden="true">
-            <i class="boot-roller boot-roller-left"></i>
-            <div class="boot-progress-track">
-              <div class="boot-track-scan"></div>
-              <div class="boot-progress-fill"></div>
-              <i class="boot-sword-cursor"></i>
-            </div>
-            <i class="boot-roller boot-roller-right"></i>
-          </div>
-          <div class="boot-milestones" aria-hidden="true">
-            <span class="boot-step is-active" data-at="8">山峦叠嶂</span>
-            <span class="boot-step" data-at="24">烟波浩渺</span>
-            <span class="boot-step" data-at="48">城郭街肆</span>
-            <span class="boot-step" data-at="68">古刹仙宫</span>
-            <span class="boot-step" data-at="84">阡陌宝船</span>
-            <span class="boot-step" data-at="96">天象万千</span>
-          </div>
+        <div class="boot-progress-track" aria-hidden="true">
+          <div class="boot-progress-fill"></div>
+          <i class="boot-sword-cursor"></i>
         </div>
-        <p class="boot-note">正在铺陈绢本底色与远近山势…</p>
-        <p class="boot-tip"><span class="boot-tip-badge">御剑贴士</span><span class="boot-tip-text">按 Tab 或点击右上「舆图」，三大城池朱印方位与主角当前剑影一目了然。</span></p>
+        <p class="boot-note">正在读取画卷与游戏资源</p>
+        <p class="boot-tip"><span class="boot-tip-text"></span></p>
       </div>
     </div>
     <div id="interface"></div>
@@ -106,6 +60,7 @@
       })();
     </script>
     <noscript>请启用 JavaScript 后进入山水。</noscript>
+    <script type="module" src="/src/boot-panel.js"></script>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

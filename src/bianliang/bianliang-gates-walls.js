@@ -1,4 +1,8 @@
 import * as THREE from 'three/webgpu';
+import {buildImperialWings} from './imperial-wings.js';
+import {entrancePlan,gatehouseBounds} from './city-gatehouse.js';
+import {gateContacts} from './gate-contacts.js';
+import {wallFacing} from '../tsl/city-brick.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { addOpenCarvedDoors, furnishFanlouWineHall } from '../song-interiors.js';
 import { computeYamenEnterableEntry } from '../song-interior-guide.js';
@@ -6,7 +10,6 @@ import {
   getSongArchTextures,
   getSongArchKitMaterials,
   getCurvedXieshanRoofGeometries,
-  addSongGuardianLionPair,
   addSongDrumStonePair,
   buildAncientGnarledGinkgo,
   buildSongCurvedOctagonalPagoda,
@@ -25,10 +28,8 @@ import {
   getSongCityWallMaterials,
   addBatteredBrickBlock,
   buildSongWallParapets,
-  buildSongRampartTower,
 } from '../song-city-wall-kit.js';
 import {
-  createSongPlaqueTexture,
   buildSongBellOrDrumTower,
   buildSongConfucianTemple,
   buildSongYamenCompound,
@@ -52,11 +53,9 @@ import {
 import {
   getRealisticSurfaceTextures,
   createRealisticSongWaterMaterial,
-  buildRealisticSongTreeGroup,
   createImperialLotusDrifts,
 } from '../bianliang-realism-kit.js';
 import { getGlobalWindState } from '../wind-field.js';
-import { SONG_BUILDING_BY_ID, createSongBuildingInstancer } from '../song-building-assets.js';
 import {
   createSeededRng,
   consolidateGroupByMaterial,
@@ -67,24 +66,20 @@ import {
 
 export function buildBianliangWallsAndGates(ctx) {
   const {
-    previewMode, rng, root, staticGroup, instancedGroup, dynamicGroup, groundAt, roadCorridorGuard, colliders, buildings, groundChecks, gateControllers, archTex, km, wallKitMats, songPalaceTile, songEmeraldGlaze, songPalaceWallBrick, songPalaceWallBrickDark, songPalaceTimber, songPalaceDougong, songPalaceWallWarm, songStonePave, songRoadFlagstone, songYuDaoStone, songRainbowTimber, songStrawAwning, songBannerCyan, songBannerRed, songBannerOchre, gateDoorCrimsonMat, gateIronStrapMat, gateBronzeStudMat, peonyCrimsonMat, peonyPinkMat, peonyGoldMat, gardenLoamMat, gardenShrubMat, ironPagodaGlaze, ironPagodaTrim, ironPagodaRoof, nightLanternRed, nightLanternGold, nightWindowGlow, mats, addBox, addCyl, addBeam, addMountedLantern, roofBuilder, addOrganicSongTree, pineBuilder, majorAvenuesX, majorAvenuesZ, ditchWaterMat, ditchBedMat
+    previewMode, rng, root, staticGroup, instancedGroup, dynamicGroup, groundAt, roadCorridorGuard, colliders, buildings, groundChecks, gateControllers, archTex, km, wallKitMats, songPalaceTile, songEmeraldGlaze, songPalaceWallBrick, songPalaceWallBrickDark, songPalaceTimber, songPalaceDougong, songPalaceWallWarm, songStonePave, songRoadFlagstone, songYuDaoStone, songRainbowTimber, songStrawAwning, songBannerCyan, songBannerRed, songBannerOchre, gateDoorCrimsonMat, gateIronStrapMat, gateBronzeStudMat, peonyCrimsonMat, peonyPinkMat, peonyGoldMat, gardenLoamMat, gardenShrubMat, nightLanternRed, nightLanternGold, nightWindowGlow, mats, addBox, addCyl, addBeam, addMountedLantern, roofBuilder, addOrganicSongTree, pineBuilder, majorAvenuesX, majorAvenuesZ, ditchWaterMat, ditchBedMat
   } = ctx;
   // =========================================================================
   // 3. 考古级三重城郭建造器（外城 12 旱门 + 6 水门 + 两类真实瓮城 + 拐子城 / 内城 10+2 门 / 宫城 7 门！）
   // =========================================================================
-  const plaqueTextures = {
-    nanxun: createSongPlaqueTexture({ bgRgb: [46, 56, 58], borderRgb: [212, 182, 108], glyphs: ['南', '薰', '門'] }),
-    zhuque: createSongPlaqueTexture({ bgRgb: [54, 42, 38], borderRgb: [220, 186, 106], glyphs: ['朱', '雀', '門'] }),
-    xuande: createSongPlaqueTexture({ bgRgb: [36, 70, 58], borderRgb: [228, 198, 114], glyphs: ['宣', '德', '門'] }),
-    gongchen: createSongPlaqueTexture({ bgRgb: [36, 70, 58], borderRgb: [224, 194, 112], glyphs: ['拱', '辰', '門'] }),
-    donghua: createSongPlaqueTexture({ bgRgb: [36, 70, 58], borderRgb: [224, 194, 112], glyphs: ['東', '華', '門'] }),
-    xihua: createSongPlaqueTexture({ bgRgb: [36, 70, 58], borderRgb: [224, 194, 112], glyphs: ['西', '華', '門'] }),
-    yanghua: createSongPlaqueTexture({ bgRgb: [36, 70, 58], borderRgb: [224, 194, 112], glyphs: ['陽', '華', '門'] }),
-    xinzheng: createSongPlaqueTexture({ bgRgb: [46, 56, 58], borderRgb: [212, 182, 108], glyphs: ['新', '鄭', '門'] }),
-    xinsong: createSongPlaqueTexture({ bgRgb: [46, 56, 58], borderRgb: [212, 182, 108], glyphs: ['新', '宋', '門'] }),
-    fengqiu: createSongPlaqueTexture({ bgRgb: [46, 56, 58], borderRgb: [212, 182, 108], glyphs: ['封', '丘', '門'] }),
-    jinglong: createSongPlaqueTexture({ bgRgb: [46, 56, 58], borderRgb: [212, 182, 108], glyphs: ['景', '龍', '門'] }),
-  };
+  const gateLayouts=[],ramparts=[],wallSegRecords=[];
+  function towerAt(p){
+    ramparts.push(p);
+    gatehouseBounds(p,(w,d,a,b,tag)=>{
+      const dx=(p.yaw?d:w)*.5,dz=(p.yaw?w:d)*.5;
+      colliders.push({type:'box',tag:'rampart-'+tag,
+        min:[p.x-dx,p.y+a,p.z-dz],max:[p.x+dx,p.y+b,p.z+dz]});
+    });
+  }
   const makePlaqueMat = tex => [
     km.plaqueFrame, km.plaqueFrame, km.plaqueFrame, km.plaqueFrame,
     new THREE.MeshStandardMaterial({ map: tex, roughness: 0.44, metalness: 0.22 }),
@@ -99,6 +94,7 @@ export function buildBianliangWallsAndGates(ctx) {
     const mx = (x0 + x1) * 0.5, mz = (z0 + z1) * 0.5;
     const g0 = BIANLIANG_SPEC.cityGroundY;
     const walkTopY = g0 + wallH;
+    wallSegRecords.push({x0,z0,x1,z1,walkTopY,baseBot:g0-2.8});
 
     const g = new THREE.Group();
     g.position.set(mx, 0, mz);
@@ -147,39 +143,27 @@ export function buildBianliangWallsAndGates(ctx) {
         const mD = alongX ? 10.2 : 13.5;
         addBatteredBrickBlock(staticGroup, [mW, wallH + 2.4, mD], [mmX, g0 + (wallH - 2.4) * 0.5, mmZ], brickMat, { batterRatio: 0.88, uvTileMeters: 3.0 });
         addBox(staticGroup, [mW * 0.92, 0.32, mD * 0.92], [mmX, walkTopY - 0.1, mmZ], songStonePave);
-        // 隔座马面设宋式木构战棚敌楼（还原孟凡人《外城马面敌楼》！）
-        if (i % 2 === 1) {
-          buildSongRampartTower(staticGroup, {
-            x: mmX,
-            z: mmZ,
-            yBase: walkTopY,
-            width: Math.min(mW, mD) * 0.84,
-            depth: Math.min(mW, mD) * 0.84,
-            stories: 1,
-            h1: 4.4,
-            openDirs: [alongX ? (outSign > 0 ? '-z' : '+z') : (outSign > 0 ? '-x' : '+x')],
-            wallMat: songPalaceWallWarm,
-            upperWallMat: songPalaceWallWarm,
-            colMat: km.cypressDark,
-            trimMat: km.cypressDark,
-            roofTileMat: km.greyTile,
-          });
+        if(i%2===1){
+          const width=10.067,depth=7.016;
+          towerAt({x:mmX,y:walkTopY,z:mmZ,yaw:alongX?0:Math.PI/2,width,depth,shape:'lookout'});
         }
-        colliders.push({ type: 'box', min: [mmX - mW * 0.52, g0 - 1.5, mmZ - mD * 0.52], max: [mmX + mW * 0.52, walkTopY + 1.4, mmZ + mD * 0.52] });
+        colliders.push({ type: 'box', min: [mmX - mW * 0.52, g0 - 1.5, mmZ - mD * 0.52], max: [mmX + mW * 0.52, walkTopY + .064, mmZ + mD * 0.52] });
       }
     }
   }
 
   // 辅助：构建真实北宋「砖券圆弧拱门洞」（外城门、内城单门、水门、瓮城外门与半圆瓮城屈曲门洞！）
   // 包含：实体挤出砖砌拱肩墙 + 正背两面青石辐射发券券脸石 + 拱顶锁石 + 拱脚青石 + 深邃暗砖圆弧券顶内膛！
-  const buildBrickArchPortal = (parent, { bayMinX, bayMaxX, baseY, archTopY, depth, zCenter = 0, brickMat, darkBrickMat, voussoirMat }) => {
+  const buildBrickArchPortal = (parent, { bayMinX, bayMaxX, baseY, archTopY, depth, zCenter = 0, brickMat, darkBrickMat, voussoirMat, ashlar=false }) => {
     const midX = (bayMinX + bayMaxX) * 0.5;
     const halfSpan = (bayMaxX - bayMinX) * 0.5;
     if (halfSpan < 1.2) return { springY: archTopY, archRise: 0 };
-    const maxRise = Math.max(1.8, (archTopY - baseY) * 0.46);
+    // Keep clearance for the flying pose beneath the timber transom
+    // at the five-bay palace gate. The leaf and stone spring move together.
+    const maxRise = Math.max(1.8, (archTopY - baseY) * 0.374);
     const archRise = Math.min(halfSpan * 0.78, maxRise, 5.2);
     const springY = archTopY - archRise;
-    const segs = 14;
+    const segs = ashlar?48:14;
 
     // 1) 实体挤出砖砌拱肩墙（将拱券曲线之上至 archTopY 严实砌筑，无任何穿帮缝隙！）
     const spShape = new THREE.Shape();
@@ -204,6 +188,7 @@ export function buildBianliangWallsAndGates(ctx) {
     spMesh.castShadow = true;
     spMesh.receiveShadow = true;
     parent.add(spMesh);
+    if(ashlar)return {springY,archRise};
 
     // 2) 正背两面辐射状「青石发券券脸石」+ 拱顶锁石 + 拱脚青石（古建城门极具辨识度的圆弧石拱！）
     const vCount = 11;
@@ -256,7 +241,7 @@ export function buildBianliangWallsAndGates(ctx) {
     const leafW = bayW * 0.5;
     const leafT = 0.42;
     const midX = (bayMinX + bayMaxX) * 0.5;
-    const effDoorH = arched && archSpringY != null ? Math.max(4.6, archSpringY - doorBaseY + 0.12) : doorH;
+    const effDoorH = arched && archSpringY != null ? archSpringY - doorBaseY + 0.12 : doorH;
     const lintelY = arched && archSpringY != null ? (archSpringY + 0.14) : (archClearTop - 0.12);
     addBox(staticParent, [bayW + 0.36, 0.38, 0.88], [midX, lintelY, doorZ], km.cypressDark);
     addBox(staticParent, [bayW, 0.14, 0.72], [midX, doorBaseY - 0.03, doorZ], km.marbleWarm);
@@ -282,6 +267,8 @@ export function buildBianliangWallsAndGates(ctx) {
       const pivot = new THREE.Group();
       pivot.position.set(hingeX, doorBaseY, doorZ);
       dynParent.add(pivot);
+      // The palace portal kit supplies the leaf on this same hinge.
+      if(isPalace)return pivot;
       const cx = dirSign * leafW * 0.5;
 
       // 1) 朱漆木门板（1 DrawCall）
@@ -339,7 +326,7 @@ export function buildBianliangWallsAndGates(ctx) {
 
     const leftPivot = buildLeaf(bayMinX, 1);
     const rightPivot = buildLeaf(bayMaxX, -1);
-    return { leftPivot, rightPivot, isSideBay, leafW };
+    return {leftPivot,rightPivot,isSideBay,leafW,height:effDoorH,archTop:archClearTop,lintelY};
   };
 
   function buildCityGate({
@@ -355,7 +342,6 @@ export function buildBianliangWallsAndGates(ctx) {
     brickMat,
     darkBrickMat,
     roofMat,
-    plaqueMat = null,
     isWaterGate = false,
     gateId = '',
     isPalace = false,
@@ -369,7 +355,15 @@ export function buildBianliangWallsAndGates(ctx) {
   }) {
     const g0 = isWaterGate ? 0.0 : (isPalace ? BIANLIANG_SPEC.palaceGroundY : BIANLIANG_SPEC.cityGroundY);
     const walkTopY = BIANLIANG_SPEC.cityGroundY + wallH;
-    const archClearTop = isWaterGate ? 10.2 : g0 + 9.2;
+    const archClearTop = Math.min(isWaterGate?10.2:g0+9.2,walkTopY-3.382);
+    const contacts=gateContacts(colliders,gx,gz,alongX);
+    const solid=contacts.wall;
+    function lookout(x,z,y,width,depth,yaw=0){
+      const plan={x:gx+(alongX?x:z),z:gz+(alongX?z:-x),y,yaw:g.rotation.y+yaw,
+        shape:'lookout',width,depth};
+      ramparts.push(plan);
+      gatehouseBounds(plan,(w,d,a,b)=>solid(x,z,w,d,y+a,y+b,'barbican-house',yaw));
+    }
     const g = new THREE.Group();
     g.position.set(gx, 0, gz);
     if (!alongX) g.rotation.y = Math.PI * 0.5;
@@ -385,9 +379,9 @@ export function buildBianliangWallsAndGates(ctx) {
       const px = side * (clearHalf + pierW * 0.5);
       addBatteredBrickBlock(g, [pierW + 0.6, walkTopY - botY, gateD], [px, (walkTopY + botY) * 0.5, 0], brickMat, { batterRatio: 0.88, uvTileMeters: 3.0 });
       if (alongX) {
-        colliders.push({ type: 'box', min: [gx + px - pierW * 0.52, botY, gz - gateD * 0.54], max: [gx + px + pierW * 0.52, walkTopY + 1.2, gz + gateD * 0.54] });
+        colliders.push({ type: 'box', min: [gx + px - pierW * 0.52, botY, gz - gateD * 0.54], max: [gx + px + pierW * 0.52, walkTopY + .11, gz + gateD * 0.54] });
       } else {
-        colliders.push({ type: 'box', min: [gx - gateD * 0.54, botY, gz + px - pierW * 0.52], max: [gx + gateD * 0.54, walkTopY + 1.2, gz + px + pierW * 0.52] });
+        colliders.push({ type: 'box', min: [gx - gateD * 0.54, botY, gz + px - pierW * 0.52], max: [gx + gateD * 0.54, walkTopY + .11, gz + px + pierW * 0.52] });
       }
     }
 
@@ -409,29 +403,14 @@ export function buildBianliangWallsAndGates(ctx) {
       merlonHeight: 1.0,
     });
 
-    buildSongRampartTower(g, {
-      width: Math.min(48.0, totalW * 0.68),
-      depth: Math.min(15.5, gateD * 0.80),
-      yBase: walkTopY,
-      stories,
-      h1: isPalace ? 6.8 : 6.2,
-      h2: isPalace ? 5.2 : 4.8,
-      openDirs: ['-x', '+x'],
-      wallMat: songPalaceWallWarm,
-      upperWallMat: isPalace ? songPalaceTimber : songPalaceWallWarm,
-      colMat: isPalace ? songPalaceTimber : km.cypressDark,
-      trimMat: isPalace ? songPalaceDougong : km.cypressDark,
-      roofTileMat: roofMat,
-      plaqueMat: plaqueMat ?? makePlaqueMat(plaqueTextures.nanxun),
-      plaqueOutZ: localOutZ,
-    });
+    const tower=entrancePlan({gateId,gx,gz,alongX,totalW,gateD,walkTopY,archClearTop,
+      isPalace,isWaterGate,tripleBay,fiveBay,stories});
+    gateLayouts.push(tower);
 
-    const uTop = walkTopY + (stories >= 2 ? 17.5 : 10.5);
-    if (alongX) {
-      colliders.push({ type: 'box', min: [gx - totalW * 0.5, archClearTop + 0.1, gz - gateD * 0.52], max: [gx + totalW * 0.5, uTop, gz + gateD * 0.52] });
-    } else {
-      colliders.push({ type: 'box', min: [gx - gateD * 0.52, archClearTop + 0.1, gz - totalW * 0.5], max: [gx + gateD * 0.52, uTop, gz + totalW * 0.5] });
-    }
+    solid(0,0,totalW+.971,gateD+.434,archClearTop,walkTopY+.11,'gate-deck');
+    solid(0,localOutZ*(gateD*.46-.22),totalW,.935,walkTopY,walkTopY+1.614,'gate-parapet');
+    solid(0,-localOutZ*(gateD*.46-.18),totalW,.593,walkTopY,walkTopY+1.167,'gate-parapet');
+    gatehouseBounds(tower,(w,d,a,b,tag)=>solid(0,0,w,d,walkTopY+a,walkTopY+b,'gate-'+tag));
 
     const dynGateGroup = new THREE.Group();
     dynGateGroup.position.set(gx, 0, gz);
@@ -447,6 +426,10 @@ export function buildBianliangWallsAndGates(ctx) {
 
     if (!isWaterGate) {
       for (const side of [-1, 1]) {
+        if(isPalace){
+          solid(side*(clearHalf+1.8),localOutZ*(gateD*.5+3.2),1.053,1.053,g0-1,g0+2.553,'gate-lamp');
+          continue;
+        }
         const lx = side * (clearHalf + 1.45);
         for (const faceZ of [-1, 1]) {
           const lz = faceZ * (gateD * 0.5 + 0.85);
@@ -486,8 +469,15 @@ export function buildBianliangWallsAndGates(ctx) {
           [-26.0, -18.2, true],
           [18.2, 26.0, true],
         ];
+        // Build the missing returns from the two outer arches to the piers.
+        for(const s of [-1,1]){
+          addBatteredBrickBlock(g,[1.046,archClearTop-botY,gateD*.96],
+            [s*26.515,(archClearTop+botY)*.5,0],brickMat,{batterRatio:.94,uvTileMeters:3});
+          solid(s*26.515,0,1.046,gateD*.96,botY,archClearTop,'gate-return');
+        }
         for (const px of [-17.2, -7.2, 7.2, 17.2]) {
           addBatteredBrickBlock(g, [2.02, archClearTop - botY, gateD * 0.96], [px, (archClearTop + botY) * 0.5, 0], brickMat, { batterRatio: 0.94, uvTileMeters: 3.0 });
+          solid(px,0,2.02,gateD*.96,botY,archClearTop,'gate-pier');
         }
         // 五门洞上方碾玉青绿彩画木额枋（居五券拱之上形成华美皇城门楼层次！）
         addBox(g, [clearHalf * 2 + 1.4, 0.58, gateD * 0.98], [0, archClearTop + 0.42, 0], songPalaceDougong);
@@ -501,7 +491,7 @@ export function buildBianliangWallsAndGates(ctx) {
             zCenter: 0,
             brickMat,
             darkBrickMat,
-            voussoirMat: km.marbleLight,
+            ashlar:true,
           });
           doorPairs.push(createStuddedDoorPair(dynGateGroup, g, {
             bayMinX: b0,
@@ -522,6 +512,8 @@ export function buildBianliangWallsAndGates(ctx) {
         for (const sx of [-1, 1]) {
           addBatteredBrickBlock(g, [1.0, archClearTop - botY, gateD * 0.92], [sx * 8.6, (archClearTop + botY) * 0.5, 0], brickMat, { batterRatio: 0.94, uvTileMeters: 3.0 });
           addBatteredBrickBlock(g, [1.0, archClearTop - botY, gateD * 0.92], [sx * 13.8, (archClearTop + botY) * 0.5, 0], brickMat, { batterRatio: 0.94, uvTileMeters: 3.0 });
+          for(const x of [8.6,13.8])solid(sx*x,0,1,gateD*.92,botY,archClearTop,'gate-pier');
+          solid(sx*11.2,doorZ,4.2,.21,2.97,archClearTop-1.469,'drain-grille');
           // 御沟过墙小券拱 + 铜水栅
           buildBrickArchPortal(g, { bayMinX: sx > 0 ? 9.1 : -13.3, bayMaxX: sx > 0 ? 13.3 : -9.1, baseY: g0, archTopY: archClearTop, depth: gateD * 0.94, zCenter: 0, brickMat, darkBrickMat, voussoirMat: km.marbleWarm });
           addBox(g, [4.3, 0.24, 0.24], [sx * 11.2, archClearTop - 1.6, doorZ], gateIronStrapMat);
@@ -547,7 +539,7 @@ export function buildBianliangWallsAndGates(ctx) {
           zCenter: 0,
           brickMat,
           darkBrickMat,
-          voussoirMat: isPalace ? km.marbleLight : km.marbleWarm,
+          ashlar:isPalace, voussoirMat:km.marbleWarm,
         });
         if (isPalace) {
           addBox(g, [clearHalf * 2 + 1.0, 0.50, gateD * 0.98], [0, archClearTop + 0.36, 0], songPalaceDougong);
@@ -572,6 +564,7 @@ export function buildBianliangWallsAndGates(ctx) {
       waterGrille = new THREE.Group();
       const grilleH = 5.4;
       const grilleW = clearHalf * 1.92;
+      contacts.grille(grilleW);
       const grilleGeos = [];
       for (const gyBar of [0.16, grilleH * 0.5, grilleH]) {
         const bg = new THREE.BoxGeometry(grilleW, 0.32, 0.32);
@@ -610,20 +603,24 @@ export function buildBianliangWallsAndGates(ctx) {
       for (const side of [-1, 1]) {
         addBatteredBrickBlock(g, [bT, bWallH + 2.0, bDepth + 3.0], [side * bHalfW, BIANLIANG_SPEC.cityGroundY + (bWallH - 2.0) * 0.5, midZ], brickMat, { batterRatio: 0.90, uvTileMeters: 3.0 });
         addBox(g, [bT * 0.9, 0.32, bDepth + 2.4], [side * bHalfW, bWalkY - 0.1, midZ], songStonePave);
+        solid(side*bHalfW,midZ,bT,bDepth+3,botY,bWalkY+.159,'barbican-flank');
       }
       // 瓮城外重直门双墩 + 砖券圆弧拱门洞 + 外瓮城楼 + 第二重朱漆金钉巨扉！
       const outPierW = Math.max(6.5, bHalfW - clearHalf + 2.8);
       for (const side of [-1, 1]) {
         const px = side * (clearHalf + outPierW * 0.5);
         addBatteredBrickBlock(g, [outPierW, bWallH + 2.0, bT + 2.4], [px, BIANLIANG_SPEC.cityGroundY + (bWallH - 2.0) * 0.5, outerZ], brickMat, { batterRatio: 0.90, uvTileMeters: 3.0 });
+        solid(px,outerZ,outPierW,bT+2.4,botY,bWalkY+.159,'barbican-pier');
       }
       const oLintelH = Math.max(2.4, bWalkY - archClearTop);
       addBatteredBrickBlock(g, [clearHalf * 2 + 1.4, oLintelH, bT + 2.0], [0, archClearTop + oLintelH * 0.5, outerZ], brickMat, { batterRatio: 0.94, uvTileMeters: 3.0 });
       addBox(g, [bHalfW * 2 + bT, 0.34, bT + 2.2], [0, bWalkY - 0.1, outerZ], songStonePave);
+      solid(0,outerZ,clearHalf*2+.11,bT+2,archClearTop,bWalkY+.12,'barbican-lintel');
       if (tripleBay && clearHalf >= 24) {
         // 南薰门外瓮城三券拱门洞（中央大圆弧券门 + 东西偏门圆弧券门 + 实体厚墩，气势巍峨无竖缝！）
         for (const sx of [-1, 1]) {
           addBatteredBrickBlock(g, [6.6, archClearTop - botY, bT + 2.0], [sx * 11.2, (archClearTop + botY) * 0.5, outerZ], brickMat, { batterRatio: 0.94, uvTileMeters: 3.0 });
+          solid(sx*11.2,outerZ,6.6,bT+2,botY,archClearTop,'barbican-pier');
         }
         buildBrickArchPortal(g, { bayMinX: -8.0, bayMaxX: 8.0, baseY: g0, archTopY: archClearTop, depth: bT + 2.0, zCenter: outerZ, brickMat, darkBrickMat, voussoirMat: km.marbleWarm });
         buildBrickArchPortal(g, { bayMinX: -clearHalf, bayMaxX: -14.4, baseY: g0, archTopY: archClearTop, depth: bT + 2.0, zCenter: outerZ, brickMat, darkBrickMat, voussoirMat: km.marbleWarm });
@@ -632,21 +629,10 @@ export function buildBianliangWallsAndGates(ctx) {
         const outArch = buildBrickArchPortal(g, { bayMinX: -clearHalf, bayMaxX: clearHalf, baseY: g0, archTopY: archClearTop, depth: bT + 2.0, zCenter: outerZ, brickMat, darkBrickMat, voussoirMat: km.marbleWarm });
         doorPairs.push(createStuddedDoorPair(dynGateGroup, g, { bayMinX: -clearHalf, bayMaxX: clearHalf, doorBaseY, doorH, doorZ: outerZ, archClearTop, isPalace: false, isSideBay: false, arched: true, archSpringY: outArch.springY, archRise: outArch.archRise }));
       }
-      buildSongRampartTower(g, {
-        x: 0,
-        z: outerZ,
-        yBase: bWalkY,
-        width: Math.min(34.0, clearHalf * 1.45 + 10),
-        depth: 8.6,
-        stories: 1,
-        h1: 5.2,
-        openDirs: ['-x', '+x'],
-        wallMat: songPalaceWallWarm,
-        upperWallMat: songPalaceWallWarm,
-        colMat: km.cypressDark,
-        trimMat: km.cypressDark,
-        roofTileMat: km.greyTile,
-      });
+      const x=gx+(alongX?0:outerZ),z=gz+(alongX?outerZ:0);
+      tower.outer=entrancePlan({gateId,gx:x,gz:z,alongX,gateD:bT+2,
+        totalW:Math.min(54,clearHalf*2.34+16.12),walkTopY:bWalkY,archClearTop,stories:1});
+      gatehouseBounds(tower.outer,(w,d,a,b)=>solid(0,outerZ,w,d,bWalkY+a,bWalkY+b,'barbican-house'));
     } else if (barbicanStyle === 'semi') {
       // 半圆形「屈曲开门」瓮城（其余八座外城门，孟凡人图 12/16/42！侧出瓮城门洞采用实体圆弧砖券拱门！）
       const bRad = 22.5;
@@ -670,6 +656,14 @@ export function buildBianliangWallsAndGates(ctx) {
           // 屈曲侧开圆弧券拱瓮城门洞（门顶承重过桥砖墙 + 实体青石发券圆弧拱！）
           const bArchTop = g0 + 7.6;
           const bHalfOpen = Math.min(3.4, segLen * 0.42);
+          solid(mx,mz,segLen+.6,5.2,bArchTop,bWalkY+.156,'barbican-arch',segYaw);
+          const strip=segLen*.5-bHalfOpen;
+          for(const sign of [-1,1]){
+            const offset=sign*(bHalfOpen+strip*.5);
+            solid(mx+Math.cos(segYaw)*offset,mz-Math.sin(segYaw)*offset,strip,5.2,
+              g0,bArchTop,'barbican-reveal',segYaw);
+            addBox(segG,[strip,bArchTop-g0,5.2],[offset,(g0+bArchTop)*.5,0],brickMat);
+          }
           const oH = Math.max(2.0, bWalkY - bArchTop);
           addBatteredBrickBlock(segG, [segLen + 0.6, oH, 5.2], [0, bArchTop + oH * 0.5, 0], brickMat, { batterRatio: 0.92, uvTileMeters: 3.0 });
           addBox(segG, [segLen + 0.6, 0.30, 4.8], [0, bWalkY - 0.1, 0], songStonePave);
@@ -678,21 +672,9 @@ export function buildBianliangWallsAndGates(ctx) {
         }
         addBatteredBrickBlock(segG, [segLen, bWallH + 2.0, 5.2], [0, BIANLIANG_SPEC.cityGroundY + (bWallH - 2.0) * 0.5, 0], brickMat, { batterRatio: 0.90, uvTileMeters: 3.0 });
         addBox(segG, [segLen, 0.30, 4.8], [0, bWalkY - 0.1, 0], songStonePave);
+        solid(mx,mz,segLen,5.2,botY,bWalkY+.151,'barbican-curve',segYaw);
         if (si === 5) {
-          // 弧顶正面敌楼（压制直冲来敌）
-          buildSongRampartTower(segG, {
-            width: 11.0,
-            depth: 7.4,
-            yBase: bWalkY,
-            stories: 1,
-            h1: 4.8,
-            openDirs: ['-x', '+x'],
-            wallMat: songPalaceWallWarm,
-            upperWallMat: songPalaceWallWarm,
-            colMat: km.cypressDark,
-            trimMat: km.cypressDark,
-            roofTileMat: km.greyTile,
-          });
+          lookout(mx,mz,bWalkY,9.855,4.264,segYaw);
         }
       }
     } else if (barbicanStyle === 'guaizi') {
@@ -704,24 +686,12 @@ export function buildBianliangWallsAndGates(ctx) {
         const pz = localOutZ * (gateD * 0.5 + 13.0);
         addBatteredBrickBlock(g, [9.5, bWallH + 3.0, 26.0], [px, BIANLIANG_SPEC.cityGroundY + (bWallH - 3.0) * 0.5, pz], brickMat, { batterRatio: 0.88, uvTileMeters: 3.0 });
         addBox(g, [9.0, 0.34, 25.4], [px, bWalkY - 0.1, pz], songStonePave);
-        buildSongRampartTower(g, {
-          x: px,
-          z: localOutZ * (gateD * 0.5 + 21.0),
-          yBase: bWalkY,
-          width: 9.2,
-          depth: 9.2,
-          stories: 1,
-          h1: 4.8,
-          openDirs: [localOutZ > 0 ? '-z' : '+z'],
-          wallMat: songPalaceWallWarm,
-          upperWallMat: songPalaceWallWarm,
-          colMat: km.cypressDark,
-          trimMat: km.cypressDark,
-          roofTileMat: km.greyTile,
-        });
+        solid(px,pz,9.5,26,botY,bWalkY+.181,'river-gate-flank');
+        lookout(px,localOutZ*(gateD*.5+20.38),bWalkY,7.651,7.524);
       }
     }
 
+    for(const pair of doorPairs)contacts.pair(pair);
     const effDaySide = daySideOpen ?? dayOpen;
     const effNightSide = nightSideOpen ?? nightOpen;
     const ctrl = {
@@ -744,22 +714,19 @@ export function buildBianliangWallsAndGates(ctx) {
       doorPairs,
       waterGrille,
       archClearTop,
-      applyOpen(mainRatio, sideRatio) {
-        this.currentOpen = mainRatio;
-        this.currentSideOpen = sideRatio;
-        const maxAngle = 1.48;
-        for (let i = 0; i < this.doorPairs.length; i++) {
-          const pair = this.doorPairs[i];
-          const r = pair.isSideBay ? sideRatio : mainRatio;
-          const ang = THREE.MathUtils.clamp(r, 0, 1) * maxAngle;
-          pair.leftPivot.rotation.y = -this.inwardZSign * ang;
-          pair.rightPivot.rotation.y = this.inwardZSign * ang;
-        }
-        if (this.waterGrille) {
-          const openY = this.archClearTop - 0.55;
-          const closedY = this.clearHalf >= 22 ? 4.4 : 0.45;
-          this.waterGrille.position.y = THREE.MathUtils.lerp(closedY, openY, THREE.MathUtils.clamp(mainRatio, 0, 1));
-        }
+      contacts,
+      applyOpen(mainRatio, sideRatio, hero) {
+        const main=THREE.MathUtils.clamp(mainRatio,0,1);
+        const side=THREE.MathUtils.clamp(sideRatio,0,1);
+        const closedY=this.clearHalf>=22?4.4:.45;
+        const level=THREE.MathUtils.lerp(closedY,this.archClearTop-.55,main);
+        if(contacts.wouldSweep(hero,this.inwardZSign,main,side,level))return;
+        this.currentOpen=main;
+        this.currentSideOpen=side;
+        if(this.waterGrille){
+          this.waterGrille.position.y=level;
+          contacts.raise(level);
+        }else contacts.swing(this.inwardZSign,main,side);
       },
     };
     ctrl.applyOpen(dayOpen, effDaySide);
@@ -771,31 +738,17 @@ export function buildBianliangWallsAndGates(ctx) {
     const walkTopY = g0 + wallH;
     addBatteredBrickBlock(staticGroup, [halfSize * 2, wallH + 2.8, halfSize * 2], [kx, g0 + (wallH - 2.8) * 0.5, kz], brickMat, { batterRatio: 0.88, uvTileMeters: 3.0 });
     addBox(staticGroup, [halfSize * 1.92, 0.40, halfSize * 1.92], [kx, walkTopY - 0.1, kz], songStonePave);
-    buildSongRampartTower(staticGroup, {
-      x: kx,
-      z: kz,
-      yBase: walkTopY,
-      width: halfSize * 1.48,
-      depth: halfSize * 1.48,
-      stories,
-      h1: isPalace ? 6.6 : 6.0,
-      h2: isPalace ? 5.2 : 4.6,
-      openDirs: [kx < 0 ? '+x' : '-x', kz < 0 ? '+z' : '-z'],
-      wallMat: songPalaceWallWarm,
-      upperWallMat: isPalace ? songPalaceTimber : songPalaceWallWarm,
-      colMat: isPalace ? songPalaceTimber : km.cypressDark,
-      trimMat: isPalace ? songPalaceDougong : km.cypressDark,
-      roofTileMat: roofMat,
-    });
+    towerAt({x:kx,y:walkTopY,z:kz,yaw:0,width:halfSize*1.48,depth:halfSize*1.38,
+      shape:isPalace?'palace-corner':'corner',tall:stories>1});
     colliders.push({
       type: 'box',
       min: [kx - halfSize * 1.04, g0 - 1.5, kz - halfSize * 1.04],
-      max: [kx + halfSize * 1.04, walkTopY + 17.0, kz + halfSize * 1.04],
+      max: [kx + halfSize * 1.04, walkTopY + .103, kz + halfSize * 1.04],
     });
   }
 
-  const cityBrick = wallKitMats.countyBrick ?? wallKitMats.northAshlarBrick ?? km.ashlarDark;
-  const cityBrickDark = wallKitMats.countyBrickDark ?? wallKitMats.northAshlarDark ?? km.ashlarDark;
+  const cityBrick = wallFacing();
+  const cityBrickDark = wallFacing(false,true);
 
   // 辅助：自动根据门洞列表切分一整面城墙并建造所有墙段与马面敌楼（零缝隙、零重叠！）
   function buildWallFaceWithGates({ fixedCoord, startCoord, endCoord, alongX, outSign, wallH, baseThick, topThick, brickMat, darkBrickMat, roofMat, gates, withMamian = true }) {
@@ -863,7 +816,7 @@ export function buildBianliangWallsAndGates(ctx) {
       gates: [
         { pos: -760, gateId: 'dailou', totalW: 58, clearHalf: 11.0, gateD: 14.5, wallH: H + 1.0, barbicanStyle: 'semi', dayOpen: 1.0, nightOpen: 0.0 },
         { pos: -540, gateId: 'guangli-water', totalW: 52, clearHalf: 16.0, gateD: 15.0, isWaterGate: true, roofMat: songEmeraldGlaze, dayOpen: 1.0, nightOpen: 0.0 },
-        { pos: 0, gateId: 'nanxun', totalW: 96, clearHalf: 27.0, gateD: 16.5, wallH: H + 2.2, roofMat: songPalaceTile, plaqueMat: makePlaqueMat(plaqueTextures.nanxun), tripleBay: true, barbicanStyle: 'rect', dayOpen: 1.0, nightOpen: 0.0 },
+        { pos: 0, gateId: 'nanxun', totalW: 96, clearHalf: 27.0, gateD: 16.5, wallH: H + 2.2, roofMat: songPalaceTile, tripleBay: true, barbicanStyle: 'rect', dayOpen: 1.0, nightOpen: 0.0 },
         { pos: 540, gateId: 'puji-water', totalW: 52, clearHalf: 16.0, gateD: 15.0, isWaterGate: true, roofMat: songEmeraldGlaze, dayOpen: 1.0, nightOpen: 0.0 },
         { pos: 760, gateId: 'chenzhou', totalW: 58, clearHalf: 11.0, gateD: 14.5, wallH: H + 1.0, barbicanStyle: 'semi', dayOpen: 1.0, nightOpen: 0.0 },
       ],
@@ -875,7 +828,7 @@ export function buildBianliangWallsAndGates(ctx) {
       gates: [
         { pos: -980, gateId: 'weizhou', totalW: 56, clearHalf: 10.5, gateD: 14.0, wallH: H + 0.8, barbicanStyle: 'semi', dayOpen: 0.0, nightOpen: 0.0 },
         { pos: -180, gateId: 'xinsuanzao', totalW: 56, clearHalf: 10.5, gateD: 14.0, wallH: H + 0.8, barbicanStyle: 'semi', dayOpen: 0.0, nightOpen: 0.0 },
-        { pos: 460, gateId: 'xinfengqiu', totalW: 68, clearHalf: 12.5, gateD: 15.5, wallH: H + 1.5, roofMat: songPalaceTile, plaqueMat: makePlaqueMat(plaqueTextures.fengqiu), barbicanStyle: 'rect', dayOpen: 0.55, nightOpen: 0.0 },
+        { pos: 460, gateId: 'xinfengqiu', totalW: 68, clearHalf: 12.5, gateD: 15.5, wallH: H + 1.5, roofMat: songPalaceTile, barbicanStyle: 'rect', dayOpen: 0.55, nightOpen: 0.0 },
         { pos: 1060, gateId: 'chenqiao', totalW: 56, clearHalf: 10.5, gateD: 14.0, wallH: H + 0.8, barbicanStyle: 'semi', dayOpen: 0.0, nightOpen: 0.0 },
       ],
     });
@@ -889,7 +842,7 @@ export function buildBianliangWallsAndGates(ctx) {
         { pos: -700, gateId: 'guzi', totalW: 56, clearHalf: 10.5, gateD: 14.0, wallH: H + 0.8, barbicanStyle: 'semi', dayOpen: 0.35, nightOpen: 0.0 },
         { pos: 20, gateId: 'wansheng', totalW: 60, clearHalf: 11.5, gateD: 14.5, wallH: H + 1.0, barbicanStyle: 'semi', dayOpen: 1.0, nightOpen: 0.0 },
         { pos: 210, gateId: 'bianwest-outer-water', totalW: 74, clearHalf: 24.5, gateD: 15.5, isWaterGate: true, roofMat: songEmeraldGlaze, dayOpen: 1.0, nightOpen: 0.25 },
-        { pos: 520, gateId: 'xinzheng', totalW: 68, clearHalf: 12.5, gateD: 15.5, wallH: H + 1.6, roofMat: songPalaceTile, plaqueMat: makePlaqueMat(plaqueTextures.xinzheng), barbicanStyle: 'rect', dayOpen: 1.0, nightOpen: 0.0 },
+        { pos: 520, gateId: 'xinzheng', totalW: 68, clearHalf: 12.5, gateD: 15.5, wallH: H + 1.6, roofMat: songPalaceTile, barbicanStyle: 'rect', dayOpen: 1.0, nightOpen: 0.0 },
       ],
     });
     // 东外城墙：善利水门(-840)、新曹门(+20)、新宋门(+412长方直门两重)、汴河东水门+拐子城(+940)
@@ -899,7 +852,7 @@ export function buildBianliangWallsAndGates(ctx) {
       gates: [
         { pos: -840, gateId: 'shanli-water', totalW: 52, clearHalf: 16.0, gateD: 15.0, isWaterGate: true, roofMat: songEmeraldGlaze, dayOpen: 1.0, nightOpen: 0.0 },
         { pos: 20, gateId: 'xincao', totalW: 60, clearHalf: 11.5, gateD: 14.5, wallH: H + 1.0, barbicanStyle: 'semi', dayOpen: 1.0, nightOpen: 0.0 },
-        { pos: 412, gateId: 'xinsong', totalW: 68, clearHalf: 12.5, gateD: 15.5, wallH: H + 1.6, roofMat: songPalaceTile, plaqueMat: makePlaqueMat(plaqueTextures.xinsong), barbicanStyle: 'rect', dayOpen: 1.0, nightOpen: 0.0 },
+        { pos: 412, gateId: 'xinsong', totalW: 68, clearHalf: 12.5, gateD: 15.5, wallH: H + 1.6, roofMat: songPalaceTile, barbicanStyle: 'rect', dayOpen: 1.0, nightOpen: 0.0 },
         { pos: 940, gateId: 'bianeast-outer-water', totalW: 74, clearHalf: 24.5, gateD: 15.5, isWaterGate: true, roofMat: songEmeraldGlaze, barbicanStyle: 'guaizi', dayOpen: 1.0, nightOpen: 0.25 },
       ],
     });
@@ -916,9 +869,9 @@ export function buildBianliangWallsAndGates(ctx) {
       fixedCoord: RZ, startCoord: -RX, endCoord: RX, alongX: true, outSign: 1,
       wallH: H, baseThick: 9.6, topThick: 7.4, brickMat: cityBrick, darkBrickMat: cityBrickDark, roofMat: km.greyTile,
       gates: [
-        { pos: -440, gateId: 'xinmen', totalW: 54, clearHalf: 10.5, gateD: 13.0, wallH: H + 0.8, dayOpen: 0.45, nightOpen: 0.0 },
-        { pos: 0, gateId: 'zhuque', totalW: 94, clearHalf: 27.0, gateD: 14.5, wallH: H + 1.8, roofMat: songPalaceTile, plaqueMat: makePlaqueMat(plaqueTextures.zhuque), tripleBay: true, dayOpen: 1.0, nightOpen: 0.0, daySideOpen: 1.0, nightSideOpen: 0.85 },
-        { pos: 460, gateId: 'baokang', totalW: 54, clearHalf: 10.5, gateD: 13.0, wallH: H + 0.8, dayOpen: 0.45, nightOpen: 0.0 },
+        { pos: -440, gateId: 'xinmen', totalW: 54, clearHalf: 10.5, gateD: 13.0, wallH: H + 0.8, dayOpen: 1.0, nightOpen: 0.0 },
+        { pos: 0, gateId: 'zhuque', totalW: 94, clearHalf: 27.0, gateD: 14.5, wallH: H + 1.8, roofMat: songPalaceTile, tripleBay: true, dayOpen: 1.0, nightOpen: 0.0, daySideOpen: 1.0, nightSideOpen: 1.0 },
+        { pos: 460, gateId: 'baokang', totalW: 54, clearHalf: 10.5, gateD: 13.0, wallH: H + 0.8, dayOpen: 1.0, nightOpen: 0.0 },
       ],
     });
     // 北内城墙：天波门(-440半启)、延福水涵(-230)、景龙门(+120半启)、艮岳水涵(+265)、旧封丘门(+460马行街正门)
@@ -926,11 +879,11 @@ export function buildBianliangWallsAndGates(ctx) {
       fixedCoord: -RZ, startCoord: -RX, endCoord: RX, alongX: true, outSign: -1,
       wallH: H, baseThick: 9.6, topThick: 7.4, brickMat: cityBrick, darkBrickMat: cityBrickDark, roofMat: km.greyTile,
       gates: [
-        { pos: -440, gateId: 'tianbo', totalW: 54, clearHalf: 10.5, gateD: 13.0, wallH: H + 0.8, dayOpen: 0.35, nightOpen: 0.0 },
+        { pos: -440, gateId: 'tianbo', totalW: 54, clearHalf: 10.5, gateD: 13.0, wallH: H + 0.8, dayOpen: 1.0, nightOpen: 0.0 },
         { pos: -230, gateId: 'yanfu-water', totalW: 48, clearHalf: 15.5, gateD: 13.5, isWaterGate: true, roofMat: songEmeraldGlaze, dayOpen: 1.0, nightOpen: 0.0 },
-        { pos: 120, gateId: 'jinglong', totalW: 56, clearHalf: 10.5, gateD: 13.5, wallH: H + 1.0, roofMat: songPalaceTile, plaqueMat: makePlaqueMat(plaqueTextures.jinglong), dayOpen: 0.35, nightOpen: 0.0 },
+        { pos: 120, gateId: 'jinglong', totalW: 56, clearHalf: 10.5, gateD: 13.5, wallH: H + 1.0, roofMat: songPalaceTile, dayOpen: 0.35, nightOpen: 0.0 },
         { pos: 265, gateId: 'genyue-water', totalW: 48, clearHalf: 15.5, gateD: 13.5, isWaterGate: true, roofMat: songEmeraldGlaze, dayOpen: 1.0, nightOpen: 0.0 },
-        { pos: 460, gateId: 'jiufengqiu', totalW: 62, clearHalf: 11.5, gateD: 14.0, wallH: H + 1.2, roofMat: songPalaceTile, plaqueMat: makePlaqueMat(plaqueTextures.fengqiu), dayOpen: 1.0, nightOpen: 0.0 },
+        { pos: 460, gateId: 'jiufengqiu', totalW: 62, clearHalf: 11.5, gateD: 14.0, wallH: H + 1.2, roofMat: songPalaceTile, dayOpen: 1.0, nightOpen: 0.0 },
       ],
     });
     // 西内城墙：梁门(+185)、汴河西角门子(+350)、旧郑门(+520) + 西华门通道(-90)
@@ -938,7 +891,7 @@ export function buildBianliangWallsAndGates(ctx) {
       fixedCoord: -RX, startCoord: -RZ, endCoord: RZ, alongX: false, outSign: -1,
       wallH: H, baseThick: 9.6, topThick: 7.4, brickMat: cityBrick, darkBrickMat: cityBrickDark, roofMat: km.greyTile,
       gates: [
-        { pos: -90, gateId: 'west-inner-hua', totalW: 52, clearHalf: 10.0, gateD: 12.8, wallH: H + 0.6, dayOpen: 0.45, nightOpen: 0.0 },
+        { pos: -90, gateId: 'west-inner-hua', totalW: 52, clearHalf: 10.0, gateD: 12.8, wallH: H + 0.6, dayOpen: 1.0, nightOpen: 0.0 },
         { pos: 185, gateId: 'liangmen', totalW: 60, clearHalf: 11.5, gateD: 13.5, wallH: H + 1.2, dayOpen: 1.0, nightOpen: 0.0 },
         { pos: 350, gateId: 'bianwest-inner-water', totalW: 72, clearHalf: 24.0, gateD: 14.5, isWaterGate: true, roofMat: songEmeraldGlaze, dayOpen: 1.0, nightOpen: 0.30 },
         { pos: 520, gateId: 'jiuzheng', totalW: 62, clearHalf: 11.5, gateD: 13.5, wallH: H + 1.2, roofMat: songPalaceTile, dayOpen: 1.0, nightOpen: 0.0 },
@@ -949,7 +902,7 @@ export function buildBianliangWallsAndGates(ctx) {
       fixedCoord: RX, startCoord: -RZ, endCoord: RZ, alongX: false, outSign: 1,
       wallH: H, baseThick: 9.6, topThick: 7.4, brickMat: cityBrick, darkBrickMat: cityBrickDark, roofMat: km.greyTile,
       gates: [
-        { pos: -90, gateId: 'east-inner-hua', totalW: 52, clearHalf: 10.0, gateD: 12.8, wallH: H + 0.6, dayOpen: 0.45, nightOpen: 0.0 },
+        { pos: -90, gateId: 'east-inner-hua', totalW: 52, clearHalf: 10.0, gateD: 12.8, wallH: H + 0.6, dayOpen: 1.0, nightOpen: 0.0 },
         { pos: 185, gateId: 'jiucao', totalW: 60, clearHalf: 11.5, gateD: 13.5, wallH: H + 1.2, dayOpen: 1.0, nightOpen: 0.0 },
         { pos: 412, gateId: 'jiusong', totalW: 62, clearHalf: 11.5, gateD: 13.5, wallH: H + 1.2, roofMat: songPalaceTile, dayOpen: 1.0, nightOpen: 0.0 },
         { pos: 580, gateId: 'bianeast-inner-water', totalW: 72, clearHalf: 24.0, gateD: 14.5, isWaterGate: true, roofMat: songEmeraldGlaze, dayOpen: 1.0, nightOpen: 0.30 },
@@ -974,82 +927,11 @@ export function buildBianliangWallsAndGates(ctx) {
       withMamian: false,
       gates: [
         { pos: -150, gateId: 'youye', totalW: 40, clearHalf: 7.5, gateD: 11.5, wallH: H + 1.0, isPalace: true, dayOpen: 0.35, nightOpen: 0.0 },
-        { pos: 0, gateId: 'xuande', totalW: 94, clearHalf: 27.0, gateD: 15.0, wallH: H + 2.4, stories: 2, isPalace: true, fiveBay: true, plaqueMat: makePlaqueMat(plaqueTextures.xuande), dayOpen: 1.0, nightOpen: 0.0, daySideOpen: 0.82, nightSideOpen: 0.0 },
+        { pos: 0, gateId: 'xuande', totalW: 94, clearHalf: 27.0, gateD: 15.0, wallH: H + 2.4, stories: 2, isPalace: true, fiveBay: true, dayOpen: 1.0, nightOpen: 0.0, daySideOpen: 0.82, nightSideOpen: 0.0 },
         { pos: 150, gateId: 'zuoye', totalW: 40, clearHalf: 7.5, gateD: 11.5, wallH: H + 1.0, isPalace: true, dayOpen: 0.35, nightOpen: 0.0 },
       ],
     });
-    // 宣德门「曲尺斜廊 + 朵楼 + 前出行廊 + 三层子母双阙楼 + 阙亭」（严格还原孟凡人图 32-33！）
-    const xWalkY = BIANLIANG_SPEC.cityGroundY + H + 2.4;
-    const pierH = H + 2.4 + 2.0;
-    const pierMidY = BIANLIANG_SPEC.cityGroundY + (H + 2.4 - 2.0) * 0.5;
-    for (const side of [-1, 1]) {
-      const qx = side * 56.0;
-      const qz = pz1 + 30.0;
-      // 1) 主台左右「朵楼」
-      buildSongRampartTower(staticGroup, {
-        x: side * 46.0,
-        z: pz1,
-        yBase: xWalkY,
-        width: 14.0,
-        depth: 12.0,
-        stories: 2,
-        h1: 5.2,
-        h2: 4.0,
-        openDirs: [side > 0 ? '-x' : '+x', '+z'],
-        wallMat: songPalaceWallWarm,
-        upperWallMat: songPalaceTimber,
-        colMat: songPalaceTimber,
-        trimMat: songPalaceDougong,
-        roofTileMat: songPalaceTile,
-      });
-      // 2) 前出「子母双阙楼」青砖巨型墩台 + 二层飞檐阙楼
-      addBatteredBrickBlock(staticGroup, [18.5, pierH, 18.5], [qx, pierMidY, qz], songPalaceWallBrick, { batterRatio: 0.90, uvTileMeters: 3.0 });
-      addBox(staticGroup, [17.8, 0.38, 17.8], [qx, xWalkY - 0.08, qz], songYuDaoStone, null, 4.0);
-      buildSongRampartTower(staticGroup, {
-        x: qx,
-        z: qz,
-        yBase: xWalkY,
-        width: 14.5,
-        depth: 14.5,
-        stories: 2,
-        h1: 6.2,
-        h2: 4.8,
-        openDirs: ['-z'],
-        wallMat: songPalaceWallWarm,
-        upperWallMat: songPalaceTimber,
-        colMat: songPalaceTimber,
-        trimMat: songPalaceDougong,
-        roofTileMat: songPalaceTile,
-      });
-      // 3) 连接主台与双阙的「斜廊/行廊」（实心墩座 + 青灰瓦翠绿脊飞廊殿身，零悬浮！）
-      const wingZ0 = pz1 + 6.0, wingZ1 = qz - 8.0;
-      const wingLen = wingZ1 - wingZ0;
-      const wingMidZ = (wingZ0 + wingZ1) * 0.5;
-      addBatteredBrickBlock(staticGroup, [11.2, pierH, wingLen + 10.0], [qx, pierMidY, wingMidZ], songPalaceWallBrick, { batterRatio: 0.90, uvTileMeters: 3.0 });
-      addBox(staticGroup, [10.4, 0.34, wingLen + 8.0], [qx, xWalkY - 0.08, wingMidZ], songYuDaoStone, null, 4.0);
-      addBox(staticGroup, [7.2, 5.2, wingLen + 2.0], [qx, xWalkY + 2.8, wingMidZ], songPalaceWallWarm, null, 4.0);
-      addBox(staticGroup, [7.6, 1.3, wingLen + 2.0], [qx, xWalkY + 0.85, wingMidZ], songPalaceTimber, null, 4.0);
-      for (const sxOff of [-1, 1]) {
-        addBox(staticGroup, [0.22, 2.3, wingLen - 1.0], [qx + sxOff * 3.65, xWalkY + 3.1, wingMidZ], nightWindowGlow, null, [2.2, 2.3]);
-        for (let ci = 0; ci <= 4; ci++) {
-          const cz = wingZ0 + (ci / 4) * wingLen;
-          addCyl(staticGroup, 0.22, 0.24, 5.2, [qx + sxOff * 3.85, xWalkY + 2.8, cz], songPalaceTimber, 7);
-        }
-      }
-      roofBuilder(staticGroup, 10.8, wingLen + 4.0, 3.2, [qx, xWalkY + 5.35, wingMidZ], mats, songPalaceTile, songEmeraldGlaze);
-      // 4) 双阙前下「阙亭」（孟凡人图 32！）
-      const ktZ = qz + 14.5;
-      addBox(staticGroup, [7.6, 0.72, 6.2], [qx, BIANLIANG_SPEC.cityGroundY + 0.36, ktZ], km.marbleLight);
-      for (const kx of [-2.8, 2.8]) for (const kz of [-2.2, 2.2]) {
-        addCyl(staticGroup, 0.18, 0.20, 4.2, [qx + kx, BIANLIANG_SPEC.cityGroundY + 2.8, ktZ + kz], songPalaceTimber, 7);
-      }
-      roofBuilder(staticGroup, 8.8, 7.4, 2.5, [qx, BIANLIANG_SPEC.cityGroundY + 4.9, ktZ], mats, songPalaceTile, songEmeraldGlaze);
-      colliders.push({ type: 'box', min: [qx - 10.5, 1.0, pz1], max: [qx + 10.5, xWalkY + 15.0, qz + 10.5] });
-    }
-    const lionGroup = new THREE.Group();
-    lionGroup.position.set(0, BIANLIANG_SPEC.cityGroundY + 0.14, 0);
-    staticGroup.add(lionGroup);
-    addSongGuardianLionPair(lionGroup, pz1 + 22, 20.0, 2.15, km.marbleLight);
+    buildImperialWings(ctx,ramparts,BIANLIANG_SPEC.cityGroundY+H+2.4,pz1);
 
     // 宫城北墙 (Z = -540)：西北后苑水涵(-215)、拱辰门(0，常闭重兵把守，100% 平坦通往延福宫，零山体叠合！)
     buildWallFaceWithGates({
@@ -1058,7 +940,7 @@ export function buildBianliangWallsAndGates(ctx) {
       withMamian: false,
       gates: [
         { pos: -215, gateId: 'palace-nw-water', totalW: 46, clearHalf: 15.5, gateD: 12.0, isWaterGate: true, isPalace: true, roofMat: songEmeraldGlaze, dayOpen: 1.0, nightOpen: 0.0 },
-        { pos: 0, gateId: 'gongchen', totalW: 58, clearHalf: 10.5, gateD: 12.5, wallH: H + 1.4, isPalace: true, plaqueMat: makePlaqueMat(plaqueTextures.gongchen), dayOpen: 0.0, nightOpen: 0.0 },
+        { pos: 0, gateId: 'gongchen', totalW: 58, clearHalf: 10.5, gateD: 12.5, wallH: H + 1.4, isPalace: true, dayOpen: 0.0, nightOpen: 0.0 },
       ],
     });
     // 宫城西墙 (X = -340)：西华门 (-90半启)
@@ -1067,7 +949,7 @@ export function buildBianliangWallsAndGates(ctx) {
       wallH: H, baseThick: 8.4, topThick: 6.2, brickMat: songPalaceWallBrick, darkBrickMat: songPalaceWallBrickDark, roofMat: songPalaceTile,
       withMamian: false,
       gates: [
-        { pos: -90, gateId: 'xihua', totalW: 54, clearHalf: 10.0, gateD: 12.5, wallH: H + 1.4, isPalace: true, plaqueMat: makePlaqueMat(plaqueTextures.xihua), dayOpen: 0.35, nightOpen: 0.0 },
+        { pos: -90, gateId: 'xihua', totalW: 54, clearHalf: 10.0, gateD: 12.5, wallH: H + 1.4, isPalace: true, dayOpen: 0.35, nightOpen: 0.0 },
       ],
     });
     // 宫城东墙 (X = +230)：謻门(-310常闭)、东华门(-90半启，正对樊楼宫市！)
@@ -1077,7 +959,7 @@ export function buildBianliangWallsAndGates(ctx) {
       withMamian: false,
       gates: [
         { pos: -310, gateId: 'yimen', totalW: 42, clearHalf: 7.5, gateD: 11.5, wallH: H + 0.8, isPalace: true, dayOpen: 0.0, nightOpen: 0.0 },
-        { pos: -90, gateId: 'donghua', totalW: 54, clearHalf: 10.0, gateD: 12.5, wallH: H + 1.4, isPalace: true, plaqueMat: makePlaqueMat(plaqueTextures.donghua), dayOpen: 0.35, nightOpen: 0.0 },
+        { pos: -90, gateId: 'donghua', totalW: 54, clearHalf: 10.0, gateD: 12.5, wallH: H + 1.4, isPalace: true, dayOpen: 0.35, nightOpen: 0.0 },
       ],
     });
     // 开创中国宫城角楼之先河的北宋宫城高耸四角楼！
@@ -1085,5 +967,5 @@ export function buildBianliangWallsAndGates(ctx) {
       buildCornerBastionTower(kx, kz, H + 1.2, 10.8, songPalaceWallBrick, songPalaceTile, 2, true);
     }
   }
-  return { plaqueTextures, makePlaqueMat, buildCityGate };
+  return { gateLayouts, ramparts, wallSegRecords, makePlaqueMat, buildCityGate };
 }

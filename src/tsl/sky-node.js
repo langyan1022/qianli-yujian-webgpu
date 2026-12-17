@@ -1,4 +1,6 @@
 import * as THREE from 'three/webgpu';
+import { sky } from 'three/addons/objects/SkyMesh.js';
+import { overcast } from './weather-field.js';
 import {
   Fn,
   float,
@@ -39,13 +41,27 @@ import { tslHash31 } from './material-base.js';
  * blended with physical Rayleigh + Mie sun halo scattering & crisp solar/lunar disc,
  * smoothly driven across all 12 Shichen (辰巳/午未/申酉/戌亥/寅卯).
  */
-export function createSongSkyDome({ radius = 420 } = {}) {
+export function createSongSkyDome({ radius = 420, cloudSky = false } = {}) {
   const uSkyHorizon = uniform(new THREE.Color(0.68, 0.59, 0.39));
   const uSkyMid = uniform(new THREE.Color(0.36, 0.52, 0.50));
   const uSkyZenith = uniform(new THREE.Color(0.17, 0.34, 0.43));
   const uSunGlowTint = uniform(new THREE.Color(0.18, 0.12, 0.04));
   const uSunDir = uniform(new THREE.Vector3(-0.64, 0.60, 0.48).normalize());
   const uAtmosScatterScale = uniform(0.13);
+  // Sample the r188 SkyNode by dome direction, including in the reflected
+  // camera. Our original sun disc, horizon and evening palette stay in charge.
+  const daylight = cloudSky ? sky(positionGeometry) : null;
+  if (daylight) {
+    daylight.sunPosition = uSunDir;
+    daylight.rayleigh.value = 1.7;
+    daylight.mieCoefficient.value = .009;
+    daylight.cloudScale.value = .00036;
+    daylight.cloudSpeed.value = .000013;
+    daylight.cloudDensity.value = .50;
+    daylight.cloudCoverage.value = .47;
+    daylight.cloudElevation.value = .59;
+    daylight.showSunDisc.value = 0;
+  }
 
   const skyColorNode = Fn(() => {
     const dir = normalize(positionGeometry);
@@ -77,34 +93,45 @@ export function createSongSkyDome({ radius = 420 } = {}) {
     const scatter = clamp(scatterColor.mul(horizonAirMass.mul(0.16).add(miePhase.mul(0.55))), vec3(0.0), vec3(1.5));
     baseSky.addAssign(scatter.mul(uAtmosScatterScale));
 
+    if (daylight) {
+      // SkyNode emits scene radiance. Roll off the top end for the scroll's
+      // exposure and keep the lowest band matched to the distant mountain fog.
+      const radiance = max(daylight.rgb, vec3(0)).mul(.22).toVar();
+      const daySky = radiance.div(radiance.mul(.62).add(1));
+      // Keep the warm mist visible just above the foothills and retain the
+      // physical sun and moving cumulus at higher angles.
+      const weight = smoothstep(.025,.238,elev).mul(smoothstep(.025,.115,uAtmosScatterScale))
+        .mul(mix(.412,.724,smoothstep(.16,.64,elev)));
+      baseSky.assign(mix(baseSky, daySky, weight));
+    }
     // Soft bright sun disc when sun is above horizon
     const sunAbove = smoothstep(-0.04, 0.08, sunDirN.y);
     const sunDisc = smoothstep(0.9986, 0.9995, cosTheta).mul(1.25).mul(sunAbove);
     const sunCorona = pow(cosTheta, 48.0).mul(0.26).mul(sunAbove);
     baseSky.addAssign(vec3(1.0, 0.93, 0.78).mul(sunDisc.add(sunCorona)).mul(clamp(uAtmosScatterScale.mul(7.5), 0.0, 1.0)));
 
-    return vec4(baseSky, 1.0);
+    return vec4(overcast(baseSky,elev), 1.0);
   })();
 
   const material = new THREE.MeshBasicNodeMaterial({
     side: THREE.BackSide,
-    depthTest: false,
+    depthTest: cloudSky,
     depthWrite: false,
     fog: false,
   });
   material.colorNode = skyColorNode;
-  // 顶点以当前活跃相机为中心投影并将裁剪深度固定为 0.9995*w：
-  // 1) 彻底免疫 camera.far 远裁切面（绝不出现浅黄多边形空洞）；
-  // 2) 彻底免疫 reflector() 平面水镜的斜近裁切面（根除江面 420m 处天空倒影突断成黑绿锯齿阶梯带！）
+  if (daylight) material.addEventListener('dispose', () => daylight.dispose());
+  // Keep the dome centred on the active camera, including the water mirror.
+  // The late cloud pass must use z=w. Even .9995*w occludes distant peaks.
   material.vertexNode = Fn(() => {
     const clipPos = cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(positionGeometry.add(cameraPosition), 1.0));
-    return vec4(clipPos.x, clipPos.y, clipPos.w.mul(0.9995), clipPos.w);
+    return vec4(clipPos.x, clipPos.y, cloudSky ? clipPos.w : clipPos.w.mul(0.9995), clipPos.w);
   })();
 
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 36, 22), material);
   mesh.name = 'qinglv-morning-sky';
   mesh.frustumCulled = false;
-  mesh.renderOrder = -1000;
+  mesh.renderOrder = cloudSky ? 9900 : -1000;
 
   // Expose legacy-compatible uniform wrappers so `day-night-system.js` & `rendering.js` work seamlessly
   const skyUniforms = {
@@ -213,7 +240,7 @@ export function createBianliangSkyDome({ radius = 420 } = {}) {
 
     col.addAssign(stars1.add(stars2).add(stars3).mul(starVis));
 
-    return vec4(col, 1.0);
+    return vec4(overcast(col,h), 1.0);
   })();
 
   const material = new THREE.MeshBasicNodeMaterial({

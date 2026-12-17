@@ -3,47 +3,45 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#102731" />
     <title>京都汴梁 · 东京开封府 · 千里江山御剑行</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23233329'/%3E%3Cpath d='M8 44c9-10 15-19 24-19 8 0 13 9 24 17v14H8Z' fill='%23c89b3c'/%3E%3Cpath d='M22 28l10-12 10 12H22Z' fill='%239b2f24'/%3E%3C/svg%3E" />
+    <link rel="preload" href="/assets/bianliang-brush.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/src/bianliang-boot.css" />
+    <link rel="stylesheet" href="/assets/gates/inscription.css">
+    <link rel="stylesheet" href="/src/bianliang/city-guide.css" />
   </head>
   <body class="bianliang-realm-body">
-    <div id="bl-boot" role="progressbar" aria-label="京都汴梁画卷载入中" aria-valuemin="0" aria-valuemax="100" aria-valuenow="10">
-      <svg class="bl-boot-bg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
-        <defs>
-          <linearGradient id="bl-sky" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#f6ebd0" />
-            <stop offset="56%" stop-color="#e8d6ae" />
-            <stop offset="100%" stop-color="#cbb282" />
-          </linearGradient>
-          <linearGradient id="bl-hill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#3c6d63" stop-opacity="0.52" />
-            <stop offset="100%" stop-color="#7c967a" stop-opacity="0.16" />
-          </linearGradient>
-          <linearGradient id="bl-city" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#7c2820" stop-opacity="0.72" />
-            <stop offset="100%" stop-color="#3c261c" stop-opacity="0.88" />
-          </linearGradient>
-        </defs>
-        <rect width="1440" height="900" fill="url(#bl-sky)" />
-        <circle cx="1080" cy="210" r="84" fill="#f8e4ab" opacity="0.78" />
-        <path d="M0 640 L170 530 L340 595 L540 465 L760 565 L960 455 L1180 545 L1440 475 L1440 900 L0 900 Z" fill="url(#bl-hill)" />
-        <path d="M0 740 L210 740 L210 700 L260 660 L310 700 L310 740 L480 740 L520 685 L600 660 L660 618 L720 582 L780 618 L840 660 L920 685 L960 740 L1145 740 L1162 560 L1176 472 L1190 560 L1207 740 L1440 740 L1440 900 L0 900 Z" fill="url(#bl-city)" />
-        <path d="M0 808 Q360 778 720 802 T1440 794 L1440 900 L0 900 Z" fill="#2c5f63" opacity="0.45" />
-      </svg>
-      <div class="bl-boot-mist" aria-hidden="true"></div>
-      <div class="bl-boot-card">
-        <p class="bl-boot-kicker">千里江山 · 独立皇都秘境 · 北宋大都城</p>
-        <div class="bl-boot-brand">
-          <h1 class="bl-boot-title">京都汴梁</h1>
+    <div id="bl-boot" role="progressbar" aria-label="京都汴梁画卷载入中" aria-valuemin="0" aria-valuemax="100" aria-valuenow="1" aria-valuetext="展卷入京 1%">
+      <img class="bl-boot-bg" src="/assets/bianliang-night.webp" alt="" fetchpriority="high" />
+      <div class="bl-boot-lights" aria-hidden="true"><i></i><i></i></div>
+      <div class="bl-boot-brand">
+        <h1 class="bl-boot-title">京都汴梁</h1>
+        <div class="bl-boot-colophon">
           <span class="bl-boot-sub">东京开封府</span>
-          <span class="bl-boot-seal" aria-hidden="true">东京梦华</span>
+          <span class="bl-boot-seal" aria-hidden="true"><span>千里</span><span>江山</span></span>
         </div>
-        <p class="bl-boot-verse">八荒争凑，万国咸通 · 宣德五凤映红墙，汴水虹桥连铁塔</p>
-        <div class="bl-boot-bar"><div class="bl-boot-fill" id="bl-boot-fill"></div></div>
-        <div class="bl-boot-status">
-          <span id="bl-boot-stage">展卷入京 · 正在铺陈三重城郭与紫禁皇城…</span>
-          <span id="bl-boot-pct">10%</span>
+      </div>
+      <div class="bl-boot-status">
+        <div class="bl-boot-bar">
+          <div id="bl-boot-fill">
+            <svg class="bl-boot-boat" viewBox="0 0 100 48" aria-hidden="true">
+              <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2 41h18m-9 3h27m20-1h23m-11-3h21" opacity=".72" />
+                <path d="M10 31q39 9 83-4l-12 10q-30 6-58 1z" fill="currentColor" />
+                <path d="M30 31c1-11 4-15 9-15h20q10 0 10 15M56 31q1-11 5-14M31 23h27m-28 4h26M35 31q1-10 6-15m1 15q1-10 6-15m1 15q1-10 6-15" stroke-width="1.6" />
+                <path d="M78 31V12l10-2m-4 2v9M27 13 7 40" stroke-width="1.7" />
+                <path d="M12 16l6-5 6 5zm4 1 5 .2 2 12h-3l-1-5-3 7h-3z" fill="currentColor" />
+                <path d="m18 20 6-1" stroke-width="2" />
+              </g>
+              <ellipse cx="84" cy="17" rx="3" ry="4" fill="#ffaf50" />
+            </svg>
+          </div>
+        </div>
+        <div class="bl-boot-caption">
+          <span id="bl-boot-stage">展卷入京</span>
+          <span id="bl-boot-detail">正在展开汴梁画卷</span>
+          <span id="bl-boot-pct">1%</span>
         </div>
       </div>
     </div>

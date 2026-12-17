@@ -1,9 +1,12 @@
+import {locateSound,strikeModes,qinModes} from './spatial-instrument.js';
 // ============================================================================
 // 《东京梦华录》北宋汴梁实时空间程序化 WebAudio 声景系统
 // - 零外部音频文件依赖，100% 纯 WebAudio 实时合成
 // - 随御剑速度与海拔自适应调节破空风啸 + 青霜剑意清鸣（落地漫步切换轻柔微风与步履声）
 // - 空间区域声景无缝过渡：州桥/瓦肆/虹桥市井韵味、大相国寺/铁塔古刹钟声、四河水声、金明池演武战鼓！
 // ============================================================================
+
+import { eastMarketProximity } from './bianliang/east-market-layout.js';
 
 const PENTATONIC_HZ = [293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25, 783.99];
 
@@ -206,7 +209,193 @@ export class BianliangAudioSystem {
     osc.stop(now + 0.08);
   }
 
-  update(dt, player, { paused = false, walking = false, windStrength = 0.2, nearWater = false } = {}) {
+  // The head and frame have different decay times. Each hit starts at
+  // contact and shares the game's volume, spatial pan and mute control.
+  stageDrum(x,y,z,hand,force,player,heading) {
+    if(!this.unlocked||this.muted||!this.ctx||!this.master)return;
+    const [a,b,c]=player.position;
+    const d=Math.hypot(x-a,y-b,z-c);
+    if(d>29)return;
+    const ctx=this.ctx,pan=ctx.createStereoPanner();
+    pan.pan.value=Math.max(-1,Math.min(1,((x-a)*Math.cos(heading)+(z-c)*Math.sin(heading))/Math.max(1,d)));
+    pan.connect(this.master);
+    const t=ctx.currentTime,g=.342*force*(1-(d/29)**2)/(1+d*.157);
+    let remaining=4;
+    const base=hand?109:101;
+    for(const [f,level,stop,drop] of [[base,1,.46,1.436],[base*1.59,.496,.28,1.125],[base*2.13,.233,.176,1.03],[713,.129,.049,1.097]]){
+      const drum=ctx.createOscillator(),gain=ctx.createGain();
+      drum.frequency.setValueAtTime(f*drop,t);
+      drum.frequency.exponentialRampToValueAtTime(f,t+.039);
+      gain.gain.setValueAtTime(.00001,t);
+      gain.gain.linearRampToValueAtTime(g*level,t+.003);
+      gain.gain.exponentialRampToValueAtTime(.00001,t+stop);
+      drum.connect(gain).connect(pan);
+      drum.onended=()=>{
+        drum.disconnect();
+        gain.disconnect();
+        if(!--remaining)pan.disconnect();
+      };
+      drum.start(t);
+      drum.stop(t+stop+.01);
+    }
+  }
+
+  // Inharmonic bronze modes last longer than the struck stone. A faint
+  // detuned pair blooms on long notes without occupying a permanent bus.
+  ritualNote(x,y,z,kind,frequency,force,player,heading) {
+    if(!this.unlocked||this.muted||!this.ctx||!this.master)return;
+    const metal=kind==='bell';
+    const modes=metal
+      ?[[1,1,2.861],[1.005,.397,2.071],[2.031,.326,1.334],[2.767,.148,.693],[4.205,.152,.274],[6.152,.087,.07]]
+      :[[1,1,1.218],[2.286,.242,.581],[3.179,.191,.298],[4.837,.148,.157],[6.613,.178,.041]];
+    this.strike(x,y,z,player,heading,frequency,modes,(metal?.276:.187)*force,48);
+  }
+
+  // A short wooden knock at contact or the higher click of two stones
+  // meeting in the bowl. A silent seek never replays accumulated notes.
+  goStone(x,y,z,bowl,index,player,heading) {
+    if(!this.unlocked||this.muted||!this.ctx||!this.master)return;
+    const hz=bowl?1747:732;
+    const modes=bowl
+      ?[[1,1,.068],[1.387,.531,.041],[2.051,.215,.024]]
+      :[[1,1,.096],[2.673,.554,.048],[4.93,.261,.022],[.474,.572,.083]];
+    this.strike(x,y,z,player,heading,hz*(1+.046*Math.sin(index*3.67)),modes,bowl?.082:.137,11);
+  }
+
+  qinString(x,y,z,frequency,force,player,heading) {
+    if(!this.unlocked||this.muted||!this.ctx||!this.master)return;
+    const modes=qinModes(frequency);
+    this.strike(x,y,z,player,heading,frequency,modes,.216*force,24);
+  }
+
+  // Three staggered palm contacts, stored once per audio context.
+  // A low resonance and high-passed noise avoid a pitched drum sound.
+  applause(x,y,z,rate,force,player,heading) {
+    if(!this.unlocked||this.muted||!this.ctx||!this.master)return;
+    const tap=this.place(x,y,z,player,heading,force*.131,24);
+    if(!tap)return;
+    const ctx=this.ctx,{pan,gain,t}=tap;
+    if(!this.clapBuffer){
+      const hz=ctx.sampleRate;
+      const buffer=ctx.createBuffer(1,Math.ceil(hz*.178),hz);
+      const samples=buffer.getChannelData(0);
+      let seed=7733,prev=0,low=0;
+      for(let i=0;i<samples.length;i++){
+        seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+        const noise=seed/2147483648-1;
+        const u=i/hz;
+        const impulse=Math.exp(-u*187)+(u>.009?.69*Math.exp((.009-u)*163):0)+
+          (u>.021?.533*Math.exp((.021-u)*49):0);
+        low+=.506*(noise-prev-low);
+        prev=noise;
+        samples[i]=low*impulse+.194*Math.sin(2946*u)*Math.exp(-u*119);
+      }
+      this.clapBuffer=buffer;
+    }
+    const voice=ctx.createBufferSource(),amp=ctx.createGain();
+    voice.buffer=this.clapBuffer;
+    voice.playbackRate.value=rate;
+    amp.gain.value=gain;
+    voice.connect(amp).connect(pan);
+    voice.onended=()=>{voice.disconnect();amp.disconnect();pan.disconnect();};
+    voice.start(t);
+  }
+
+  courtNote(x,y,z,kind,hz,force,duration,player,heading) {
+    if(!this.unlocked||this.muted||!this.ctx||!this.master||!(hz>0))return;
+    if(kind==='clap'){
+      this.applause(x,y,z,hz,force,player,heading);
+    }else if(kind==='clapper'){
+      this.strike(x,y,z,player,heading,hz,[[1,1,.093],[2.831,.713,.072],[4.354,.217,.049]],force*.157,32);
+    }else if(kind==='bell'||kind==='stone'){
+      this.ritualNote(x,y,z,kind,hz,force*.747,player,heading);
+    }else if(kind==='drum'){
+      this.stageDrum(x,y,z,hz>110,force*.79,player,heading);
+    }else if(kind==='bass'||kind==='treble'){
+      this.qinString(x,y,z,hz,force,player,heading);
+    }else if(kind==='flute'){
+      const tap=this.place(x,y,z,player,heading,.102*force,44);
+      if(!tap)return;
+      const {pan,gain,t}=tap,ctx=this.ctx;
+      const end=t+Math.min(1.775,duration*.944);
+      // Breath attack, a small scoop and a light delayed vibrato. Keep the
+      // second harmonic during the sustain, then taper the bamboo buzz.
+      const modes=[[1,1],[2.001,.356],[3,.202],[4.008,.076],[5,.039]];
+      let playing=modes.length;
+      for(const [ratio,volume] of modes){
+        const osc=ctx.createOscillator(),env=ctx.createGain(),f=ratio*hz,g=gain*volume;
+        osc.frequency.setValueAtTime(.984*f,t);
+        osc.frequency.linearRampToValueAtTime(f,t+.054);
+        env.gain.setValueAtTime(0,t);
+        env.gain.linearRampToValueAtTime(g,t+.041);
+        env.gain.linearRampToValueAtTime(g*.846,t+.102);
+        for(let u=.117;t+u<end-.098;u+=.022){
+          const trill=Math.sin(u*31.68)*Math.min(1,(u-.117)*4);
+          osc.frequency.linearRampToValueAtTime(f*(1+.00349*trill),t+u);
+          env.gain.linearRampToValueAtTime(g*(.747+.048*trill),t+u);
+        }
+        env.gain.linearRampToValueAtTime(g*.532,end-.069);
+        env.gain.exponentialRampToValueAtTime(g*.00021,end);
+        osc.connect(env).connect(pan);
+        osc.onended=()=>{
+          osc.disconnect();
+          env.disconnect();
+          if(!--playing)pan.disconnect();
+        };
+        osc.start(t);
+        osc.stop(end+.008);
+      }
+    }else{
+      const lute=kind==='pipa';
+      const modes=lute
+        ?[[1,1,1.111],[2,.724,.751],[3.006,.623,.49],[4.02,.441,.254],[7.06,.287,.127],[10.6,.144,.047]]
+        :[[1,1,2.774],[1.003,.381,1.774],[2.001,.574,1.533],[3.003,.437,.79],[5.014,.27,.428],[8.023,.236,.142]];
+      this.strike(x,y,z,player,heading,hz,modes,force*(lute?.172:.186),37);
+    }
+  }
+
+  place(x,y,z,player,heading,force,range) {
+    return locateSound(this.ctx,this.master,x,y,z,player,heading,force,range);
+  }
+
+  strike(x,y,z,player,heading,frequency,modes,force,range) {
+    const tap=this.place(x,y,z,player,heading,force,range);
+    strikeModes(this.ctx,tap,frequency,modes);
+  }
+
+  // Trigger at the hand-off, panned relative to the listener's heading.
+  marketExchange(stall, player, heading) {
+    if (!this.unlocked || this.muted || !this.ctx || !this.master) return;
+    const [x,y,z] = player.position, dx = stall.x - x, dz = stall.z - z;
+    const dist = Math.hypot(dx,dz,y-2.72);
+    if (dist > 24) return;
+    const ctx = this.ctx, pan = ctx.createStereoPanner();
+    pan.pan.value = (dx*Math.cos(heading) + dz*Math.sin(heading))/Math.max(1,dist);
+    pan.connect(this.master);
+    const at = ctx.currentTime, level = .115 / (1 + dist*.32);
+    const tea = stall.kind === 'tea', food = stall.kind === 'food';
+    // Porcelain, a steamer lid or wooden counting sticks, followed by a coin.
+    const notes = tea ? [1158,1923,2854] : food ? [258,472,2650] : [540,810,2402];
+    let playing = notes.length;
+    notes.forEach((freq,i) => {
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      const t = at + [0,.023,.245][i];
+      const len = i===2 ? .18 : tea ? .36 : .075;
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(.0001,t);
+      gain.gain.linearRampToValueAtTime(level * [1,.58,.28][i],t+.004);
+      gain.gain.exponentialRampToValueAtTime(.0001,t+len);
+      osc.connect(gain).connect(pan);
+      osc.onended = () => {
+        osc.disconnect(); gain.disconnect();
+        if (!--playing) pan.disconnect();
+      };
+      osc.start(t);
+      osc.stop(t+len+.008);
+    });
+  }
+
+  update(dt, player, { paused = false, walking = false, windStrength = 0.2, nearWater = false, marketActivity = 0 } = {}) {
     if (!this.unlocked || !this.ctx || !this.master) return;
     const now = this.ctx.currentTime;
     if (paused || this.muted) {
@@ -242,12 +431,12 @@ export class BianliangAudioSystem {
 
     // 3) 繁华市井微喧（州桥 / 桑家瓦子 / 大虹桥 / 樊楼 / 大宋教坊司）
     const marketSpots = [[0, 460], [530, 210], [1660, 1060], [335, -150], [335, -10]];
-    let marketProx = 0;
+    let marketProx = eastMarketProximity(px, pz) * marketActivity;
     for (const [mx, mz] of marketSpots) {
       const d = Math.hypot(px - mx, pz - mz);
       marketProx = Math.max(marketProx, Math.max(0, 1 - d / 260));
     }
-    const jiaofangProx = Math.max(0, 1 - Math.hypot(px - 335, pz - (-10)) / 185);
+    const inMusicCourt = Math.hypot(px - 335, pz + 21) < 75;
     this.marketGain.gain.setTargetAtTime(marketProx * lowMask * 0.075, now, 0.25);
 
     // 4) 空间触发古刹钟声（大相国寺 +265,305 / 开宝铁塔 +620,-1040 / 繁塔 +645,1310）
@@ -279,12 +468,11 @@ export class BianliangAudioSystem {
       }
     }
 
-    // 6) 大宋教坊司梨园雅乐 + 青楼水巷/樊楼丝竹清音
+    // 6) 市井零散弦音。教坊院内由实际演奏者触发，散场后静音。
     this.chimeCooldown -= dt;
-    if (this.chimeCooldown <= 0 && (jiaofangProx > 0.15 || marketProx > 0.25) && lowMask > 0.20) {
-      const musicStrength = Math.max(jiaofangProx * 1.15, marketProx);
-      this.triggerGuzhengChime(0.035 + musicStrength * 0.052);
-      this.chimeCooldown = jiaofangProx > 0.25 ? (1.15 + Math.random() * 1.35) : (3.8 + Math.random() * 4.2);
+    if (this.chimeCooldown <= 0 && !inMusicCourt && marketProx > .25 && lowMask > .20) {
+      this.triggerGuzhengChime(.035 + marketProx * .052);
+      this.chimeCooldown = 3.8 + Math.random() * 4.2;
     }
 
     // 7) 落地漫步青石板步履声
@@ -302,6 +490,7 @@ export class BianliangAudioSystem {
       this.ctx?.close?.();
     } catch {}
     this.ctx = null;
+    this.clapBuffer=null;
     this.unlocked = false;
   }
 }

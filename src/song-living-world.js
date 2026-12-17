@@ -1,11 +1,25 @@
+import { isInsideUrbanCityZone } from './world/urban-zones.js';
+import { carriageDetail } from './world/carriage-detail.js';
+import { horseTraffic } from './world/road-horses.js';
+import { buffaloHerd } from './world/lake-buffalo.js';
+import { sikaHerd } from './world/garden-sika.js';
+import { pheasantFlock } from './world/golden-pheasant.js';
+import { woodlandWildlife } from './world/woodland-deer.js';
+import { startTownTraffic, streetMargins, townVehiclePose } from './world/town-traffic.js';
+import { createStreetDriver } from './world/town-yield.js';
+import { collectTraffic } from './world/traffic-contacts.js';
+import { planFootpaths, promenadeTime, walkingPoint } from './world/town-footways.js';
+import { coachSeat, advanceAxle } from './world/coach-dimensions.js';
+import { actorContact } from './world/actor-contact.js';
 import * as THREE from 'three/webgpu';
 import { uniform } from 'three/tsl';
+import { createInstancedParticleSprite } from './tsl/material-base.js';
 import {
   createWildernessAndLivestockGeometries,
   createUrbanCrowdGeometries,
   createUrbanDynamicAssetGeometries,
 } from './song-creatures.js';
-import { MARKET_TOWN_SPECS } from './song-market-towns.js';
+import { MARKET_TOWN_SPECS, MARKET_STREET } from './song-market-towns.js';
 import { evalJinxiLongCanalX, evalJinxiLongCanalHalfW } from './plains-and-basins.js';
 import {
   createAnimalTSLMaterial,
@@ -17,6 +31,7 @@ import {
 import {
   createSongCrowdPBRTextures,
   createInstancedMorphDriver,
+  walkingCrowd,
   createMorphInstancedPBRMaterial,
   createNearSkinnedLODPool,
   createSongHumanPBRMaterial,
@@ -31,6 +46,9 @@ import {
 import { computeCitizenParametricDNA } from './song-character-parametric.js';
 import { precompileObjectAsync } from './tsl/webgpu-core.js';
 import { sampleWalkableArchitectureY } from './walkable-surfaces.js';
+import { populateHomeAnimals, sampleAnimalPath } from './world/home-animals.js';
+import { clearPetRoutes, createAnimalEncounters } from './world/doorstep-animals.js';
+import { createGroundShade } from './ground-shade.js';
 
 const TAU = Math.PI * 2;
 
@@ -142,6 +160,9 @@ function makeSoftSmokeTexture() {
 export function createSongLivingWorld({
   root: worldRoot,
   groundAt,
+  settleAnimal,
+  passing = null,
+  glades = [],trunks = null,
   surfaces = [],
   plains = [],
   islandSurfaces = [],
@@ -233,13 +254,13 @@ export function createSongLivingWorld({
     ? (px, pz) => Math.max(groundAt(px, pz) + 0.08, northernFrontier.walkSurfaceYAt(px, pz), archYAt(px, pz))
     : (px, pz) => Math.max(groundAt(px, pz) + 0.08, archYAt(px, pz));
   const townStreetHeightAt = (px, pz) => Math.max(groundAt(px, pz) + 0.062, archYAt(px, pz));
-  const walkHeightAt = (px, pz) => {
+  const walkHeightAt = settleAnimal?.height ?? ((px, pz) => {
     if (px >= 36 && px <= 322 && pz >= 728 && pz <= 1036) return qingxiHeightAt(px, pz);
     if (px >= 4110 && px <= 4610 && pz >= 750 && pz <= 1220) return jinxiHeightAt(px, pz);
     if (px >= -2780 && px <= -2480 && pz >= -1820 && pz <= -1360) return yunshuoHeightAt(px, pz);
     const base = groundAt.isInPavedZone?.(px, pz, 0.35) ? groundAt(px, pz) + 0.062 : groundAt(px, pz);
     return Math.max(base, archYAt(px, pz));
-  };
+  });
 
   const pickRoleTint = role => (
     role === 'parasolLady' || role === 'hawker'
@@ -289,8 +310,8 @@ export function createSongLivingWorld({
     return out;
   };
 
-  const addWalkerRouteToCrowd = (rawPts, count, heightFn, roleWeights, speedBase = 0.96, laneSpread = 1.15) => {
-    const rawSubchains = guard?.sanitizeWalkerSubchains
+  const addWalkerRouteToCrowd = (rawPts, count, heightFn, roleWeights, speedBase = 0.96, laneSpread = 1.15, visiting = false, footway = false) => {
+    const rawSubchains = footway ? rawPts : guard?.sanitizeWalkerSubchains
       ? guard.sanitizeWalkerSubchains(rawPts, groundAt, {
         clearance: 0.56,
         minGround: 0.56,
@@ -325,11 +346,15 @@ export function createSongLivingWorld({
         ? Math.max(0, count - assigned)
         : Math.max(1, Math.round((count * seg.totalLen) / sumLen));
       assigned += segCount;
+      // Lanes through the hamlets already have locals, porters and families.
+      // Spread visiting traders out on usable length, including short stubs.
+      const capacity=visiting?Math.min(segCount,Math.max(1,Math.floor(seg.totalLen/8.2))):segCount;
 
       for (let k = 0; k < segCount; k++) {
         const role = roleWeights[(k + Math.floor(rand() * roleWeights.length)) % roleWeights.length];
         const lateral = (rand() - 0.5) * 2 * laneSpread;
-        crowdBuckets[role].push({
+        const person={
+          role,footway,
           moving: true,
           pts: seg.pts,
           cum: seg.cum,
@@ -341,11 +366,23 @@ export function createSongLivingWorld({
           scale: role === 'child' ? (1.06 + rand() * 0.14) : (1.16 + rand() * 0.14),
           tint: pickRoleTint(role),
           phase: rand() * TAU,
-        });
+        };
+        if(k>=capacity)continue;
+        if(visiting){
+          const u=person.phase/TAU;
+          person.progress=(k+.2+.55*u)*seg.totalLen/capacity+(k%2)*seg.totalLen;
+          person.opens=5.45+2.23*u;
+          person.closes=18.1+u*3.05;
+        }
+        if(footway){
+          person.progress=seg.totalLen*2*(k+.1+.8*person.phase/TAU)/segCount;
+        }
+        crowdBuckets[role].push(person);
       }
     }
   };
 
+  const chats=[];
   const addConversingCluster = (cx, cz, radius, pairs, heightFn = groundAt) => {
     const roles = ['scholar', 'merchant', 'lady', 'parasolLady', 'townsfolk', 'hawker', 'child'];
     for (let p = 0; p < pairs; p++) {
@@ -385,6 +422,7 @@ export function createSongLivingWorld({
         tint: pickRoleTint(rB),
         phase: rand() * TAU,
       });
+      chats.push([crowdBuckets[rA].at(rA===rB?-2:-1),crowdBuckets[rB].at(-1),heightFn]);
     }
   };
 
@@ -392,11 +430,16 @@ export function createSongLivingWorld({
   const WATER_CITY_ROLES = ['parasolLady', 'scholar', 'lady', 'merchant', 'townsfolk', 'hawker', 'child'];
   const FRONTIER_ROLES = ['merchant', 'townsfolk', 'porter', 'hawker', 'scholar', 'lady', 'parasolLady', 'child'];
 
-  // 1) 清溪县城（cx=178, cz=886）：南北御街、东西大街、虹桥、州桥、北门大漕埠、县衙文庙坊巷全面沸腾（~560 人）
-  addWalkerRouteToCrowd([[178 - 2.2, 742], [178 - 2.2, 804], [178 - 2.2, 840], [178 - 2.2, 886], [178 - 2.2, 966], [178 - 2.2, 998]], 68, qingxiHeightAt, URBAN_ROLES, 1.00, 1.35);
-  addWalkerRouteToCrowd([[178 + 2.2, 998], [178 + 2.2, 966], [178 + 2.2, 886], [178 + 2.2, 840], [178 + 2.2, 804], [178 + 2.2, 742]], 66, qingxiHeightAt, URBAN_ROLES, 0.98, 1.35);
-  addWalkerRouteToCrowd([[52, 886 - 1.8], [84, 886 - 1.8], [138, 886 - 1.8], [178, 886 - 1.8], [232, 886 - 1.8], [276, 886 - 1.8], [306, 886 - 1.8]], 64, qingxiHeightAt, URBAN_ROLES, 0.98, 1.30);
-  addWalkerRouteToCrowd([[306, 886 + 1.8], [276, 886 + 1.8], [232, 886 + 1.8], [178, 886 + 1.8], [138, 886 + 1.8], [84, 886 + 1.8], [52, 886 + 1.8]], 60, qingxiHeightAt, URBAN_ROLES, 0.96, 1.30);
+  const addFootways=(path,count,ground,roles,speed=1)=>{
+    const roads=streetMargins(path,guard);
+    for(let side=0;side<2;side++){
+      const n=side?Math.floor(count/2):Math.ceil(count/2);
+      addWalkerRouteToCrowd(roads[side],n,ground,roles,speed,.044,false,true);
+    }
+  };
+  // 清溪城门到河埠，两条贯通钟鼓楼的御街。
+  addFootways([[178,754],[178,1020]],134,qingxiHeightAt,URBAN_ROLES);
+  addFootways([[38,886],[326,886]],124,qingxiHeightAt,URBAN_ROLES,.976);
   // 穿城河两岸瓦子酒肆长街与虹桥/州桥
   addWalkerRouteToCrowd([[86, 851.5], [136, 851.5], [190, 851.5], [248, 851.5], [272, 851.5]], 42, qingxiHeightAt, WATER_CITY_ROLES, 0.92, 0.95);
   addWalkerRouteToCrowd([[86, 828.5], [136, 828.5], [194, 828.5], [248, 828.5], [272, 828.5]], 38, qingxiHeightAt, WATER_CITY_ROLES, 0.92, 0.95);
@@ -432,7 +475,9 @@ export function createSongLivingWorld({
     [4205, 1195.0, 4347, 1195.0, 22],
     [4216, 782, 4504, 782, 32],
   ]) {
-    addWalkerRouteToCrowd([[ax, az], [bx, bz]], cnt, jinxiHeightAt, WATER_CITY_ROLES, 0.96, 0.90);
+    if(az===bz && [980,1040,782].includes(az)) {
+      addFootways([[ax,az],[bx,bz]],cnt,jinxiHeightAt,WATER_CITY_ROLES,.96);
+    } else addWalkerRouteToCrowd([[ax, az], [bx, bz]], cnt, jinxiHeightAt, WATER_CITY_ROLES, 0.96, 0.90);
   }
   // 沿五道弯曲运河双岸临水青石步道的曲水漫步人流（精准贴合蜿蜒河岸线，绝不涉水！）
   for (let k = 0; k < 5; k++) {
@@ -464,20 +509,20 @@ export function createSongLivingWorld({
     yunshuoMid1.push([yx + xOff, -1586 + arch]);
     yunshuoMid2.push([yx + xOff, -1622 + arch * 0.7]);
   }
-  addWalkerRouteToCrowd([[yx - 90, -1478], [yx, -1478], [yx + 90, -1478]], 56, yunshuoHeightAt, FRONTIER_ROLES, 1.00, 1.35);
+  addFootways([[yx - 88, -1478], [yx, -1478], [yx + 88, -1478]], 56, yunshuoHeightAt, FRONTIER_ROLES, 1.00);
   addWalkerRouteToCrowd([[yx - 88, -1516], [yx, -1516], [yx + 88, -1516]], 48, yunshuoHeightAt, FRONTIER_ROLES, 0.98, 1.25);
-  addWalkerRouteToCrowd(yunshuoMid1, 58, yunshuoHeightAt, FRONTIER_ROLES, 0.98, 1.30);
+  addFootways(yunshuoMid1, 58, yunshuoHeightAt, FRONTIER_ROLES, 0.98);
   addWalkerRouteToCrowd(yunshuoMid2, 52, yunshuoHeightAt, FRONTIER_ROLES, 0.96, 1.20);
-  addWalkerRouteToCrowd([[yx - 72, -1706], [yx - 6, -1706], [yx + 72, -1706]], 40, yunshuoHeightAt, FRONTIER_ROLES, 0.94, 1.15);
+  addFootways([[yx - 72, -1706], [yx - 6, -1706], [yx + 72, -1706]], 40, yunshuoHeightAt, FRONTIER_ROLES, 0.94);
   addWalkerRouteToCrowd([[yx, -1449], [yx, -1534], [yx, -1564], [yx - 6, -1652], [yx - 6, -1718]], 54, yunshuoHeightAt, FRONTIER_ROLES, 0.96, 1.15);
-  addWalkerRouteToCrowd([[yx - 58, -1476], [yx - 58, -1535], [yx - 58, -1562], [yx - 58, -1622]], 28, yunshuoHeightAt, FRONTIER_ROLES, 0.92, 0.95);
-  addWalkerRouteToCrowd([[yx + 58, -1476], [yx + 58, -1535], [yx + 58, -1562], [yx + 58, -1622]], 28, yunshuoHeightAt, FRONTIER_ROLES, 0.92, 0.95);
+  addWalkerRouteToCrowd([[yx - 58, -1473.3], [yx - 58, -1535], [yx - 58, -1562], [yx - 58, -1622]], 28, yunshuoHeightAt, FRONTIER_ROLES, 0.92, 0.95);
+  addWalkerRouteToCrowd([[yx + 58, -1473.3], [yx + 58, -1535], [yx + 58, -1562], [yx + 58, -1622]], 28, yunshuoHeightAt, FRONTIER_ROLES, 0.92, 0.95);
   addConversingCluster(yx, -1478, 10.5, 9, yunshuoHeightAt);
   addConversingCluster(yx - 2, -1608, 9.5, 9, yunshuoHeightAt);
   addConversingCluster(yx - 6, -1706, 8.5, 6, yunshuoHeightAt);
 
   // 4) 八座南北特色市镇（动态读取 MARKET_TOWN_SPECS 真实旋转主街！彻底根除草地无人路悬空人群与招幌）+ 江心桥村赶集人流
-  const townMainLocal = [[-48, -3.6], [-34, -1.5], [-16, 1.8], [0, 0], [18, -2.2], [36, 1.4], [50, 3.2]];
+  const townMainLocal = MARKET_STREET;
   const townStreets = [
     ...MARKET_TOWN_SPECS.map(({ cx: tx, cz: tz, yaw: tyaw }) => {
       const c = Math.cos(tyaw), s = Math.sin(tyaw);
@@ -493,11 +538,107 @@ export function createSongLivingWorld({
     [[2662, 394], [2724, 394]],
   ];
   for (const seg of townStreets) {
-    addWalkerRouteToCrowd(seg, 24, townStreetHeightAt, URBAN_ROLES, 0.96, 0.95);
+    const visiting=townStreets.indexOf(seg)>=townStreets.length-5;
+    if(visiting)addWalkerRouteToCrowd(seg,24,townStreetHeightAt,URBAN_ROLES,.96,.64,true);
+    else addFootways(seg,24,townStreetHeightAt,URBAN_ROLES,.96);
     const mid = seg[Math.floor(seg.length * 0.5)];
-    addConversingCluster(mid[0], mid[1] + 2.0, 5.2, 3, townStreetHeightAt);
+    addConversingCluster(mid[0], mid[1] + 2.0, 5.2, visiting?1:3, townStreetHeightAt);
   }
 
+
+  // Spread shop visitors down the lanes. The cart paths on the towpath
+  // remain clear and the same walkers now reach the southern market.
+  for(const [points,count] of [
+    [[[150,896],[150,956]],6], [[[188,910],[229,910]],5],
+    [[[234,961.5],[275,961.5]],5], [[[123.5,814],[123.5,849]],4],
+    [[[117,1014],[171,1014]],6], [[[186,1034.5],[214,1034.5]],4],
+  ])addWalkerRouteToCrowd(points,count,qingxiHeightAt,URBAN_ROLES,.912,.536,true);
+
+  // ============================================================================
+  // 一（续）、城池高辨识度动态风物四件套：
+  //   1) 宋式彩棚骡马太平车（Carriages） & 执缰骏马骑士（Riders）
+  //   2) 迎风招展城头旌旗与市肆酒幌（Wind Banners）
+  //   3) 绕城钟鼓楼/崇楼振翅盘旋白鸽群（Pigeon Flocks）
+  //   4) 城郭万家袅袅炊烟（Chimney Hearth Smoke）
+  // ============================================================================
+  const dynAssets = createUrbanDynamicAssetGeometries();
+  const carriageList = [];
+  const riderList = [];
+  const coachScale=.96;
+  let vehicleId=0;
+
+  const addVehicleRoute = (kind, rawPts, count, heightFn, speedBase = 2.35, junction = null) => {
+    const rawSubchains = guard?.sanitizeWalkerSubchains
+      ? guard.sanitizeWalkerSubchains(rawPts, groundAt, {
+        clearance: 0.92,
+        minGround: 0.62,
+        minLength: 18.0,
+        heightAt: heightFn,
+      })
+      : [rawPts];
+    const subchains = splitDryWalkableSubchains(rawSubchains || [], heightFn, 0.82);
+    if (!subchains?.length) return;
+
+    for (const pts of subchains) {
+      const cum = [0];
+      for (let i = 1; i < pts.length; i++) {
+        cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+      }
+      const totalLen = cum[cum.length - 1];
+      if (totalLen < 18.0) continue;
+      const n = Math.max(1, Math.round(count / subchains.length));
+      const target = kind === 'carriage' ? carriageList : riderList;
+      for (let k = 0; k < n; k++) {
+        target.push({
+          id:++vehicleId,kind,moving:true,halfWheelbase:kind==='carriage'?1.15:.56,
+          pts,
+          cum,
+          totalLen,
+          heightFn,
+          junction,
+          progress: ((k + rand() * 0.65) / n) * totalLen * 2,
+          speed: speedBase + rand() * 0.65,
+          scale: kind === 'carriage' ? (1.02 + rand() * 0.08) : (1.06 + rand() * 0.10),
+          tint: PARASOL_AND_CANOPY_PALETTE[Math.floor(rand() * PARASOL_AND_CANOPY_PALETTE.length)],
+          phase: rand() * TAU,
+        });
+        target.at(-1).cruiseSpeed=target.at(-1).speed;
+      }
+    }
+  };
+
+  // 清溪御街与城外官道车水马龙
+  const northSouth={at:132,beat:12.4,shift:0};
+  const eastWest={at:140,beat:12.4,shift:.5};
+  addVehicleRoute('carriage', [[178, 754], [178, 804], [178, 886], [178, 966], [178, 1020]], 8, qingxiHeightAt, 2.25,northSouth);
+  addVehicleRoute('carriage', [[38, 886], [84, 886], [178, 886], [276, 886], [326, 886]], 8, qingxiHeightAt, 2.20,eastWest);
+  addVehicleRoute('rider', [[178, 754], [178, 886], [178, 1020]], 8, qingxiHeightAt, 3.35,northSouth);
+  addVehicleRoute('rider', [[38, 886], [178, 886], [326, 886]], 8, qingxiHeightAt, 3.25,eastWest);
+
+  // 锦溪州城北关山塘桥街与通衢有桥大街车马（严禁在城外无桥河网草地行驶！）
+  addVehicleRoute('carriage', [[4216, 782], [4296, 782], [4360, 782], [4424, 782], [4504, 782]], 6, jinxiHeightAt, 2.15);
+  addVehicleRoute('carriage', [[4142, 980], [4296, 980], [4360, 980], [4424, 980], [4578, 980]], 6, jinxiHeightAt, 2.15);
+  addVehicleRoute('rider', [[4216, 782], [4360, 782], [4504, 782]], 7, jinxiHeightAt, 3.20);
+  addVehicleRoute('rider', [[4142, 1040], [4296, 1040], [4360, 1040], [4424, 1040], [4578, 1040]], 6, jinxiHeightAt, 3.10);
+
+  // 云朔山城海贸大街、天街与上城车马骑队
+  addVehicleRoute('carriage', [[yx - 88, -1478], [yx, -1478], [yx + 88, -1478]], 7, yunshuoHeightAt, 2.25);
+  addVehicleRoute('carriage', yunshuoMid1, 6, yunshuoHeightAt, 2.15);
+  addVehicleRoute('rider', [[yx - 88, -1478], [yx, -1478], [yx + 88, -1478]], 8, yunshuoHeightAt, 3.40);
+  addVehicleRoute('rider', yunshuoMid1, 7, yunshuoHeightAt, 3.30);
+  addVehicleRoute('rider', [[yx - 70, -1706], [yx + 70, -1706]], 5, yunshuoHeightAt, 3.20);
+
+  // 八座市镇长街驿骑与太平车
+  for (const seg of townStreets.slice(0, 8)) {
+    addVehicleRoute('carriage', seg, 2, townStreetHeightAt, 2.10);
+    addVehicleRoute('rider', seg, 2, townStreetHeightAt, 3.15);
+  }
+  const vehicles=[...riderList,...carriageList];
+  const avenues=startTownTraffic(vehicles);
+  const drive=createStreetDriver(vehicles);
+  planFootpaths(crowdBuckets,chats,avenues,vehicles,guard);
+
+  const visitors = Object.values(crowdBuckets).flat().filter(p=>p.opens!==undefined);
   const crowdMeshes = {};
   const dummy = new THREE.Object3D();
   const tmpColor = new THREE.Color();
@@ -555,80 +696,6 @@ export function createSongLivingWorld({
       morphDriver,
       compacted: false,
     };
-  }
-
-  // ============================================================================
-  // 一（续）、城池高辨识度动态风物四件套：
-  //   1) 宋式彩棚骡马太平车（Carriages） & 执缰骏马骑士（Riders）
-  //   2) 迎风招展城头旌旗与市肆酒幌（Wind Banners）
-  //   3) 绕城钟鼓楼/崇楼振翅盘旋白鸽群（Pigeon Flocks）
-  //   4) 城郭万家袅袅炊烟（Chimney Hearth Smoke）
-  // ============================================================================
-  const dynAssets = createUrbanDynamicAssetGeometries();
-  const carriageList = [];
-  const riderList = [];
-
-  const addVehicleRoute = (kind, rawPts, count, heightFn, speedBase = 2.35) => {
-    const rawSubchains = guard?.sanitizeWalkerSubchains
-      ? guard.sanitizeWalkerSubchains(rawPts, groundAt, {
-        clearance: 0.92,
-        minGround: 0.62,
-        minLength: 18.0,
-        heightAt: heightFn,
-      })
-      : [rawPts];
-    const subchains = splitDryWalkableSubchains(rawSubchains || [], heightFn, 0.82);
-    if (!subchains?.length) return;
-
-    for (const pts of subchains) {
-      const cum = [0];
-      for (let i = 1; i < pts.length; i++) {
-        cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-      }
-      const totalLen = cum[cum.length - 1];
-      if (totalLen < 18.0) continue;
-      const n = Math.max(1, Math.round(count / subchains.length));
-      const target = kind === 'carriage' ? carriageList : riderList;
-      for (let k = 0; k < n; k++) {
-        target.push({
-          pts,
-          cum,
-          totalLen,
-          heightFn,
-          lateral: (k % 2 === 0 ? 0.55 : -0.55),
-          progress: ((k + rand() * 0.65) / n) * totalLen * 2,
-          speed: speedBase + rand() * 0.65,
-          scale: kind === 'carriage' ? (1.02 + rand() * 0.08) : (1.06 + rand() * 0.10),
-          tint: PARASOL_AND_CANOPY_PALETTE[Math.floor(rand() * PARASOL_AND_CANOPY_PALETTE.length)],
-          phase: rand() * TAU,
-        });
-      }
-    }
-  };
-
-  // 清溪御街与城外官道车水马龙
-  addVehicleRoute('carriage', [[178, 754], [178, 804], [178, 886], [178, 966], [178, 1020]], 8, qingxiHeightAt, 2.25);
-  addVehicleRoute('carriage', [[46, 886], [84, 886], [178, 886], [276, 886], [326, 886]], 8, qingxiHeightAt, 2.20);
-  addVehicleRoute('rider', [[178, 754], [178, 886], [178, 1020]], 8, qingxiHeightAt, 3.35);
-  addVehicleRoute('rider', [[46, 886], [178, 886], [326, 886]], 8, qingxiHeightAt, 3.25);
-
-  // 锦溪州城北关山塘桥街与通衢有桥大街车马（严禁在城外无桥河网草地行驶！）
-  addVehicleRoute('carriage', [[4216, 782], [4296, 782], [4360, 782], [4424, 782], [4504, 782]], 6, jinxiHeightAt, 2.15);
-  addVehicleRoute('carriage', [[4142, 980], [4296, 980], [4360, 980], [4424, 980], [4578, 980]], 6, jinxiHeightAt, 2.15);
-  addVehicleRoute('rider', [[4216, 782], [4360, 782], [4504, 782]], 7, jinxiHeightAt, 3.20);
-  addVehicleRoute('rider', [[4142, 1040], [4296, 1040], [4360, 1040], [4424, 1040], [4578, 1040]], 6, jinxiHeightAt, 3.10);
-
-  // 云朔山城海贸大街、天街与上城车马骑队
-  addVehicleRoute('carriage', [[yx - 88, -1478], [yx, -1478], [yx + 88, -1478]], 7, yunshuoHeightAt, 2.25);
-  addVehicleRoute('carriage', yunshuoMid1, 6, yunshuoHeightAt, 2.15);
-  addVehicleRoute('rider', [[yx - 88, -1478], [yx, -1478], [yx + 88, -1478]], 8, yunshuoHeightAt, 3.40);
-  addVehicleRoute('rider', yunshuoMid1, 7, yunshuoHeightAt, 3.30);
-  addVehicleRoute('rider', [[yx - 70, -1706], [yx + 70, -1706]], 5, yunshuoHeightAt, 3.20);
-
-  // 八座市镇长街驿骑与太平车
-  for (const seg of townStreets.slice(0, 8)) {
-    addVehicleRoute('carriage', seg, 2, townStreetHeightAt, 2.10);
-    addVehicleRoute('rider', seg, 2, townStreetHeightAt, 3.15);
   }
 
   let carriageMesh = null;
@@ -871,21 +938,17 @@ export function createSongLivingWorld({
       }
     }
   }
-  const smokePositions = new Float32Array(smokeAnchors.length * 3);
-  const smokeGeo = new THREE.BufferGeometry();
-  smokeGeo.setAttribute('position', new THREE.BufferAttribute(smokePositions, 3));
-  const smokeMat = new THREE.PointsMaterial({
-    map: makeSoftSmokeTexture(),
-    color: 0xebe7dd,
-    size: 4.8,
-    sizeAttenuation: true,
-    transparent: true,
-    opacity: 0.26,
-    depthWrite: false,
+  const { sprite: urbanSmokePoints, material: smokeMat, attributes: smokeAttrs } = createInstancedParticleSprite({
+    name: 'song-urban-chimney-smoke',
+    positions: new Float32Array(smokeAnchors.length * 3),
+    count: smokeAnchors.length,
+    dynamicPositions: true,
+    materialOptions: {
+      map: makeSoftSmokeTexture(), color: 0xebe7dd, size: 4.8,
+      sizeAttenuation: true, opacity: 0.26,
+    },
   });
-  const urbanSmokePoints = new THREE.Points(smokeGeo, smokeMat);
-  urbanSmokePoints.name = 'song-urban-chimney-smoke';
-  urbanSmokePoints.frustumCulled = false;
+  urbanSmokePoints.count = 0;
   root.add(urbanSmokePoints);
 
   // ============================================================================
@@ -894,12 +957,12 @@ export function createSongLivingWorld({
   const animalGeos = createWildernessAndLivestockGeometries();
   const speciesDefs = {
     dog: { legTopY: 0.34, neckZ: 0.22, tailZ: 0.22, scale: [0.95, 1.15] },
-    cat: { legTopY: 0.14, neckZ: 0.06, tailZ: 0.12, scale: [0.92, 1.12] },
+    cat: { legTopY: 0.178, neckZ: 0.119, tailZ: 0.20, scale: [0.89, 1.07] },
     horse: { legTopY: 0.90, neckZ: 0.44, tailZ: 0.50, scale: [0.96, 1.12] },
     donkey: { legTopY: 0.64, neckZ: 0.42, tailZ: 0.50, scale: [0.92, 1.06] },
     buffalo: { legTopY: 0.74, neckZ: 0.46, tailZ: 0.54, scale: [0.94, 1.10] },
-    goat: { legTopY: 0.44, neckZ: 0.20, tailZ: 0.26, scale: [0.92, 1.12] },
-    chicken: { legTopY: 0.15, neckZ: 0.08, tailZ: 0.10, isBiped: true, scale: [0.95, 1.22] },
+    goat: { legTopY: 0.444, neckZ: 0.20, tailZ: 0.36, browses: true, scale: [0.92, 1.12] },
+    chicken: { legTopY: 0.15, neckZ: 0.08, tailZ: 0.10, isBiped: true, pecks: true, scale: [0.95, 1.22] },
     goose: { legTopY: 0.16, neckZ: 0.12, tailZ: 0.16, isBiped: true, scale: [0.95, 1.18] },
     deer: { legTopY: 0.68, neckZ: 0.24, tailZ: 0.34, scale: [0.92, 1.16] },
     hare: { legTopY: 0.16, neckZ: 0.14, tailZ: 0.16, scale: [0.95, 1.22] },
@@ -937,33 +1000,6 @@ export function createSongLivingWorld({
 
   // 严格区分府城/县城/水城/市镇城池核心区：城池内严禁散养鸡鸭鹅、水牛与山羊，仅保留骏马驴骡、看家犬猫与河中红白锦鲤！
   const RURAL_ONLY_SPECIES = new Set(['chicken', 'goose', 'mallard', 'buffalo', 'goat']);
-  const URBAN_TOWN_HUBS = [
-    [515, 1085, 44],
-    [-4160, 980, 44],
-    [3160, 1060, 44],
-    [7180, 1060, 44],
-    [1840, -1640, 44],
-    [-3540, 1020, 40],
-    [-6450, -1620, 40],
-  ];
-  const isInsideUrbanCityZone = (wx, wz) => {
-    // 清溪县城（含护城河与四关桥头）
-    if (wx >= 36 && wx <= 320 && wz >= 760 && wz <= 1012) return true;
-    // 锦溪江南州城（464m × 388m 州府城郭、北关山塘外港与南水关）
-    if (wx >= 4096 && wx <= 4624 && wz >= 748 && wz <= 1236) return true;
-    // 云朔军州城（含下港、中市、上城与望海孤峰）
-    if (wx >= -2805 && wx <= -2415 && wz >= -1825 && wz <= -1410) return true;
-    // 北境三座石铺市镇街坊核心
-    if (wx >= -8675 && wx <= -8540 && wz >= -485 && wz <= -385) return true;
-    if (wx >= -1180 && wx <= -1060 && wz >= -1680 && wz <= -1590) return true;
-    if (wx >= 8055 && wx <= 8185 && wz >= -1635 && wz <= -1535) return true;
-    // 五大官道市镇与繁华集镇核心石街区
-    for (let i = 0; i < URBAN_TOWN_HUBS.length; i++) {
-      const [hx, hz, hr] = URBAN_TOWN_HUBS[i];
-      if ((wx - hx) * (wx - hx) + (wz - hz) * (wz - hz) <= hr * hr) return true;
-    }
-    return false;
-  };
 
   // 严格避让城池内湖（锦溪「烟雨翠湖」「水心荡」与清溪「翠微内湖」）驳岸石栏，杜绝马驴犬立于湖石栏顶！
   const isNearInnerCityLake = (wx, wz) => {
@@ -1097,7 +1133,7 @@ export function createSongLivingWorld({
           cz: wz,
           rx: 2.6 + rand() * 2.2,
           rz: 1.5 + rand() * 1.3,
-          waterY: -0.06,
+          waterY: -.159,
           speed: 0.58,
         }, false);
       }
@@ -1331,6 +1367,58 @@ export function createSongLivingWorld({
     }
   }
 
+  const previousSeed=seed;
+  const ruralPets=populateHomeAnimals(ruralBuildings,animalBuckets,(x,z,kind)=>{
+    if(isInsideUrbanCityZone(x,z)||isNearInnerCityLake(x,z))return null;
+    const pet=kind==='dog'||kind==='cat';
+    const r=pet?.42:.35,y=isClearGround(x,z,.76,120,.97,r,!pet);
+    if(y===null||settleAnimal?.landClear?.(x,y,z,r)===false)return null;
+    const ground=walkHeightAt(x,z);
+    return ground<=y+.29?ground:null;
+  },pushAnimal);
+  const townHomes=buildings.filter(b=>b?.group && isInsideUrbanCityZone(b.group.position.x,b.group.position.z));
+  const townPets=populateHomeAnimals(townHomes,animalBuckets,(x,z)=>{
+    if(isNearInnerCityLake(x,z))return null;
+    const y=isClearGround(x,z,.76,120,1.1,.36,false);
+    if(y===null||settleAnimal?.landClear?.(x,y,z,.43)===false)return null;
+    const surface=walkHeightAt(x,z);
+    return surface<=y+.4?surface:null;
+  },pushAnimal,true);
+  seed=previousSeed;
+  // Check the last household pets too. Preserve all random draws so a
+  // change to a single landing leaves the rest of the valley intact.
+  if(settleAnimal){
+    for(const [kind,animals] of Object.entries(animalBuckets)){
+      for(const a of animals){
+        if(a.mode==='water-drift')settleAnimal.fitSwim?.(a,waterCity?.bankHeightAt);
+        if(a.mode!=='static'||kind==='deer'||kind==='pheasant')continue;
+        const site=settleAnimal(kind,a.x,a.y,a.z);
+        if(site)Object.assign(a,site);
+      }
+    }
+  }
+  const petRoutes=clearPetRoutes(avenues,animalBuckets,(x,z,r)=>{
+    if(isNearInnerCityLake(x,z))return null;
+    const y=isClearGround(x,z,.76,120,1.1,r,false);
+    if(y===null||settleAnimal?.landClear?.(x,y,z,r)===false)return null;
+    const surface=walkHeightAt(x,z);
+    return surface<=y+.4?surface:null;
+  });
+  for(const {ox} of groundAt.riceWork??[]) {
+    if(!ox||isInsideUrbanCityZone(ox.cx??ox.x,ox.cz??ox.z))continue;
+    animalBuckets.buffalo.push(ox);
+    domesticAnimalCount++;
+  }
+  for(const a of animalBuckets.buffalo)a.browse=true;
+  const herd=useBrowserMorph?buffaloHerd(root,animalBuckets.buffalo,walkHeightAt):null;
+  const {deerRoutes,pheasantRoutes}=woodlandWildlife(animalBuckets,glades,groundAt,guard,trunks,settleAnimal?.wildClear);
+  wildernessAnimalCount+=glades.length-deerRoutes.skipped-pheasantRoutes.skipped;
+  const sika=useBrowserMorph?sikaHerd(root,animalBuckets.deer,groundAt):null;
+  const pheasants=useBrowserMorph?pheasantFlock(root,animalBuckets.pheasant,groundAt):null;
+  const encounters=createAnimalEncounters(animalBuckets,walkHeightAt);
+  const animalShade=useBrowserMorph?createGroundShade(root,128,'song-animal-contacts',{opacity:.74}):null;
+  const humanShade=useBrowserMorph?createGroundShade(root,384,'song-traveller-contacts',{opacity:.69,walker:true}):null;
+  const pathSample={};
   const animalMeshes = {};
   const speciesCounts = {};
 
@@ -1353,6 +1441,8 @@ export function createSongLivingWorld({
       const moving = item.mode === 'orbit' || item.mode === 'water-drift';
       if (moving) hasDynamic = true;
       animArr[i * 4] = item.phase;
+      item.forage = item.mode==='orbit' && (sp==='deer'||sp==='pheasant'||!item.isWilderness &&
+        (sp==='cat'||sp==='dog'||sp==='chicken'||sp==='goose'||sp==='goat'||sp==='buffalo'));
       animArr[i * 4 + 1] = moving ? (3.6 + item.speed * 3.4) : 1.35;
       animArr[i * 4 + 2] = moving ? (def.isAquatic ? 0.16 : 0.14) : 0.0;
       animArr[i * 4 + 3] = moving ? 0.025 : 0.055;
@@ -1544,11 +1634,15 @@ export function createSongLivingWorld({
           if (mInst.instanceColor) mInst.instanceColor.needsUpdate = true;
           mInst.instanceMatrix.array.set(horseEntry.baseMat);
           mInst.instanceMatrix.needsUpdate = true;
+          const horseDriver=createInstancedMorphDriver(mInst);
+          mInst.count=0;
+          mInst.visible=false;
+          await precompileObjectAsync(mInst);
           horseEntry.mesh.visible = false;
           horseEntry.mesh = mInst;
           horseEntry.baseCol = newBaseCol;
           horseEntry.animAttr = null;
-          horseEntry.morphDriver = createInstancedMorphDriver(mInst);
+          horseEntry.morphDriver = horseDriver;
           horseEntry.morphSpeedMul = 0.72;
           horseEntry.lastVx = Infinity;
           horseEntry.lastVz = Infinity;
@@ -1557,7 +1651,7 @@ export function createSongLivingWorld({
       }
 
       // 3) 真实骨骼动画 Fox / 中华田园犬·大黄 / 大灰狼 -> 远中景 12 帧 Morph InstancedMesh + 近景按需懒建实时 SkinnedMesh LOD！
-      const upgradeSkinnedSpecies = (spKey, packItem, { morphSpeedMul = 1.15, roughness = 0.78, keepTint = true } = {}) => {
+      const upgradeSkinnedSpecies = async (spKey, packItem, { morphSpeedMul = 1.15, roughness = 0.78, keepTint = true } = {}) => {
         const spEntry = animalMeshes[spKey];
         if (!packItem?.geometry || !spEntry || spEntry.list.length === 0) return;
         const sMat = createMorphInstancedPBRMaterial({
@@ -1591,20 +1685,22 @@ export function createSongLivingWorld({
         // 初始隐藏并清零绘制数，交由下一帧按视距紧凑裁剪，杜绝首次挂载瞬间全图 324 匹狼/198 只犬一次性砸出数百万三角面！
         sInst.count = 0;
         sInst.visible = false;
+        const driver=createInstancedMorphDriver(sInst);
+        await precompileObjectAsync(sInst);
         spEntry.mesh.visible = false;
         spEntry.mesh = sInst;
         spEntry.baseCol = newBaseCol;
         spEntry.animAttr = null;
-        spEntry.morphDriver = createInstancedMorphDriver(sInst);
+        spEntry.morphDriver = driver;
         spEntry.morphSpeedMul = morphSpeedMul;
         spEntry.lastVx = Infinity;
         spEntry.lastVz = Infinity;
         root.add(sInst);
       };
 
-      upgradeSkinnedSpecies('fox', pack.fox, { morphSpeedMul: 1.20, roughness: 0.68, keepTint: false });
-      upgradeSkinnedSpecies('dog', pack.dog, { morphSpeedMul: 1.12, roughness: 0.80, keepTint: true });
-      upgradeSkinnedSpecies('wolf', pack.wolf, { morphSpeedMul: 1.05, roughness: 0.80, keepTint: true });
+      await upgradeSkinnedSpecies('fox', pack.fox, { morphSpeedMul: 1.20, roughness: 0.68, keepTint: false });
+      await upgradeSkinnedSpecies('dog', pack.dog, { morphSpeedMul: 1.12, roughness: 0.80, keepTint: true });
+      await upgradeSkinnedSpecies('wolf', pack.wolf, { morphSpeedMul: 1.05, roughness: 0.80, keepTint: true });
 
       needsFullMorphSync = true;
     });
@@ -1637,6 +1733,9 @@ export function createSongLivingWorld({
         for (let j = 0; j < idxs.length; j++) {
           const item = carriageList[idxs[j]];
           item._horseOffZ = cEntry.horseOffsetZ ?? 1.85;
+          item._bodyScale=coachScale;
+          item._carriageStyle=sid;
+          item._axleZ=cEntry.wheelCenterZ;
           animArr[j * 4] = item.phase;
           animArr[j * 4 + 1] = 8.4;
           animArr[j * 4 + 2] = 0.28;
@@ -1660,7 +1759,7 @@ export function createSongLivingWorld({
         const inst = new THREE.InstancedMesh(geo, cMat, idxs.length);
         inst.name = `song-living-blender-${sid}`;
         inst.frustumCulled = false;
-        inst.receiveShadow = true;
+        inst.receiveShadow = inst.castShadow = true;
         inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         for (let j = 0; j < idxs.length; j++) {
           const item = carriageList[idxs[j]];
@@ -1670,9 +1769,10 @@ export function createSongLivingWorld({
         if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
         inst.count = 0;
         inst.visible = false;
+        const detail=carriageDetail(inst,cEntry.levels);
         await precompileObjectAsync(inst);
         root.add(inst);
-        buckets.push({ id: sid, idxs, mesh: inst, animAttr, wheelRadius: cEntry.wheelRadius ?? 0.62 });
+        buckets.push({ id: sid, idxs, mesh: inst, animAttr, detail, wheelRadius: cEntry.wheelRadius ?? 0.62 });
       }
       if (buckets.length > 0) {
         pendingMwCarriageBuckets = buckets;
@@ -1826,7 +1926,7 @@ export function createSongLivingWorld({
           const subList = new Array(n);
           const subMat = new Float32Array(n * 16);
           const subCol = new Float32Array(n * 3);
-          const hInst = new THREE.InstancedMesh(hEntry.geometry.clone(), hMat, n);
+          const hInst = walkingCrowd(hEntry.geometry, hMat, n);
           hInst.name = `song-living-blender-human-${key}-${spec.id}-${si}`;
           hInst.frustumCulled = false;
           hInst.receiveShadow = true;
@@ -1953,7 +2053,10 @@ export function createSongLivingWorld({
             }
             rInst.count = 0;
             rInst.visible = false;
+            // Finish the seated variant before making it selectable on the street.
+            await precompileObjectAsync(rInst);
             root.add(rInst);
+            await yieldMacro();
             buckets.push({ id: spec.id, idxs, mesh: rInst });
           }
           if (buckets.length > 0) {
@@ -1964,6 +2067,11 @@ export function createSongLivingWorld({
       }
 
       // 近景真骨骼池按需懒创建（仅当该原型人物首次进入 <=24m 时克隆，启动阶段 0 次 SkeletonUtils.clone！）
+      for(const line of [countyTown?.deliveries,countyTown?.landings,countyTown?.shops,countyTown?.fair,countyTown?.lanes]){
+        if(!line)continue;
+        line.dress(humanPack);
+        await yieldMacro();
+      }
       mwHumanPackRef = humanPack;
       mwHumanPools = {};
       needsFullMorphSync = true;
@@ -1972,44 +2080,28 @@ export function createSongLivingWorld({
 
   function sampleRoutePose(item, elapsed) {
     const cycleLen = item.totalLen * 2;
-    const rawP = (item.progress + elapsed * item.speed) % cycleLen;
+    const time=item.crossings?promenadeTime(item,elapsed):elapsed;
+    const rawP = (item.progress + time * item.speed) % cycleLen;
     const forward = rawP <= item.totalLen;
     const dist = forward ? rawP : cycleLen - rawP;
-
-    let segIdx = 1;
-    while (segIdx < item.cum.length - 1 && item.cum[segIdx] < dist) segIdx++;
-    const s0 = item.cum[segIdx - 1];
-    const span = Math.max(1e-4, item.cum[segIdx] - s0);
-    const t = (dist - s0) / span;
-    const a = item.pts[segIdx - 1], b = item.pts[segIdx];
-    const dirX = (b[0] - a[0]) / span, dirZ = (b[1] - a[1]) / span;
-    const nx = -dirZ, nz = dirX;
-    const cx = THREE.MathUtils.lerp(a[0], b[0], t);
-    const cz = THREE.MathUtils.lerp(a[1], b[1], t);
-    const centerY = item.heightFn(cx, cz);
-    let wx = cx + nx * item.lateral;
-    let wz = cz + nz * item.lateral;
+    const {x,z,cx,cz,yaw:heading}=walkingPoint(item,dist,forward?1:-1);
+    const centerY=item.heightFn(cx,cz);
+    let wx=x,wz=z;
     let wy = item.heightFn(wx, wz);
-    // 若横向偏移超出窄拱桥侧栏、落入深水或侵入城楼柱墩/屋角碰撞体，自动收拢回净空路中心，100% 杜绝踏水、掉桥或穿入楼墩！
+    // 桥栏、踏步和院墙边收回到已验证的步道。
     if (wy < 0.78 || (groundAt(wx, wz) < 0.25 && wy < 1.55) || centerY - wy > 0.36 || guard?.pointInObstacle(wx, wz, 0.38, 'walker')) {
       wx = cx;
       wz = cz;
       wy = Math.max(0.78, centerY);
     }
-    const moveSign = forward ? 1 : -1;
-    const fx = dirX * moveSign, fz = dirZ * moveSign;
-    const yaw = Math.atan2(fx, fz);
-    let pitch = 0;
-    const wb = item.halfWheelbase || 0;
-    if (wb > 0) {
-      const yFront = item.heightFn(wx + fx * wb, wz + fz * wb);
-      const yBack = item.heightFn(wx - fx * wb, wz - fz * wb);
-      wy = Math.max(wy, (yFront + yBack) * 0.5) + 0.025;
-      pitch = THREE.MathUtils.clamp(-Math.atan2(yFront - yBack, wb * 2), -0.36, 0.36);
-    } else {
-      wy += 0.02;
-    }
-    return { wx, wy, wz, yaw, pitch };
+    const yaw=heading+(item.waiting?.49*Math.sin(elapsed*1.79+item.phase):0);
+    const pass=passing?.pass(item,wx,wy,wz,heading,item.role==='porter');
+    if(pass){wx=pass.x;wy=pass.y;wz=pass.z;}
+    // Collision must see this frame's rendered pose without stepping twice.
+    const pose={wx,wy:wy+.002,wz,yaw};
+    item.walkTime=elapsed;
+    item.walkPose=pose;
+    return pose;
   }
 
   dummy.rotation.order = 'YXZ';
@@ -2037,6 +2129,31 @@ export function createSongLivingWorld({
   cacheRouteBounds(carriageList);
   cacheRouteBounds(riderList);
 
+  const mounted=useBrowserMorph?horseTraffic(root,groundAt,riderList,carriageList):null;
+  function vehiclePose(item,elapsed) {
+    if(item.roadTime===elapsed)return item.roadPose;
+    const pose=townVehiclePose(item,elapsed);
+    item.roadTime=elapsed;
+    item.roadPose=pose;
+    item.curX=pose.wx;item.curZ=pose.wz;
+    item.ux=Math.sin(pose.yaw);item.uz=Math.cos(pose.yaw);
+    item.yaw=pose.yaw;
+    item.carriagePitch=pose.pitch;
+    item.carriageY=pose.wy;
+    return pose;
+  }
+  function sampleNearby(viewer,elapsed,dt,active) {
+    if(!mounted)return;
+    if(viewer)for(const item of vehicles){
+      const dx=item._cx-viewer.x,dz=item._cz-viewer.z;
+      item.offRoad=dx*dx+dz*dz>(item._r+62)**2;
+      if(item.offRoad)continue;
+      const p=vehiclePose(item,elapsed);
+      item.offRoad=viewer.y-p.wy>57;
+    }
+    mounted.update(viewer,dt,elapsed,mwHumanPackRef,active);
+  }
+
   const markBufRange = (attr, count, itemSize) => {
     if (!attr || count <= 0) return;
     if (typeof attr.clearUpdateRanges === 'function') {
@@ -2048,6 +2165,7 @@ export function createSongLivingWorld({
   let morphCommitTick = 0;
   let prevViewerX = NaN, prevViewerZ = NaN, fastFlightHold = 0, nextGpuWarmTime = 0;
   function applyTransforms(elapsed, viewerPos = null, dt = 0.016) {
+    const view = worldRoot.userData.actorView;
     morphCommitTick++;
     const hasViewer = Boolean(viewerPos && Number.isFinite(viewerPos.x) && Number.isFinite(viewerPos.z));
     const vx = hasViewer ? viewerPos.x : 0;
@@ -2088,8 +2206,9 @@ export function createSongLivingWorld({
       const { mesh: inst, list, baseMat, baseCol, baseAnim, animAttr, morphDriver } = entry;
       const scMul = entry.scaleMul ?? 1.0;
       const archId = entry.archetypeId || null;
+      const stride = mwHumanPackRef?.[archId]?.strideMeters;
       const nearList = (mwHumanPools && hasViewer && archId) ? mwHumanCands[archId] : null;
-      const shouldCommitCrowdMorph = (ki % 3) === (morphCommitTick % 3) || morphCommitTick < 4;
+      const shouldCommitCrowdMorph = inst.walkCycle || view?.changed || (ki % 3) === (morphCommitTick % 3) || morphCommitTick < 4;
       if (hasViewer) {
         const dstMat = inst.instanceMatrix.array;
         const dstCol = baseCol && inst.instanceColor ? inst.instanceColor.array : null;
@@ -2097,6 +2216,7 @@ export function createSongLivingWorld({
         let active = 0;
         for (let i = 0; i < list.length; i++) {
           const item = list[i];
+          if (item.indoors) continue;
           let px = 0, py = 0, pz = 0, pyaw = 0, d2 = Infinity;
           if (item.moving) {
             const dx = item._cx - vx, dz = item._cz - vz;
@@ -2114,8 +2234,14 @@ export function createSongLivingWorld({
             px = item.x; py = item.y; pz = item.z; pyaw = item.yaw ?? 0;
           }
 
+          if (view && !view.sees(px,py+.95,pz)) continue;
           const effHumanSc = (item.scale ?? 1.0) * scMul;
-          const humanStrideRate = item.moving ? Math.min(2.4, (item.speed ?? 1.4) / Math.max(0.75, 1.24 * effHumanSc)) : 0.85;
+          if (humanShade && d2 < 42*42) {
+            const stance = (item.scale ?? 1) * (item._dna?.heightScale ?? 1) * (key === 'child' ? .73 : 1);
+            humanShade.person(px,py,pz,stance,item.heightFn ?? walkHeightAt);
+          }
+          const stepMetres = stride ? stride * effHumanSc * (item._dna?.heightScale ?? 1) : 1.24 * effHumanSc;
+          const humanStrideRate = item.moving ? Math.min(2.4, (item.speed ?? 1.4) / Math.max(.67,stepMetres)) : .85;
           if (nearList && d2 <= MW_NEAR_R2) {
             nearList.push({
               ref: item,
@@ -2127,9 +2253,10 @@ export function createSongLivingWorld({
               tint: item.tint ?? 0xffffff,
               tintStrength: entry.tintStrength,
               dna: item._dna || null,
-              isMoving: Boolean(item.moving),
+              isMoving: item.moving&&!item.waiting,
               phase: item.phase ?? 0,
               animSpeed: humanStrideRate,
+              metresPerSecond: item.waiting?0:(item.speed??1.4), gait: (item.travelTime??elapsed) * humanStrideRate + (item.phase ?? 0) * .35,
               d2,
             });
           }
@@ -2141,7 +2268,7 @@ export function createSongLivingWorld({
             const bsc = effHumanSc;
             const dna = item._dna;
             if (dna) {
-              dummy.scale.set(bsc * dna.shoulderScale, bsc * dna.heightScale, bsc * dna.torsoDepth);
+              dummy.scale.set(bsc * dna.shoulderScale, bsc * dna.heightScale, bsc * (stride ? dna.heightScale : dna.torsoDepth));
             } else {
               dummy.scale.setScalar(bsc);
             }
@@ -2165,8 +2292,8 @@ export function createSongLivingWorld({
             dstAnim[aDst + 3] = baseAnim[aSrc + 3];
           }
           if (morphDriver) {
-            if (item.moving) {
-              morphDriver.setPhase(active, elapsed * humanStrideRate + item.phase * 0.35, 1.0);
+            if (item.moving&&!item.waiting) {
+              morphDriver.setPhase(active, (item.travelTime??elapsed) * humanStrideRate + item.phase * 0.35, 1.0);
             } else {
               morphDriver.setPhase(active, 0, 0.0);
             }
@@ -2213,7 +2340,7 @@ export function createSongLivingWorld({
           dummy.scale.setScalar((item.scale ?? 1.0) * scMul);
           dummy.updateMatrix();
           inst.setMatrixAt(i, dummy.matrix);
-          if (morphDriver) morphDriver.setPhase(i, elapsed * (item.speed * 0.56) + item.phase * 0.35, 1.0);
+          if (morphDriver) morphDriver.setPhase(i, (item.travelTime??elapsed) * (item.speed * 0.56) + item.phase * 0.35, 1.0);
         }
         if (dirty) inst.instanceMatrix.needsUpdate = true;
         if (morphDriver) morphDriver.commit();
@@ -2263,50 +2390,43 @@ export function createSongLivingWorld({
           mwHumanPools[archId] = pool;
         }
         if (pool) {
-          const occ = pool.update(dt, cands);
+          const occ = pool.update(dt, cands, worldRoot.userData.walkingShadows);
           for (const ref of occ) mwHumanOccupied.add(ref);
         }
       }
     }
 
-    // 2. 更新城池彩棚马车（6 款 Blender 精雕北宋马车 + 1:1 紧缩同步 Horse.glb 奔马 + 坐姿宋代执缰车夫，绝无空车/脱马！）
+    sampleNearby(hasViewer?viewerPos:null,elapsed,dt,mwCarriageBuckets);
+    // 上近景后，车体仍走同一批实例。跳过重复的远景车夫和马。
     if (mwCarriageBuckets) {
       const CAR_CULL_R2 = 240 * 240;
       const hColArr = carriageHorseMorphMesh?.instanceColor?.array;
-      const COACHMAN_SEAT_BY_STYLE = {
-        'carriage-wood-cabin':       [0.64, 0.98],
-        'carriage-noble-pavilion':   [0.34, 0.98],
-        'carriage-lacquer-noble':    [0.62, 0.98],
-        'carriage-vermilion-canopy': [0.46, 1.00],
-        'carriage-freight-cart':     [0.64, 0.96],
-        'carriage-folk-covered':     [0.64, 0.94],
-      };
       let activeHorse = 0;
       let activeCoachman = 0;
       for (let bi = 0; bi < mwCarriageBuckets.length; bi++) {
         const bk = mwCarriageBuckets[bi];
         const cArr = bk.animAttr?.array;
         const cColArr = bk.mesh.instanceColor?.array;
-        const [seatZ, seatY] = COACHMAN_SEAT_BY_STYLE[bk.id] || [0.88, 0.74];
+        const [seatY,seatZ]=coachSeat(bk.id);
         let activeCar = 0;
         for (let j = 0; j < bk.idxs.length; j++) {
           const i = bk.idxs[j];
           const item = carriageList[i];
-          item.wheelAngle = (item.wheelAngle ?? item.phase) + (item.speed * dt) / (bk.wheelRadius * item.scale);
           if (hasViewer) {
             const dx = item._cx - vx, dz = item._cz - vz;
             const lim = 320 + item._r;
             if (dx * dx + dz * dz > lim * lim) continue;
           }
-          item.halfWheelbase = 1.15;
-          const { wx, wy, wz, yaw, pitch } = sampleRoutePose(item, elapsed);
+          const { wx, wy, wz, yaw, pitch } = vehiclePose(item,elapsed);
+          advanceAxle(item,wx,wz,item.ux,item.uz,bk.wheelRadius,item.scale*coachScale);
           if (hasViewer) {
             const rdx = wx - vx, rdz = wz - vz;
             if (rdx * rdx + rdz * rdz > CAR_CULL_R2) continue;
+            if (view && !view.sees(wx,wy+1.3,wz,4.87,3.5)) continue;
           }
           dummy.position.set(wx, wy, wz);
           dummy.rotation.set(pitch, yaw, 0);
-          dummy.scale.setScalar(item.scale * 0.96);
+          dummy.scale.setScalar(item.scale*coachScale);
           dummy.updateMatrix();
           bk.mesh.setMatrixAt(activeCar, dummy.matrix);
           if (cColArr) {
@@ -2322,9 +2442,10 @@ export function createSongLivingWorld({
             cArr[activeCar * 4 + 3] = item.wheelAngle;
           }
           activeCar++;
+          if(mounted?.pulled.has(item))continue;
           const sinY = Math.sin(yaw), cosY = Math.cos(yaw);
           if (carriageHorseMorphMesh && carriageHorseMorphDriver && activeHorse < carriageHorseMorphMesh.instanceMatrix.count) {
-            const fwdOff = (item._horseOffZ ?? 1.85) * item.scale;
+            const fwdOff = 2.21 * item.scale * coachScale;
             const hx = wx + sinY * fwdOff;
             const hz = wz + cosY * fwdOff;
             const hy = item.heightFn(hx, hz) + 0.02;
@@ -2339,14 +2460,14 @@ export function createSongLivingWorld({
               hColArr[activeHorse * 3 + 1] = tmpColor.g;
               hColArr[activeHorse * 3 + 2] = tmpColor.b;
             }
-            carriageHorseMorphDriver.setPhase(activeHorse, elapsed * 0.92 + item.phase * 0.35, 0.85);
+            carriageHorseMorphDriver.setPhase(activeHorse, (elapsed-item.roadDelay) * 0.92 + item.phase * 0.35, 0.85);
             activeHorse++;
           }
           if (carriageCoachmanMesh && activeCoachman < carriageCoachmanMesh.instanceMatrix.count) {
-            const cmOff = seatZ * item.scale;
+            const cmOff = seatZ * item.scale * coachScale;
             const cx = wx + sinY * cmOff;
             const cz = wz + cosY * cmOff;
-            const cy = wy + seatY * item.scale;
+            const cy = wy + seatY * item.scale * coachScale;
             dummy.position.set(cx, cy, cz);
             dummy.rotation.set(pitch, yaw, 0);
             dummy.scale.setScalar(item.scale * 1.14);
@@ -2355,10 +2476,13 @@ export function createSongLivingWorld({
             activeCoachman++;
           }
         }
-        const allowCar = activeCar > 0 && canActivateGpuMesh(bk.mesh, true);
+        // The entire team must become visible in the same frame. These
+        // buckets were already precompiled before joining the road pool.
+        const allowCar = activeCar > 0;
         bk.mesh.count = allowCar ? activeCar : 0;
         bk.mesh.visible = allowCar;
         if (allowCar) {
+          bk.detail(hasViewer?viewerPos:null);
           markBufRange(bk.mesh.instanceMatrix, activeCar, 16);
           if (bk.mesh.instanceColor) markBufRange(bk.mesh.instanceColor, activeCar, 3);
           if (bk.animAttr) markBufRange(bk.animAttr, activeCar, 4);
@@ -2385,17 +2509,17 @@ export function createSongLivingWorld({
       const cColArr = carriageMesh.instanceColor?.array;
       for (let i = 0; i < carriageList.length; i++) {
         const item = carriageList[i];
-        item.wheelAngle = (item.wheelAngle ?? item.phase) + (item.speed * dt) / (0.65 * item.scale);
+        item.wheelAngle = (item.wheelAngle ?? item.phase) + (item.speed * item.roadPace * dt) / (0.65 * item.scale);
         if (hasViewer) {
           const dx = item._cx - vx, dz = item._cz - vz;
           const lim = CROWD_CULL_R + item._r;
           if (dx * dx + dz * dz > lim * lim) continue;
         }
-        item.halfWheelbase = 1.15;
-        const { wx, wy, wz, yaw, pitch } = sampleRoutePose(item, elapsed);
+        const { wx, wy, wz, yaw, pitch } = vehiclePose(item,elapsed);
         if (hasViewer) {
           const rdx = wx - vx, rdz = wz - vz;
           if (rdx * rdx + rdz * rdz > CROWD_CULL_R * CROWD_CULL_R) continue;
+          if (view && !view.sees(wx,wy+1.3,wz,4.87,3.5)) continue;
         }
         dummy.position.set(wx, wy, wz);
         dummy.rotation.set(pitch, yaw, 0);
@@ -2415,7 +2539,7 @@ export function createSongLivingWorld({
           cAnimArr[activeCar * 4 + 3] = item.wheelAngle;
         }
         if (carriageHorseMorphMesh && carriageHorseMorphDriver) {
-          const fwdOff = 1.78 * item.scale;
+          const fwdOff = 2.21 * item.scale * coachScale;
           const hx = wx + Math.sin(yaw) * fwdOff;
           const hz = wz + Math.cos(yaw) * fwdOff;
           const hy = item.heightFn(hx, hz) + 0.02;
@@ -2424,7 +2548,7 @@ export function createSongLivingWorld({
           dummy.scale.setScalar(item.scale * 1.00);
           dummy.updateMatrix();
           carriageHorseMorphMesh.setMatrixAt(activeCar, dummy.matrix);
-          carriageHorseMorphDriver.setPhase(activeCar, elapsed * 0.92 + item.phase * 0.35, 0.85);
+          carriageHorseMorphDriver.setPhase(activeCar, (elapsed-item.roadDelay) * 0.92 + item.phase * 0.35, 0.85);
         }
         activeCar++;
       }
@@ -2447,7 +2571,7 @@ export function createSongLivingWorld({
     if (bannerMesh && bannerBaseMat) {
       if (hasViewer) {
         const bdx = vx - bannerLastVx, bdz = vz - bannerLastVz;
-        if (bdx * bdx + bdz * bdz > 400) {
+        if (view?.changed || bdx * bdx + bdz * bdz > 400) {
           bannerLastVx = vx;
           bannerLastVz = vz;
           const BANNER_R2 = 420 * 420;
@@ -2459,6 +2583,7 @@ export function createSongLivingWorld({
             const s = bannerSpecs[i];
             const dx = s.x - vx, dz = s.z - vz;
             if (dx * dx + dz * dz > BANNER_R2) continue;
+            if (view && !view.sees(s.x,s.y,s.z,6.84,6.2)) continue;
             dstMat.set(bannerBaseMat.subarray(i * 16, i * 16 + 16), activeB * 16);
             if (dstCol) {
               dstCol[activeB * 3] = bannerBaseCol[i * 3];
@@ -2509,10 +2634,11 @@ export function createSongLivingWorld({
           const lim = CROWD_CULL_R + item._r;
           if (dx * dx + dz * dz > lim * lim) continue;
         }
-        item.halfWheelbase = 0.56;
-        const { wx, wy, wz, yaw, pitch } = sampleRoutePose(item, elapsed);
+        if(mounted?.riders.has(item))continue;
+        const { wx, wy, wz, yaw, pitch } = vehiclePose(item,elapsed);
+        if (hasViewer && view && !view.sees(wx,wy+1.24,wz,3.1,3.03)) continue;
         const gallopBob = riderHorseMorphMesh
-          ? (0.5 - 0.5 * Math.cos((elapsed * 1.25 + item.phase * 0.35) * Math.PI * 2)) * 0.06 * item.scale
+          ? (0.5 - 0.5 * Math.cos(((elapsed-item.roadDelay) * 1.25 + item.phase * 0.35) * Math.PI * 2)) * 0.06 * item.scale
           : 0;
         dummy.position.set(wx, wy + gallopBob, wz);
         dummy.rotation.set(pitch, yaw, 0);
@@ -2537,7 +2663,7 @@ export function createSongLivingWorld({
             hMeshCol[activeRider * 3 + 1] = tmpColor.g;
             hMeshCol[activeRider * 3 + 2] = tmpColor.b;
           }
-          riderHorseMorphDriver.setPhase(activeRider, elapsed * 1.25 + item.phase * 0.35, 1.0);
+          riderHorseMorphDriver.setPhase(activeRider, (elapsed-item.roadDelay) * 1.25 + item.phase * 0.35, 1.0);
         }
         activeRider++;
       }
@@ -2569,9 +2695,10 @@ export function createSongLivingWorld({
               const lim = CROWD_CULL_R + item._r;
               if (dx * dx + dz * dz > lim * lim) continue;
             }
-            item.halfWheelbase = 0.56;
-            const { wx, wy, wz, yaw, pitch } = sampleRoutePose(item, elapsed);
-            const gallopBob = (0.5 - 0.5 * Math.cos((elapsed * 1.25 + item.phase * 0.35) * Math.PI * 2)) * 0.06 * item.scale;
+            if(mounted?.riders.has(item))continue;
+            const { wx, wy, wz, yaw, pitch } = vehiclePose(item,elapsed);
+            if (hasViewer && view && !view.sees(wx,wy+1.24,wz,3.1,3.03)) continue;
+            const gallopBob = (0.5 - 0.5 * Math.cos(((elapsed-item.roadDelay) * 1.25 + item.phase * 0.35) * Math.PI * 2)) * 0.06 * item.scale;
             dummy.position.set(wx, wy + gallopBob, wz);
             dummy.rotation.set(pitch, yaw, 0);
             dummy.scale.setScalar(item.scale);
@@ -2585,7 +2712,7 @@ export function createSongLivingWorld({
             }
             activeR++;
           }
-          const allowR = activeR > 0 && canActivateGpuMesh(bk.mesh, true);
+          const allowR = activeR > 0;
           bk.mesh.count = allowR ? activeR : 0;
           bk.mesh.visible = allowR;
           if (allowR) {
@@ -2638,44 +2765,44 @@ export function createSongLivingWorld({
       urbanSmokePoints.visible = sFactor > 0.01;
       smokeMat.opacity = 0.26 * sFactor;
       if (urbanSmokePoints.visible) {
-        const sAttr = smokeGeo.attributes.position;
-        let dirty = false;
+        const sAttr = smokeAttrs.position;
+        let activePuffs = 0;
         for (let i = 0; i < smokeAnchors.length; i++) {
           const s = smokeAnchors[i];
           if (hasViewer) {
             const dx = s.baseX - vx, dz = s.baseZ - vz;
             if (dx * dx + dz * dz > AIR_CULL_R2) continue;
           }
-          dirty = true;
           const u = (s.phase + elapsed * s.riseSpeed) % 1;
           sAttr.setXYZ(
-            i,
+            activePuffs++,
             s.baseX + u * s.driftX + Math.sin(elapsed * 0.8 + i) * 0.65 * u,
             s.baseY + u * 15.5,
             s.baseZ + u * s.driftZ + Math.cos(elapsed * 0.7 + i * 1.3) * 0.55 * u,
           );
         }
-        if (dirty) sAttr.needsUpdate = true;
+        urbanSmokePoints.count = activePuffs;
+        if (activePuffs) {
+          sAttr.clearUpdateRanges();
+          sAttr.addUpdateRange(0, activePuffs * 3);
+          sAttr.needsUpdate = true;
+        }
       }
     }
 
     // 4b. 近景 26m~32m 赤狐 / 中华田园犬·大黄 / 深山大灰狼按需懒建真实骨骼 SkinnedMesh + 步频速度严格同步！
     const sampleAnimalNearPose = (item, baseStrideLen = 0.96, keepTint = true) => {
+      const dx=(item.cx??item.x)-vx,dz=(item.cz??item.z)-vz;
+      if(dx*dx+dz*dz>46*46)return null;
       if (item.mode === 'orbit') {
-        const angRate = item.speed / Math.max(1.8, (item.rx + item.rz) * 0.5);
-        const th = item.phase + elapsed * angRate;
-        const wx = item.cx + Math.cos(th) * item.rx;
-        const wz = item.cz + Math.sin(th) * item.rz;
-        const vxA = -Math.sin(th) * item.rx * angRate;
-        const vzA = Math.cos(th) * item.rz * angRate;
-        const linSpd = Math.hypot(vxA, vzA);
+        const {x:wx,z:wz,yaw,speed:linSpd,motion}=sampleAnimalPath(item,elapsed,pathSample);
         const stride = baseStrideLen * Math.max(0.65, item.scale ?? 1.0);
-        const rate = Math.min(2.4, Math.max(0.45, linSpd / stride));
+        const rate = Math.min(2.4, Math.max(0.45*motion, linSpd / stride));
         return {
           x: wx,
           y: walkHeightAt(wx, wz),
           z: wz,
-          yaw: Math.atan2(vxA, vzA),
+          yaw,
           scale: item.scale,
           tint: keepTint ? (item.tint ?? 0xffffff) : 0xffffff,
           animSpeed: rate,
@@ -2738,10 +2865,14 @@ export function createSongLivingWorld({
     }
 
     // 5. 更新巡游家畜与旷野兽群矩阵（按视距动态紧凑实例缓冲 + 写实 Morph 动画！）
+    const nearBuffalo=herd?.update(hasViewer&&!isFastFlight?viewerPos:null,elapsed,animalShade,view);
+    const nearDeer=sika?.update(hasViewer?viewerPos:null,elapsed,animalShade,view);
+    const nearBirds=pheasants?.update(hasViewer?viewerPos:null,elapsed,animalShade,view);
     for (const [sp, entry] of Object.entries(animalMeshes)) {
       const { mesh: inst, list, hasDynamic, baseMat, baseCol, baseAnim, animAttr, morphDriver } = entry;
       const mSpeed = entry.morphSpeedMul ?? 1.0;
-      const nearOcc = sp === 'fox' ? foxNearOccupied : (sp === 'dog' ? dogNearOccupied : (sp === 'wolf' ? wolfNearOccupied : null));
+      const nearOcc = sp==='deer'?nearDeer:sp==='pheasant'?nearBirds:sp==='buffalo'?nearBuffalo:
+        sp==='fox'?foxNearOccupied:sp==='dog'?dogNearOccupied:sp==='wolf'?wolfNearOccupied:null;
       const hasNear = Boolean(nearOcc);
       if (hasViewer) {
         if (!hasDynamic && !morphDriver && !hasNear && entry.compacted) {
@@ -2755,39 +2886,33 @@ export function createSongLivingWorld({
         const dstAnim = animAttr ? animAttr.array : null;
         let active = 0;
         for (let i = 0; i < list.length; i++) {
-          if (nearOcc && nearOcc.has(i)) continue;
+          const isNear=nearOcc?.has(i);
           const item = list[i];
           const moving = item.mode === 'orbit' || item.mode === 'water-drift';
-          if (moving) {
-            const dx = item.cx - vx, dz = item.cz - vz;
-            if (dx * dx + dz * dz > ANIMAL_CULL_R2) continue;
-            if (item.mode === 'orbit') {
-              const angRate = item.speed / Math.max(1.8, (item.rx + item.rz) * 0.5);
-              const th = item.phase + elapsed * angRate;
-              const wx = item.cx + Math.cos(th) * item.rx;
-              const wz = item.cz + Math.sin(th) * item.rz;
-              const vxA = -Math.sin(th) * item.rx;
-              const vzA = Math.cos(th) * item.rz;
-              dummy.position.set(wx, walkHeightAt(wx, wz), wz);
-              dummy.rotation.set(0, Math.atan2(vxA, vzA), 0);
-            } else {
-              const angRate = item.speed / Math.max(1.6, (item.rx + item.rz) * 0.5);
-              const th = item.phase + elapsed * angRate;
-              const wx = item.cx + Math.cos(th) * item.rx;
-              const wz = item.cz + Math.sin(th) * item.rz;
-              const vxA = -Math.sin(th) * item.rx;
-              const vzA = Math.cos(th) * item.rz;
-              dummy.position.set(wx, item.waterY, wz);
-              dummy.rotation.set(0, Math.atan2(vxA, vzA), 0);
-            }
+          const dx = (moving?item.cx:item.x) - vx, dz = (moving?item.cz:item.z) - vz;
+          const d2=dx*dx+dz*dz;
+          if(d2>ANIMAL_CULL_R2)continue;
+          const contact=animalShade && d2<36*36 && item.mode!=='water-drift';
+          let weight=moving?1:0, travel=elapsed;
+          if(moving){
+            const p=sampleAnimalPath(item,elapsed,pathSample);
+            const y=item.bed??(item.mode==='orbit'?walkHeightAt(p.x,p.z):item.waterY);
+            if(view && !view.sees(p.x,y+.73,p.z,2.18,1.63))continue;
+            if(contact)animalShade.animal(sp,p.x,item.paddy?y+.073:y,p.z,p.yaw,item.scale);
+            if(isNear)continue;
+            weight=p.motion;
+            travel=p.travel;
+            dummy.position.set(p.x,y,p.z);
+            dummy.rotation.set(0,p.yaw,0);
             dummy.scale.setScalar(item.scale);
             dummy.updateMatrix();
-            inst.setMatrixAt(active, dummy.matrix);
-          } else {
-            const dx = item.x - vx, dz = item.z - vz;
-            if (dx * dx + dz * dz > ANIMAL_CULL_R2) continue;
-            const srcOff = i * 16;
-            dstMat.set(baseMat.subarray(srcOff, srcOff + 16), active * 16);
+            inst.setMatrixAt(active,dummy.matrix);
+          }else{
+            if(view && !view.sees(item.x,item.y+.73,item.z,2.18,1.63))continue;
+            if(contact)animalShade.animal(sp,item.x,item.y,item.z,item.yaw,item.scale);
+            if(isNear)continue;
+            const srcOff=i*16;
+            dstMat.set(baseMat.subarray(srcOff,srcOff+16),active*16);
           }
           if (dstCol) {
             const cSrc = i * 3, cDst = active * 3;
@@ -2799,13 +2924,13 @@ export function createSongLivingWorld({
             const aSrc = i * 4, aDst = active * 4;
             dstAnim[aDst] = baseAnim[aSrc];
             dstAnim[aDst + 1] = baseAnim[aSrc + 1];
-            dstAnim[aDst + 2] = baseAnim[aSrc + 2];
-            dstAnim[aDst + 3] = baseAnim[aSrc + 3];
+            dstAnim[aDst + 2] = baseAnim[aSrc + 2]*weight;
+            dstAnim[aDst + 3] = baseAnim[aSrc + 3]+(item.forage?.062*(1-weight):0);
           }
           if (morphDriver) {
             const spStride = sp === 'wolf' ? 1.18 : (sp === 'dog' ? 0.94 : (sp === 'fox' ? 0.78 : 1.05));
             const aRate = moving ? Math.min(2.4, (item.speed ?? 1.2) / Math.max(0.65, spStride * (item.scale ?? 1.0))) : 0;
-            morphDriver.setPhase(active, elapsed * (aRate || mSpeed) + item.phase * 0.35, moving ? 1.0 : 0.0);
+            morphDriver.setPhase(active, travel * (aRate || mSpeed) + item.phase * 0.35, weight);
           }
           active++;
         }
@@ -2840,41 +2965,27 @@ export function createSongLivingWorld({
         for (let i = 0; i < list.length; i++) {
           const item = list[i];
           const moving = item.mode === 'orbit' || item.mode === 'water-drift';
-          if (morphDriver) {
-            morphDriver.setPhase(i, elapsed * mSpeed + item.phase * 0.35, moving ? 1.0 : 0.0);
-          }
+          const p=moving?sampleAnimalPath(item,elapsed,pathSample):null;
+          if (morphDriver) morphDriver.setPhase(i,(p?.travel??elapsed)*mSpeed+item.phase*.35,p?.motion??0);
           if (!moving) continue;
           dirty = true;
-          if (item.mode === 'orbit') {
-            const angRate = item.speed / Math.max(1.8, (item.rx + item.rz) * 0.5);
-            const th = item.phase + elapsed * angRate;
-            const wx = item.cx + Math.cos(th) * item.rx;
-            const wz = item.cz + Math.sin(th) * item.rz;
-            const vxA = -Math.sin(th) * item.rx;
-            const vzA = Math.cos(th) * item.rz;
-            dummy.position.set(wx, walkHeightAt(wx, wz), wz);
-            dummy.rotation.set(0, Math.atan2(vxA, vzA), 0);
-            dummy.scale.setScalar(item.scale);
-            dummy.updateMatrix();
-            inst.setMatrixAt(i, dummy.matrix);
-          } else {
-            const angRate = item.speed / Math.max(1.6, (item.rx + item.rz) * 0.5);
-            const th = item.phase + elapsed * angRate;
-            const wx = item.cx + Math.cos(th) * item.rx;
-            const wz = item.cz + Math.sin(th) * item.rz;
-            const vxA = -Math.sin(th) * item.rx;
-            const vzA = Math.cos(th) * item.rz;
-            dummy.position.set(wx, item.waterY, wz);
-            dummy.rotation.set(0, Math.atan2(vxA, vzA), 0);
-            dummy.scale.setScalar(item.scale);
-            dummy.updateMatrix();
-            inst.setMatrixAt(i, dummy.matrix);
+          dummy.position.set(p.x,item.bed??(item.mode==='orbit'?walkHeightAt(p.x,p.z):item.waterY),p.z);
+          dummy.rotation.set(0,p.yaw,0);
+          dummy.scale.setScalar(item.scale);
+          dummy.updateMatrix();
+          inst.setMatrixAt(i,dummy.matrix);
+          if(animAttr && item.forage){
+            animAttr.array[i*4+2]=baseAnim[i*4+2]*p.motion;
+            animAttr.array[i*4+3]=baseAnim[i*4+3]+.062*(1-p.motion);
           }
         }
+        if(dirty && animAttr)animAttr.needsUpdate=true;
         if (dirty) inst.instanceMatrix.needsUpdate = true;
         if (morphDriver) morphDriver.commit();
       }
     }
+    animalShade?.commit();
+    humanShade?.commit();
   }
 
   let currentSmokeFactor = 1;
@@ -2883,8 +2994,16 @@ export function createSongLivingWorld({
   let elapsed = 0;
   let lastCompactVx = Infinity;
   let lastCompactVz = Infinity;
-  function update(dt, viewerPos = null, smokeFactor = 1) {
+  let lastMinute=null;
+  function update(dt, viewerPos = null, smokeFactor = 1, hour = 12, sun = null, sunlight = 1, pedestrian = null) {
+    humanShade?.setSun(sun, worldRoot.userData.walkingShadows ? 0 : sunlight);
     if (!Number.isFinite(dt) || dt < 0) return;
+    const minute=viewerPos?Math.floor(hour*60):null;
+    const scheduleChanged=minute!==lastMinute;
+    if (scheduleChanged) {
+      for (const item of visitors) item.indoors=Boolean(viewerPos && (hour<item.opens || hour>=item.closes));
+      lastMinute=minute;
+    }
     const nextSmoke = Number.isFinite(smokeFactor) ? Math.max(0, Math.min(1, smokeFactor)) : 1;
     const smokeChanged = Math.abs(nextSmoke - currentSmokeFactor) > 0.01;
     currentSmokeFactor = nextSmoke;
@@ -2894,7 +3013,7 @@ export function createSongLivingWorld({
       if (smokeChanged || (viewerPos && Number.isFinite(viewerPos.x) && Number.isFinite(viewerPos.z))) {
         const dx = viewerPos ? (viewerPos.x - lastCompactVx) : 0;
         const dz = viewerPos ? (viewerPos.z - lastCompactVz) : 0;
-        if (smokeChanged || dx * dx + dz * dz > 64) {
+        if (worldRoot.userData.actorView?.changed || scheduleChanged || smokeChanged || dx * dx + dz * dz > 64) {
           if (viewerPos) {
             lastCompactVx = viewerPos.x;
             lastCompactVz = viewerPos.z;
@@ -2908,75 +3027,56 @@ export function createSongLivingWorld({
       lastCompactVx = viewerPos.x;
       lastCompactVz = viewerPos.z;
     }
+    drive(elapsed,dt,pedestrian);
+    encounters.update(elapsed,dt,pedestrian);
     elapsed += dt;
     timeUniform.value = elapsed;
     applyTransforms(elapsed, viewerPos, dt);
   }
 
-  // 主角与主世界市井人群、马车、骑士实时实体圆碰撞分离（包围圆早退 O(1)，彻底根除主角穿人穿车！）
-  const resolveActorCollision = (x, y, z, heroRadius = 0.34) => {
-    let cx = x, cz = z, hit = false;
-    const pushFromCircle = (ox, oy, oz, otherR) => {
-      if (Math.abs(oy - y) > 1.55) return;
-      const minD = heroRadius + otherR;
-      const dx = cx - ox, dz = cz - oz;
-      const d2 = dx * dx + dz * dz;
-      if (d2 >= minD * minD) return;
-      hit = true;
-      if (d2 > 1e-6) {
-        const d = Math.sqrt(d2);
-        const push = (minD - d) + 0.008;
-        cx += (dx / d) * push;
-        cz += (dz / d) * push;
-      } else {
-        cx += minD;
-      }
-    };
-    for (let iter = 0; iter < 2; iter++) {
-      const prevHit = hit;
-      hit = false;
-      for (let ki = 0; ki < crowdKeys.length; ki++) {
-        const entry = crowdMeshes[crowdKeys[ki]];
-        if (!entry) continue;
-        const list = entry.list;
-        for (let i = 0; i < list.length; i++) {
-          const item = list[i];
-          if (item.moving) {
-            const dx0 = item._cx - cx, dz0 = item._cz - cz;
-            const lim = (item._r || 0) + 2.5;
-            if (dx0 * dx0 + dz0 * dz0 > lim * lim) continue;
-            const pose = sampleRoutePose(item, elapsed);
-            pushFromCircle(pose.wx, pose.wy, pose.wz, 0.32);
-          } else {
-            if (Math.abs(item.x - cx) > 2.0 || Math.abs(item.z - cz) > 2.0) continue;
-            pushFromCircle(item.x, item.y, item.z, 0.32);
-          }
+  function collectActors({x:cx,z:cz,add}) {
+    encounters.collect({x:cx,z:cz,add},elapsed);
+    for (let ki = 0; ki < crowdKeys.length; ki++) {
+      const entry = crowdMeshes[crowdKeys[ki]];
+      if (!entry) continue;
+      const list = entry.list;
+      for (let i = 0; i < list.length; i++) {
+        const item = list[i];
+        if (item.indoors) continue;
+        if (item.moving) {
+          const dx0 = item._cx - cx, dz0 = item._cz - cz;
+          const lim = (item._r || 0) + 4;
+          if (dx0 * dx0 + dz0 * dz0 > lim * lim) continue;
+          const pose = item.walkTime===elapsed ? item.walkPose : sampleRoutePose(item, elapsed);
+          add(pose.wx, pose.wy, pose.wz, 0.32);
+        } else {
+          if (Math.abs(item.x - cx) > 4 || Math.abs(item.z - cz) > 4) continue;
+          add(item.x, item.y, item.z, 0.32);
         }
       }
-      for (let i = 0; i < carriageList.length; i++) {
-        const item = carriageList[i];
-        const dx0 = item._cx - cx, dz0 = item._cz - cz;
-        const lim = (item._r || 0) + 3.5;
-        if (dx0 * dx0 + dz0 * dz0 > lim * lim) continue;
-        const pose = sampleRoutePose(item, elapsed);
-        pushFromCircle(pose.wx, pose.wy, pose.wz, 1.15);
-      }
-      for (let i = 0; i < riderList.length; i++) {
-        const item = riderList[i];
-        const dx0 = item._cx - cx, dz0 = item._cz - cz;
-        const lim = (item._r || 0) + 2.8;
-        if (dx0 * dx0 + dz0 * dz0 > lim * lim) continue;
-        const pose = sampleRoutePose(item, elapsed);
-        pushFromCircle(pose.wx, pose.wy, pose.wz, 0.62);
-      }
-      if (!hit) { hit = prevHit; break; }
     }
-    return { hit, x: cx, z: cz };
-  };
+    for (const item of vehicles) {
+      const dx=item._cx-cx, dz=item._cz-cz;
+      if (dx*dx+dz*dz > (item._r+7)**2) continue;
+      const {wx,wy,wz}=vehiclePose(item,elapsed);
+      if ((wx-cx)**2+(wz-cz)**2 < 8**2) collectTraffic(item,wy,add);
+    }
+  }
+  function resolveActorCollision(x,y,z,heroRadius) {
+    const query=actorContact(x,y,z,heroRadius);
+    collectActors(query);
+    return query.solve();
+  }
 
   return {
     root,
     update,
+    mounted,
+    herd,
+    sika,deerRoutes,pheasants,pheasantRoutes,
+    petRoutes,
+    vehicles, avenues, crowdBuckets,
+    collectActors,
     resolveActorCollision,
     animalBuckets,
     isInsideUrbanCityZone,
@@ -2987,6 +3087,9 @@ export function createSongLivingWorld({
       urbanBanners: bannerSpecs.length,
       urbanPigeons: pigeonList.length,
       domesticAnimals: domesticAnimalCount,
+      householdAnimals:ruralPets+townPets,
+      ruralPets,
+      townPets,
       wildernessAnimals: wildernessAnimalCount,
       speciesCounts,
     },
