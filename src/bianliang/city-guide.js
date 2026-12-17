@@ -1,3 +1,5 @@
+import {playhouses,rows} from './washe-plan.js';
+
 // The stills are taken with the in-game camera. Fetch only the current
 // view on opening the pause screen. There is no extra render pass.
 export const districts=[
@@ -16,7 +18,7 @@ export const districts=[
     ['lanterns','汴河观灯','戌时放灯','入夜后到州桥畔，看河灯、天灯和焰火。'],
     ['market','十里御街','州桥夜市','沿御街低飞，入夜后看两岸灯火。'],
     ['fanlou','樊楼','东华门外','过彩楼欢门，寻樊楼五阁。'],
-    ['washe','桑家瓦子','勾栏与水巷','沿水巷看画舫，往里走就是瓦肆。'],
+    ['washe','桑家瓦子','百戏台','沿看席中间的过道上前看抛丸，出门可去胡饼摊和书摊。'],
     ['royal-ditch','朱雀御沟','朱栏赏荷','沿朱栏北行看荷花。朱雀门正门夜间闭合，步行可走侧门。'],
     ['jiaofang','教坊司','霓裳露台','踏过莲池南桥上台看歌舞，北桥通往梨园正殿。'],
   ]],
@@ -25,7 +27,7 @@ export const districts=[
     ['jinshui','金水御桥','宫前石拱','沿内金水河北行，过白石拱桥走到殿前。'],
     ['daqing','大庆殿','三层须弥座','从石阶拾级而上，近看殿前栏杆和斗拱。'],
     ['genyue','大内后苑','延福宫与艮岳','越过北墙和复道，俯看宫苑湖山。'],
-    ['procession','御驾出巡','辰时巡幸','回到白天，从州桥上空看出巡队伍。'],
+    ['procession','御驾出巡','州桥观礼','随驾过州桥，近看幞头、朱袍和织锦华盖。移动或拖动可结束观礼。'],
     ['ironlake','开宝寺铁塔','五丈河畔','沿塔身御剑而上，俯看外城水道。'],
     ['open-halls','登堂入室','殿宇导览','选择樊楼、开封府或教坊司，从正门步入。','fanlou'],
   ]],
@@ -45,12 +47,13 @@ export const streetVisits=[
   ['courtyard',-286.355,677.579,Math.PI/2,-.053],
   ['silk',-360.436,683.684,1.529,-.051],
   ['garden',104.551,803.144,1.562,-.146],
-  ['mooring',-874.93,116.106,1.571,-.183],
+  ['mooring',-871.428,116.126,0,-.223],
   ['water-street',516.928,222.04,Math.PI/2,.025],
   ['jinshui',48.024,126.372,0,-.011],
   ['royal-ditch',7.009,813.08,.148,-.119],
   ['jiaofang',335,13.517,0,-.057],
   ['story',-56.426,375.614,Math.PI,-.049],
+  ['washe',playhouses[0].x,playhouses[0].z+rows.at(-1)+1.65,0,.042],
   ['bridge-fair',1653.291,1055.411,-1.558,-.073],
   ['green-ear',1672.927,995.379,2.694,-.133],
 ];

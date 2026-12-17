@@ -71,7 +71,7 @@ export function buildBianliangWallsAndGates(ctx) {
   // =========================================================================
   // 3. 考古级三重城郭建造器（外城 12 旱门 + 6 水门 + 两类真实瓮城 + 拐子城 / 内城 10+2 门 / 宫城 7 门！）
   // =========================================================================
-  const gateLayouts=[],ramparts=[],wallSegRecords=[];
+  const gateLayouts=[],ramparts=[],wallSegRecords=[],gatePiers=[];
   function towerAt(p){
     ramparts.push(p);
     gatehouseBounds(p,(w,d,a,b,tag)=>{
@@ -377,6 +377,11 @@ export function buildBianliangWallsAndGates(ctx) {
 
     for (const side of [-1, 1]) {
       const px = side * (clearHalf + pierW * 0.5);
+      // Only the closed masonry counts, even on a gate with a shut door.
+      // The taper is in depth. Its centre plane spans the full width.
+      const edge=(alongX?gx:gz)+side*clearHalf;
+      gatePiers.push({alongX,at:alongX?gz:gx,inner:edge,outer:edge+side*pierW,
+        baseBot:botY,walkTopY});
       addBatteredBrickBlock(g, [pierW + 0.6, walkTopY - botY, gateD], [px, (walkTopY + botY) * 0.5, 0], brickMat, { batterRatio: 0.88, uvTileMeters: 3.0 });
       if (alongX) {
         colliders.push({ type: 'box', min: [gx + px - pierW * 0.52, botY, gz - gateD * 0.54], max: [gx + px + pierW * 0.52, walkTopY + .11, gz + gateD * 0.54] });
@@ -967,5 +972,5 @@ export function buildBianliangWallsAndGates(ctx) {
       buildCornerBastionTower(kx, kz, H + 1.2, 10.8, songPalaceWallBrick, songPalaceTile, 2, true);
     }
   }
-  return { gateLayouts, ramparts, wallSegRecords, makePlaqueMat, buildCityGate };
+  return { gateLayouts, ramparts, wallSegRecords, gatePiers, makePlaqueMat, buildCityGate };
 }

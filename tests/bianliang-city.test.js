@@ -14,6 +14,7 @@ import { courtLane, yardLife } from '../src/bianliang/ward-life.js';
 import { GARDEN_ENTRY } from '../src/bianliang/ward-floorplan.js';
 import { wardPosition } from '../src/bianliang/ward-lots.js';
 import { innerLandings, plankU, quayPoint } from '../src/bianliang/inner-quay.js';
+import { quayArmY } from '../src/bianliang/quay-skiff.js';
 import { createBianliangBridgeSpecs } from '../src/bianliang-terrain-water.js';
 import { bridgeHeight,ditchLevel,DITCH_CROSSINGS,DITCH_HEAD } from '../src/bianliang/bridge-profile.js';
 import { rainbowMarket } from '../src/bianliang/rainbow-plan.js';
@@ -963,6 +964,66 @@ test('Bridge approaches, both wheel lanes and imperial crossings meet the actual
   }
 });
 
+test('俯瞰时各坊和街角小院都使用原地块矩阵，只有窗格点灯',()=>{
+  const far=world.root.getObjectByName('bianliang-ward-skyline');
+  const expected=[...world.lots.placed,...world.courts.sites];
+  const address=(x,z)=>Math.fround(x)+','+Math.fround(z);
+  const plots=new Set(expected.map(s=>address(s.x,s.z)));
+  assert.equal(plots.size,expected.length);
+  let pockets=0;
+  for(const mesh of far.children){
+    const {position,uv}=mesh.geometry.attributes;
+    if(mesh.userData.distantTree){
+      const kind=mesh.name.slice('distant-canopy-'.length);
+      assert.equal(mesh.instanceMatrix.count,world.stats.gardenTrees[kind]);
+      continue;
+    }
+    let windows=0;
+    for(let j=0;j<position.count;j++){
+      assert.ok(Number.isFinite(position.getX(j)+position.getY(j)+position.getZ(j)));
+      if(uv.getX(j)>0){assert.ok(position.getY(j)>1);windows++;}
+    }
+    assert.ok(windows>0&&windows<position.count*.4);
+    const a=mesh.instanceMatrix.array;
+    if(mesh.name==='distant-pocket')pockets+=a.length/16;
+    for(let i=0;i<a.length;i+=16)assert.ok(plots.delete(address(a[i+12],a[i+14])));
+  }
+  assert.equal(pockets,world.courts.sites.length);
+  assert.equal(plots.size,0);
+});
+
+test('Both banks hang a complete silk lantern clear of the top step',()=>{
+  const {lights,update}=world.streetLights;
+  const pieces=['silk','caps','fret'].map(id=>world.root.getObjectByName('street-lamp-'+id));
+  const m=new THREE.Matrix4();
+  const boxes=pieces.map(mesh=>{
+    mesh.geometry.computeBoundingBox();
+    return mesh.geometry.boundingBox;
+  });
+  try{
+    for(const site of innerLandings){
+      const [x,z]=quayPoint(site,-.132,.977);
+      const found=lights.filter(p=>Math.hypot(p[0]-x,p[2]-z)<.005);
+      assert.equal(found.length,1);
+      const y=found[0][1],viewer={x,y,z};
+      update(0,.7,viewer);
+      const bounds=pieces.map((mesh,i)=>{
+        for(let n=0;n<mesh.count;n++){
+          mesh.getMatrixAt(n,m);
+          const p=m.elements;
+          if(Math.hypot(p[12]-x,p[13]-y,p[14]-z)<.002)return boxes[i].clone().applyMatrix4(m);
+        }
+        assert.fail('Missing '+mesh.name+' at '+x+','+z);
+      });
+      const [silk,caps,fret]=bounds;
+      assert.ok(caps.containsBox(silk)&&fret.intersectsBox(silk));
+      assert.ok(caps.max.y<quayArmY && caps.max.y>quayArmY-.2);
+      const ground=world.sampleSurfaceProfile(x,z).surfaceY;
+      assert.ok(Math.min(fret.min.y,caps.min.y)-ground>2.1);
+    }
+  }finally{update(0,0,null);}
+});
+
 test('Both banks meet the canal steps, upper landings, planks and skiffs at walking height',()=>{
   const g=world.solidGrounder;
   function at(site,u,v){
@@ -1068,7 +1129,7 @@ test('汴京徒步导览落在可通行的路面或桥面，井巷入口沿石�
   walk(x,z,x+Math.sin(yaw)*5.19,z-Math.cos(yaw)*5.19);
   for(const [key,x,z,yaw] of streetVisits){
     path(key,x,z,yaw,1.2);
-    const len=key==='jinshui'?25.82:key==='water-street'?25.37:0;
+    const len=({jinshui:25.82,'water-street':25.37,mooring:1.126+plankU,washe:16.2})[key];
     if(len){
       const ex=x+Math.sin(yaw)*len,ez=z-Math.cos(yaw)*len;
       walk(x,z,ex,ez);
@@ -2058,6 +2119,11 @@ test('天际线式路网建筑节点图零瞬移 + 十二时辰分阶层编排 +
   const ip = world.imperialProcession;
   assert.equal(ip.state.maxOutingsPerDay, 1, '皇帝与皇后每日出巡上限必须为 1 次');
   ip.summonNearZhouqiao();
+  for(const [x,z] of [[6.4,462.5],[-6.4,450.5],[10.2,493],[-10.2,480]]){
+    const h=world.surfaceYAt(x,z);
+    const push=world.resolveHeroActorCollision(x,h,z);
+    assert.ok(push.hit&&Math.hypot(push.x-x,push.z-z)>.7,'州桥禁军与举枪随卫不能穿过');
+  }
   const day1Snap = new BianliangTimeSystem({ startDay: 5, startHour: 9.0 }).getSnapshot();
   ip.state.dayCycle = 5;
   ip.state.outingsToday = 1;
@@ -2069,6 +2135,7 @@ test('天际线式路网建筑节点图零瞬移 + 十二时辰分阶层编排 +
     ip.update(0.1, 200 + s * 0.1, 0.0, day1Snap);
   }
   assert.equal(ip.state.phase, 'completedForDay', '当日圣驾巡幸礼毕归宫后应进入 completedForDay');
+  ip.collectActors(()=>assert.fail('回宫后不能留下仪仗碰撞'));
   // 同一天再过 300 秒绝不得再次自动出巡！
   for (let s = 0; s < 3000; s++) {
     ip.update(0.1, 200 + maxSeconds + s * 0.1, 0.0, day1Snap);

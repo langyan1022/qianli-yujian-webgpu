@@ -1,12 +1,15 @@
+import * as T from 'three/webgpu';
+
 // A ward can have dozens of draw parts. A roof and its walls must be
 // compacted with the same set of matrices on the same frame, including on
 // a fast jump across the river. One immutable source per spatial batch.
 const STREET = 236;
 const FLIGHT = 540;
+const TREE = [265,420];
 
 function bounds(name) {
   if (name.startsWith('local-doorways-')) return [78, 98];
-  if (name.includes('tree')) return [265, 420];
+  if (name.includes('tree')) return TREE;
   if (name.includes('sculpted-pads')) return [390, 650];
   if (name.startsWith('bianliang-ward-inst-')) return [STREET, FLIGHT];
   if (/urban-(flower|grass|bamboo)/.test(name)) return [145, 215];
@@ -24,13 +27,101 @@ function copyRecord(src, dst, from, to, stride) {
   for (let i = 0; i < stride; i++) dst[to * stride + i] = src[from * stride + i];
 }
 
+// The distant wards have no shadow or water pass. Cull whole streets
+// against the main lens, then clip individual lots at exactly the same
+// horizontal distance used by their walkable counterparts.
+function distantWards(group){
+  const batches=new Map(),matrix=new T.Matrix4(),box=new T.Box3();
+  for(const mesh of group.children){
+    const attr=mesh.instanceMatrix;
+    let batch=batches.get(attr);
+    if(!batch){
+      const cells=new Map();
+      batch={cells,tree:mesh.userData.distantTree,meshes:[],source:attr.array.slice(),slots:new Uint32Array(mesh.count),
+        version:-1,count:-1};
+      batches.set(attr,batch);
+      for(let j=0;j<mesh.count;j++){
+        const x=batch.source[16*j+12],z=batch.source[16*j+14];
+        const key=Math.floor(x/128)*65536+Math.floor(z/128);
+        if(!cells.has(key))cells.set(key,{box:new T.Box3(),ids:[],shown:false});
+        cells.get(key).ids.push(j);
+      }
+    }
+    batch.meshes.push(mesh);
+    if(!mesh.geometry.boundingBox)mesh.geometry.computeBoundingBox();
+    for(const cell of batch.cells.values()){
+      for(const i of cell.ids){
+        mesh.getMatrixAt(i,matrix);
+        cell.box.union(box.copy(mesh.geometry.boundingBox).applyMatrix4(matrix));
+      }
+    }
+    mesh.visible=false;
+    mesh.count=0;
+  }
+  let x,z,wardSq,treeSq,outerSq,revision=0,viewDriven=false;
+  function select(visible){
+    if(!group.visible)return;
+    for(const [attr,batch] of batches){
+      const {cells,source,slots}=batch;
+      const innerSq=batch.tree?treeSq:wardSq;
+      let changed=batch.version!==revision;
+      for(const cell of cells.values()){
+        const shown=!visible||visible(cell.box);
+        if(shown!==cell.shown){
+          cell.shown=shown;
+          changed=true;
+        }
+      }
+      if(!changed)continue;
+      batch.version=revision;
+      let total=0,dirty=false;
+      for(const cell of cells.values()){
+        if(!cell.shown)continue;
+        for(const i of cell.ids){
+          const dx=source[i*16+12]-x,dz=source[i*16+14]-z;
+          const d2=dx*dx+dz*dz;
+          if(d2<=innerSq||d2>outerSq)continue;
+          if(slots[total]!==i+1){
+            slots[total]=i+1;
+            copyRecord(source,attr.array,i,total,16);
+            dirty=true;
+          }
+          total++;
+        }
+      }
+      if(dirty||total!==batch.count)upload(attr,total);
+      batch.count=total;
+      for(const m of batch.meshes){
+        m.count=total;
+        m.visible=total>0;
+      }
+    }
+  }
+  function refresh(cx,cz,mode,altitudeSq,outer){
+    x=cx;z=cz;
+    wardSq=(mode?FLIGHT:STREET)**2-altitudeSq;
+    treeSq=TREE[mode]**2-altitudeSq;
+    outerSq=outer*outer;
+    revision++;
+    group.visible=true;
+    if(!viewDriven)select();
+  }
+  function restore(){
+    group.visible=false;
+    for(const batch of batches.values())for(const mesh of batch.meshes){
+      mesh.count=0;
+      mesh.visible=false;
+    }
+  }
+  return {refresh,restore,select(visible){viewDriven=true;select(visible);}};
+}
+
 export function createWardVisibility(group, far, detailed = null) {
   const batches = new Map(),aprons=[];
   const apronRange=bounds('bianliang-sculpted-pads-earth');
   let lastX = Infinity, lastY = Infinity, lastZ = Infinity, lastMode = -1;
   let lastShift=null;
-  const farSlots=far?new Uint32Array(far.total):null;
-  let farCount=-1;
+  const skyline=far?distantWards(far):null;
   function register(mesh) {
     if(mesh.name==='bianliang-sculpted-pads-earth'&&mesh.geometry?.boundingBox){
       aprons.push(mesh);
@@ -46,6 +137,7 @@ export function createWardVisibility(group, far, detailed = null) {
         channels: [],
         level: mesh.userData.treeLevel ?? mesh.userData.roofLevel ?? mesh.userData.wardLevel,
         splitDistance: mesh.userData.splitDistance,
+        ward:mesh.name.startsWith('bianliang-ward-inst-'),
         roof: Boolean(mesh.userData.roofLevel),
         insert: mesh.userData.detail || mesh.name.startsWith('local-doorways-'), parts: [],
       };
@@ -88,11 +180,14 @@ export function createWardVisibility(group, far, detailed = null) {
       const dx=Math.max(0,min.x-x,x-max.x),dz=Math.max(0,min.z-z,z-max.z);
       mesh.visible=dx*dx+dz*dz<apronRange[mode]**2;
     }
+    // At street and rooftop height keep the full horizontal draw distance.
+    // At altitude use the same slant range on both sides of the handoff.
+    const altitudeSq=Math.max(0,y-96)**2;
     for (const [matrix, batch] of batches) {
-      const range = batch.ranges[mode], limit = range * range;
+      const range = batch.ranges[mode];
+      const limit = range*range - (batch.insert ? y*y : batch.ward ? altitudeSq : 0);
       const { source, channels, level } = batch;
-      // Both distance levels use the same 3D cutoff. Keep the coarse
-      // roofs out to the same horizontal radius as the supporting walls.
+      // Coarse roofs reach the same boundary as their supporting walls.
       const split = batch.splitDistance ?? (batch.roof ? 132 : (mode ? 78 : 103));
       const closeSq = split*split-y*y;
       // A ten-metre camera step rarely changes most ward batches. Keep
@@ -101,7 +196,7 @@ export function createWardVisibility(group, far, detailed = null) {
       for (let j = 0; j < source.length; j += 16) {
         const dx = source[j + 12] - x, dz = source[j + 14] - z;
         const d2 = dx * dx + dz * dz;
-        if (d2 > limit || (batch.insert && d2+y*y > limit)
+        if (d2 > limit
           || (level && (level==='near') !== (d2 <= closeSq))) continue;
         const id=j/16+1;
         if(batch.slots[active]===id){active++;continue;}
@@ -132,29 +227,8 @@ export function createWardVisibility(group, far, detailed = null) {
         }
       }
     }
-    if (!far) return;
-    const inner = mode ? FLIGHT : STREET;
-    const outer = mode ? 2850 : 1750;
-    const walls = far.wallInst.instanceMatrix, roofs = far.roofInst.instanceMatrix;
-    let total=0,changed=false;
-    for (let i = 0; i < far.total; i++) {
-      const dx = far.xs[i] - x, dz = far.zs[i] - z;
-      const d2 = dx * dx + dz * dz;
-      if (d2 <= inner * inner || d2 > outer * outer) continue;
-      if(farSlots[total]===i+1){total++;continue;}
-      farSlots[total]=i+1;
-      changed=true;
-      copyRecord(far.baseMat, walls.array, i, total, 16);
-      if (roofs !== walls) copyRecord(far.baseMat, roofs.array, i, total, 16);
-      total++;
-    }
-    far.wallInst.count = far.roofInst.count = total;
-    far.wallInst.visible = far.roofInst.visible = total > 0;
-    if(changed||total!==farCount){
-      upload(walls, total);
-      if(walls!==roofs)upload(roofs,total);
-      farCount=total;
-    }
+    const horizon=mode?Math.min(5400,2850+Math.max(0,y-110)*7):1750;
+    skyline?.refresh(x,z,mode,altitudeSq,horizon);
   }
 
   function restore() {
@@ -176,12 +250,7 @@ export function createWardVisibility(group, far, detailed = null) {
         mesh.boundingSphere.copy(sphere);
       }
     }
-    if (far) {
-      farSlots.fill(0);
-      farCount=-1;
-      far.wallInst.count = far.roofInst.count = 0;
-      far.wallInst.visible = far.roofInst.visible = false;
-    }
+    skyline?.restore();
   }
-  return { refresh, restore, batchCount: batches.size };
+  return {refresh,restore,selectSkyline:skyline?.select,batchCount:batches.size};
 }

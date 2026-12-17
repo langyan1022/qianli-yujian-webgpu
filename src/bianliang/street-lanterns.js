@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import {abs,diffuseColor,mix,positionGeometry,sin,smoothstep,uniform,uv,vec3} from 'three/tsl';
 import {SongStandardNodeMaterial} from '../tsl/material-base.js';
 import {
-  carve,copies,nearbyCopies,paintedStone,paintedWood,brass,bark,dark,cinnabar,granite,
+  carve,copies,nearbyCopies,paintedStone,paintedWood,brass,bark,dark,granite,
 } from '../world/river-craft.js';
 
 const tau=Math.PI*2, reach=1.052, centre=3.255;
@@ -47,22 +47,28 @@ function lanternPost(){
     turn([[.121,4.136],[.171,4.16],[.18,4.198],[.153,4.22],
       [.09,4.253],[.059,4.304],[.041,4.322],[0,4.33]],verdigris,0,0,0,8);
     post(.037,.085,bronze,0,4.342,0,8,.058);
-    // Hood and lower tray are opaque, even in the warmest part of the night.
-    turn([[.031,.425],[.124,.369],[.276,.34],[.338,.336],[.344,.32],
-          [.284,.308],[.19,.311],[.19,.279]],rim,reach,centre,0,8);
-    post(.219,.047,bronze,reach,centre+.311,0,8);
-    post(.215,.054,bronze,reach,centre-.311,0,8);
-    post(.184,.043,rim,reach,centre-.348,0,8,.161);
-    post(.065,.048,dark,reach,centre-.389,0,8,.108);
-    post(.017,.259,rim,reach,3.814,0,8);
-    post(.014,.139,bronze,reach,2.798,0,7);
-    post(.037,.066,0x7b1e0e,reach,2.71,0,8,.022);
-    post(.029,.207,0x8d2815,reach,2.586,0,8,.052);
+    post(.017,.28,rim,reach,3.806,0,8);
   });
 }
 
-function detail(){
-  return carve(({post,put,span,box,strand})=>{
+// The silk, lacquer caps, bamboo ribs and tassel all share the same
+// origin. Scaling a small market lamp cannot detach the tassel.
+function caps(){
+  return carve(({post,turn})=>{
+    turn([[.031,.425],[.124,.369],[.276,.34],[.338,.336],[.344,.32],
+      [.284,.308],[.19,.311],[.19,.279]],rim,0,0,0,8);
+    post(.219,.047,bronze,0,.311,0,8);
+    post(.215,.054,bronze,0,-.311,0,8);
+    post(.184,.043,rim,0,-.348,0,8,.161);
+    post(.065,.048,dark,0,-.389,0,8,.108);
+    post(.014,.139,bronze,0,-.457,0,7);
+    post(.037,.066,0x7b1e0e,0,-.545,0,8,.022);
+    post(.029,.207,0x8d2815,0,-.669,0,8,.052);
+  });
+}
+
+function hook(){
+  return carve(({post,put,box,strand})=>{
     const ring=(r,t,x,y,z,c)=>put(new THREE.TorusGeometry(r,t,5,18),c,x,y,z);
     // Riveted strap, hook and two intersecting links.
     for(const z of [-.086,.086]){
@@ -73,10 +79,16 @@ function detail(){
     ring(.048,.01,reach,3.714,0,bronze);
     strand([[reach-.07,3.957,0],[reach-.061,3.909,0],[reach,3.882,0],
       [reach+.061,3.909,0],[reach+.07,3.957,0]],.011,brass);
-    for(const y of [2.68,2.722,3.672,3.775,3.853])post(.031,.028,brass,reach,y,0,10);
+    for(const y of [3.775,3.853])post(.031,.028,brass,reach,y,0,10);
+  });
+}
+
+function detail(){
+  return carve(({post,span})=>{
+    for(const y of [-.575,-.533,.417])post(.031,.028,brass,0,y,0,10);
     // The flat facets and their bamboo splints share the same eight corners.
     for(let j=0;j<8;j++){
-      const point=([r,h],i=j)=>[reach+(r+.003)*Math.sin(i*tau/8),centre+h,(r+.003)*Math.cos(i*tau/8)];
+      const point=([r,h],i=j)=>[(r+.003)*Math.sin(i*tau/8),h,(r+.003)*Math.cos(i*tau/8)];
       for(let k=0;k<profile.length-1;k++)span(point(profile[k]),point(profile[k+1]),.008,.008,0x632414,5);
       for(const k of [1,2,6,7]){
         const p=profile[k],wide=k===1||k===7;
@@ -94,8 +106,8 @@ function detail(){
         }
       }
       const a=j*tau/8;
-      span([reach+.02*Math.sin(a),2.667,.02*Math.cos(a)],
-           [reach+.058*Math.sin(a),2.469+.03*Math.sin(3*a),.058*Math.cos(a)],.006,.004,0xb74320,4);
+      span([.02*Math.sin(a),-.588,.02*Math.cos(a)],
+           [.058*Math.sin(a),-.786+.03*Math.sin(3*a),.058*Math.cos(a)],.006,.004,0xb74320,4);
     }
   });
 }
@@ -115,8 +127,34 @@ function silk(){
   return {mesh,shade,light};
 }
 
-export function streetLanterns(root,sites,field,ground,colliders){
-  if(!sites.length)return null;
+const silkTint=gold=>gold?0xda9a48:0xbf4122;
+
+// Read the nested transforms before static batching. Some shopfronts
+// stretch the eaves independently along each axis.
+export function collectPendants(group,field,red,gold){
+  const lamps=[],p=new THREE.Vector3(),scale=new THREE.Vector3(),transfer=new THREE.Matrix4();
+  group.updateWorldMatrix(true,true);
+  group.traverse(o=>{
+    if(!o.isMesh)return;
+    const lamp=o.userData.hangingLamp;
+    if(lamp){
+      const m=o.matrixWorld,e=m.elements;
+      p.set(0,-lamp.drop,0).applyMatrix4(m);
+      scale.setFromMatrixScale(m);
+      const r=lamp.radius/profile[4][0],h=lamp.height/(profile[8][1]-profile[0][1]);
+      lamps.push([p.x,p.y,p.z,Math.atan2(-e[2],e[0]),[scale.x*r,scale.y*h,scale.z*r],silkTint(lamp.gold)]);
+    }else if(field&&(o.material===red||o.material===gold)){
+      p.setFromMatrixPosition(o.matrixWorld);
+    }else return;
+    if(field&&p.y>=1&&p.y<=11){
+      field.add(transfer.makeTranslation(p.x,p.y,p.z),[{channel:1,x:0,z:0,y:0,r:p.y>7?7.4:5.45,value:.96}]);
+    }
+  });
+  return lamps;
+}
+
+export function streetLanterns(root,sites,field,ground,colliders,pendants=[]){
+  if(!sites.length&&!pendants.length)return null;
   const group=new THREE.Group();
   group.name='bian-street-lanterns';
   root.add(group);
@@ -125,7 +163,7 @@ export function streetLanterns(root,sites,field,ground,colliders){
     const y=Math.max(ground(x,z),base??-Infinity);
     mounts.push([x,y,z,yaw]);
     const lx=x+reach*Math.cos(yaw),lz=z-reach*Math.sin(yaw);
-    lights.push([lx,y+centre,lz,yaw,1,gold?0xda9a48:0xbf4122]);
+    lights.push([lx,y+centre,lz,yaw,1,silkTint(gold)]);
     field?.add(transfer.makeTranslation(lx,y+centre,lz),[{channel:1,x:0,z:0,r:5.73,value:.854}]);
     for(const [r,a,b] of [[.339,-.08,.492],[.128,.492,4.321]]){
       colliders.push({type:'box',tag:'street-lamp',min:[x-r,y+a,z-r],max:[x+r,y+b,z+r]});
@@ -134,11 +172,19 @@ export function streetLanterns(root,sites,field,ground,colliders){
   const wood=paintedWood(field);
   const foot=copies(group,'street-lamp-plinth',shoe(),paintedStone(field),mounts);
   const posts=copies(group,'street-lamp-post',lanternPost(),wood,mounts);
-  const cage=copies(group,'street-lamp-fret',detail(),wood,mounts,false);
+  const links=copies(group,'street-lamp-hook',hook(),wood,mounts,false);
+  links.userData.reflectionDetail=true;
+  lights.push(...pendants);
+  // Only the silk holds a per-instance colour. Its distant glow stays
+  // visible while the opaque parts are culled by viewing distance.
+  const fixtures=lights.map(l=>l.slice(0,5));
+  const trim=copies(group,'street-lamp-caps',caps(),wood,fixtures,false);
+  const cage=copies(group,'street-lamp-fret',detail(),wood,fixtures,false);
   cage.userData.reflectionDetail=true;
   const {mesh,shade,light}=silk();
   copies(group,'street-lamp-silk',mesh,shade,lights,false);
-  const cull=[nearbyCopies(foot,322),nearbyCopies(posts,322),nearbyCopies(cage,65)];
+  const cull=[nearbyCopies(foot,322),nearbyCopies(posts,322),nearbyCopies(links,65),
+    nearbyCopies(trim,235),nearbyCopies(cage,65)];
   function update(t,night,viewer){
     light.value=.022+night*(1.637+.054*Math.sin(t*6.79)+.023*Math.cos(t*11.2));
     for(const select of cull)select(viewer);

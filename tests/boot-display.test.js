@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three/webgpu';
 import { buildSection, finishBuild, yieldToPaintFrame } from '../src/world/build-sections.js';
-import { consolidate, consolidateSteps, dedupeStaticMaterials } from '../src/world/world-terrain-merge.js';
+import { consolidate, consolidateSteps, dedupeStaticMaterials, mergeEntriesDirect } from '../src/world/world-terrain-merge.js';
 import { compileReporter, elapsedText, moduleProgress, startBootDisplay } from '../src/boot-display.js';
 
 test('独显启动的脚本进度按已完成请求分组，打包版直接交给渲染器',()=>{
@@ -129,6 +129,33 @@ test('Sliced static batches keep exact vertex, triangle, tint and culling data',
   const tiles=signature(root);
   assert.ok(tiles.length>1 && tiles.some(t=>t[2].length>3));
   assert.deepEqual(tiles,signature(baseline));
+});
+
+test('静态网格合批可混排原位、平移、非索引和多材质分段，输出数据独立',()=>{
+  const pane=new THREE.PlaneGeometry(4,3);
+  const flat=pane.toNonIndexed(),shift=new THREE.Matrix4().makeTranslation(9,2,1);
+  const entries=[pane,pane,flat,pane].map((geom,i)=>({
+    geom,start:i>1?3:0,count:i>1?3:6,
+    me:i===1?shift.elements:new THREE.Matrix4().elements,
+  }));
+  const output=mergeEntriesDirect(entries);
+  const vertex=new THREE.Vector3(),expected=new THREE.Vector3(),got=new THREE.Vector3();
+  let offset=0;
+  for(const {geom,start,count,me} of entries){
+    const m=new THREE.Matrix4().fromArray(me);
+    for(let j=start;j<start+count;j++){
+      const src=geom.index?.getX(j)??j,dst=output.index.getX(offset++);
+      vertex.fromBufferAttribute(geom.attributes.position,src);
+      expected.copy(vertex).applyMatrix4(m);
+      got.fromBufferAttribute(output.attributes.position,dst);
+      assert.ok(expected.distanceTo(got)<1e-5);
+      assert.equal(output.attributes.uv.getX(dst),geom.attributes.uv.getX(src));
+      assert.equal(output.attributes.normal.getZ(dst),geom.attributes.normal.getZ(src));
+    }
+  }
+  assert.equal(offset,output.index.count);
+  output.attributes.position.setX(0,83);
+  assert.equal(pane.attributes.position.getX(0),-2);
 });
 
 test('Static material cache is local, respects exclusions and supplies UVs on every geometry',()=>{

@@ -4,7 +4,7 @@ import { attribute, cameraPosition, cameraViewMatrix, float, mix, positionWorld,
 import { CANOPIES } from './canopy-bounds.js';
 import { woodlandTrunks } from './woodland-trunks.js';
 import { loadUnderstory } from './woodland-floor.js';
-import {outdoorBlocks} from '../tsl/outdoor-blocks.js';
+import {outdoorBlocks,plantAtlas} from '../tsl/outdoor-blocks.js';
 import { forestSightline } from '../tsl/forest-sightline.js';
 
 const CELL = 64, FAR = 790, STEP = 10;
@@ -222,7 +222,8 @@ export function createWoodlandBelt(root, land, layout = './assets/woodlands/hill
     .then(readHillside)
     .then(async index => {
       if (disposed) return;
-      const map = await outdoorBlocks('canopies') ?? await new THREE.TextureLoader().loadAsync('./assets/woodlands/canopies.webp');
+      const map = plantAtlas('canopies') ?? await outdoorBlocks('canopies')
+        ?? await new THREE.TextureLoader().loadAsync('./assets/woodlands/canopies.webp');
       if (disposed) { map.dispose(); return; }
       const floor = await loadUnderstory(root, land).catch(error => {
         console.warn('Understory unavailable', error);

@@ -6,6 +6,48 @@ const {min,max,abs,floor,hypot}=Math;
 export const STANDING_CLEARANCE=1.856;
 const EPS=1e-8;
 
+// A gap between two axles can fit the player's centre but leave no way
+// out. Prefer a nearby spot with room for the first stride. Stay on the
+// same continuous surface and never search through railings or across water.
+export function landingBesideActors(x,altitude,z,yaw,ground,water,wall,contact){
+  // Sample every column from the incoming flight height, exactly as the
+  // mode change does. A clear path under a deck isn't a landing on top.
+  const y=ground(x,z,altitude);
+  if(!contact(x,y,z,.54)?.hit)return {x,z};
+  const sx=Math.sin(yaw),sz=-Math.cos(yaw);
+  function floorAt(u,v){
+    const h=ground(u,v,altitude);
+    if(!Number.isFinite(h)||abs(h-y)>.95||water(u,v,altitude)||wall(u,v,h))return NaN;
+    return h;
+  }
+  let reserve;
+  for(const distance of [.72,1.28,1.86,2.36,2.95]){
+    const steps=Math.ceil(distance/.31);
+    // Try stepping off the traffic lane first, then fill in the diagonals.
+    for(const turn of [-3,3,0,-2,2,-4,4,-1,1,-5,5,6]){
+      const a=yaw+turn*Math.PI/6;
+      const dx=distance*Math.sin(a),dz=-distance*Math.cos(a);
+      const u=x+dx,v=z+dz,h=floorAt(u,v);
+      if(!Number.isFinite(h)||contact(u,h,v,.54)?.hit)continue;
+      let prev=y;
+      for(let j=1;j<steps;j++){
+        const foot=floorAt(x+dx*j/steps,z+dz*j/steps);
+        if(!Number.isFinite(foot)||abs(foot-prev)>.4){prev=NaN;break;}
+        prev=foot;
+      }
+      if(!Number.isFinite(prev)||abs(h-prev)>.4)continue;
+      reserve??={x:u,z:v};
+      let clear=true;
+      for(let j=1;j<=3;j++){
+        const px=u+.36*j*sx,pz=v+.36*j*sz,py=floorAt(px,pz);
+        if(!Number.isFinite(py)||contact(px,py,pz,.4)?.hit){clear=false;break;}
+      }
+      if(clear)return {x:u,z:v};
+    }
+  }
+  return reserve;
+}
+
 // Project nearby faces onto the player's local axes, retaining room for
 // the width of a moving sleeve or hem. A turned corner has a diagonal
 // contact normal. Ignore treads, decking and ceilings above the shoulders.

@@ -54,15 +54,20 @@ test('只预取当前世界用的植物，同源马车使用打包纹理，损�
   assert.equal(requests.length,2);
   assert.ok(plantAtlas('riverbank').isCompressedTexture);
   await prepareOutdoor(renderer,'capital');
-  assert.equal(requests.length,3);
+  assert.equal(requests.length,4);
+  const skyline=plantAtlas('canopies');
+  assert.ok(skyline.isCompressedTexture);
+  await prepareOutdoor(renderer,'capital');
+  assert.equal(plantAtlas('canopies'),skyline);
+  assert.equal(requests.filter(s=>s==='canopies.ktx2').length,1);
   assert.equal(plantAtlas('pine-sprays'),undefined);
   await prepareOutdoor(renderer,'scroll');
-  assert.equal(requests.length,4);
+  assert.equal(requests.length,5);
   const parser={json:{images:[{uri:'coach-grain.webp'},{uri:'coach-arm.webp'},{uri:'custom.webp'}],
     materials:[{extras:{coachWheelMask:true}}]},loadImageSource:async i=>'original'+i};
   coachBlocks({register:fn=>fn(parser)});
   assert.ok((await parser.loadImageSource(0)).isCompressedTexture);
   assert.equal(await parser.loadImageSource(1),'original1');
   assert.equal(await parser.loadImageSource(2),'original2');
-  assert.equal(requests.length,6);
+  assert.deepEqual(requests.slice(5),['coach-grain.ktx2','coach-arm.ktx2']);
 });

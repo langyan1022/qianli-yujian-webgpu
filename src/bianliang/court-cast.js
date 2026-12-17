@@ -75,7 +75,13 @@ export function courtCast(pack={}){
           o.geometry=robes.get(robe);
         }
         o.layers.enable(30);
-        o.frustumCulled=false;
+        // Each clone follows its own root, even after leaving the frame.
+        // Keep the largest steps and arm reaches inside a fixed local
+        // envelope. Never measure skinned vertices on the render thread.
+        if(!o.geometry.boundingSphere)o.geometry.computeBoundingSphere();
+        o.boundingSphere=o.geometry.boundingSphere.clone();
+        o.boundingSphere.radius+=.53;
+        o.frustumCulled=true;
       }
     });
     const scale=carrying?.97:seated?1.067:id==='song-guard'?.974:1;
@@ -148,5 +154,21 @@ export function courtCast(pack={}){
       if(person.pose)person.pose(t,distance/1.628+(person.side<0?.5:0));
     }
   }
-  return {add,update};
+  // Fit only skins already streamed during scene preparation. A missing
+  // model keeps its stand-in and joins the usual per-frame queue later.
+  async function prepare(paint,aborted){
+    let since=performance.now();
+    for(const person of cast){
+      if(aborted())return;
+      const entry=pack[person.id];
+      if(person.pose||!entry?.sourceScene)continue;
+      fit(person,entry);
+      person.pose(0,person.side<0?.5:0);
+      if(performance.now()-since>7){
+        await paint();
+        since=performance.now();
+      }
+    }
+  }
+  return {add,update,prepare};
 }

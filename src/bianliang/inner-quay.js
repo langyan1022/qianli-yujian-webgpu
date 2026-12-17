@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { copies, paintedWood } from '../world/river-craft.js';
-import { skiff, skiffAwning, quayFittings } from './quay-skiff.js';
+import { skiff, skiffAwning, quayFittings, quayArmY } from './quay-skiff.js';
 
 const high=2.636,run=.406,rise=.169,steps=12,depth=2.213,width=872.371;
 const low=high-rise*steps,deck=low+.189,boatU=8.041,boatV=3.346;
@@ -81,12 +81,13 @@ function landingDetails(ctx){
     stages.push([x,0,z,yaw]);
     boats.push([bx,deck,bz,yaw,1,[0xffede1,0xc3b09b,0xe5e2cf,0xf2d2a6][i%4]]);
     const [lx,lz]=quayPoint(site,-.132,.977);
-    addMountedLantern(staticGroup,{x:lx,z:lz,topY:5.421,mat:i%3===0?nightLanternGold:nightLanternRed,
-      radius:.241,height:.442,cordLen:.178});
-    lights.push(new THREE.Vector3(lx,4.991,lz));
+    const topY=quayArmY-.023,height=.442,cordLen=.178;
+    addMountedLantern(staticGroup,{x:lx,z:lz,topY,mat:i%3===0?nightLanternGold:nightLanternRed,
+      radius:.241,height,cordLen});
+    lights.push(new THREE.Vector3(lx,topY-cordLen-height/2,lz));
     const [gx,gz]=quayPoint(site,plankU,2.317);
     addBox(staticGroup,[.9,.087,1.021],[gx,low+.1545,gz],km.cedarWarm);
-    for(const [u,v,length,d,y,top] of [[5.984,-.19,12.158,.192,low,3.71],[-.132,1.949,.379,.389,high,5.71],
+    for(const [u,v,length,d,y,top] of [[5.984,-.19,12.158,.192,low,3.71],[-.132,1.949,.379,.389,high,quayArmY+.266],
       [boatU-.421,boatV,2.732,1.512,.065,1.941],[4.789,1.978,.242,.247,.125,1.151],[11.472,1.978,.242,.247,.125,1.151]]){
       const [cx,cz]=quayPoint(site,u,v);
       colliders.push({type:'box',min:[cx-d/2,y,cz-length/2],max:[cx+d/2,top,cz+length/2],tag:'canal-wharf'});

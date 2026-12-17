@@ -23,7 +23,7 @@ import { createBoat, createBoatMaterials } from './boat.js';
 import { hitsWalkablePlinthWall } from './song-architecture-kit.js';
 import { getGlobalWindState } from './wind-field.js';
 import { deckTop, deckSoffit } from './world/trail-deck.js';
-import {STANDING_CLEARANCE,headLimit,clipBoom,garmentSpace} from './world/hero-clearance.js';
+import {STANDING_CLEARANCE,headLimit,clipBoom,garmentSpace,landingBesideActors} from './world/hero-clearance.js';
 import { tslNoise2 } from './tsl/material-base.js';
 import { loadRealSongHumanPack, loadRealSongCarriagePack, createSongCarriagePBRMaterial } from './instanced-morph-pipeline.js';
 import { loadRiverHorses } from './world/stable-horses.js';
@@ -1721,6 +1721,16 @@ export function createXianxiaTouringController({
         }
       }
 
+      if (mode === 'flight' && resolveActorCollision && !isOnWaterSurface(lx,lz,p.position[1])) {
+        const clear=landingBesideActors(lx,p.position[1],lz,p.yaw,
+          surfaceYAt,isOnWaterSurface,hitsSolidWall,resolveActorCollision);
+        if(!clear){
+          if(!silent)onToast('下方人车拥挤，移到空处再收剑',2.4);
+          return false;
+        }
+        lx=clear.x;
+        lz=clear.z;
+      }
       mode = 'walk';
       boatAutoCruise = false;
       carriageAutoCruise = false;

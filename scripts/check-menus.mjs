@@ -214,6 +214,13 @@ export async function checkCapitalMenu(frame,checkpoint){
   await click('#bl-performance-btn');
   await illustration('lanterns');
   await checkpoint('03-menu-options');
+  await click('#bl-folio-2');
+  await find('#bl-jump-procession').focus();
+  await illustration('procession');
+  await checkpoint('03-menu-procession');
+  await click('#bl-folio-1');
+  await find('#bl-jump-washe').focus();
+  await illustration('washe');
   await click('#bl-folio-0');
   await click('#bl-resume-btn');
   await hide('.bl-pause-overlay.open');

@@ -26,7 +26,7 @@ import { contactMaterial, wardContacts } from './ward-contact.js';
 import { getCurvedXuanshanRoofGeometries } from '../world/xuanshan-roof.js';
 import { buildEastMarketArt } from './east-market-art.js';
 import { createBuildingShadows } from './building-shadows.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { wardSkyline } from './ward-skyline.js';
 import { addOpenCarvedDoors, furnishFanlouWineHall } from '../song-interiors.js';
 import { computeYamenEnterableEntry } from '../song-interior-guide.js';
 import {
@@ -1291,95 +1291,7 @@ export function* wardSteps(ctx) {
 
   // =========================================================================
   yield [0.85, '正在整理远处屋舍'];
-  // 8D. 远景百里汴京万户剪影 LOD（彻底解决 800m 外远处坊巷「凭空消失露空地」问题！
-  //     仅 2 个超轻量 InstancedMesh，< 28k 三角面，650m~2850m 绵延渐融于水墨烟岚/汴京夜雾中！）
-  // =========================================================================
-  let farWardSilhouetteMeshes = null;
-  if (placedMainWards.length > 0) {
-    const farRoofParts = [];
-    const farWallParts = [];
-    const pushSimple = (arr, g, tx, ty, tz) => {
-      const ng = g.index ? g.toNonIndexed() : g;
-      ng.translate(tx, ty, tz);
-      if (!ng.attributes.normal) ng.computeVertexNormals();
-      if (ng.attributes.uv) ng.deleteAttribute('uv');
-      arr.push(ng);
-    };
-    // 每个远景坊块仅用 3 栋错落简影屋宇（宽大宋式青瓦出檐严盖墙顶，俯瞰纯青黛屋面+檐下微弱暖灯，彻底杜绝大黄块！）
-    for (const [bx, bz, bw, bd, bh] of [
-      [-9.5, -6.5, 13.5, 9.5, 5.8],
-      [9.2, -5.0, 13.0, 10.0, 7.0],
-      [0.0, 8.2, 18.0, 8.6, 5.2],
-    ]) {
-      pushSimple(farWallParts, new THREE.BoxGeometry(bw * 0.92, bh, bd * 0.92), bx, bh * 0.5, bz);
-      // 4 棱锥屋面半径 ×0.82（内接半宽 0.58×bw > 0.46×bw），出檐严实扣住墙顶，航拍绝不露出墙盒顶面！
-      const rCone = new THREE.ConeGeometry(Math.max(bw, bd) * 0.82, 3.3, 4);
-      rCone.rotateY(Math.PI * 0.25);
-      rCone.scale(bw / Math.max(bw, bd), 1.0, bd / Math.max(bw, bd));
-      pushSimple(farRoofParts, rCone, bx, bh + 1.12, bz);
-    }
-    const farWallGeo = mergeGeometries(farWallParts, false);
-    const farRoofGeo = mergeGeometries(farRoofParts, false);
-    farWallParts.forEach(g => g.dispose());
-    farRoofParts.forEach(g => g.dispose());
-
-    const farWallMat = new THREE.MeshStandardMaterial({
-      color: 0x8e887c,
-      emissive: 0xd98432,
-      emissiveIntensity: 0.0,
-      roughness: 0.94,
-      metalness: 0.0,
-    });
-    farWallMat.userData = { noCastShadow: true };
-    const farRoofMat = new THREE.MeshStandardMaterial({
-      color: 0x222933,
-      roughness: 0.92,
-      metalness: 0.02,
-    });
-    farRoofMat.userData = { noCastShadow: true };
-
-    const totalWards = placedMainWards.length;
-    const farBaseMat = new Float32Array(totalWards * 16);
-    const farXs = new Float32Array(totalWards);
-    const farZs = new Float32Array(totalWards);
-    for (let i = 0; i < totalWards; i++) {
-      const w = placedMainWards[i];
-      dummy.position.set(w.x, w.y ?? BIANLIANG_SPEC.cityGroundY, w.z);
-      dummy.rotation.set(0, w.yaw || 0, 0);
-      dummy.scale.set(w.scX || 1.0, w.isPoor ? 0.66 : 1.0, w.scZ || 1.0);
-      dummy.updateMatrix();
-      farBaseMat.set(dummy.matrix.elements, i * 16);
-      farXs[i] = w.x;
-      farZs[i] = w.z;
-    }
-    const farWallInst = new THREE.InstancedMesh(farWallGeo, farWallMat, totalWards);
-    farWallInst.name = 'bianliang-ward-far-lod-wall';
-    farWallInst.frustumCulled = false;
-    farWallInst.castShadow = false;
-    farWallInst.receiveShadow = false;
-    farWallInst.count = 0;
-    farWallInst.visible = false;
-
-    const farRoofInst = new THREE.InstancedMesh(farRoofGeo, farRoofMat, 0);
-    farRoofInst.instanceMatrix = farWallInst.instanceMatrix;
-    farRoofInst.name = 'bianliang-ward-far-lod-roof';
-    farRoofInst.frustumCulled = false;
-    farRoofInst.castShadow = false;
-    farRoofInst.receiveShadow = false;
-    farRoofInst.count = 0;
-    farRoofInst.visible = false;
-
-    root.add(farWallInst, farRoofInst);
-    farWardSilhouetteMeshes = {
-      wallInst: farWallInst,
-      roofInst: farRoofInst,
-      wallMat: farWallMat,
-      total: totalWards,
-      baseMat: farBaseMat,
-      xs: farXs,
-      zs: farZs,
-    };
-  }
+  const distantWards=wardSkyline(root,wardProtos,protoMatrices,ctx.skyUniforms);
 
   const lotusDrifts = createImperialLotusDrifts({ parent: instancedGroup, groundAt });
   const songBuildingInstancer = createSongBuildingInstancer(instancedGroup, sculptedBuildingPlacements, {
@@ -1394,7 +1306,7 @@ export function* wardSteps(ctx) {
 
   // Share wall transforms across each quadrant. Roofs have two separate
   // instance lists because their silhouettes change at a shorter range.
-  const garden=plantWards(ctx,wardProtos,protoMatrices);
+  const garden=plantWards(ctx,wardProtos,protoMatrices,distantWards);
   let instancedDrawCalls=garden.draws;
   const trim = wardTrimMaterial();
   light?.light(trim.material,{shade:.21,spill:1.04});
@@ -1507,7 +1419,7 @@ export function* wardSteps(ctx) {
     wardBlockCount,
     urbanHouseCount,
     sculptedBuildingPlacements,
-    farWardSilhouetteMeshes,
+    distantWards,
     lotusDrifts,
     songBuildingInstancer,
     instancedDrawCalls,

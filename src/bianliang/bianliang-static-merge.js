@@ -415,7 +415,7 @@ export function createLightweightSongRoofGeo(w, d, h, gable = false) {
   return geo;
 }
 
-export function createBianliangBuildPrimitives({ km, songPalaceTile, songEmeraldGlaze, songPalaceTimber, gateBronzeStudMat, nightLanternRed }) {
+export function createBianliangBuildPrimitives({ km, songPalaceTile, songEmeraldGlaze, nightLanternRed }) {
   const addBox = (parent, size, pos, mat, rot = null, uvTileMeters = 0) => {
     const geo = new THREE.BoxGeometry(size[0], size[1], size[2]);
     if (uvTileMeters) {
@@ -468,13 +468,10 @@ export function createBianliangBuildPrimitives({ km, songPalaceTile, songEmerald
 
   const addMountedLantern = (parent, { x, topY, z, mat = nightLanternRed, radius = 0.44, height = 0.86, cordLen = 0.36, armFrom = null }) => {
     if (armFrom) addBeam(parent, armFrom, [x, topY, z], 0.055, km.cypressDark, 6);
-    if (cordLen > 0.02) addCyl(parent, 0.024, 0.024, cordLen, [x, topY - cordLen * 0.5, z], km.cypressDark, 5);
-    const bodyTop = topY - cordLen;
-    const bodyMid = bodyTop - height * 0.5;
-    addCyl(parent, radius * 0.62, radius * 0.88, 0.10, [x, bodyTop + 0.03, z], gateBronzeStudMat, 8);
-    addCyl(parent, radius, radius * 0.86, height, [x, bodyMid, z], mat, 8);
-    addCyl(parent, radius * 0.82, radius * 0.54, 0.09, [x, bodyTop - height - 0.03, z], gateBronzeStudMat, 8);
-    addCyl(parent, 0.038, 0.015, Math.min(0.42, height * 0.36), [x, bodyTop - height - 0.22, z], songPalaceTimber, 5);
+    // Leave the suspension on its own beam. The lamp body is instanced
+    // once the stall, gate or landing has its final world transform.
+    const cord=addCyl(parent,.014,.014,cordLen,[x,topY-cordLen*.5,z],km.cypressDark,6);
+    cord.userData.hangingLamp={radius,height,gold:mat!==nightLanternRed,drop:(height+cordLen)*.5};
   };
 
   const roofBuilder = (parent, w, d, h, pos, customMats, tileMatOverride = null, ridgeMatOverride = null) => {

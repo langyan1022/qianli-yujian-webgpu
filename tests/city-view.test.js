@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as T from 'three/webgpu';
 import {cityFrustum,instanceCells} from '../src/bianliang/instance-cells.js';
 import {streetHorizon} from '../src/bianliang/street-horizon.js';
+import {rampartView} from '../src/world/rampart-view.js';
 import {distanceIndex,distanceDetail} from '../src/bianliang/distance-detail.js';
 import {palaceTimber,palaceProfile} from '../src/bianliang/palace-timber.js';
 import {palaceTerrace} from '../src/bianliang/palace-terrace.js';
@@ -16,6 +17,37 @@ import {templeInteriors,cityView} from '../src/bianliang/city-view.js';
 function extent(x,y,z,w=12,h=9,d=12){
   return new T.Box3(new T.Vector3(x-w,y,z-d),new T.Vector3(x+w,y+h,z+d));
 }
+test('汴京只将城门实墩并入墙影，穿门视线和水门保留，每帧抬眼可恢复',()=>{
+  for(const alongX of [true,false])for(const direction of [-1,1]){
+    const segment=alongX?{x0:47,x1:108,z0:150,z1:150}:{x0:150,x1:150,z0:47,z1:108};
+    const walls=[{...segment,walkTopY:16,baseBot:0}];
+    const side={alongX,at:150,walkTopY:18,baseBot:2};
+    const piers=[{...side,outer:47,inner:27},{...side,outer:108,inner:119},
+      {...side,at:149,outer:27,inner:0},{...side,alongX:!alongX,outer:27,inner:0}];
+    const view=rampartView(walls,1170,{piers,drift:.03});
+    const point=(offset,y,z)=>alongX?[offset,y,z]:[z,y,offset];
+    const eye=(offset,y,z)=>view.update(new T.Vector3(...point(offset,y,z)));
+    const hit=(x,y,r=.25)=>view.covered(...point(x,y,150-200*direction),r,r,r);
+    const from=150+200*direction;
+    assert.ok(eye(0,7,from));
+    assert.ok(hit(74,10)); // projects into the left pier
+    assert.ok(hit(222,10)); // projects into the right pier
+    assert.ok(!hit(50,8)); // open arch
+    assert.ok(!hit(55,8,1.8)); // one edge visible
+    assert.ok(!hit(74,-5)); // below the joined masonry
+    assert.ok(!hit(74,26)); // roof rises above the wall walk
+    assert.ok(!eye(32,7,150+direction)); // at the wall
+    assert.ok(!hit(74,10));
+    assert.ok(!eye(0,19,from));
+    assert.ok(!hit(74,10));
+    assert.ok(eye(0,7,150-61*direction));
+    assert.ok(!hit(74,10)); // both camera and object on the same side
+    const bare=rampartView(walls,1170);
+    bare.update(new T.Vector3(...point(0,7,from)));
+    assert.ok(!bare.covered(...point(74,10,150-200*direction),.25,.25,.25));
+  }
+});
+
 test('天际线必须遮满整个物体。近处、墙缝、高塔、地下、露出的拐角和高空保留',()=>{
   const m=streetHorizon();
   m.line(-9,20,9,20,2,9);
@@ -302,6 +334,52 @@ test('街面只省去远处小陈设。转身、俯瞰和拉近镜头时应恢�
   assert.equal(side.layers.mask,mask);
   view.restore();
   assert.deepEqual([wall.layers.mask,small.layers.mask,side.layers.mask],[mask,mask,mask]);
+});
+
+test('两岸货棚和州桥栏杆随镜头切换，水中倒影、阴影重绘和船灯不丢失',()=>{
+  const world=room(),sun={shadow:{autoUpdate:false,needsUpdate:false}};
+  function branch(parent,name){
+    const group=new T.Group();group.name=name;parent.add(group);return group;
+  }
+  const port=branch(world.root,'zhouqiao-harbor');
+  const quay=branch(port,'quay-州桥');
+  const bridge=branch(world.root,'zhouqiao-masonry-and-lights');
+  const axis=branch(bridge,'zhouqiao-stone-crossing');
+  axis.position.z=26;
+  function fittings(group,name,cast){
+    const mesh=new T.InstancedMesh(new T.BoxGeometry(),new T.MeshBasicMaterial(),2);
+    mesh.name=name;mesh.castShadow=cast;
+    for(let i=0;i<2;i++){
+      mesh.setMatrixAt(i,new T.Matrix4().makeTranslation(0,16,(i?30:-30)-group.position.z));
+      mesh.setColorAt(i,new T.Color(i,.2,.3));
+    }
+    group.add(mesh);return mesh;
+  }
+  const tent=fittings(quay,'wharf-pleated-awnings',true);
+  const rail=fittings(axis,'zhouqiao-open-balustrade',true);
+  const cargo=fittings(quay,'wharf-grain',false);
+  const boat=fittings(branch(port,'landing-12'),'bian-lantern-rims',false);
+  const camera=new T.PerspectiveCamera(36,1,.1,800);
+  camera.position.set(0,8,0);
+  const view=cityView(world,sun);
+  function look(z,y=16){
+    camera.lookAt(0,y,z);camera.updateMatrixWorld();view.prepare(camera);
+  }
+  look(-30);
+  for(const m of [tent,rail,cargo]){
+    assert.equal(m.count,1);assert.equal(m.instanceColor.getX(0),0);
+    assert.ok(m.boundingSphere.radius>=30);
+  }
+  look(30,-16);
+  for(const m of [tent,rail,cargo]){
+    assert.equal(m.count,1);assert.equal(m.instanceColor.getX(0),1);
+  }
+  sun.shadow.needsUpdate=true;
+  look(-30);
+  assert.deepEqual([rail.count,tent.count,cargo.count,boat.count],[2,2,1,2]);
+  sun.shadow.needsUpdate=false;look(30);
+  assert.deepEqual([rail.count,tent.count,cargo.count,boat.count],[1,1,1,2]);
+  view.restore();view.dispose();
 });
 
 test('反射中可见的檐角保留，转身和变焦按当前镜头切换，旗帜各自保留风向和染色',()=>{

@@ -75,7 +75,7 @@ import { serveRiverMirror } from './bianliang/river-mirror.js';
 import {prepareCanalWater,canalOmissions} from './bianliang/canal-reflection.js';
 import {courtPoolAt} from './bianliang/court-pool-plan.js';
 import {inBasin,onScholarBridge,basin} from './bianliang/academy-water.js';
-import {streetLanterns} from './bianliang/street-lanterns.js';
+import {collectPendants,streetLanterns} from './bianliang/street-lanterns.js';
 import { riverReach, caiReach, northReach } from './bianliang/harbor-plan.js';
 import { terrainSteps } from './bianliang/city-terrain.js';
 import {lowerRiver} from './bianliang/outer-hills.js';
@@ -331,8 +331,6 @@ export function* bianliangSteps(scene, { previewMode = false, planarReflection =
     km,
     songPalaceTile,
     songEmeraldGlaze,
-    songPalaceTimber,
-    gateBronzeStudMat,
     nightLanternRed,
   });
 
@@ -812,6 +810,7 @@ export function* bianliangSteps(scene, { previewMode = false, planarReflection =
 
 
   const blCtx = {
+    skyUniforms:waterMat.uniforms,
     lanternSites:[],
     settlementLight,
     stoneBanks,
@@ -872,7 +871,7 @@ export function* bianliangSteps(scene, { previewMode = false, planarReflection =
 
   yield { percent: 14, label: '筑城设门', detail: '正在营建三重城郭' };
   // 3. 考古级三重城郭建造器（外城 / 内城 / 宫城）
-  const { gateLayouts, ramparts, wallSegRecords, makePlaqueMat, buildCityGate } = buildBianliangWallsAndGates(blCtx);
+  const { gateLayouts, ramparts, wallSegRecords, gatePiers, makePlaqueMat, buildCityGate } = buildBianliangWallsAndGates(blCtx);
   Object.assign(blCtx, { makePlaqueMat, buildCityGate });
 
   // 4 & 5. 北宋大内宫殿群 + 三大皇家盛景园林（后苑 / 延福宫 / 景龙门复道 / 艮岳）
@@ -1038,7 +1037,7 @@ export function* bianliangSteps(scene, { previewMode = false, planarReflection =
     urbanHouseCount,
     sculptedBuildingPlacements,
     buildingShadows,
-    farWardSilhouetteMeshes,
+    distantWards,
     lotusDrifts,
     songBuildingInstancer,
     instancedDrawCalls,
@@ -1048,19 +1047,7 @@ export function* bianliangSteps(scene, { previewMode = false, planarReflection =
   palaces.finish();
   const {eastVerge}=blCtx;
 
-  if(settlementLight){
-    // Mounted lamps use nested local transforms. Read them before the
-    // street props are merged. Keep only the small world-space records.
-    staticGroup.updateWorldMatrix(true,true);
-    staticGroup.traverse(o=>{
-      if(!o.isMesh || (o.material!==nightLanternRed&&o.material!==nightLanternGold))return;
-      const [x,y,z]=o.matrixWorld.elements.slice(12,15);
-      if(y<1||y>11)return;
-      const m=new THREE.Matrix4().makeTranslation(x,y,z);
-      settlementLight.add(m,[{channel:1,x:0,z:0,y:0,r:y>7?7.4:5.45,value:.96}]);
-    });
-  }
-
+  const pendants=collectPendants(staticGroup,settlementLight,nightLanternRed,nightLanternGold);
 
   // 平面路面/地坪/渠底/微小灯笼不投射阴影，大幅削减阴影图顶点负载且画质零损失！
   for (const m of [songRoadFlagstone, songStonePave, songYuDaoStone, ditchBedMat, nightLanternRed, nightLanternGold]) {
@@ -1175,7 +1162,7 @@ export function* bianliangSteps(scene, { previewMode = false, planarReflection =
     return floor!=null?Math.max(base??-Infinity,floor):base;
   }
   const streetBed=(x,z)=>Math.max(groundAt.meshGroundAt(x,z),streetFloorAt(x,z)??-Infinity);
-  const streetLights=streetLanterns(root,blCtx.lanternSites,settlementLight,streetBed,colliders);
+  const streetLights=streetLanterns(root,blCtx.lanternSites,settlementLight,streetBed,colliders,pendants);
   gateLions(root,colliders);
   const solidGrounder = createSolidArchitectureGrounder(staticGroup, {
     colliders,
@@ -1595,9 +1582,21 @@ export function* bianliangSteps(scene, { previewMode = false, planarReflection =
       group: procGroup,
       cordonGroup,
       cordonCount: cordonGuards.length,
+      // Moving escorts stand outside the closed lane. Use their actual
+      // positions on both legs of the route, leaving gaps between posts.
+      collectActors(add){
+        if(!state.active)return;
+        if(procGroup.visible)for(const p of party.escorts)add(p.x,p.y,p.z,.45);
+        if(cordonGroup.visible)for(const {group} of cordonGuards){
+          if(!group.visible)continue;
+          const p=group.position;
+          add(p.x,p.y,p.z,.434);
+        }
+      },
       animatedWalkerCount,
       state,
       update: updateProcession,
+      prepare: party.prepare,
       shade: party.shade,
       summonNearZhouqiao,
     };
@@ -1782,11 +1781,11 @@ export function* bianliangSteps(scene, { previewMode = false, planarReflection =
   root.traverse(o=>{if(o.material===ditchWaterMat)canalWater.push(o);});
   const riverMirror=serveRiverMirror({material:waterMat,scene,groundAt,root,
     omit:[dynamicGroup,instancedGroup,songBuildingInstancer?.root,...canalWater,
-      farWardSilhouetteMeshes?.wallInst,farWardSilhouetteMeshes?.roofInst]});
+      distantWards.group]});
   const canalMirror=serveRiverMirror({material:ditchWaterMat,scene,groundAt,root,
     chooseLevel:prepareCanalWater(root,ditchWaterMat),
     omit:[root.getObjectByName('bianliang-water'),dynamicGroup,...canalWater,
-      farWardSilhouetteMeshes?.wallInst,farWardSilhouetteMeshes?.roofInst,
+      distantWards.group,
       ...canalOmissions(instancedGroup,songBuildingInstancer?.root)]});
   function setWaterMirrorWarmupDefer(n){
     riverMirror.defer(n);
@@ -1794,7 +1793,7 @@ export function* bianliangSteps(scene, { previewMode = false, planarReflection =
   }
 
   yield { percent: 62, label: '芳草入园', detail: '正在栽植宫苑草木' };
-  const wardVisibility = createWardVisibility(instancedGroup, farWardSilhouetteMeshes, garden.detailed);
+  const wardVisibility = createWardVisibility(instancedGroup,distantWards.group,garden.detailed);
   const turf=previewMode?null:gardenGrass(dynamicGroup,groundAt,palaces,eastVerge,songBuildingInstancer);
   // 冻结京都汴梁静态地标城垣组与全城里坊实例化组的世界矩阵，彻底消除每帧数千节点矩阵空转！
   root.updateWorldMatrix(true, true);
@@ -1922,6 +1921,7 @@ export function* bianliangSteps(scene, { previewMode = false, planarReflection =
         cx += minD;
       }
     };
+    if(Math.abs(cx)<15&&cz>115&&cz<765)imperialProcession.collectActors(pushCircle);
     if(cx>1570&&cx<1754)packHorses?.collectActors({x:cx,z:cz,add:pushCircle});
     if (eastMarket?.root.visible && Math.abs(cz-612)<14) {
       for (const actor of eastMarket.actors) {
@@ -2179,11 +2179,7 @@ export function* bianliangSteps(scene, { previewMode = false, planarReflection =
           }
         }
       }
-      // 里坊民居、古树、花草与远景万户剪影 LOD 紧凑切换（近距高精里坊 -> 远距低面数剪影渐隐入雾，绝不凭空消失露空地！）
-      if (farWardSilhouetteMeshes) {
-        // 入夜令远方万家灯火剪影在青黛屋檐下泛起克制的温暖微光（0.18，绝不过曝），白昼保持青瓦灰墙远景！
-        farWardSilhouetteMeshes.wallMat.emissiveIntensity = nf > 0.25 ? THREE.MathUtils.lerp(0.0, 0.18, (nf - 0.25) / 0.75) : 0.0;
-      }
+      distantWards.glow.value=THREE.MathUtils.smoothstep(nf,.18,.95)*.81;
     entrances.update(camPos,nf);
     palaces.update(camPos,nf,timeState?.hour??time/180);
     settlementLight?.update(camPos,nf);
@@ -2361,6 +2357,7 @@ export function* bianliangSteps(scene, { previewMode = false, planarReflection =
     solidGrounder,
     courts,
     lots,
+    wardVisibility,
     theatres,
     ensemble,palaceStaff,
     eastVerge,
@@ -2385,7 +2382,7 @@ export function* bianliangSteps(scene, { previewMode = false, planarReflection =
     boats,
     gateControllers,
     entrances,
-    wallSegRecords,
+    wallSegRecords,gatePiers,
     palaces,
     streetLights,
     riverLights:atmosphereFX.flowers,

@@ -9,7 +9,7 @@ import { processionRegalia } from './procession-regalia.js';
 // including the litter pitch, pole offsets and left/right shoulder grips.
 export function imperialParty(group,props){
   const {addBox,wood,bronze,signs,batch}=props;
-  const regalia=processionRegalia(),cast=courtCast(),units=[];
+  const regalia=processionRegalia(),cast=courtCast(),units=[],escorts=[];
   const lacquer=new T.MeshStandardMaterial({color:0x771c13,roughness:.392});
   const jade=new T.MeshStandardMaterial({color:0x145347,roughness:.421});
   const velvet=new T.MeshStandardMaterial({color:0x65222a,roughness:.771});
@@ -48,7 +48,9 @@ export function imperialParty(group,props){
     addBox(litter,[w*2+.067,.071,d*2+.087],[0,h+.348,0],bronze);
     addBox(litter,[w*2-.014,.034,d*2-.014],[0,h+.388,0],wood);
     const back=queen?1.123:1.241;
-    addBox(litter,[w*1.659,1.613,.131],[0,2.533,-back],base);
+    const panel={width:w*1.659,height:1.613,y:2.533,z:-back};
+    if(!queen)litter.userData.backPanel=panel;
+    addBox(litter,[panel.width,panel.height,.131],[0,panel.y,panel.z],base);
     addBox(litter,[1.13,.379,.964],[0,1.895,-.392],wood);
     addBox(litter,[1.07,.11,.951],[0,2.116,-.387],velvet);
     for(const s of [-1,1]){
@@ -97,6 +99,7 @@ export function imperialParty(group,props){
     for(const z of [-11.5,-5.5,.5,6.5,12.5]){
       const escort=marcher(side*6.4,z,'lance',0x8f241a);
       regalia.lance(escort,side,z*.634);
+      escorts.push(escort.position);
     }
     const rearGuard=marcher(side*2.8,-13.2,'lance',0x6b2122);
     regalia.lance(rearGuard,side,side*1.75);
@@ -156,5 +159,5 @@ export function imperialParty(group,props){
     contacts?.commit();
     cast.update(t,state.z,range);
   }
-  return {place,shade:sun=>contacts?.setSun(sun),animatedWalkerCount:units.filter(u=>u.walker).length};
+  return {place,escorts,prepare:cast.prepare,shade:sun=>contacts?.setSun(sun),animatedWalkerCount:units.filter(u=>u.walker).length};
 }

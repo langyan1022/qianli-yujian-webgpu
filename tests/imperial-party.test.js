@@ -7,6 +7,7 @@ import { courtCast } from '../src/bianliang/court-cast.js';
 import { fanStem } from '../src/bianliang/procession-regalia.js';
 import { courtRobes } from '../src/song-court-colours.js';
 import { imperialParty } from '../src/bianliang/imperial-party.js';
+import { panelShadow, processionView } from '../src/bianliang/procession-view.js';
 
 const group=new T.Group();
 const boxes=[];
@@ -98,6 +99,71 @@ test('凤辇的团扇穿过两只手的握持区，行进时袖口不从膝上�
   }
 });
 
+test('启动时先装配已经到达的仪卫，离场能中止，迟到模型只替换一次',async()=>{
+  const id='song-guard';
+  const rig=await loadRig(new URL('../public/assets/humans/song-guard.glb',import.meta.url));
+  let srcMaterial;
+  rig.sourceScene.traverse(o=>{if(o.isSkinnedMesh)srcMaterial=o.material;});
+  const pack={},cast=courtCast(pack);
+  const pairs=Array.from({length:6},()=>{
+    const root=new T.Group(),proxy=new T.Group();
+    root.add(proxy);
+    cast.add(root,proxy,id,0x962734,'lance');
+    return {root,proxy};
+  });
+  const paint=async()=>{};
+  await cast.prepare(paint,()=>false);
+  assert.ok(pairs.every(({proxy})=>proxy.visible));
+  pack[id]={...rig,srcMaterial};
+  let calls=0;
+  await cast.prepare(paint,()=>++calls>2);
+  assert.equal(pairs.filter(({proxy})=>!proxy.visible).length,2);
+  cast.update(.21,.35,32);
+  assert.equal(pairs.filter(({proxy})=>!proxy.visible).length,5);
+  await cast.prepare(paint,()=>false);
+  await cast.prepare(paint,()=>false);
+  assert.ok(pairs.every(({root,proxy})=>!proxy.visible&&root.children.length===2));
+});
+
+test('仪仗转身出画时剔除，行进、抬辇、举旗和执扇时体表始终在可视包围球内',async()=>{
+  const sample=new T.Vector3(),v=new T.Vector3(),camera=new T.PerspectiveCamera(40,1.6,.08,95);
+  camera.updateMatrixWorld();
+  const view=new T.Frustum().setFromProjectionMatrix(camera.projectionMatrix);
+  for(const [model,roles] of [
+    ['guard',['carry','lance','standard']],['official',['drum','horn','fan']],
+    ['patrol',['parasol']],['lady-cloak',['lamp','royal']],
+  ]){
+    const id='song-'+model;
+    const rig=await loadRig(new URL('../public/assets/humans/'+id+'.glb',import.meta.url));
+    let source;
+    rig.sourceScene.traverse(o=>{if(o.isSkinnedMesh)source=o;});
+    for(const role of roles){
+      const cast=courtCast({[id]:{...rig,srcMaterial:source.material}});
+      const root=new T.Group(),proxy=new T.Group();
+      root.add(proxy);
+      cast.add(root,proxy,id,0xa75535,role);
+      root.position.z=-7;
+      let body;
+      for(let pose=0;pose<8;pose++){
+        cast.update(pose/8,pose*.2035,6);
+        root.updateMatrixWorld(true);
+        if(!body)root.traverse(o=>{if(o.isSkinnedMesh)body=o;});
+        assert.ok(body.frustumCulled&&view.intersectsObject(body));
+        const sphere=body.boundingSphere;
+        const pos=body.geometry.attributes.position;
+        for(let i=0;i<pos.count;i++){
+          sample.fromBufferAttribute(pos,i);
+          body.applyBoneTransform(i,v.copy(sample));
+          if(!sphere.containsPoint(v))assert.fail(role+' at '+pose+' vertex '+i);
+        }
+      }
+      root.position.z=12;
+      root.updateMatrixWorld(true);
+      assert.equal(view.intersectsObject(body),false);
+    }
+  }
+});
+
 test('四面织锦大纛沿杆固定，飘带和旗尾能随风动，旗面没有厚板',()=>{
   const flags=props.filter(o=>o.name.startsWith('court-standard-'));
   assert.equal(flags.length,4);
@@ -150,6 +216,72 @@ test('御辇、凤辇、宫伞和障扇共用织锦，伞面不与辇盖相交',
       }
     }
   }
+});
+
+test('御辇漆屏只遮挡完全落在屏后且不可见的街景，退远、转弯和收队立即恢复',()=>{
+  const state={active:true,dir:1,z:410};
+  const panel=panelShadow({group,state});
+  const camera=new T.PerspectiveCamera(49,16/9,.08,5000);
+  const litter=group.getObjectByName('emperor-jade-palanquin');
+  const aim=(x,y,z)=>camera.position.copy(litter.localToWorld(new T.Vector3(x,y,z)));
+  const hidden=(x,y,z,w=1)=>panel.blocked(new T.Box3().setFromCenterAndSize(
+    litter.localToWorld(new T.Vector3(x,y,z)),new T.Vector3(w,1,1)));
+  for(const dir of [1,-1]){
+    state.dir=dir;
+    party.place(state,1,true,(x,z)=>7+.07*(z-410),20);
+    group.updateMatrixWorld(true);
+    aim(0,2.533,1.65);
+    assert.ok(panel.update(camera));
+    assert.ok(hidden(0,2.533,-400));
+    assert.ok(!hidden(0,2.533,0));
+    assert.ok(!hidden(0,170,-400));
+    assert.ok(!hidden(0,2.533,-400,321));
+    aim(-2,2.533,1.65);
+    assert.ok(panel.update(camera));
+    assert.ok(!hidden(0,2.533,-400));
+    aim(0,2.533,-4);
+    assert.ok(!panel.update(camera));
+    aim(0,2.533,17);
+    assert.ok(!panel.update(camera));
+  }
+  aim(0,2.533,1.65);
+  state.active=false;
+  assert.ok(!panel.update(camera));
+});
+
+test('手动州桥观礼沿辇杆中缝接近，坡上保留幞头和双脚，退镜回到原视角',()=>{
+  const camera=new T.PerspectiveCamera(62,16/9,.08,6100);
+  camera.position.set(17,8.38,490);
+  camera.lookAt(-4,7.41,480);
+  const eye=camera.position.clone(),orientation=camera.quaternion.clone();
+  const state={active:true,z:462,dir:1,outingId:8};
+  const shot=processionView({group,state},camera);
+  const litter=group.getObjectByName('emperor-jade-palanquin');
+  const surface=(x,z)=>5.67-.043*(z-465);
+  for(let i=0;i<190;i++){
+    state.z=462+i/10;
+    party.place(state,i/16.2,true,surface,30);
+    assert.equal(shot(),true);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    const local=camera.position.clone().applyMatrix4(litter.matrix.clone().invert());
+    if(i<=146){
+      assert.ok(local.z>=1.57&&local.y>2.81);
+      if(local.z<4)assert.ok(Math.abs(local.x)<.98);
+      for(const x of [-.51,0,.51]){
+        const tip=new T.Vector3(x,x?2.96:3.19,-.295).applyMatrix4(litter.matrix).project(camera);
+        assert.ok(Math.abs(tip.x)<1&&Math.abs(tip.y)<1&&Math.abs(tip.z)<1);
+      }
+    }
+  }
+  assert.ok(camera.position.distanceTo(eye)<.01);
+  assert.ok(camera.quaternion.angleTo(orientation)<.002);
+  assert.ok(Math.abs(camera.fov-62)<.01);
+  state.z=481;
+  assert.equal(shot(),false);
+  state.z=463;
+  state.outingId++;
+  assert.equal(shot(),false);
 });
 
 test('上坡、下坡、折返和停驻时十四位抬辇人以肩承杠，双足留在桥面',()=>{

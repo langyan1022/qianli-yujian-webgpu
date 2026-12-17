@@ -8,6 +8,7 @@ import { createWoodlandBelt } from './world/woodland-belt.js';
 import { capitalLand } from './bianliang/capital-woods.js';
 import { commitVisibleMatrices } from './world/visible-matrices.js';
 import { processionBatches } from './bianliang/procession-batches.js';
+import { processionView } from './bianliang/procession-view.js';
 import { districtCopies } from './bianliang/district-copies.js';
 import { createTerrainLOD } from './world/terrain-lod.js';
 import { cityView } from './bianliang/city-view.js';
@@ -27,6 +28,7 @@ import { createBianliangPortal, createStandalonePortalPicker } from './bianliang
 import { createRealmInscription } from './portal/cloud-flight.js';
 import { clearGardenGate } from './bianliang/ward-floorplan.js';
 import { cityGuide, streetVisits } from './bianliang/city-guide.js';
+import { openAt as playhouseOpen, playhouses } from './bianliang/washe-plan.js';
 import * as glyph from './play-glyphs.js';
 import { wellLaneVisit } from './bianliang/corner-courts.js';
 import { playLoongCall } from './loong-call.js';
@@ -1004,6 +1006,12 @@ async function initBianliangRealm() {
     showToast(person+'　「'+(count%2 ? second : first)+'」', 4.5);
   }
   talk.addEventListener('click', () => { audio.unlock(); greetShop(); }, { signal:events.signal });
+  let watchParty = null;
+  function leaveProcession(){
+    if(!watchParty)return;
+    watchParty=null;
+    snapCameraNow();
+  }
   let introActive = false;
   let introElapsed = 0;
   const INTRO_DURATION = 5.4;
@@ -1054,6 +1062,7 @@ async function initBianliangRealm() {
   }
 
   function startOpeningIntro() {
+    leaveProcession();
     resetGreeting(heroPlayer);
     paused = false;
     guide.sync(false);
@@ -1085,6 +1094,7 @@ async function initBianliangRealm() {
     if (paused) { endOrbitDrag(); endSteerDrag(); }
   }
   function cycleCameraMode() {
+    leaveProcession();
     const idx = (cameraModes.indexOf(cameraMode) + 1) % cameraModes.length;
     cameraMode = cameraModes[idx];
     if (cameraMode === 'first') {
@@ -1142,6 +1152,7 @@ async function initBianliangRealm() {
     }
   }
   function openMainTeleportPicker() {
+    leaveProcession();
     if (portal.active || picker?.open) return;
     if(paused)setPaused(false);
     audio.unlock();
@@ -1169,6 +1180,7 @@ async function initBianliangRealm() {
     playLoongCall(audio);
   }
   function teleportLocal(pos, yaw, label, pitch = -0.08) {
+    watchParty=null;
     resetGreeting(heroPlayer);
     if (touring.mode !== 'flight') touring.setMode('flight', { silent: true, relocate: true });
     if (uiKit?.isPhotoOpen) uiKit.setPhotoOpen(false);
@@ -1295,7 +1307,10 @@ async function initBianliangRealm() {
     const [x, y, z] = world.returnPortal;
     teleportLocal([x, y + 2, z + 38], 0, '宣德门 · 按 W 飞入金阵', 0);
   }, { signal: events.signal });
-  document.getElementById('bl-jump-fourrivers').addEventListener('click', () => teleportLocal([0, 980, 2120], 0, '九天俯瞰 · 四河贯都全城水网与五大分区', -0.66), { signal: events.signal });
+  // Start inside the flight ceiling, looking along the river towards the palace.
+  document.getElementById('bl-jump-fourrivers').addEventListener('click', () => {
+    teleportLocal([319,493,1036],-.443,'四河贯都 · 汴河、州桥与宫城',-.585);
+  }, {signal:events.signal});
   document.getElementById('bl-jump-market').addEventListener('click', () => teleportLocal([0, 15, 530], 0, '州桥夜市彩棚食肆与十里御街御廊', -0.10), { signal: events.signal });
   function visitEastMarket() {
     teleportLocal([105, 3.1, 611], .85, '州桥东市', -.06);
@@ -1346,6 +1361,10 @@ async function initBianliangRealm() {
         const open=world.theatres?.isPlaying(x,z,hour);
         showToast(open?'汴水清音　顺着过道往前走，按 X 听书。':
           '汴水清音　戏台歇场了，按 N 换到白天再来。',4.16);
+      }else if(key==='washe'){
+        const playing=playhouseOpen(playhouses[0],timeSystem.getSnapshot().hour);
+        showToast(playing?'桑家瓦子　百戏台正在演抛丸，沿看席中间往前走。':
+          '桑家瓦子　百戏台已经歇场，按 N 换到白天看抛丸。',4.16);
       }else showToast(title+'　'+button.querySelector('small').textContent,3.34);
     },{signal:events.signal});
   }
@@ -1356,10 +1375,16 @@ async function initBianliangRealm() {
       applyAtmosphere(false, true);
       syncClockHud(timeSystem.getSnapshot());
     }
-    world.imperialProcession?.summonNearZhouqiao?.(timeSystem.getSnapshot());
-    teleportLocal([16, 11.5, 492], -0.34, '大驾卤簿 · 官家玉辇与皇后凤辇正巡幸过州桥！', -0.14);
+    const party=world.imperialProcession;
+    party.summonNearZhouqiao(timeSystem.getSnapshot());
+    lastAnnouncedOutingId=party.state.outingId;
+    const x=8.49,z=486.5;
+    teleportLocal([x,world.surfaceYAt(x,z)+1.67,z],-1.14,'州桥观礼 · 御驾出巡',-.044);
+    if(cameraMode==='follow'){
+      watchParty=processionView(party,camera);
+      if(watchParty)showToast('州桥观礼　·　移动或拖动可返回随行视角',2.8);
+    }
   }, { signal: events.signal });
-  document.getElementById('bl-jump-washe').addEventListener('click', () => teleportLocal([512, 28, 378], 0.28, '商业街 · 桑家瓦子勾栏与青楼水巷小河', -0.18), { signal: events.signal });
   document.getElementById('bl-jump-palace').addEventListener('click', () => teleportLocal([15, 15, 201], -0.194, '北宋宫城 · 宣德门五门禁军与大庆殿', -.061), { signal: events.signal });
   document.getElementById('bl-jump-daqing').addEventListener('click', () => teleportLocal([24, 17, 46], -0.36, '大庆殿三层青白石须弥座勾栏与三出陛', -0.10), { signal: events.signal });
   document.getElementById('bl-jump-ironlake').addEventListener('click', () => teleportLocal([540, 56, -910], 0.55, '东北外城 · 开宝寺十三层琉璃铁塔与五丈河', -0.10), { signal: events.signal });
@@ -1446,6 +1471,7 @@ async function initBianliangRealm() {
       openMainTeleportPicker();
       return;
     }
+    if(!paused||e.code==='KeyF')leaveProcession();
     if (e.code === 'KeyF' && paused) { setPaused(false); toggleWalkingMode(); return; }
     if (paused || uiKit.isPhotoOpen || interiorGuide.isPanelOpen) return;
     if (e.code === 'KeyX') { greetShop(); return; }
@@ -1519,6 +1545,7 @@ async function initBianliangRealm() {
     if (e.target !== renderer.domElement || e.target?.closest?.(INTERACTIVE_HUD_SELECTOR)) return;
     if (paused || introActive || portal.active || picker?.open || uiKit.isPhotoOpen || interiorGuide.isPanelOpen) return;
     if (orbit.dragging || steerDrag.active) return;
+    leaveProcession();
     if (e.button === 1) {
       e.preventDefault();
       endSteerDrag();
@@ -1618,7 +1645,7 @@ async function initBianliangRealm() {
     { name: '教坊司', x: 335, z: -10, r: 80 },
     { name: '大相国寺', x: 265, z: 305, r: 115 },
     { name: '开封府', x: -255, z: 305, r: 105 },
-    { name: '桑家瓦子', x: 530, z: 205, r: 145 },
+    { name: '桑家瓦子', x: playhouses[0].x, z: playhouses[0].z, r: 115 },
     { name: '开宝寺铁塔', x: 640, z: -1040, r: 165 },
     { name: '繁塔', x: 645, z: 1310, r: 140 },
     { name: '太学文庙', x: 220, z: 1245, r: 220 },
@@ -1687,18 +1714,29 @@ async function initBianliangRealm() {
   world.viewStats=visibility.stats;
   // compileAsync skips the reflected street and the moving team's depth
   // pass. Draw these while the curtain is up, even when the intro is skipped.
-  function drawBootView() {
+  // The scene pass runs once per Three.js frame. Two camera changes can
+  // land in the same browser frame while building the city. Give each its
+  // own pass without advancing the clock, weather or clothing animation.
+  renderer.frameAutoUpdate=false;
+  const bootViews=world.viewStats.bootViews=[];
+  function drawBootView(name) {
+    renderer.updateFrame(0);
+    const before=renderer.info.render.triangles;
     skySystem.update(0,0,camera.position);
     world.update(0,0,bootSnap.nightFactor,camera.position,bootSnap);
     for(const parts of court)parts.update();
-    try { pipeline.render(); }
-    finally { visibility.restore(); }
+    try {
+      pipeline.render();
+      bootViews.push({name,frame:renderer.info.frame,triangles:renderer.info.render.triangles-before});
+    } finally { visibility.restore(); }
   }
   const queue=renderer.backend?.device?.queue;
   async function firstViews() {
     if(postProcessing){
-      setBootProgress(94, '车马入市', '正在准备州桥车马');
+      setBootProgress(94, '车马入市', '正在准备州桥车马与随行仪卫');
       await nextPaint();
+      if(realmDisposed)return;
+      await world.imperialProcession.prepare(nextPaint,()=>realmDisposed);
       if(realmDisposed)return;
       const z=world.groundAt.bianRiverCenterZ(0);
       await touring.warmCarriage(0,z-41,()=>{
@@ -1706,9 +1744,23 @@ async function initBianliangRealm() {
         camera.position.set(5,10,z-55);
         camera.lookAt(0,5,z-17);
         updateFollowingSunShadow(0,5,z-34,true);
-        drawBootView();
+        drawBootView('carriage');
       });
       if(realmDisposed)return;
+      // Upload the front of the procession and north bank during load.
+      // The carriage arrives facing south and never draws this street.
+      setBootProgress(95, '朱辇过桥', '正在准备御街仪仗与北岸屋宇');
+      await nextPaint();
+      if(realmDisposed)return;
+      const parade=world.imperialProcession;
+      // Use the actual opening lens and the tilt of the litter. A wider
+      // warm-up selects different roof, wall and street detail buffers.
+      const pose=processionView(parade,camera);
+      if(pose?.()){
+        camera.updateProjectionMatrix();
+        updateFollowingSunShadow(0,5,parade.state.z,true);
+        drawBootView('procession');
+      }
       setBootProgress(96, '波光浮金', '正在绘制汴河倒影');
       await queue?.onSubmittedWorkDone();
       if(realmDisposed)return;
@@ -1717,7 +1769,7 @@ async function initBianliangRealm() {
       if(realmDisposed)return;
       snapCameraNow();
       updateFollowingSunShadow(0,20,620,true);
-      drawBootView();
+      drawBootView('street');
       await queue?.onSubmittedWorkDone();
       if(realmDisposed)return;
     }
@@ -1730,7 +1782,7 @@ async function initBianliangRealm() {
     camera.updateProjectionMatrix();
     const crew=renderer.shadowMap.enabled?crewDepthSamples(world.root):null;
     if(crew)scene.add(crew);
-    try { drawBootView(); }
+    try { drawBootView('panorama'); }
     finally {
       if(crew){
         crew.removeFromParent();
@@ -1969,7 +2021,10 @@ async function initBianliangRealm() {
           tCam={...tCam,dist:2.469,height:1.716,lookUp:2.219,fov:56,sideOff:1.11};
         }
         const effPitch = safePitch(p.pitch);
-        if (isFirst) {
+        if(watchParty&&(touring.mode!=='flight'||orbit.active||steerDrag.active||keys.size||!watchParty()))leaveProcession();
+        if (watchParty) {
+          // Camera already set from the current litter pose.
+        } else if (isFirst) {
           const walkBob = touring.isWalking && !touring.isWaterWalking && p.speed > 0.6
             ? Math.sin(elapsed * (p.speed > 7.5 ? 11.5 : 8.2)) * 0.042
             : (touring.isCarriage && p.speed > 0.4
@@ -2164,7 +2219,6 @@ async function initBianliangRealm() {
     }
     trimDistricts(camera);
   }
-  renderer.frameAutoUpdate = false;
   rafId = requestAnimationFrame(frame);
 
   window.__bianliang = {

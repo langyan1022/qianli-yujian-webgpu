@@ -234,14 +234,20 @@ async function capital(f) {
 async function procession(f) {
   await f.waitForFunction(()=>!!window.__bianliang);
   report.devices.capital=await checkWebGPU(f,'汴京');
-  const start=await f.evaluate(()=>{
+  const {start,views}=await f.evaluate(()=>{
     const g=window.__bianliang;
     g.finishOpeningIntro(true);
     g.timeSystem.setHour(8.65);
     g.setWeather('clear');
     document.getElementById('bl-jump-procession').click();
-    return g.world.imperialProcession.state.z;
+    return {start:g.world.imperialProcession.state.z,views:g.world.viewStats.bootViews};
   });
+  // A second composite of the old texture only adds a fullscreen triangle.
+  // Each landing needs a real scene pass, even if two promises settled at once.
+  assert.deepEqual(views.map(v=>v.name),['carriage','procession','street','panorama']);
+  assert.ok(views.every((v,i)=>v.triangles>1000&&(!i||v.frame>views[i-1].frame)),
+    'Repeated boot frame or missing capital view '+JSON.stringify(views));
+  report.bootViews=views;
   // Sample the same viewpoint reached by Esc → 宫苑 → 御驾出巡. Include the
   // first batches of skinned actors here, then time a fully dressed party.
   await sample(f,'procession-arrival',{seconds:Math.min(6,duration/1000)});
@@ -257,6 +263,28 @@ async function procession(f) {
   const end=await position();
   report.procession={start,ready,end};
   assert.ok(end>ready && ready>start,'Procession did not advance across the bridge');
+  // Repeat the original wide view at the same position/lens. Changes in
+  // composition and close-up visibility must not skew the comparison.
+  await f.evaluate(()=>{
+    const g=window.__bianliang;
+    g.timeSystem.setHour(8.65);
+    g.world.imperialProcession.summonNearZhouqiao(g.timeSystem.getSnapshot());
+    g.teleportLocal([16,11.5,492],-.34,'州桥',-.14);
+  });
+  await sample(f,'procession-wide');
+  await key('KeyF');
+  await f.waitForFunction(()=>window.__bianliang.touring.isWalking);
+  const walk=await sample(f,'procession-walk',{keys:['KeyW'],seconds:3});
+  assert.ok(walk.distance>.25,'Player stayed in place after the procession');
+  await key('Escape');
+  await f.getByRole('tab',{name:'宫苑'}).click();
+  await f.locator('#bl-jump-procession').click();
+  await f.waitForFunction(()=>window.__bianliang.camera.fov<45);
+  await sample(f,'procession-return',{seconds:Math.min(10,duration/1000)});
+  await page.keyboard.down('KeyW');
+  try{
+    await f.waitForFunction(()=>window.__bianliang.camera.fov>54,null,{timeout:5000});
+  }finally{await page.keyboard.up('KeyW');}
 }
 async function valley(f){
   await f.waitForFunction(()=>!!window.__READY && window.__realm?.fpsInfo.rider==='hd');

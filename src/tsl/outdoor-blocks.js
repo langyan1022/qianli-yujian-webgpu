@@ -1,3 +1,4 @@
+import {TextureLoader} from 'three/webgpu';
 import {decodeBlocks} from './surface-blocks.js';
 
 // The authored ground plants and the painterly pine crowns use opposite
@@ -25,9 +26,14 @@ export async function outdoorBlocks(key){
 }
 
 // Only the plant materials constructed synchronously need the atlas at
-// boot. The forest belts and wagons join their own asynchronous loaders.
+// boot. In the capital the distant streets and forest belt share a map.
 export async function prepareOutdoor(renderer,realm){
   supported=Boolean(renderer?.backend?.isWebGPUBackend&&renderer.hasFeature?.('texture-compression-bc'));
+  if(realm==='capital'&&!ready.has('canopies')){
+    const map=await outdoorBlocks('canopies');
+    if(map)ready.set('canopies',map);
+    else if(typeof Image!=='undefined')ready.set('canopies',new TextureLoader().load('./assets/woodlands/canopies.webp'));
+  }
   if(!supported)return;
   const ids=['riverbank','sprays'];
   if(realm!=='island')ids.push('tillers');

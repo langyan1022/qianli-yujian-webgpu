@@ -4,6 +4,7 @@ import {streetActors} from './street-actors.js';
 import {cityWalls} from './street-horizon.js';
 import {cityFrustum,instanceCells} from './instance-cells.js';
 import {distanceDetail} from './distance-detail.js';
+import {panelShadow} from './procession-view.js';
 
 // The eye and the four edges of a view determine whether the viewer
 // can see out. Through halls have a second opening on the opposite side.
@@ -47,6 +48,37 @@ const streetProps=/^(?:garden-bed-(?:flowers|peach|bamboo|rock)|washe-(?:tree-se
 const surfaceTrim=/^(?:garden-path-|hongqiao-cart-tracks)/;
 const stairFlights=/^(?:estate-stairs|panlou-stairs)(?:-|$)/;
 
+// The riverside shops and railings are instanced across both banks. A
+// single lamp in view would otherwise submit the entire street. Keep the
+// moving boats and their lamps out of these immutable spatial batches.
+function waterfrontView(root,sun){
+  const bridge=root.getObjectByName('zhouqiao-masonry-and-lights');
+  const harbor=root.getObjectByName('zhouqiao-harbor');
+  const batches=[];
+  function collect(group){
+    for(const m of group?.children??[]){
+      if(!m.isInstancedMesh||m.count<2)continue;
+      if(!/^(?:zhouqiao-|bian-lantern-|wharf-(?:pleated-awnings|stone-stairs|grain|silks|pallets-and-crocks)$)/.test(m.name))continue;
+      // The first frame might show just one pier. Bound every row before
+      // the first selection, so a turn can never cull the opposite bank.
+      if(!m.boundingSphere)m.computeBoundingSphere();
+      batches.push({m,group,rows:instanceCells(m,5,.25)});
+    }
+  }
+  collect(bridge);
+  collect(bridge?.getObjectByName('zhouqiao-stone-crossing'));
+  for(const o of harbor?.children??[])if(o.name.startsWith('quay-'))collect(o);
+  const all=()=>true;
+  return view=>{
+    const shadow=sun?.shadow;
+    const redraw=!shadow||shadow.autoUpdate||shadow.needsUpdate;
+    for(const {m,group,rows} of batches){
+      if(!group.visible||!m.visible)continue;
+      rows.select(redraw&&m.castShadow?all:view.visible);
+    }
+  };
+}
+
 // Do not change the simulation, camera, shadows or reflection layer masks.
 // Only skip geometry in the primary draw list. Restore all masks before
 // the next simulation tick, even after a failed post-processing pass.
@@ -62,12 +94,19 @@ export function cityView(world,sun){
   });
   const offset=new T.Vector3();
   const view=cityFrustum();
+  const waterfront=waterfrontView(root,sun);
   const crowd=streetActors(root.getObjectByName('bianliang-living-crowd'),sun);
   const flags=root.getObjectByName('bianliang-wind-banners');
   const banners=flags&&instanceCells(flags,18,3.7);
   const bannerVisible=box=>view.visible(box,false);
   const skyline=cityWalls(world);
-  const ramparts=rampartView(world.wallSegRecords??[],1170);
+  const panel=panelShadow(world.imperialProcession);
+  let exterior=false,portrait=false;
+  const districtVisible=box=>view.visible(box,false)&&
+    !(stats.blocks&&skyline.blocked(box)||exterior&&ramparts.blocked(box)||portrait&&panel.blocked(box));
+  // The primary camera is sampled again on every render. Other users
+  // of rampartView cache the result across longer camera movements.
+  const ramparts=rampartView(world.wallSegRecords??[],1170,{piers:world.gatePiers,drift:.03});
   const staticGroup=root.getObjectByName('bianliang-static-landmarks-and-walls');
   const dynamic=root.getObjectByName('bianliang-dynamic-life');
   const fixed=[],fittings=[],furniture=[];
@@ -140,10 +179,12 @@ export function cityView(world,sun){
     restore();
     view.update(camera);
     banners?.select(bannerVisible);
+    waterfront(view);
     palaces.details?.update(camera.position,view);
     const room=inside(camera);
     stats.room=room?.entry.name??'';
     stats.blocks=stats.behindWalls=0;
+    exterior=portrait=false;
     // These rooms have one south door, opaque paper windows and a full
     // ceiling. Never drop the furniture while looking through that door.
     for(const {point,back,members,height,depth} of suites){
@@ -165,14 +206,16 @@ export function cityView(world,sun){
       // The regular sphere test admits entire streets either side of a
       // narrow view. Keep the water image, near shadows and the skyline.
       const street=camera.position.y<32 && camera.isPerspectiveCamera;
-      const outside=street&&ramparts.update(camera.position);
+      exterior=street&&ramparts.update(camera.position);
+      portrait=panel?.update(camera);
       const focus=Math.max(1,scale);
       for(const {m,box,range} of fixed){
         if(!m.visible||!(m.layers.mask&1))continue;
         if(!view.visible(box)&&box.distanceToPoint(camera.position)>96 ||
           street&&range&&box.distanceToPoint(camera.position)>range*focus ||
-          stats.blocks&&skyline.blocked(box))skip(m);
-        else if(outside&&ramparts.blocked(box)&&box.distanceToPoint(camera.position)>306){
+          stats.blocks&&skyline.blocked(box)||
+          portrait&&panel.blocked(box)&&box.distanceToPoint(camera.position)>306)skip(m);
+        else if(exterior&&ramparts.blocked(box)&&box.distanceToPoint(camera.position)>306){
           // Keep the entire river capture and sun footprint. Test against
           // uninterrupted masonry only, never a gate, bridge or sluice.
           stats.behindWalls++;
@@ -180,6 +223,7 @@ export function cityView(world,sun){
         }
       }
     }
+    world.wardVisibility?.selectSkyline?.(districtVisible);
     stats.reduced=detail.apply(camera,skip);
     stats.culledInstances=crowd.select(view);
     stats.hidden=hidden.length;

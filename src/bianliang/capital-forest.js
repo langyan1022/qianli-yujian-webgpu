@@ -11,6 +11,12 @@ function distantCrown(id){
   return g;
 }
 
+// Continue the same atmospheric perspective across the city wall.
+export function canopyHaze(sky,distance){
+  const haze=smoothstep(263,3030,distance).mul(.327);
+  return mix(sky.uFogColor,sky.uSkyHorizon,.231).mul(haze).mul(vec3(.794,.856,.939));
+}
+
 export function capitalForest(root,index,map,sky){
   // A stable subset of the real stems continues the tree line beyond
   // the last full canopy, including the skyline seen in the river.
@@ -42,8 +48,7 @@ export function capitalForest(root,index,map,sky){
   // about this stem's base, not the model origin at the centre of town.
   mat.positionNode=tree.xyz.add(positionLocal.sub(tree.xyz).mul(visible)
     .mul(mix(vec3(1),vec3(1.916,1.251,1.916),far)));
-  const haze=smoothstep(263,3030,d).mul(.327);
-  mat.emissiveNode=mix(sky.uFogColor,sky.uSkyHorizon,.231).mul(haze).mul(vec3(.794,.856,.939));
+  mat.emissiveNode=canopyHaze(sky,d);
 
   const m=new T.Matrix4(),s=new T.Vector3(),c=new T.Color();
   for(const [id,a] of groups.entries()){

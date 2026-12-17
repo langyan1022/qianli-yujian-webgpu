@@ -106,7 +106,8 @@ export function copies(root,name,geometry,material,placements,cast=true){
   for(let i=0;i<placements.length;i++){
     const [x,y,z,yaw=0,s=1,tint,pitch=0,roll=0]=placements[i];
     frame.position.set(x,y,z);
-    frame.scale.setScalar(s);
+    if(Array.isArray(s))frame.scale.fromArray(s);
+    else frame.scale.setScalar(s);
     frame.rotation.set(pitch,yaw,roll,'YXZ');
     frame.updateMatrix();
     mesh.setMatrixAt(i,frame.matrix);

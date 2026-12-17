@@ -2,19 +2,30 @@
 // (including a sluice) separates two records. A building is kept unless
 // the entire box projects *inside one* of those rectangles. Walking on
 // top of the wall or flying above it disables that rectangle.
-export function rampartView(segments,maxReach=525) {
+export function rampartView(segments,maxReach=525,{piers=[],drift=1.12}={}) {
   const walls=[];
   for(const {x0,x1,z0,z1,walkTopY,baseBot} of segments){
     if(x0!==x1&&z0!==z1)continue;
     const x=x0===x1;
     const a=x?z0:x0,b=x?z1:x1;
-    walls.push({x,at:x?x0:z0,lo:Math.min(a,b)+.21,hi:Math.max(a,b)-.21,
-      bottom:baseBot+.08,top:walkTopY-.26});
+    const at=x?x0:z0;
+    let lo=Math.min(a,b),hi=Math.max(a,b),top=walkTopY,bottom=baseBot;
+    // Match the outer end only. A return across an opening or on a
+    // perpendicular face can never close a portal. Keep the shared height.
+    for(const p of piers){
+      if(p.alongX===x||p.at!==at)continue;
+      if(p.outer===lo&&p.inner<lo)lo=p.inner;
+      else if(p.outer===hi&&p.inner>hi)hi=p.inner;
+      else continue;
+      bottom=Math.max(bottom,p.baseBot);
+      top=Math.min(top,p.walkTopY);
+    }
+    walls.push({x,at,lo:lo+.21,hi:hi-.21,bottom:bottom+.08,top:top-.26});
   }
   // Project the four edges once per camera position. Each wall defines
   // a widening shadow volume. The near end of a box limits a diverging
   // edge and the far end limits a converging edge.
-  const e=1.12;
+  const e=drift;
   const acrossX=[],acrossZ=[];
   const lower=(delta,d)=>delta/(delta<0?d+e:d-e);
   const upper=(delta,d)=>delta/(delta>0?d+e:d-e);

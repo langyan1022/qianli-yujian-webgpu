@@ -72,6 +72,9 @@ export function skiffAwning(){
   });
 }
 
+// Leave headroom for a topknot beneath the tassel on the first tread.
+export const quayArmY=5.747;
+
 export function quayFittings(){
   return carve(({block,span,strand,put,post,box,turn})=>{
     for(let i=0;i<=5;i++){
@@ -100,10 +103,11 @@ export function quayFittings(){
     // A pivoting pole and lantern arm above the top step.
     const u=-.132,v=1.949;
     block(.432,.223,.432,0x8b8272,u,2.753,v,.03);
-    post(.102,2.839,bark,u,4.269,v,10,.126);
-    span([u,5.444,v],[u,5.444,v-1.192],.088,.085,cedar);
-    span([u,4.904,v],[u,5.457,v-.654],.076,.066,cedar);
+    const y=quayArmY,foot=2.849,tip=y+.245;
+    post(.102,tip-foot,bark,u,(tip+foot)/2,v,10,.126);
+    span([u,y,v],[u,y,v-1.192],.088,.085,cedar);
+    span([u,y-.54,v],[u,y+.013,v-.654],.076,.066,cedar);
     turn([[.193,0],[.143,.102],[.137,.246],[.186,.287],[.124,.364]],0x716658,u,2.849,v);
-    for(const y of [3.456,5.302,5.621])post(.127,.059,brass,u,y,v);
+    for(const ring of [3.456,y-.142,y+.177])post(.127,.059,brass,u,ring,v);
   });
 }

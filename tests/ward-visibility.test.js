@@ -3,6 +3,23 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three/webgpu';
 import { createWardVisibility } from '../src/bianliang/ward-visibility.js';
 
+test('高处看近景构件时按实际斜距裁剪，不重复扣除街区高度',()=>{
+  const root=new THREE.Group();
+  const panel=new THREE.InstancedMesh(new THREE.PlaneGeometry(),new THREE.MeshBasicMaterial(),2);
+  panel.name='bianliang-ward-inst-panel';
+  panel.userData.detail=true;
+  panel.userData.wardRange=[120,165];
+  panel.setMatrixAt(0,new THREE.Matrix4().makeTranslation(70,0,0));
+  panel.setMatrixAt(1,new THREE.Matrix4().makeTranslation(90,0,0));
+  root.add(panel);
+  const view=createWardVisibility(root);
+  view.refresh({x:0,y:156,z:0}); // include the common 12 m rooftop allowance
+  assert.equal(panel.count,1);
+  assert.equal(panel.instanceMatrix.getComponent(0,12),70);
+  view.refresh({x:0,y:4,z:0});
+  assert.equal(panel.count,2);
+});
+
 test('Courtyard parts change together with the far skyline on the same frame', () => {
   const root = new THREE.Group(), geo = new THREE.BoxGeometry(), mat = new THREE.MeshStandardMaterial();
   const make = (name, n = 2) => {
@@ -21,12 +38,15 @@ test('Courtyard parts change together with the far skyline on the same frame', (
   pot.setColorAt(1, new THREE.Color(0, 1, 0));
   roof.instanceMatrix = wall.instanceMatrix;
   const far = {
-    wallInst: make('far'), roofInst: make('far'), total: 2,
-    baseMat: wall.instanceMatrix.array.slice(), xs: [-365, 1225], zs: [304, 570],
+    wallInst: make('far'), roofInst: make('far'),
+    baseMat: wall.instanceMatrix.array.slice(),
   };
+  far.wallInst.instanceMatrix.array.set(far.baseMat);
   far.roofInst.instanceMatrix = far.wallInst.instanceMatrix;
+  const skyline=new THREE.Group();
+  skyline.add(far.wallInst,far.roofInst);
   root.add(wall, roof, pot);
-  const visibility = createWardVisibility(root, far);
+  const visibility = createWardVisibility(root,skyline);
   assert.equal(visibility.batchCount, 2);
   for (const [x, z, farX] of [[-365, 304, 1225], [1225, 570, -365]]) {
     visibility.refresh({ x, y: 5, z });
@@ -58,6 +78,41 @@ test('Courtyard parts change together with the far skyline on the same frame', (
   visibility.refresh({x:1225,y:5,z:570},false);
   assert.equal(wall.instanceMatrix.array[12],1225);
   assert.equal(pot.instanceColor.array[0],0);
+});
+
+test('俯瞰、落地与镜头调头时，远近屋舍按同一条边界交接',()=>{
+  const near=new THREE.Group(),far=new THREE.Group();
+  const xs=[-3630,-860,-540,-236,0,236,540,860,3650];
+  const walls=new THREE.InstancedMesh(new THREE.BoxGeometry(25,9,25),new THREE.MeshBasicMaterial(),xs.length);
+  walls.name='bianliang-ward-inst-pocket-1';
+  for(const [i,x] of xs.entries())walls.setMatrixAt(i,new THREE.Matrix4().makeTranslation(x,2.6,0));
+  const roofs=walls.clone();
+  near.add(walls);
+  far.add(roofs);
+  const view=createWardVisibility(near,far);
+  function centres(mesh){
+    return Array.from({length:mesh.count},(_,n)=>mesh.instanceMatrix.array[n*16+12]);
+  }
+  function check(y,all,close){
+    view.refresh({x:0,y,z:0});
+    view.selectSkyline(()=>true);
+    assert.deepEqual(centres(walls),close);
+    assert.deepEqual(centres(roofs),all.filter(x=>!close.includes(x)));
+    const version=roofs.instanceMatrix.version;
+    view.selectSkyline(()=>true);
+    assert.equal(roofs.instanceMatrix.version,version);
+    for(const side of [-1,1]){
+      view.selectSkyline(box=>side<0?box.min.x<0:box.max.x>0);
+      assert.deepEqual(centres(roofs),all.filter(x=>!close.includes(x)&&x*side>=0));
+    }
+  }
+  check(700,xs,[]);
+  check(38,xs.slice(1,-1),xs.slice(2,-2));
+  check(7,xs.slice(1,-1),xs.slice(3,-3));
+  view.restore();
+  assert.equal(far.visible,false);
+  assert.deepEqual(centres(walls),xs);
+  check(700,xs,[]);
 });
 
 test('牌匾、同座灯笼各自的字格和颜色随街区切换，恢复时保留原始位置',()=>{

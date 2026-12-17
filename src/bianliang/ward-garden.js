@@ -47,7 +47,7 @@ function model(kind,near){
   return geometry.get(key);
 }
 
-export function plantWards({root,instancedGroup,staticGroup,groundAt,previewMode},prototypes,matrices) {
+export function plantWards({root,instancedGroup,staticGroup,groundAt,previewMode},prototypes,matrices,skyline) {
   const detailed=new THREE.Group();
   detailed.name='bianliang-street-trees';
   root.add(detailed);
@@ -96,6 +96,7 @@ export function plantWards({root,instancedGroup,staticGroup,groundAt,previewMode
         matrix.toArray(transforms.array,i*16);
         shade.toArray(colors.array,i*3);
       });
+      if(!near)skyline?.plant(kind,transforms);
       for(const stem of [true,false]){
         const mesh=new THREE.InstancedMesh(stem?tree.trunk:tree.crown,stem?bark:foliage,0);
         mesh.name='bianliang-ward-inst-'+names[kind]+(near?'-close':'-far')+(stem?'-wood':'-leaves');

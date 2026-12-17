@@ -243,7 +243,9 @@ export function mergeEntriesDirect(entries, matSlab = null, trackPieces = false)
   if (!entries.length) return null;
   const firstGeom = entries[0].geom;
   const attrNames = Object.keys(firstGeom.attributes);
-  const plans = new Array(entries.length);
+  // Only a material subrange needs a remap. Whole meshes keep their
+  // vertex order, so do not allocate a plan per roof tile or railing.
+  let plans;
   let totalVerts = 0;
   let totalIndices = 0;
 
@@ -255,10 +257,8 @@ export function mergeEntriesDirect(entries, matSlab = null, trackPieces = false)
     totalIndices += count;
 
     if (!indexArr) {
-      plans[i] = { mode: 0, uniqueCount: count, localVerts: null, localIndices: null };
       totalVerts += count;
     } else if (start === 0 && count === indexArr.length) {
-      plans[i] = { mode: 1, uniqueCount: posCount, localVerts: null, localIndices: null };
       totalVerts += posCount;
     } else {
       if (posCount > _remapStamp.length) {
@@ -286,7 +286,8 @@ export function mergeEntriesDirect(entries, matSlab = null, trackPieces = false)
         localIndices[k] = _remapIdx[v];
       }
       const localVerts = uCnt === localVertsTmp.length ? localVertsTmp : localVertsTmp.subarray(0, uCnt);
-      plans[i] = { mode: 2, uniqueCount: uCnt, localVerts, localIndices };
+      plans ??= new Array(entries.length);
+      plans[i] = { uniqueCount: uCnt, localVerts, localIndices };
       totalVerts += uCnt;
     }
   }
@@ -311,7 +312,8 @@ export function mergeEntriesDirect(entries, matSlab = null, trackPieces = false)
   let ranges=0;
   if(trackPieces&&totalIndices>=14400){
     for(let i=0;i<entries.length;i++){
-      const previous=plans[i].mode===1&&streetPieces.get(entries[i].geom);
+      const geometry=entries[i].geom;
+      const previous=!plans?.[i]&&geometry.index&&streetPieces.get(geometry);
       ranges+=previous?previous.length:2;
     }
   }
@@ -323,8 +325,10 @@ export function mergeEntriesDirect(entries, matSlab = null, trackPieces = false)
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
     const { geom, start, count } = entry;
-    const plan = plans[i];
-    const { mode, uniqueCount, localVerts, localIndices } = plan;
+    const plan = plans?.[i];
+    const mode = plan ? 2 : geom.index ? 1 : 0;
+    const uniqueCount = plan?.uniqueCount ?? (geom.index ? geom.attributes.position.count : count);
+    const localVerts = plan?.localVerts;
     const me = matSlab || entry.me;
     const mo = matSlab ? entry.matOff : 0;
     const indexArr = geom.index ? geom.index.array : null;
@@ -332,8 +336,10 @@ export function mergeEntriesDirect(entries, matSlab = null, trackPieces = false)
     if (mode === 0) {
       for (let k = 0; k < count; k++) outIndices[idxOffset + k] = vertOffset + k;
     } else if (mode === 1) {
-      for (let k = 0; k < count; k++) outIndices[idxOffset + k] = vertOffset + indexArr[k];
+      if (vertOffset === 0) outIndices.set(indexArr,idxOffset);
+      else for (let k = 0; k < count; k++) outIndices[idxOffset + k] = vertOffset + indexArr[k];
     } else {
+      const localIndices=plan.localIndices;
       for (let k = 0; k < count; k++) outIndices[idxOffset + k] = vertOffset + localIndices[k];
     }
 
@@ -373,7 +379,12 @@ export function mergeEntriesDirect(entries, matSlab = null, trackPieces = false)
 
     const srcPos = geom.attributes.position.array;
     const dstPos = outArrays.position;
-    if (mode === 2) {
+    if (mode === 1 && m0===1 && m5===1 && m10===1 &&
+        m1===0 && m2===0 && m4===0 && m6===0 && m8===0 && m9===0 &&
+        m12===0 && m13===0 && m14===0) {
+      // The second pass over merged street chunks is already in place.
+      dstPos.set(srcPos,vertOffset*3);
+    } else if (mode === 2) {
       let di = vertOffset * 3;
       for (let k = 0; k < uniqueCount; k++, di += 3) {
         const si = localVerts[k] * 3;
@@ -724,8 +735,10 @@ export function* consolidateSteps(parent, excluded = new Set(), { palette = fals
   const originals = [];
   const transform = new THREE.Matrix4();
 
-  // 共享动态扩容矩阵池（消除 10 万+ 次小 Float64Array 堆分配与 GC 风暴！）
-  let matSlab = new Float32Array(4096 * 16);
+  // Most local groups contain tens of parts. Let the few nested
+  // districts grow their own slab without reserving 256 KiB per house.
+  const capacity=Math.min(4096,Math.max(32,parent.children.length));
+  let matSlab = new Float32Array(capacity * 16);
   let matCursor = 0;
   const allocMat = elems => {
     if (matCursor + 16 > matSlab.length) {

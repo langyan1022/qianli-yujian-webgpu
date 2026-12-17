@@ -20,7 +20,7 @@
 
 想沿岸徒步，可从「水村晒网」「桃岸候渡」「临江水榭」起步，或选「翠微九曲桥」走到湖心。选「官道茶驿」从驿站门前出发。具体落点见[徒步地点](../src/world/walking-visits.js)。
 
-汴京「宫苑」里的「宣德门」「金水御桥」「大庆殿」可分段看宫门、桥拱、御道与殿前台阶。「市井」可选「教坊司」过莲池石桥。「坊巷」可选「水街廊桥」，入夜在栏杆边看河灯经过。沿街生活可从「银杏井巷」「双院人家」「城西染坊」看起。完整目的地见[汴京导览](../src/bianliang/city-guide.js)。
+汴京「宫苑」里的「宣德门」「金水御桥」「大庆殿」可分段看宫门、桥拱、御道与殿前台阶。「市井」里可选「教坊司」过莲池石桥，或选「桑家瓦子」走进看席看抛丸。「坊巷」可选「水街廊桥」，入夜在栏杆边看河灯经过。在「金水河埠」沿灯下的石阶往前走，右转过跳板可以上乌篷船。沿街生活可从「银杏井巷」「双院人家」「城西染坊」看起。完整目的地见[汴京导览](../src/bianliang/city-guide.js)。
 
 主世界、汴京和花果山按 `F` 落地。角色载入时自动绑定本地 [CMU 07_01 和 09_04](../public/assets/motion/SOURCE.md)，按住 `W` 漫步或 `Shift + W` 奔跑。复用游戏骨架，20 个身体关节重定向，披风保留原有 3 条轨道。跳跃、起落与乘船等仍由游戏控制。详见[重定向方法](motion/README.md)。
 
@@ -70,13 +70,17 @@ node --test tests/hero-detail.test.js
 
 村边的草坡按半径避开院落、田埂和道路。草叶、行人和玩家共用[草坡三角面](../src/world/settlement-footing.js)计算落脚高度。即使房屋与草坡中心相隔数米，也要逐级核对门前台阶。
 
+汴京「城郭 → 四河贯都」从州桥东南上空朝宫城看。远处的屋脊沿用同一块宅地的方位、檐高和出檐，也保留了巷口小院。入夜后能看见窗里的灯光。落到街面时，院落和树木分别按距离切换细节。
+
 ## 州桥看御驾
 
-在汴京按 `Esc`，从「宫苑」选「御驾出巡」。从桥上空可以看见前导大纛和清道的军士。飞到两辇之间能看到执扇宫人、障扇、伞骨和垂穗。队伍上桥时，肩杠随桥坡抬起，步行停止时脚步也停下。[出巡全景](screenshots/13-imperial-procession.jpg) · [冠服近景](screenshots/14-imperial-futou.jpg) · [幞头侧面](screenshots/21-side-futou.jpg)
+在汴京按 `Esc`，从「宫苑」选「御驾出巡」。随行视角下，镜头从前导仪仗移到御辇近处，再升过护卫回到桥边。移动或按住鼠标拖动可立即接管。使用第一人称、侧跟、俯瞰或在街上偶遇时，游戏会保留所选视角。从桥上空可以看见前导大纛和清道的军士。飞到两辇之间能看到执扇宫人、障扇、伞骨和垂穗。队伍上桥时，肩杠随桥坡抬起，步行停止时脚步也停下。[出巡全景](screenshots/13-imperial-procession.jpg) · [冠服近景](screenshots/14-imperial-futou.jpg) · [幞头侧面](screenshots/21-side-futou.jpg)
 
 [《宋史·舆服三》](https://www.shidianguji.com/book/LS0020/chapter/LS0020_374)按场合分别记载赭黄、淡黄、红色等衫袍以及皂纱折上巾。游戏把这段设定为日常巡幸，参考[台北故宫所藏《宋仁宗坐像》](https://digitalarchive.npm.gov.tw/Collection/Detail/1832?dep=P)的冠服轮廓，取前低后高的黑纱幞头、平展的两脚和大袖圆领袍。朱红色、翼长和随行人数属于场景设计，史料没有为这次虚构的行程规定服色。
 
 [冠服](../src/bianliang/imperial-robe.js)与普通官员分开。近景保留原面部蒙皮，幞头跟随头骨，袖口落到膝侧。队伍近景有 42 名步行者与两名乘辇者。两辇分别由八人和六人肩抬。凤辇的团扇按手部网格校准，扇柄止于扇框。运行 `node --test tests/imperial-party.test.js` 可核对帽身轮廓、团扇握持、衣袖拉伸和桥坡肩杠的接触。
+
+御辇两侧的持枪护卫随队前进，桥边的禁军在回銮后撤岗。按 `F` 收剑时，落点若被人车占住，游戏会在附近三米内找一处能站稳的地方，优先选前面还能迈出一步的位置。落点与候选位置之间如有桥栏、水面或高差过大的台阶，主角会继续寻找，找不到就保持御剑。可以用 `node --test tests/pedestrian-yield.test.js` 检查车轮、栏杆和上下层栈道旁的落点。
 
 ## 水帘洞与神针潭
 
@@ -135,7 +139,7 @@ node --test tests/hero-detail.test.js
 
 - 同步该提交的源码和 `examples/jsm`，按其 `utils/build/rollup.config.js` 独立构建。核心、WebGL、WebGPU、节点与 TSL 必须来自同一快照。保留本地导出和 MIT 声明。
 - [SkyNode](https://github.com/mrdoob/three.js/pull/35638) 以穹顶方向采样散射和云层，按光照混入画卷，保留地平线雾色、夜色及原日轮。主世界以 WebGPU 中、高画质启动时启用。低画质或 WebGL2 回退走原有轻量天空。切档后重载可切换天空。
-- [手动帧更新](https://github.com/mrdoob/three.js/pull/35778) 在首次渲染后接管计时。主世界和汴京各自在游戏循环开头调用一次 `renderer.updateFrame(dt)`，暂停时传入 0。父画卷挂起时不再推进自身节点帧。汴河烟花、灯笼限制实例缓冲更新范围。上游还包含[范围合并](https://github.com/mrdoob/three.js/pull/35892)、[阴影附件按需分配](https://github.com/mrdoob/three.js/pull/35912)及[减少管线查询](https://github.com/mrdoob/three.js/pull/35944)。没有把这些改动换算为未经测量的帧率收益。
+- [手动帧更新](https://github.com/mrdoob/three.js/pull/35778) 由游戏控制。主世界和汴京各自在游戏循环开头调用一次 `renderer.updateFrame(dt)`，暂停时传入 0。汴京加载时也为每个预览镜头调用一次 `renderer.updateFrame(0)`，避免连续切换镜头时重复合成上一张画面。父画卷挂起时不再推进自身节点帧。汴河烟花、灯笼限制实例缓冲更新范围。上游还包含[范围合并](https://github.com/mrdoob/three.js/pull/35892)、[阴影附件按需分配](https://github.com/mrdoob/three.js/pull/35912)及[减少管线查询](https://github.com/mrdoob/three.js/pull/35944)。没有把这些改动换算为未经测量的帧率收益。
 - Vite 为四个入口分包，核心模块只打包一份。`valley-engine.js` 是龙谷的固定模块入口。部署时需一并保留该文件、同目录的 HTML 与 `assets`。开发时从 Vite 启动。跨界时挂起画卷，退出子场景后清理内嵌页。
 
 ## 复验
@@ -171,7 +175,7 @@ npm.cmd run verify:performance -- http://127.0.0.1:4174/ output/4k --desktop --n
 npm.cmd run verify:performance -- http://127.0.0.1:4174/ output/procession --4k --part=procession --seconds=10 --diagnostic
 ```
 
-第二条命令单测州桥御驾。按游戏内「御驾出巡」的落点分两段计时，`procession-arrival` 包括近景人物刚载入的阶段，`procession` 等抬辇人、仪卫和两位乘辇者出齐后采样，并检查队伍持续前进。两段都核对原生 3840 × 2160 画布和场景通道。
+第二条命令测量州桥御驾。`bootViews` 记录马车、观礼、御街和入京全景各自的帧号和三角形数量，检查四个视角都实际绘制过。`procession-arrival` 从选择观礼后开始计时，`procession` 等抬辇人、仪卫和两位乘辇者出齐后采样，并检查队伍持续前进。接着 `procession-wide` 复用原高位落点，便于与旧版同视角比较。`procession-walk` 切换到步行，`procession-return` 通过菜单再次观礼，随后用 W 检查镜头能否交还。各段都核对原生 3840 × 2160 画布和场景通道。
 
 默认离屏运行。第一条命令模拟 2560 × 1440 视口及 150% 缩放，核对四界内部场景与画布均为 3840 × 2160。实屏测试可附加 `--panel=2920,-480`，坐标须换成目标屏幕内的浏览器逻辑坐标。程序在独立窗口全屏测试，检查窗口位置、视口、像素比和可见性。用 `--pictures` 在每段采样结束后另存截图。
 
