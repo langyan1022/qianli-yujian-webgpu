@@ -6,7 +6,8 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/01-mainworld-panorama.jpg" alt="主世界《千里江山图》青绿山水与九天璇玑传送阵" width="96%"/>
+  <img src="docs/screenshots/01-mainworld-panorama.jpg" alt="主世界《千里江山图》青绿山水与九天璇玑传送阵" width="96%"/><br/>
+  <a href="#一剑相依">▶ 一剑相依 · 双人御剑实机视频</a>
 </p>
 
 ---
@@ -54,6 +55,16 @@
 ---
 
 ## 实机画面与舆图
+
+### 一剑相依
+
+[![主角从身后环住安妙依，两人同御一柄剑飞过青绿山水，她回眸望向他](docs/screenshots/27-shared-flight.webp)][shared-flight-film]
+
+**[▶ 观看完整实机视频][shared-flight-film]**　23.7 秒 · 1080p · 游戏原声　[MP4 文件](docs/videos/yijian-xiangyi.mp4)
+
+两人从[听澜草堂](#听澜草堂)门前贴水起飞。飞到江心，安妙依回过头，主角也侧过脸看她。演示使用了[本地装配的安妙依](tools/tinglan/README.md)，公开仓库不含她的模型和衣装。
+
+[shared-flight-film]: https://raw.githubusercontent.com/langyan1022/qianli-yujian-webgpu/main/docs/videos/yijian-xiangyi.mp4
 
 ### 四界实机
 
@@ -122,8 +133,21 @@
 
 - 主世界、汴京和花果山共用 CMU 走跑动捕。按 `F` 落地后，用 `W` 走路，按住任一侧 `Shift` 加速。保持 `W` 并松开 `Shift` 会回到走路。
 - 在州桥上收剑时，若脚下有马车或行人，主角会找附近的空地落脚。四周都挤满时，稍移位置再按 `F`。
-- 汴京在「出行」里可以叫车。乘车后按 `W` 前进、`S` 倒车，按空格巡航。临水按 `B` 可泛舟。
+- 主世界按 `K` 叫车或下车，汴京按 `C`。乘车后按 `W` 前进、`S` 倒车，按空格巡航。临水按 `B` 可泛舟。
 - 可以入内参观的地点包括汴京的开封府署正堂、樊楼、教坊司，以及主世界灵岩山的大雄宝殿。
+
+#### 听澜草堂
+
+在主世界按 `Esc`，进「游历」选「归家小院」。穿过花门，正屋可卧听风雨、喝茶、弹筝，东边是敞开的灶房，西边的书斋里有一本会记下旅途的游记。沿门前小径往水边走就到钓台。院里没有签到、倒计时或养成要求。
+
+- 岛上不行车。在小院按 `K`，五秒内再按一次可到官道茶驿上车。
+- 靠近物件按 `X`，坐下后再按 `X` 续茶、翻页或提竿。`Y` 起身。浮子沉下去后可以等一会儿，鱼上岸后会自行游回水中。
+- 花圃前按 `Y` 换种、`X` 浇水。雨水也会浇花。用 `O` 取景并保存照片，回到正屋对挂画按 `X` 轮换照片、`Y` 换回原画。
+- 坐到筝前，可以点弦、拖过弦面，或按数字键 `1` 到 `0` 弹奏。按住 `Shift` 升高八度。
+- 装有本地同伴模型时，按 `L` 邀安妙依同行或送她回家。并肩走时按 `Y` 牵手或松手，路窄时两人会先后通过。登船、乘车时两人并坐。穿过传送阵后仍然同行。
+- 妙依没有修为。御剑或掠水时，两人同站在剑身中央。她在前面靠着你，你从身后环住她的腰，她把双手覆在你手上。主世界和汴京按 `V` 切到「侧跟」，能从斜前方看两人同乘。
+- 衣装随去处和时辰变化。白天在家穿「雾里·竹影」，入夜或进汴京换「合欢·花朝粉金」，远游穿「寒汀·青竹」。无论身在何处，御剑都穿青竹。
+- 花种、挂画、游记和同游状态保存在当前浏览器。角色原始资产和生成的 `src/local-residents/tinglan*.glb` 不随仓库分发，未配置模型时草堂可独自使用。含个人资产的构建产物也包含模型，请限定其分发范围。[本地角色装配说明](tools/tinglan/README.md)
 
 ### 3. Blender 5.2 全年龄/双性别 25 套全精雕北宋人物 + 6 款北宋马车 + 实时参数微雕引擎
 - **25 套全精雕北宋骨骼人物（零旧版木偶、全员独立底模零重复、全员完整接地鞋履）**（[public/assets/humans/manifest.json](public/assets/humans/manifest.json)）：
@@ -133,7 +157,7 @@
   - **女性角色（11 套）**：青碧褙子仕女（`song-lady`）、披风贵女（`song-lady-cloak`，补雕云头绣履）、素青褙子仕女（`song-lady-celadon`）、象牙白裙仕女（`song-lady-ivory`，补雕云头绣履）、梅粉褶裙贵女（`song-lady-plum`，补雕云头绣履）、黛青长褙贵女（`song-lady-cyan`，补雕云头绣履）、市井少妇（`song-woman`，补雕方口布履）、素褐麻裙妇人（`song-woman-tan`）、包巾村妇大娘（`song-peasant-woman`）、慈祥老夫人（`song-elder-woman`）、长袍老妇（`song-elder-matron`，补雕方口布履）。
   - **童稚（4 套）**：红带少年郎（`song-boy`）、束带小男童（`song-boy-toddler`）、双丫髻小女童（`song-girl`）、草鞋稚童（`song-kid-straw`）。
 - **6 款不同形制精雕北宋马车（按社会阶层混编 + GPU 真实木轮滚转 + 写实 `Horse.glb` 套马）**（[public/assets/carriages/manifest.json](public/assets/carriages/manifest.json)）：
-  - 木构卷棚厢车（`carriage-wood-cabin`）、青漆鎏金锦盖敞轩车（`carriage-noble-pavilion`，同步升级为主角 `C` 键可驾驶座驾）、黑漆鎏金紫帷油壁车（`carriage-lacquer-noble`）、朱漆攒尖亭顶敞车（`carriage-vermilion-canopy`）、《清明上河图》双轮木栏商运大车（`carriage-freight-cart`）、市井简朴卷棚双轮车（`carriage-folk-covered`）。
+  - 木构卷棚厢车（`carriage-wood-cabin`）、青漆鎏金锦盖敞轩车（`carriage-noble-pavilion`，主世界按 `K`，汴京按 `C` 驾驶）、黑漆鎏金紫帷油壁车（`carriage-lacquer-noble`）、朱漆攒尖亭顶敞车（`carriage-vermilion-canopy`）、《清明上河图》双轮木栏商运大车（`carriage-freight-cart`）、市井简朴卷棚双轮车（`carriage-folk-covered`）。
 - **「GLB 基础模型 + 跨角色复用 + 实时程序化参数微雕」全双界覆盖**（[src/song-character-parametric.js](src/song-character-parametric.js)、[src/instanced-morph-pipeline.js](src/instanced-morph-pipeline.js)、[src/song-living-world.js](src/song-living-world.js)、[src/village-life.js](src/village-life.js)）：
   - **汴梁 + 主世界全场景统一升级**：不仅覆盖京都汴梁街市，主世界（`index.html`）的城郭街市人群（25/25 原型 + 6/6 精雕马车）、乡野村落行走与劳作村民（`village-life.js`，12 套乡野原型）、云朔边城码头木货车，以及全卷 18 个城镇/县衙/边塞/寺观/渡口/小品地标模块（通过 `registerPooledWorldHuman` 全局池化 LOD）全部升级为 Blender 5.2 骨骼人物，彻底告别旧版程序化木偶；
   - **共享 WGSL 骨骼管线**　25 套近景 `SkinnedMesh` 共享着色管线。实际帧率受场景密度、分辨率和可用显存影响，可用 [游玩帧率检查](docs/three-realms.md#游玩帧率检查) 复测。
@@ -192,8 +216,9 @@ npm run preview:lan
 | `Space` / `Q` | 上升、跳跃、马车巡航 / 下降 |
 | `F` | 主世界、汴京和花果山切换漫步与御剑，龙谷中返回主世界 |
 | `R` | 主世界切换自在御剑与逐鹤挑战 |
-| `X` / `Y` | 交谈、听溪、与小猴互动等就近操作 / 站定招手 |
-| `C` | 乘 / 离宋式马车（青漆鎏金锦盖敞轩车） |
+| `X` / `Y` | 附近物件、人物的主操作 / 次操作，坐下后按 `Y` 起身 |
+| `L` | 邀请或结束同游（配置了同伴模型时） |
+| `K`（主世界） / `C`（汴京） | 乘 / 离宋式马车 |
 | `B` | 乘 / 离青篷仙舟（临水） |
 | `V` | 主世界和汴京切换机位，花果山切换第一人称，龙谷切换观影和御剑 |
 | `U` / `O` | 主世界隐藏界面与取景标记 / 进入拍照。花果山用 H 收起界面 |
