@@ -17,6 +17,7 @@ export { MILITARY_CAMP_SPECS };
 
 export function createSongWuxiaWondersAndCamps({
   root: worldRoot,
+  peachCover,
   mats,
   boatMaterials,
   groundAt,
@@ -63,8 +64,9 @@ export function createSongWuxiaWondersAndCamps({
     }),
   );
 
-  // 2) 东邪「桃花岛」奇门落英秘岛（336m × 236m，老中青幼四代 1,350+ 株桃海）
+  // 2) 桃花岛的山路、阵门与林地共用地形上的一张覆盖图。
   const peachBlossom = buildPeachBlossomIsland({
+    cover: peachCover,
     staticGroup,
     dynamicGroup,
     mats,

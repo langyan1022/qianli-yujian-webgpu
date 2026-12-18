@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { loadBoatman, bindBoatman } from './world/boatman.js';
 import { createBoatSailTSLMaterial } from './tsl/terrain-foliage-node.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLOBAL_WIND_UNIFORMS } from './wind-field.js';
@@ -617,6 +618,11 @@ function buildHairAndHat() {
   bun.translate(0, -.008, -.096);
   items.push({ material: 'cloth', color: 0x231f1c, geometry: bun });
 
+  return items.concat(strawHat());
+}
+
+function strawHat() {
+  const items = [];
   // 宋式弧面竹编斗笠（微曲笠身 + 竹圈笠沿 + 八道篾骨 + 笠顶宝珠 + 颌下系绳，稳扣眉骨上方 y=.022！）
   const hatPts = [];
   for (let i = 0; i <= 7; i++) {
@@ -690,7 +696,7 @@ function oarGeometry(length) {
   return items;
 }
 
-function buildCrew(materials, action) {
+function buildCrew(materials, action, city) {
   const root = new THREE.Group();
   root.name = 'boat-crew';
   const parts = new Map();
@@ -712,76 +718,78 @@ function buildCrew(materials, action) {
   const neck = group('rig-neck', torso, [0, .54, 0]);
   const head = group('rig-head', neck, [0, .06, 0]);
 
-  // 宋代舟子短褐下摆衣裾（外展叠压宽口裤臀，彻底消除圆筒感）
-  push(hips, [{ material: 'cloth', color: 0x3b494e, geometry: bodyGeometry([
-    { y: -.28, rx: .228, rzFront: .168, rzBack: .176, pleat: .035, pleatFreq: 8 },
-    { y: -.14, rx: .202, rzFront: .150, rzBack: .156, pleat: .025, pleatFreq: 8 },
-    { y: -.02, rx: .174, rzFront: .128, rzBack: .132 },
-    { y: .08, rx: .154, rzFront: .112, rzBack: .116 },
-  ], 18) }]);
+  if (city) {
+    // 宋代舟子短褐下摆衣裾（外展叠压宽口裤臀，彻底消除圆筒感）
+    push(hips, [{ material: 'cloth', color: 0x3b494e, geometry: bodyGeometry([
+      { y: -.28, rx: .228, rzFront: .168, rzBack: .176, pleat: .035, pleatFreq: 8 },
+      { y: -.14, rx: .202, rzFront: .150, rzBack: .156, pleat: .025, pleatFreq: 8 },
+      { y: -.02, rx: .174, rzFront: .128, rzBack: .132 },
+      { y: .08, rx: .154, rzFront: .112, rzBack: .116 },
+    ], 18) }]);
 
-  // 宋式交领右衽短褐上衣（骨架默认正前方 +Z）
-  const jacket = bodyGeometry([
-    { y: -.16, rx: .212, rzFront: .162, rzBack: .156, pleat: .025, pleatFreq: 8 },
-    { y: -.05, rx: .188, rzFront: .142, rzBack: .138 },
-    { y: .05, rx: .168, rzFront: .126, rzBack: .124 },
-    { y: .17, rx: .170, rzFront: .124, rzBack: .122 },
-    { y: .29, rx: .188, rzFront: .132, rzBack: .128 },
-    { y: .37, rx: .190, rzFront: .128, rzBack: .122 },
-    { y: .43, rx: .168, rzFront: .110, rzBack: .106 },
-    { y: .47, rx: .108, rzFront: .088, rzBack: .084 },
-  ], 18);
-  push(torso, [{ material: 'cloth', color: 0x3a5258, geometry: jacket }]);
-  push(torso, [
-    // 素白中单内领（+Z 正前 V 字微露）
-    { material: 'cloth', color: 0xebe5d4, geometry: tubeGeometry([
-      [-.068, .475, .062], [-.030, .41, .118], [.010, .34, .138],
-    ], .014, 6, 10) },
-    { material: 'cloth', color: 0xebe5d4, geometry: tubeGeometry([
-      [.068, .475, .060], [.028, .41, .116], [-.006, .355, .134],
-    ], .013, 6, 10) },
-    // 右衽斜大襟深色滚边（左肩 -X 斜向右侧腰际 +X，全程贴合 +Z 前胸外侧）
-    { material: 'cloth', color: 0x24363c, geometry: tubeGeometry([
-      [-.084, .462, .072], [-.032, .37, .136], [.028, .24, .146], [.082, .09, .142], [.132, -.04, .130],
-    ], .016, 6, 14) },
-    { material: 'cloth', color: 0x24363c, geometry: tubeGeometry([
-      [.084, .462, .070], [.036, .38, .132], [.002, .31, .142],
-    ], .014, 6, 8) },
-    // 束腰布带 + 腰前结扣 + 双垂带（+Z 正前）
-    { material: 'cloth', color: 0x8e774e, geometry: bodyGeometry([
-      { y: -.092, rx: .194, rzFront: .148, rzBack: .146 },
-      { y: -.030, rx: .196, rzFront: .150, rzBack: .148 },
-    ], 16) },
-    { material: 'cloth', color: 0x7a6540, geometry: tubeGeometry([
-      [.028, -.06, .152], [.048, -.18, .160], [.062, -.28, .152],
-    ], .012, 5, 8) },
-    { material: 'cloth', color: 0x7a6540, geometry: tubeGeometry([
-      [.004, -.06, .154], [.012, -.17, .162], [.018, -.25, .154],
-    ], .011, 5, 8) },
-    // 三层叠叶棕榈蓑衣披肩（+Z 前胸敞口露出交领内衫，双肩与 -Z 背部层叠垂穗）
-    { material: 'straw', color: 0x8f7a49, geometry: bodyGeometry([
-      { y: .06, rx: .275, rz: .208, pleat: .065, pleatFreq: 16, pleatPhase: 0 },
-      { y: .22, rx: .232, rz: .172, pleat: .025, pleatFreq: 16, pleatPhase: 0 },
-    ], 20, [.68 * Math.PI, 1.64 * Math.PI]) },
-    { material: 'straw', color: 0x9c8652, geometry: bodyGeometry([
-      { y: .19, rx: .258, rz: .194, pleat: .062, pleatFreq: 16, pleatPhase: 1.1 },
-      { y: .34, rx: .215, rz: .156, pleat: .022, pleatFreq: 16, pleatPhase: 1.1 },
-    ], 20, [.68 * Math.PI, 1.64 * Math.PI]) },
-    { material: 'straw', color: 0xa8925c, geometry: bodyGeometry([
-      { y: .31, rx: .235, rz: .174, pleat: .058, pleatFreq: 16, pleatPhase: 2.2 },
-      { y: .45, rx: .132, rz: .102, pleat: .018, pleatFreq: 16, pleatPhase: 2.2 },
-    ], 20, [.68 * Math.PI, 1.64 * Math.PI]) },
-  ]);
+    // 宋式交领右衽短褐上衣（骨架默认正前方 +Z）
+    const jacket = bodyGeometry([
+      { y: -.16, rx: .212, rzFront: .162, rzBack: .156, pleat: .025, pleatFreq: 8 },
+      { y: -.05, rx: .188, rzFront: .142, rzBack: .138 },
+      { y: .05, rx: .168, rzFront: .126, rzBack: .124 },
+      { y: .17, rx: .170, rzFront: .124, rzBack: .122 },
+      { y: .29, rx: .188, rzFront: .132, rzBack: .128 },
+      { y: .37, rx: .190, rzFront: .128, rzBack: .122 },
+      { y: .43, rx: .168, rzFront: .110, rzBack: .106 },
+      { y: .47, rx: .108, rzFront: .088, rzBack: .084 },
+    ], 18);
+    push(torso, [{ material: 'cloth', color: 0x3a5258, geometry: jacket }]);
+    push(torso, [
+      // 素白中单内领（+Z 正前 V 字微露）
+      { material: 'cloth', color: 0xebe5d4, geometry: tubeGeometry([
+        [-.068, .475, .062], [-.030, .41, .118], [.010, .34, .138],
+      ], .014, 6, 10) },
+      { material: 'cloth', color: 0xebe5d4, geometry: tubeGeometry([
+        [.068, .475, .060], [.028, .41, .116], [-.006, .355, .134],
+      ], .013, 6, 10) },
+      // 右衽斜大襟深色滚边（左肩 -X 斜向右侧腰际 +X，全程贴合 +Z 前胸外侧）
+      { material: 'cloth', color: 0x24363c, geometry: tubeGeometry([
+        [-.084, .462, .072], [-.032, .37, .136], [.028, .24, .146], [.082, .09, .142], [.132, -.04, .130],
+      ], .016, 6, 14) },
+      { material: 'cloth', color: 0x24363c, geometry: tubeGeometry([
+        [.084, .462, .070], [.036, .38, .132], [.002, .31, .142],
+      ], .014, 6, 8) },
+      // 束腰布带 + 腰前结扣 + 双垂带（+Z 正前）
+      { material: 'cloth', color: 0x8e774e, geometry: bodyGeometry([
+        { y: -.092, rx: .194, rzFront: .148, rzBack: .146 },
+        { y: -.030, rx: .196, rzFront: .150, rzBack: .148 },
+      ], 16) },
+      { material: 'cloth', color: 0x7a6540, geometry: tubeGeometry([
+        [.028, -.06, .152], [.048, -.18, .160], [.062, -.28, .152],
+      ], .012, 5, 8) },
+      { material: 'cloth', color: 0x7a6540, geometry: tubeGeometry([
+        [.004, -.06, .154], [.012, -.17, .162], [.018, -.25, .154],
+      ], .011, 5, 8) },
+      // 三层叠叶棕榈蓑衣披肩（+Z 前胸敞口露出交领内衫，双肩与 -Z 背部层叠垂穗）
+      { material: 'straw', color: 0x8f7a49, geometry: bodyGeometry([
+        { y: .06, rx: .275, rz: .208, pleat: .065, pleatFreq: 16, pleatPhase: 0 },
+        { y: .22, rx: .232, rz: .172, pleat: .025, pleatFreq: 16, pleatPhase: 0 },
+      ], 20, [.68 * Math.PI, 1.64 * Math.PI]) },
+      { material: 'straw', color: 0x9c8652, geometry: bodyGeometry([
+        { y: .19, rx: .258, rz: .194, pleat: .062, pleatFreq: 16, pleatPhase: 1.1 },
+        { y: .34, rx: .215, rz: .156, pleat: .022, pleatFreq: 16, pleatPhase: 1.1 },
+      ], 20, [.68 * Math.PI, 1.64 * Math.PI]) },
+      { material: 'straw', color: 0xa8925c, geometry: bodyGeometry([
+        { y: .31, rx: .235, rz: .174, pleat: .058, pleatFreq: 16, pleatPhase: 2.2 },
+        { y: .45, rx: .132, rz: .102, pleat: .018, pleatFreq: 16, pleatPhase: 2.2 },
+      ], 20, [.68 * Math.PI, 1.64 * Math.PI]) },
+    ]);
 
-  push(head, buildSkinHead());
-  push(head, buildHairAndHat());
+    push(head, buildSkinHead());
+    push(head, buildHairAndHat());
+  }
 
   const shoulders = [];
   for (const side of [-1, 1]) {
     const shoulder = group(side < 0 ? 'rig-shoulder-l' : 'rig-shoulder-r', torso, [side * .180, .42, 0]);
     const upper = group(side < 0 ? 'rig-upper-l' : 'rig-upper-r', shoulder, [0, 0, 0]);
     // 宋式宽松衣袖 + 肘部挽袖褶圈（保留骨骼长度 .285）
-    push(upper, [
+    if (city) push(upper, [
       { material: 'cloth', color: 0x3a5258, geometry: bodyGeometry([
         { y: -.265, rx: .064, rz: .064, pleat: .04, pleatFreq: 6 },
         { y: -.150, rx: .080, rz: .080, pleat: .035, pleatFreq: 6 },
@@ -791,7 +799,7 @@ function buildCrew(materials, action) {
       { material: 'cloth', color: 0x2e4348, geometry: cylinderGeometry(.068, .064, .042, [0, -.265, 0]) },
     ]);
     const fore = group(side < 0 ? 'rig-fore-l' : 'rig-fore-r', upper, [0, -.285, 0]);
-    push(fore, [
+    if (city) push(fore, [
       { material: 'cloth', color: 0xe6e0cf, geometry: cylinderGeometry(.052, .048, .048, [0, -.022, 0]) },
       { material: 'skin', color: 0xb6885f, geometry: limbGeometry(.215, .045, .031).translate(0, -.042, 0) },
       { material: 'cloth', color: 0x7e6844, geometry: cylinderGeometry(.041, .038, .052, [0, -.185, 0]) },
@@ -803,7 +811,7 @@ function buildCrew(materials, action) {
   for (const side of [-1, 1]) {
     const thigh = group(side < 0 ? 'rig-thigh-l' : 'rig-thigh-r', hips, [side * .095, -.02, 0]);
     // 宽松褶皱宋式裈裤大腿（保留骨骼长度 .45）
-    push(thigh, [{ material: 'cloth', color: 0x454a44, geometry: bodyGeometry([
+    if (city) push(thigh, [{ material: 'cloth', color: 0x454a44, geometry: bodyGeometry([
       { y: -.44, rx: .074, rz: .074, pleat: .035, pleatFreq: 6 },
       { y: -.24, rx: .098, rz: .098, pleat: .030, pleatFreq: 6 },
       { y: -.04, rx: .106, rz: .106 },
@@ -811,7 +819,7 @@ function buildCrew(materials, action) {
     ], 12) }]);
     const shin = group(side < 0 ? 'rig-shin-l' : 'rig-shin-r', thigh, [0, -.45, 0]);
     // 膝下收口 + 素白麻布行缠绑腿（保留骨骼长度 .44）
-    push(shin, [
+    if (city) push(shin, [
       { material: 'cloth', color: 0x3b403a, geometry: bodyGeometry([
         { y: -.11, rx: .062, rz: .062, pleat: .03, pleatFreq: 6 },
         { y: -.01, rx: .072, rz: .072 },
@@ -824,10 +832,12 @@ function buildCrew(materials, action) {
       { material: 'skin', color: 0xb6885f, geometry: limbGeometry(.095, .041, .035).translate(0, -.35, 0) },
     ]);
     const foot = group(side < 0 ? 'rig-foot-l' : 'rig-foot-r', shin, [0, -.44, 0]);
-    push(foot, [{ material: 'cloth', color: 0x39342d, geometry: footGeometry() }]);
-    const sandal = new THREE.BoxGeometry(.098, .016, .225);
-    sandal.translate(0, -.052, .052);
-    push(foot, [{ material: 'straw', color: 0xaa955e, geometry: sandal }]);
+    if (city) {
+      push(foot, [{ material: 'cloth', color: 0x39342d, geometry: footGeometry() }]);
+      const sandal = new THREE.BoxGeometry(.098, .016, .225);
+      sandal.translate(0, -.052, .052);
+      push(foot, [{ material: 'straw', color: 0xaa955e, geometry: sandal }]);
+    }
     legs.push({ side, thigh, shin, foot });
   }
 
@@ -839,7 +849,7 @@ function buildCrew(materials, action) {
     rig.pole = pole;
     for (const [index, distance] of [2.30, 2.02].entries()) {
       const hand = group(index === 0 ? 'rig-hand-upper' : 'rig-hand-lower', pole, [0, distance, 0]);
-      push(hand, handItems(index === 1));
+      if (city) push(hand, handItems(index === 1));
       rig.hands.push({ node: hand, distance, mirror: index === 1 });
     }
   }
@@ -847,16 +857,16 @@ function buildCrew(materials, action) {
     const oar = group('rig-oar', root, [0, 0, 0]);
     push(oar, oarGeometry(3.6));
     rig.oar = oar;
-    for (const [index, distance] of [.14, .46].entries()) {
+    for (const [index, distance] of (city ? [.14, .46] : [.035, .17]).entries()) {
       const hand = group(index === 0 ? 'rig-hand-upper' : 'rig-hand-lower', oar, [0, 3.6 - distance, 0]);
-      push(hand, handItems(index === 0));
+      if (city) push(hand, handItems(index === 0));
       rig.hands.push({ node: hand, distance: 3.6 - distance, mirror: index === 0 });
     }
   }
   if (action === 'idle') {
     for (const shoulder of shoulders) {
       const hand = group(shoulder.side < 0 ? 'rig-hand-l' : 'rig-hand-r', shoulder.fore, [0, -.255, 0]);
-      push(hand, handItems(shoulder.side > 0));
+      if (city) push(hand, handItems(shoulder.side > 0));
     }
   }
 
@@ -893,6 +903,8 @@ function aimFrom(parentQuaternionInverse, node, fromWorld, toWorld, parentPositi
 }
 
 export function placeLegs(rig, root, ankleTargets, yaw, hints) {
+  rig.ankles = ankleTargets;
+  if (rig.boatman) return;
   const rootQuaternion = new THREE.Quaternion();
   rig.root.getWorldQuaternion(rootQuaternion);
   const desired = rootQuaternion.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)));
@@ -919,6 +931,7 @@ export function placeLegs(rig, root, ankleTargets, yaw, hints) {
 }
 
 export function placeArms(rig, wristTargets, hints) {
+  if (rig.boatman) return;
   const rootQuaternion = new THREE.Quaternion();
   rig.root.getWorldQuaternion(rootQuaternion);
   for (const [index, arm] of rig.shoulders.entries()) {
@@ -977,6 +990,13 @@ function animatePole(state, travel, speed, time) {
   const tip = new THREE.Vector3(1.30 + .03 * Math.sin(time * .9), -.55 + tipLift, tipZ);
   const handMid = new THREE.Vector3(.58, 1.19 + .02 * Math.sin(time * 1.3), bodyZ - .30);
   placePole(rig, tip, handMid);
+  // Hands slide along the bamboo as the tip travels, without stretching
+  // the hull-local grip past the end of the 3.6 m pole.
+  const centre = Math.min(3.37, handMid.distanceTo(tip));
+  for (const [i, hand] of rig.hands.entries()) {
+    hand.distance = centre + (i ? -.124 : .124);
+    hand.node.position.y = hand.distance;
+  }
 
   poseTorso(rig, {
     hips: new THREE.Vector3(bodyX, HULL.deck + .90 - .022 * push, bodyZ),
@@ -1001,8 +1021,7 @@ function animatePole(state, travel, speed, time) {
       relative = -.30 * stride + .60 * stride * smooth01(swing);
       lift = .075 * Math.sin(Math.PI * swing);
     }
-    const direction = power ? 1 : -1;
-    ankles.push(new THREE.Vector3(bodyX + (index ? .075 : -.075), HULL.deck + .075 + lift, bodyZ + direction * relative));
+    ankles.push(new THREE.Vector3(bodyX + (index ? -.095 : .095), HULL.deck + .075 + lift, bodyZ + relative));
     hints.push(new THREE.Vector3(0, 0, -1));
   }
   placeLegs(rig, rig.root, ankles, Math.PI, hints);
@@ -1029,8 +1048,8 @@ function animateRow(state, travel, speed, time) {
   const distancePerCycle = Math.max(speed, .35) * CYCLE_ROW;
   const phase = modulo(travel / distancePerCycle);
   const angle = TAU * phase;
-  const bodyX = -.045 * Math.sin(angle);
-  const bodyZ = 1.45;
+  const bodyX = .062 * Math.sin(angle);
+  const bodyZ = 1.623;
   const lean = .12 + .035 * Math.cos(angle * 2);
   poseTorso(rig, {
     hips: new THREE.Vector3(bodyX, HULL.deck + .86, bodyZ),
@@ -1042,7 +1061,7 @@ function animateRow(state, travel, speed, time) {
     neckYaw: -.1 + .06 * Math.sin(angle),
   });
 
-  const handle = new THREE.Vector3(.30 * Math.sin(angle), 1.24 + .045 * Math.cos(angle * 2), 1.90);
+  const handle = new THREE.Vector3(.226 * Math.sin(angle), 1.31 + .044 * Math.cos(angle * 2), 1.814);
   const pivot = new THREE.Vector3(0, .58, 3.02);
   const blade = pivot.clone().add(pivot.clone().sub(handle).multiplyScalar(1.72));
   const shaft = handle.clone().sub(blade);
@@ -1066,8 +1085,8 @@ function animateRow(state, travel, speed, time) {
   placeArms(rig, wristTargets, armHints);
 
   const ankles = [
-    new THREE.Vector3(bodyX + .15, HULL.deck + .075, bodyZ + .33),
-    new THREE.Vector3(bodyX - .15, HULL.deck + .075, bodyZ + .13),
+    new THREE.Vector3(-.143, HULL.deck + .075, bodyZ + .18),
+    new THREE.Vector3(.143, HULL.deck + .075, bodyZ - .066),
   ];
   placeLegs(rig, rig.root, ankles, 0, [new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1)]);
   updateWaterRing(state, blade);
@@ -1143,12 +1162,20 @@ function bindRig(crew, action) {
   };
 }
 
-let crewTemplates = new Map();
-function crewTemplate(materials, action) {
-  if (crewTemplates.has(action)) return crewTemplates.get(action);
-  const template = buildCrew(materials, action).root;
-  crewTemplates.set(action, template);
-  return template;
+const crewTemplates = new Map();
+function crewTemplate(materials, action, city = false) {
+  const key = (city ? 'river-' : 'skiff-') + action;
+  if (!crewTemplates.has(key)) crewTemplates.set(key, buildCrew(materials, action, city).root);
+  return crewTemplates.get(key);
+}
+
+let boatmanHat;
+function hatTemplate(materials) {
+  if (!boatmanHat) {
+    boatmanHat = new THREE.Group();
+    assemble(boatmanHat, strawHat(), materials);
+  }
+  return boatmanHat;
 }
 
 export function cityHull(materials, canopy, station) {
@@ -1156,7 +1183,7 @@ export function cityHull(materials, canopy, station) {
 }
 
 export function cityRig(materials, action) {
-  return bindRig(crewTemplate(materials,action).clone(true),action);
+  return bindRig(crewTemplate(materials,action,true).clone(true),action);
 }
 
 const ANIMATORS = { pole: animatePole, row: animateRow, idle: animateIdle };
@@ -1229,11 +1256,20 @@ export function createBoat(materials, { canopy = true, action = 'pole', sail = f
       if (ring) ring.visible = false;
       return;
     }
+    if (!rig.boatman && typeof window !== 'undefined') {
+      const entry = loadBoatman();
+      if (!entry) {
+        crew.visible = ring.visible = false;
+        return;
+      }
+      bindBoatman(rig, entry, hatTemplate(materials).clone(true));
+    }
     crew.visible = true;
     state.clock = elapsed;
     const speed = boat.userData.ferrySpeed ?? boat.userData.speed ?? 0;
     const travel = boat.userData.travel ?? 0;
     animatorOf(action)(state, travel, speed, elapsed);
+    rig.boatman?.(viewer?.distanceToSquared(boat.position) ?? 0);
   };
   return boat;
 }

@@ -102,14 +102,17 @@ test('four arched approaches share the same open crossing and sidewalk clearance
   }
 });
 
-test('the far boat comes from the live hull sections and retains its canopy or sail',()=>{
+test('the distant boat keeps the live hull, canopy and sail without a second mannequin',()=>{
   for(const action of ['idle','row','pole']){
     const cover=action!=='row';
     const g=skiffSilhouette({cover,action,sail:action==='idle'});
     g.computeBoundingBox();
     const {min,max}=g.boundingBox;
     assert.ok(Math.abs(min.z+4.05)<.001&&Math.abs(max.z-3.25)<.001);
-    assert.ok(min.y<-.458&&max.y>(action==='idle'?4.78:1.588));
+    assert.ok(min.y<-.458);
+    if(action==='idle')assert.ok(max.y>4.78);
+    else if(cover)assert.ok(max.y>1.01&&max.y<1.1);
+    else assert.ok(max.y>.59&&max.y<.63);
     assert.ok(g.index.count<3000);
   }
 });

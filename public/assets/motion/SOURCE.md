@@ -23,4 +23,8 @@ The database was created with funding from NSF EIA-0196217.
 
 源骨架的 lowerneck、upperneck 和 head 共同驱动主角的 Neck 和 Head。重定向后在模型坐标系内校准三段动作的平均朝向，分别参照原版 Walk、Run 和 Idle。保留动捕的逐帧朝向变化，具体参数见 `target.headCalibration`。
 
-三份 JSON 的 `source` 与 `target` 字段记录了原始文件及目标模型的 SHA-256、帧区间和采样率。仅适配当前主角骨架。
+三份 JSON 的 `source` 与 `target` 字段记录了原始文件及目标模型的 SHA-256、帧区间和采样率。JSON 中的关节轨道对应当前主角骨架。
+
+## 街市与村落
+
+17 套街市角色用 [fit-street-walk.mjs](../../../tools/fit-street-walk.mjs) 将同一段 07_01 步行重定向到各自的近景和远景骨架。工具按腿长调整步幅，校准支撑脚的鞋底与权重，把循环写入 GLB 的 Walk 动作，并在人物清单中记录 `walkSource` 和 `strideMeters`。另 8 套庭院角色由 [courtyard_walk.py](../../../tools/courtyard_walk.py) 适配这段动捕。游戏按角色实际移动距离推进步相，船员按甲板上的相对位移计步。

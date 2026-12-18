@@ -45,7 +45,6 @@ import {
 import { createSongTreasureShips, buildJiangnanPleasureBarge } from '../song-treasure-ships.js';
 import { createSongNorthernFrontier } from '../song-northern-frontier.js';
 import { createSongWaterCity } from '../song-water-city.js';
-import { createSongWuxiaWondersAndCamps } from '../song-wuxia-wonders-and-camps.js';
 import { createSongFarmlandsAndSuburbs } from '../song-farmlands-and-suburbs.js';
 import { createWorldCollisionGuard } from '../world-collision-guard.js';
 import { createRoadCorridorGuard } from '../road-corridor-guard.js';

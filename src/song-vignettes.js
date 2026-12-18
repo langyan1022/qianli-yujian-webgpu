@@ -1,6 +1,8 @@
 import * as THREE from 'three/webgpu';
 import { registerWalkablePatch } from './walkable-surfaces.js';
 import { uniform } from 'three/tsl';
+import { fishingLedge } from './world/weathered-stone.js';
+import { carvedLimestone } from './tsl/carved-limestone.js';
 import { orchardTree } from './world/orchard-tree.js';
 import { orchardMaterials } from './tsl/orchard-node.js';
 import {
@@ -1238,6 +1240,7 @@ export function createSongVignettes({
   // --------------------------------------------------------------------------
   // 小景构建器 K：寒江/溪石银须垂纶钓叟（自动寻觅临水青石钓矶，竹竿垂丝苇漂精准点水 + 晒背石龟）
   // --------------------------------------------------------------------------
+  const ledgeMaterial = carvedLimestone();
   const rippleRingMat = new THREE.MeshBasicMaterial({
     color: 0xe6f2ee,
     transparent: true,
@@ -1263,20 +1266,18 @@ export function createSongVignettes({
         const wx = bx + dirX * floatDist;
         const wz = bz + dirZ * floatDist;
         if (groundAt(wx, wz) < -0.18 && groundAt(bx + dirX * 1.9, bz + dirZ * 1.9) < 0.15) {
-          // 铺设临水扁平青石钓矶（深扎岸泥）
-          const rockH = 0.26;
-          const perchRock = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 1.15, rockH + 0.35, 9), mats.jadeRock);
-          perchRock.scale.set(1.12, 1, 0.94);
-          perchRock.position.set(bx, bg + rockH * 0.5 - 0.15, bz);
+          const seatBaseY = bg + .21;
+          const perchRock = new THREE.Mesh(fishingLedge(seed), ledgeMaterial);
+          perchRock.position.set(bx, seatBaseY, bz);
+          perchRock.rotation.y = Math.atan2(dirX, dirZ);
+          perchRock.receiveShadow = true;
           root.add(perchRock);
-
-          const seatBaseY = bg + rockH - 0.12;
+          registerWalkablePatch(perchRock, 2, 2.2, (x, z) => x * x + z * z / 1.21 <= 1 ? 0 : -Infinity);
           const scale = 1.05;
           const dropToWaterY = (0.02 - seatBaseY) / scale;
           const angler = buildSongOldAngler({
             onStool: seed % 2 === 0,
             hat: true,
-            cape: seed % 3 !== 1,
             rodLength: 2.68,
             dropToWaterY,
             scale,

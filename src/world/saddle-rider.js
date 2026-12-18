@@ -13,7 +13,7 @@ function bend(bone,child,direction) {
 // Pose the legs in the pelvis basis. Keep the original rest-space boot angle.
 // Apply after each idle mix, so the chest can breathe without the hips
 // following the standing idle or slowly accumulating the seating rotation.
-function fitLegs({rig:{nodes:b},actor},cart,passenger=false){
+export function fitLegs({rig:{nodes:b},actor,sideSaddle=false},cart,passenger=false,seatHeight=null){
   actor.updateWorldMatrix(true,true);
   const pelvis=b.pelvis;
   const toLocal=actor.getWorldQuaternion(q()).invert();
@@ -27,7 +27,20 @@ function fitLegs({rig:{nodes:b},actor},cart,passenger=false){
     const boot=q().multiplyQuaternions(thigh.quaternion,calf.quaternion).multiply(foot.quaternion);
     const knee=cart?v().set(.069*s,-.108,.363):v().set(.289*s,-.165,.209);
     const lower=cart?v().set(.009*s,-.373,.067):v().set(.033*s,-.37,-.068);
-    if(passenger){
+    if(sideSaddle){
+      // A child's legs cannot span the barrel of a water buffalo. Lay both
+      // thighs forward across its back, with the heels outside the ribs.
+      knee.set(.018*s,-.084,.247);
+      lower.set(.015*s,-.176,.148);
+    }else if(seatHeight!==null){
+      // A low fishing mat puts the knees above the hips. The heel still
+      // lands on the same rock as the stool and the creel.
+      const ankle=actor.worldToLocal(foot.getWorldPosition(v())).y;
+      const drop=Math.min(foot.position.length()-.002,seatHeight+.147);
+      const up=drop+ankle-(seatHeight+.15);
+      knee.set(.066*s,up,Math.sqrt(calf.position.lengthSq()-up*up-.066**2));
+      lower.set(0,-drop,Math.sqrt(foot.position.lengthSq()-drop*drop));
+    }else if(passenger){
       // Back seat stands lower than the driver's high footboard. Let the
       // passenger's knees rise so the heel stays on the carriage floor.
       const ankle=actor.worldToLocal(foot.getWorldPosition(v())).y;

@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { uniform } from 'three/tsl';
+import { buildPeachTerrain } from './wuxia/peach-terrain.js';
 import { SongStandardNodeMaterial } from './tsl/material-base.js';
 import { SONG_TERRAIN_TIME_UNIFORM, SONG_MOUNTAIN_LIGHT_UNIFORMS } from './tsl/terrain-foliage-node.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -531,7 +532,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   ];
 
   // 东邪「东海桃花岛」奇门落英秘岛（孤悬画卷极东无边大海，720m × 540m 宏阔海岛，x=10420, z=180，四望沧海无际！）
-  const peachBlossomSurface = island(root, 10420, 180, 360, 270, mats, colliders, 24.5);
+  const peachBlossomSurface = buildPeachTerrain(root, mats, colliders);
 
   // 所有山脉、广袤平原与岛屿全部汇总为统一权威地形表 surfaces（附 512m 空间网格加速，令百万次高程采样提速 30 倍）！
   const surfaces = [...terrainSurfaces, ...alluvialPlainSurfaces, ...islandSurfaces, peachBlossomSurface];
@@ -1927,6 +1928,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   // 武侠仙侠奇景与城外禁厢演武大营：三座郊野军营校场 + 东邪桃花岛 + 姑苏燕子坞（参合庄/还施水阁/听香水榭）+ 苍云迷踪密林 + 乡野大户庄院！
   const wuxiaWonders = createSongWuxiaWondersAndCamps({
     root,
+    peachCover: peachBlossomSurface.cover,
     mats,
     boatMaterials,
     groundAt,
@@ -2152,42 +2154,10 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   const landings=[...piers,...galleries];
   ferryTraffic(groundAt,landings,ferries);
   const ambient = createAmbientLife(root, boats, groundAt, colliders,ferries);
-  let sharedIdleCrewMeshes = null;
   for (const boat of boats) {
     if (!boat?.isGroup) continue;
     if (boat.userData?.skipConsolidate || boat.userData?.isGrandTreasureShip) continue;
     // boat.hullTemplate 已在 src/boat.js 内按材质合批并全局共享几何体，禁止逐船 consolidate 克隆 565 份数百 MB 重复网格！
-    const crew = boat.getObjectByName('boat-crew');
-    const idle = (boat.userData.action ?? 'pole') === 'idle' && !(boat.userData.speed > 0);
-    if (crew && idle) {
-      try {
-        if (!sharedIdleCrewMeshes) {
-          consolidate(crew);
-          sharedIdleCrewMeshes = [];
-          crew.traverse(obj => {
-            if (obj.isMesh) {
-              obj.castShadow = false;
-              obj.matrixAutoUpdate = false;
-              sharedIdleCrewMeshes.push(obj);
-            }
-          });
-        } else if (sharedIdleCrewMeshes.length > 0) {
-          crew.clear();
-          for (let ci = 0; ci < sharedIdleCrewMeshes.length; ci++) {
-            const srcMesh = sharedIdleCrewMeshes[ci];
-            const cloneMesh = new THREE.Mesh(srcMesh.geometry, srcMesh.material);
-            cloneMesh.position.copy(srcMesh.position);
-            cloneMesh.rotation.copy(srcMesh.rotation);
-            cloneMesh.scale.copy(srcMesh.scale);
-            cloneMesh.castShadow = false;
-            cloneMesh.receiveShadow = srcMesh.receiveShadow;
-            cloneMesh.matrixAutoUpdate = false;
-            cloneMesh.updateMatrix();
-            crew.add(cloneMesh);
-          }
-        }
-      } catch (error) { console.warn('空闲船夫共享合并失败', error); }
-    }
     boat.traverse(object => {
       if (!object.isMesh) return;
       object.castShadow=false;
@@ -2198,10 +2168,6 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
         object.matrixAutoUpdate=false;
       }
     });
-    if (crew) {
-      crew.traverse(object => { if (object.isMesh) object.castShadow = false; });
-      if (idle) crew.visible = true;
-    }
   }
 
   // Town paving, steps, bridges and banks support villagers, animals and the traveller.
@@ -2217,7 +2183,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       cityY = Math.max(cityY, waterCity.walkSurfaceYAt(x, z, { allowWater: true }));
     }
     if (northernFrontier?.walkSurfaceYAt && ((x >= -2820 && x <= -2380 && z >= -1840 && z <= -1380)
-      || (Math.abs(x+1120)<80&&Math.abs(z+1635)<84) || x <= -8400 || x >= 7900)) {
+      || (Math.abs(x+1120)<80&&Math.abs(z+1635)<84) || x <= -8400 || (x >= 7900 && !peachBlossomSurface.contains(x,z)))) {
       cityY = Math.max(cityY, northernFrontier.walkSurfaceYAt(x, z, { allowWater: true }));
     }
     if (wuxiaWonders?.walkSurfaceYAt) {
@@ -3312,7 +3278,9 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
       const bowX = viewerPosition.x + wakeDirX * bowOffset;
       const bowZ = viewerPosition.z + wakeDirZ * bowOffset;
       const groundUnderSword = Math.min(groundAt(viewerPosition.x, viewerPosition.z), groundAt(bowX, bowZ));
-      const overWater = groundUnderSword < -0.05;
+      // Ground samples see the seabed even on a solid pier or bridge.
+      const overWater = groundUnderSword < -.05 &&
+        (isBoatMode || isWaterWalkMode || !state.touringMode || state.touringMode === 'flight');
       const waterSurfaceY = sampleRiverSurfaceY(bowX, bowZ, time);
       const altAboveWater = viewerPosition.y - waterSurfaceY;
       const lowAltFade = isBoatMode

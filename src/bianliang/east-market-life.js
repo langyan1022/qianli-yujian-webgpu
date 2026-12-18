@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { sampleFootsteps } from '../world/walker-pace.js';
 import { bind, dressForDistance, palette, pose, upgrade } from '../world/citizen-pose.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { loadRealSongHumanPack } from '../instanced-morph-pipeline.js';
@@ -191,7 +192,8 @@ function trade(scene, time, greeting, glance, closing) {
   const lean = receive * .51 + .116 * (ramp(t, .475, .502) - ramp(t, .519, .555));
   const leaving = ramp(closing, 0, .21) - ramp(closing, .92, 1);
   const walk = scene.wait ? 0 : closing ? leaving : moving;
-  pose(buyer, time, walk, (passing + closing) * 3.47, lean * (1 - closing),
+  const steps = sampleFootsteps(buyer, time, buyerX, buyerZ, buyer.strideMeters ?? 1.24);
+  pose(buyer, time, Math.max(walk, scene.wait ? steps.effort : 0), steps.gait, lean * (1 - closing),
     side * .21 * (ramp(t, .087, .15) - ramp(t, .204, .27)), .11 * carrying - .13 * sip,
     carrying, handSpread, lerp(y + .058, handY, collect),
     lerp(buyerZ - z - .069, handZ - .027, collect), 0, buyerFree, sip);
@@ -258,6 +260,7 @@ export function createEastMarketLife({ parent, stalls, groundY, onTrade, humanPa
   if (!humanPack) loadRealSongHumanPack({ onBatch: entries => Object.assign(pack, entries) });
   const makeActor = (parent, name, key, color) => {
     const actor = group(parent, name);
+    if (typeof window !== 'undefined') return { actor, key, color };
     const model = placeholder(actor, models, color);
     return { actor, model, rig: bind(model), key, color };
   };
@@ -302,6 +305,7 @@ export function createEastMarketLife({ parent, stalls, groundY, onTrade, humanPa
     if (upgraded || person.mixer || person.attempted) return;
     const entry = pack[person.key];
     if (!entry?.sourceScene || !entry.idleClip || !entry.walkClip) return;
+    person.strideMeters = entry.strideMeters;
     person.attempted = true;
     upgrade(person, entry);
     upgraded = true;
@@ -351,6 +355,10 @@ export function createEastMarketLife({ parent, stalls, groundY, onTrade, humanPa
       }
       stream(seller);
       stream(buyer);
+      if (!seller.rig || !buyer.rig) {
+        s.dish.visible = false;
+        continue;
+      }
       dressForDistance(seller,d2);
       dressForDistance(buyer,d2);
       stats.skinned += Number(!!seller.mixer) + Number(!!buyer.mixer);
@@ -396,7 +404,7 @@ export function createEastMarketLife({ parent, stalls, groundY, onTrade, humanPa
       actors.push(well.worker.actor);
       stream(well.worker);
       dressForDistance(well.worker,wellDist);
-      well.animate(time);
+      if (well.worker.rig) well.animate(time);
       stats.active++;
       stats.skinned += Number(!!well.worker.mixer);
     }

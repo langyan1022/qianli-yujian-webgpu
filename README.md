@@ -71,6 +71,14 @@
 
 更多近景可看[御辇上的幞头侧面](docs/screenshots/21-side-futou.jpg)、[老剑条](docs/screenshots/22-sword.jpg)和[水帘洞石碑与猴群](docs/screenshots/15-grotto.jpg)。
 
+### 东海桃花岛
+
+| 桃林八卦阵俯瞰 | 南岸桃花渡 |
+| :---: | :---: |
+| ![四重桃阵围绕岛心竹庄，南侧栈桥伸入海湾](docs/screenshots/23-peach-island.jpg) | ![上岸时可见接引人和从右往左读的路引](docs/screenshots/24-peach-ferry.jpg) |
+| **暮色中的白桃与石灯** | **清音竹庄的荷池木桥** |
+| ![月升后循着暖灯走入桃林](docs/screenshots/25-peach-trail.jpg) | ![两侧石景让出池岸，木桥通往月洞门](docs/screenshots/26-qingyin.jpg) |
+
 ### 世界舆图（主世界千里山水 & 京都汴梁城坊）
 
 | 主世界 · 千里山水舆图（三大城池、重镇市集与璇玑阵） | 京都汴梁 · 东京开封府城坊舆图（外城 / 内城 / 宫城） |
@@ -103,6 +111,10 @@
 - **东京汴梁** (`bianliang-realm.html`) 参考孟凡人的城郭研究和《清明上河图》组织外城、内城、宫城和沿河市集。可循御街入宫、到教坊司看歌舞，或下到水街放慢脚步看河灯。行人、商贩、马车与驮队按时辰活动，出巡时御道会清道。
 - **丹枫赤龙谷** (`public/crimson-loong-realm.html`) 用 `1` 至 `8` 选择御剑观景点，用 `V` 在御剑和五幕双龙演出之间切换。
 - **花果山** (`huaguo-realm.html`) 经东海尽头的阵门进入。桃林与洞内有 18 只猕猴。沿石径穿过瀑布，可读小篆碑、沿潭中石脊走到神针前，或御剑绕到背面看铭文。
+
+#### 从桃花渡入阵
+
+从主世界传送阵选「东海桃花岛」。在南岸桃花渡的木栈桥上方按 `F` 收剑，跟着白花桃树走，入夜后可以循石灯辨路。桃林里有四重八卦阵门，西侧石坛有人练剑，东侧弹指峰有听涛亭。进清音竹庄后，过荷池木桥、穿月洞门，可上落英竹楼的回廊。想从空中看阵势，随时可在开阔处起飞。
 
 ### 2. 出行与室内
 
@@ -215,8 +227,11 @@ node --test tests/instanced-morph-pipeline.test.js tests/bianliang-city.test.js 
 仓库内置可复现 Blender 5.2+ 脚本（详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)）：
 
 ```powershell
-# 1. 批量构建全部 25 套全精雕北宋人物（含宋制鞋履/禁军甲胄补件）LOD0 + LOD1 GLB
+# 1. 重建街市人物和庭院人物两档模型，再校准 17 套街市人物的步态
 & "D:\Blender 5.2\blender.exe" --background --factory-startup --python tools/build_user_cast_blender.py
+& "D:\Blender 5.2\blender.exe" --background --factory-startup --python tools/tailor-households.py -- --install
+node tools/fit-street-walk.mjs
+node --test tests/street-footing.test.js
 
 # 2. 批量构建 6 款不同形制北宋精雕马车（自动双轮轴对齐 + GPU 轮轴元数据）
 & "D:\Blender 5.2\blender.exe" --background --factory-startup --python tools/build_song_carriages_blender.py

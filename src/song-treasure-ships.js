@@ -922,6 +922,12 @@ function pushArchedBambooCanopy(items, cx, baseY, cz, width, rise, length, ribCo
 // ============================================================================
 // A. 北宋五桅跨海/漕运大宝船（泉州宋代海船 + 汴河纲运巨舶，长 ~31m，0 积木流线弧壳！）
 // ============================================================================
+// Turn at the end of the gangway and keep the feet on the deck.
+function paceDeck(actor, phase, distance) {
+  actor.fig.position.z = actor.basePos[2] + Math.sin(phase) * distance;
+  actor.fig.rotation.y = Math.PI * (1 - smooth01(.5 + Math.cos(phase) * 2.44));
+}
+
 export function buildGrandCargoTreasureShip(scaleOrOpts = 1, seedArg = 1) {
   const scale = typeof scaleOrOpts === 'object' && scaleOrOpts !== null
     ? (scaleOrOpts.scale ?? 1)
@@ -1041,7 +1047,7 @@ export function buildGrandCargoTreasureShip(scaleOrOpts = 1, seedArg = 1) {
   crewGroup.name = 'boat-crew';
   const crewSpecs = [
     { role: 'rafter', pos: [0, bowDeckY + 0.12, 11.8], yaw: 0, hat: true, seed: 11, job: 'lookout' },
-    { role: 'villager', pos: [-1.85, midDeckY + 0.12, 1.8], yaw: 1.2, carrying: false, hat: true, seed: 23, job: 'hauler' },
+    { role: 'villager', pos: [-3.04, midDeckY - .066, 1.8], yaw: 1.2, carrying: false, hat: true, seed: 23, job: 'hauler' },
     { role: 'scholar', pos: [0, sternDeckY + 2.60, -6.9], yaw: 0, carrying: false, seed: 37, job: 'overseer' },
     { role: 'rafter', pos: [1.35, sternDeckY + 0.12, -11.2], yaw: Math.PI, hat: true, seed: 49, job: 'helmsman' },
   ];
@@ -1049,6 +1055,7 @@ export function buildGrandCargoTreasureShip(scaleOrOpts = 1, seedArg = 1) {
   for (const cs of crewSpecs) {
     const fig = buildSongFigure({
       role: cs.role,
+      isWalker: cs.job === 'hauler',
       carrying: false,
       hat: Boolean(cs.hat),
       scale: 0.98,
@@ -1092,11 +1099,7 @@ export function buildGrandCargoTreasureShip(scaleOrOpts = 1, seedArg = 1) {
           a.fig.rotation.y = a.baseYaw + Math.sin(t * 0.72) * 0.42;
           a.fig.rotation.x = 0.05 + Math.sin(t * 1.4) * 0.04;
         } else if (a.job === 'hauler') {
-          const pace = Math.sin(t * 0.65);
-          a.fig.position.z = a.basePos[2] + pace * 1.35;
-          a.fig.position.y = a.basePos[1] + Math.abs(Math.sin(t * 3.2)) * 0.045;
-          a.fig.rotation.y = pace >= 0 ? 0.15 : Math.PI - 0.15;
-          a.fig.rotation.x = Math.sin(t * 2.4) * 0.09;
+          paceDeck(a, t * .65, 1.35);
         } else {
           a.fig.rotation.y = a.baseYaw + Math.sin(t * 0.58) * 0.28;
           a.fig.rotation.z = Math.sin(t * 1.15) * 0.04;
@@ -1221,6 +1224,7 @@ export function buildGrandPassengerLouChuan(scaleOrOpts = 1, seedArg = 1) {
   for (const ps of passengerSpecs) {
     const fig = buildSongFigure({
       role: ps.role,
+      isWalker: ps.job === 'stroll',
       carrying: false,
       hat: Boolean(ps.hat),
       scale: 0.98,
@@ -1257,10 +1261,7 @@ export function buildGrandPassengerLouChuan(scaleOrOpts = 1, seedArg = 1) {
         } else if (a.job === 'lookout') {
           a.fig.rotation.y = a.baseYaw + Math.sin(t * 0.78) * 0.38;
         } else if (a.job === 'stroll') {
-          const pace = Math.sin(t * 0.55);
-          a.fig.position.z = a.basePos[2] + pace * 1.45;
-          a.fig.position.y = a.basePos[1] + Math.abs(Math.sin(t * 2.8)) * 0.038;
-          a.fig.rotation.y = a.baseYaw + Math.sin(t * 0.55) * 0.25;
+          paceDeck(a, t * .55, 1.45);
         } else {
           a.fig.rotation.y = a.baseYaw + Math.sin(t * 0.92) * 0.24;
           a.fig.rotation.x = Math.sin(t * 1.85) * 0.055;

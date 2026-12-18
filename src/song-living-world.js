@@ -1,3 +1,4 @@
+import { sampleFootsteps } from './world/walker-pace.js';
 import { isInsideUrbanCityZone } from './world/urban-zones.js';
 import { carriageDetail } from './world/carriage-detail.js';
 import { horseTraffic } from './world/road-horses.js';
@@ -15,6 +16,7 @@ import * as THREE from 'three/webgpu';
 import { uniform } from 'three/tsl';
 import { createInstancedParticleSprite } from './tsl/material-base.js';
 import {
+  getSongCreatureMaterial,
   createWildernessAndLivestockGeometries,
   createUrbanCrowdGeometries,
   createUrbanDynamicAssetGeometries,
@@ -204,29 +206,10 @@ export function createSongLivingWorld({
   // ============================================================================
   const useBrowserMorph = typeof window !== 'undefined';
   const crowdPBR = useBrowserMorph ? createSongCrowdPBRTextures() : null;
-  const crowdGeos = createUrbanCrowdGeometries({ compact: useBrowserMorph, withMorphs: useBrowserMorph });
-  const crowdMat = useBrowserMorph
-    ? createMorphInstancedPBRMaterial({
-      clothTint: true,
-      bumpMap: crowdPBR.silkBump,
-      roughnessMap: crowdPBR.silkRough,
-      bumpScale: 0.022,
-      roughness: 0.66,
-      metalness: 0.04,
-      doubleSide: false,
-    })
-    : createUrbanCrowdMaterial(timeUniform);
-  const crowdMatDouble = useBrowserMorph
-    ? createMorphInstancedPBRMaterial({
-      clothTint: true,
-      bumpMap: crowdPBR.silkBump,
-      roughnessMap: crowdPBR.silkRough,
-      bumpScale: 0.022,
-      roughness: 0.66,
-      metalness: 0.04,
-      doubleSide: true,
-    })
-    : crowdMat;
+  // Offline world queries use the original geometry. In the game, keep the
+  // route data only until a rig is ready, including on a slow first visit.
+  const crowdGeos = useBrowserMorph ? null : createUrbanCrowdGeometries();
+  const crowdMat = useBrowserMorph ? null : createUrbanCrowdMaterial(timeUniform);
   const crowdBuckets = {
     scholar: [],
     lady: [],
@@ -648,24 +631,23 @@ export function createSongLivingWorld({
     const list = crowdBuckets[key];
     if (!list.length) continue;
     totalCrowdCount += list.length;
-    const geo = crowdGeos[key].clone();
-    let animAttr = null;
-    let baseAnim = null;
-    if (!useBrowserMorph) {
-      const animArr = new Float32Array(list.length * 4);
-      for (let i = 0; i < list.length; i++) {
-        const item = list[i];
-        animArr[i * 4] = item.phase;
-        animArr[i * 4 + 1] = item.moving ? item.speed * 5.6 : 1.65;
-        animArr[i * 4 + 2] = item.moving ? 0.25 : 0.0;
-        animArr[i * 4 + 3] = item.moving ? 0.0 : 1.0;
-      }
-      animAttr = new THREE.InstancedBufferAttribute(animArr, 4);
-      geo.setAttribute('aCrowdAnim', animAttr);
-      baseAnim = new Float32Array(animArr);
+    if (useBrowserMorph) {
+      crowdMeshes[key] = { list };
+      continue;
     }
-    const roleMat = (key === 'parasolLady' || key === 'hawker') ? crowdMatDouble : crowdMat;
-    const inst = new THREE.InstancedMesh(geo, roleMat, list.length);
+    const geo = crowdGeos[key].clone();
+    const animArr = new Float32Array(list.length * 4);
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i];
+      animArr[i * 4] = item.phase;
+      animArr[i * 4 + 1] = item.moving ? item.speed * 5.6 : 1.65;
+      animArr[i * 4 + 2] = item.moving ? 0.25 : 0.0;
+      animArr[i * 4 + 3] = item.moving ? 0.0 : 1.0;
+    }
+    const animAttr = new THREE.InstancedBufferAttribute(animArr, 4);
+    geo.setAttribute('aCrowdAnim', animAttr);
+    const baseAnim = new Float32Array(animArr);
+    const inst = new THREE.InstancedMesh(geo, crowdMat, list.length);
     inst.name = `song-urban-crowd-${key}`;
     inst.frustumCulled = false;
     inst.castShadow = false;
@@ -684,7 +666,6 @@ export function createSongLivingWorld({
       }
     }
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    const morphDriver = useBrowserMorph ? createInstancedMorphDriver(inst) : null;
     root.add(inst);
     crowdMeshes[key] = {
       mesh: inst,
@@ -693,14 +674,13 @@ export function createSongLivingWorld({
       baseCol: inst.instanceColor ? new Float32Array(inst.instanceColor.array) : null,
       baseAnim,
       animAttr,
-      morphDriver,
       compacted: false,
     };
   }
 
   let carriageMesh = null;
   let mwCarriageBuckets = null;
-  if (carriageList.length > 0) {
+  if (!useBrowserMorph && carriageList.length > 0) {
     const cGeo = dynAssets.carriage.clone();
     const animArr = new Float32Array(carriageList.length * 4);
     for (let i = 0; i < carriageList.length; i++) {
@@ -728,7 +708,8 @@ export function createSongLivingWorld({
 
   let riderMesh = null;
   if (riderList.length > 0) {
-    const rGeo = dynAssets.rider.clone();
+    const rGeo = (useBrowserMorph ? dynAssets.riderSaddle : dynAssets.rider).clone();
+    if (useBrowserMorph) rGeo.translate(0, .02, .02);
     const animArr = new Float32Array(riderList.length * 4);
     for (let i = 0; i < riderList.length; i++) {
       animArr[i * 4] = riderList[i].phase;
@@ -740,6 +721,7 @@ export function createSongLivingWorld({
     rGeo.setAttribute('aVehAnim', rAnimAttr);
     riderMesh = new THREE.InstancedMesh(rGeo, createCarriageAndRiderMaterial(timeUniform, { isCarriage: false }), riderList.length);
     riderMesh.userData._animAttr = rAnimAttr;
+    riderMesh.visible = !useBrowserMorph;
     riderMesh.name = 'song-urban-riders';
     riderMesh.frustumCulled = false;
     riderMesh.receiveShadow = true;
@@ -1488,9 +1470,10 @@ export function createSongLivingWorld({
   let carriageHorseMorphMesh = null;
   let carriageHorseMorphDriver = null;
   let carriageCoachmanMesh = null;
+  let coachReins = null;
   let pendingMwCarriageBuckets = null;
   const activateMwCarriagesIfReady = () => {
-    if (!pendingMwCarriageBuckets || !carriageHorseMorphMesh) return;
+    if (!pendingMwCarriageBuckets || !carriageHorseMorphMesh?.parent || !coachReins?.parent) return;
     mwCarriageBuckets = pendingMwCarriageBuckets;
     pendingMwCarriageBuckets = null;
     if (carriageMesh) carriageMesh.visible = false;
@@ -1499,18 +1482,6 @@ export function createSongLivingWorld({
   let riderHorseMorphMesh = null;
   let riderHorseMorphDriver = null;
   let mwRiderBuckets = null;
-  let mwRiderSaddleSwapped = false;
-  const swapMwRiderMeshToSaddleOnly = () => {
-    if (mwRiderSaddleSwapped || !riderMesh || !riderHorseMorphMesh || !mwRiderBuckets || !dynAssets.riderSaddle) return;
-    mwRiderSaddleSwapped = true;
-    const oldAnim = riderMesh.userData._animAttr;
-    const sadGeo = dynAssets.riderSaddle.clone();
-    sadGeo.translate(0, 0.02, 0.02);
-    if (oldAnim) sadGeo.setAttribute('aVehAnim', oldAnim);
-    const oldGeo = riderMesh.geometry;
-    riderMesh.geometry = sadGeo;
-    oldGeo?.dispose?.();
-  };
   let foxNearLOD = null;
   let foxNearOccupied = null;
   let dogNearLOD = null;
@@ -1555,14 +1526,7 @@ export function createSongLivingWorld({
           vertexColors: true,
         });
 
-        if (carriageMesh && carriageList.length > 0 && dynAssets.carriageBox) {
-          const oldAnim = carriageMesh.userData._animAttr;
-          const boxGeo = dynAssets.carriageBox.clone();
-          if (oldAnim) boxGeo.setAttribute('aVehAnim', oldAnim);
-          const oldGeo = carriageMesh.geometry;
-          carriageMesh.geometry = boxGeo;
-          oldGeo?.dispose?.();
-
+        if (carriageList.length > 0) {
           carriageHorseMorphMesh = new THREE.InstancedMesh(pack.horse.geometry.clone(), hMat, carriageList.length);
           carriageHorseMorphMesh.name = 'song-urban-carriage-horses-morph';
           carriageHorseMorphMesh.frustumCulled = false;
@@ -1574,32 +1538,13 @@ export function createSongLivingWorld({
           }
           if (carriageHorseMorphMesh.instanceColor) carriageHorseMorphMesh.instanceColor.needsUpdate = true;
           carriageHorseMorphDriver = createInstancedMorphDriver(carriageHorseMorphMesh);
+          carriageHorseMorphMesh.visible = false;
           await precompileObjectAsync(carriageHorseMorphMesh);
           root.add(carriageHorseMorphMesh);
-          // 1:1 配套宋代坐姿马车夫 + 双股牛皮缰绳 + 竹鞭（彻底根除主世界空马车奔跑！）
-          if (dynAssets.carriageCoachman && !carriageCoachmanMesh) {
-            const cmMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.74, metalness: 0.04 });
-            carriageCoachmanMesh = new THREE.InstancedMesh(dynAssets.carriageCoachman.clone(), cmMat, carriageList.length);
-            carriageCoachmanMesh.name = 'song-urban-carriage-coachmen';
-            carriageCoachmanMesh.frustumCulled = false;
-            carriageCoachmanMesh.receiveShadow = true;
-            carriageCoachmanMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-            carriageCoachmanMesh.count = 0;
-            carriageCoachmanMesh.visible = false;
-            root.add(carriageCoachmanMesh);
-          }
           activateMwCarriagesIfReady();
         }
 
-        if (riderMesh && riderList.length > 0 && dynAssets.riderTop) {
-          const oldAnim = riderMesh.userData._animAttr;
-          const topGeo = dynAssets.riderTop.clone();
-          topGeo.translate(0, 0.02, 0.02);
-          if (oldAnim) topGeo.setAttribute('aVehAnim', oldAnim);
-          const oldGeo = riderMesh.geometry;
-          riderMesh.geometry = topGeo;
-          oldGeo?.dispose?.();
-
+        if (riderMesh && riderList.length > 0) {
           riderHorseMorphMesh = new THREE.InstancedMesh(pack.horse.geometry.clone(), hMat, riderList.length);
           riderHorseMorphMesh.name = 'song-urban-rider-horses-morph';
           riderHorseMorphMesh.frustumCulled = false;
@@ -1611,9 +1556,9 @@ export function createSongLivingWorld({
           }
           if (riderHorseMorphMesh.instanceColor) riderHorseMorphMesh.instanceColor.needsUpdate = true;
           riderHorseMorphDriver = createInstancedMorphDriver(riderHorseMorphMesh);
+          riderHorseMorphMesh.visible = false;
           await precompileObjectAsync(riderHorseMorphMesh);
           root.add(riderHorseMorphMesh);
-          swapMwRiderMeshToSaddleOnly();
         }
 
         const horseEntry = animalMeshes.horse;
@@ -1885,6 +1830,37 @@ export function createSongLivingWorld({
   if (useBrowserMorph) {
     loadRealSongHumanPack().then(async humanPack => {
       if (!humanPack) return;
+      // First visible batches already need the fitted stride. The near
+      // skeleton pool may still wait for the rest of the street to warm up.
+      mwHumanPackRef = humanPack;
+      if (carriageList.length) {
+        const id = humanPack['song-laborer'] ? 'song-laborer' : 'song-commoner';
+        const driver = humanPack[id];
+        const geo = buildSeatedRiderGeometryFromHuman(driver, { coach: true, saddleY: .185, saddleZ: .016, scale: .86 });
+        if (geo) {
+          const cloth = createSongHumanPBRMaterial(driver.srcMaterial, {
+            isStaticInstanced: true, tintStrength: .75, archetypeKey: id,
+          });
+          carriageCoachmanMesh = new THREE.InstancedMesh(geo, cloth, carriageList.length);
+          carriageCoachmanMesh.name = 'song-urban-carriage-coachmen';
+          carriageCoachmanMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+          for (let i = 0; i < carriageList.length; i++) {
+            carriageCoachmanMesh.setColorAt(i, tmpColor.setHex(0x547378));
+          }
+          coachReins = new THREE.InstancedMesh(dynAssets.coachReins, getSongCreatureMaterial(), carriageList.length);
+          coachReins.name = 'song-urban-carriage-reins';
+          coachReins.instanceMatrix = carriageCoachmanMesh.instanceMatrix;
+          for (const mesh of [carriageCoachmanMesh, coachReins]) {
+            mesh.frustumCulled = false;
+            mesh.receiveShadow = true;
+            mesh.count = 0;
+            mesh.visible = false;
+            await precompileObjectAsync(mesh);
+            root.add(mesh);
+          }
+          activateMwCarriagesIfReady();
+        }
+      }
       const sharedMats = new Map();
       const getMat = (archId, tintStrength, srcMat) => {
         const matKey = `${archId}_${tintStrength.toFixed(2)}`;
@@ -1909,12 +1885,10 @@ export function createSongLivingWorld({
         if (!splits.length) continue;
 
         const origList = entry.list;
-        const origBaseMat = entry.baseMat;
         const subIdxBuckets = splits.map(() => []);
         for (let i = 0; i < origList.length; i++) {
           subIdxBuckets[i % splits.length].push(i);
         }
-        entry.mesh.visible = false;
 
         for (let si = 0; si < splits.length; si++) {
           const spec = splits[si];
@@ -1947,27 +1921,13 @@ export function createSongLivingWorld({
             subCol[j * 3 + 2] = tmpColor.b;
             hInst.setColorAt(j, tmpColor);
 
-            const so = origI * 16;
-            const doff = j * 16;
-            const sx = sm * dna.shoulderScale;
-            const sy = sm * dna.heightScale;
-            const sz = sm * dna.torsoDepth;
-            subMat[doff]     = origBaseMat[so]     * sx;
-            subMat[doff + 1] = origBaseMat[so + 1] * sx;
-            subMat[doff + 2] = origBaseMat[so + 2] * sx;
-            subMat[doff + 3] = 0;
-            subMat[doff + 4] = origBaseMat[so + 4] * sy;
-            subMat[doff + 5] = origBaseMat[so + 5] * sy;
-            subMat[doff + 6] = origBaseMat[so + 6] * sy;
-            subMat[doff + 7] = 0;
-            subMat[doff + 8] = origBaseMat[so + 8] * sz;
-            subMat[doff + 9] = origBaseMat[so + 9] * sz;
-            subMat[doff + 10] = origBaseMat[so + 10] * sz;
-            subMat[doff + 11] = 0;
-            subMat[doff + 12] = origBaseMat[so + 12];
-            subMat[doff + 13] = origBaseMat[so + 13];
-            subMat[doff + 14] = origBaseMat[so + 14];
-            subMat[doff + 15] = 1;
+            if (item.moving) continue;
+            const scale = sm * (item.scale ?? 1);
+            dummy.position.set(item.x, item.y, item.z);
+            dummy.rotation.set(0, item.yaw, 0);
+            dummy.scale.set(scale * dna.shoulderScale, scale * dna.heightScale, scale * dna.torsoDepth);
+            dummy.updateMatrix();
+            dummy.matrix.toArray(subMat, j * 16);
           }
           if (hInst.instanceColor) {
             hInst.instanceColor.setUsage(THREE.DynamicDrawUsage);
@@ -2059,10 +2019,7 @@ export function createSongLivingWorld({
             await yieldMacro();
             buckets.push({ id: spec.id, idxs, mesh: rInst });
           }
-          if (buckets.length > 0) {
-            mwRiderBuckets = buckets;
-            swapMwRiderMeshToSaddleOnly();
-          }
+          if (buckets.length) mwRiderBuckets = buckets;
         }
       }
 
@@ -2072,7 +2029,6 @@ export function createSongLivingWorld({
         line.dress(humanPack);
         await yieldMacro();
       }
-      mwHumanPackRef = humanPack;
       mwHumanPools = {};
       needsFullMorphSync = true;
     });
@@ -2202,7 +2158,7 @@ export function createSongLivingWorld({
     for (let ki = 0; ki < crowdKeys.length; ki++) {
       const key = crowdKeys[ki];
       const entry = crowdMeshes[key];
-      if (!entry) continue;
+      if (!entry?.mesh) continue;
       const { mesh: inst, list, baseMat, baseCol, baseAnim, animAttr, morphDriver } = entry;
       const scMul = entry.scaleMul ?? 1.0;
       const archId = entry.archetypeId || null;
@@ -2241,7 +2197,7 @@ export function createSongLivingWorld({
             humanShade.person(px,py,pz,stance,item.heightFn ?? walkHeightAt);
           }
           const stepMetres = stride ? stride * effHumanSc * (item._dna?.heightScale ?? 1) : 1.24 * effHumanSc;
-          const humanStrideRate = item.moving ? Math.min(2.4, (item.speed ?? 1.4) / Math.max(.67,stepMetres)) : .85;
+          const steps = item.moving ? sampleFootsteps(item, elapsed, px, pz, stepMetres) : null;
           if (nearList && d2 <= MW_NEAR_R2) {
             nearList.push({
               ref: item,
@@ -2253,10 +2209,10 @@ export function createSongLivingWorld({
               tint: item.tint ?? 0xffffff,
               tintStrength: entry.tintStrength,
               dna: item._dna || null,
-              isMoving: item.moving&&!item.waiting,
+              isMoving: Boolean(steps?.metresPerSecond),
               phase: item.phase ?? 0,
-              animSpeed: humanStrideRate,
-              metresPerSecond: item.waiting?0:(item.speed??1.4), gait: (item.travelTime??elapsed) * humanStrideRate + (item.phase ?? 0) * .35,
+              distanceClock: Boolean(steps),
+              gait: steps?.gait,
               d2,
             });
           }
@@ -2291,13 +2247,7 @@ export function createSongLivingWorld({
             dstAnim[aDst + 2] = baseAnim[aSrc + 2];
             dstAnim[aDst + 3] = baseAnim[aSrc + 3];
           }
-          if (morphDriver) {
-            if (item.moving&&!item.waiting) {
-              morphDriver.setPhase(active, (item.travelTime??elapsed) * humanStrideRate + item.phase * 0.35, 1.0);
-            } else {
-              morphDriver.setPhase(active, 0, 0.0);
-            }
-          }
+          if (morphDriver) morphDriver.setPhase(active, steps?.gait ?? 0, steps?.effort ?? 0);
           active++;
         }
         const allowShow = active > 0 && canActivateGpuMesh(inst, Boolean(morphDriver));
@@ -2340,7 +2290,11 @@ export function createSongLivingWorld({
           dummy.scale.setScalar((item.scale ?? 1.0) * scMul);
           dummy.updateMatrix();
           inst.setMatrixAt(i, dummy.matrix);
-          if (morphDriver) morphDriver.setPhase(i, (item.travelTime??elapsed) * (item.speed * 0.56) + item.phase * 0.35, 1.0);
+          if (morphDriver) {
+            const cycle = (stride || 1.24) * (item.scale ?? 1) * scMul * (item._dna?.heightScale ?? 1);
+            const steps = sampleFootsteps(item, elapsed, wx, wz, cycle);
+            morphDriver.setPhase(i, steps.gait, steps.effort);
+          }
         }
         if (dirty) inst.instanceMatrix.needsUpdate = true;
         if (morphDriver) morphDriver.commit();
@@ -2498,8 +2452,8 @@ export function createSongLivingWorld({
         }
       }
       if (carriageCoachmanMesh) {
-        carriageCoachmanMesh.count = activeCoachman;
-        carriageCoachmanMesh.visible = activeCoachman > 0;
+        coachReins.count = carriageCoachmanMesh.count = activeCoachman;
+        coachReins.visible = carriageCoachmanMesh.visible = activeCoachman > 0;
         if (activeCoachman > 0) markBufRange(carriageCoachmanMesh.instanceMatrix, activeCoachman, 16);
       }
     } else if (carriageMesh) {
@@ -2623,7 +2577,7 @@ export function createSongLivingWorld({
         bannerLastVz = Infinity;
       }
     }
-    if (riderMesh) {
+    if (riderMesh && (!useBrowserMorph || (mwRiderBuckets && riderHorseMorphMesh?.parent))) {
       let activeRider = 0;
       const rMeshCol = riderMesh.instanceColor?.array;
       const hMeshCol = riderHorseMorphMesh?.instanceColor?.array;
@@ -3038,7 +2992,7 @@ export function createSongLivingWorld({
     encounters.collect({x:cx,z:cz,add},elapsed);
     for (let ki = 0; ki < crowdKeys.length; ki++) {
       const entry = crowdMeshes[crowdKeys[ki]];
-      if (!entry) continue;
+      if (!entry?.mesh) continue;
       const list = entry.list;
       for (let i = 0; i < list.length; i++) {
         const item = list[i];

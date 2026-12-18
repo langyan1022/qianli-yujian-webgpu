@@ -722,6 +722,11 @@ export function getWonderMaterials() {
       roughness: 0.44,
       metalness: 0.24,
     });
+    if (opts.lamplight) {
+      face.emissive.setHex(0xffdb9c);
+      face.emissiveMap = face.map;
+      face.emissiveIntensity = opts.lamplight;
+    }
     return [frame, frame, frame, frame, face, face];
   };
 
@@ -804,6 +809,8 @@ export function getWonderMaterials() {
     plaqueJunqi: mkPlaque(['軍', '器', '庫'], 0x1e1714, 0xebd078, 0xc89d3c),
     plaqueJunliang: mkPlaque(['軍', '糧', '倉'], 0x241914, 0xebd078, 0xc89d3c),
     plaqueTaohuaZhuang: mkPlaque(['清', '音', '竹', '莊'], 0x1b261c, 0xf2d478, 0xb89c46),
+    plaquePeachFerry: mkPlaque(['桃', '花', '渡'], 0x203c39, 0xffe3a7, 0xb99954, plaqueWoodFrame, { lamplight: .165 }),
+    plaquePeachGuide: mkPlaque(['循', '白', '桃', '入', '莊'], 0x302821, 0xffefce, 0xbe9758, plaqueWoodFrame, { lamplight: .26 }),
     plaqueTaohua: mkPlaque(['桃', '花', '島'], 0x1f1715, 0xf2c96b, 0xc99c3e),
     plaqueLuoying: mkPlaque(['落', '英', '竹', '樓'], 0x1d281e, 0xf4d67c, 0xc49c3e),
     plaqueTingtao: mkPlaque(['聽', '濤', '竹', '亭'], 0x1b2422, 0xeed488, 0xb89642),

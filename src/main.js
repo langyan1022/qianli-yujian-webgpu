@@ -1162,6 +1162,8 @@ function updateTeleportRitualFrame(dt){
 
 bootMark('seals-ready');
 // 仙侠三态游览引擎（御剑飞行 / 徒步漫游 + 步入江面自动催动「踏水凌波」/ 召唤青篷仙舟「泛舟游江」！）
+const walkWaterLevel=(x,z)=>Math.max(longxuLevel(x,z),world.wuxiaWonders.peachBlossom.pondWaterAt(x,z),
+  sampleRiverSurfaceY(x,z,time));
 const touring=createXianxiaTouringController({
   scene,
   sim,
@@ -1175,8 +1177,8 @@ const touring=createXianxiaTouringController({
     const boxY=sim.boxSurfaceBelow(x,z,footY,0.58);
     return Math.max(worldY,boxY);
   },
-  waterYAt:(x,z)=>Math.max(longxuLevel(x,z),sampleRiverSurfaceY(x,z,time)),
-  isWalkWaterAt:(x,z)=>world.landscape.groundAt(x,z)<Math.max(longxuLevel(x,z),sampleRiverSurfaceY(x,z,time))+.04,
+  waterYAt:walkWaterLevel,
+  isWalkWaterAt:(x,z)=>world.landscape.groundAt(x,z)<walkWaterLevel(x,z)+.04,
   isWaterAt:(x,z)=>world.landscape.groundAt(x,z)<sampleRiverSurfaceY(x,z,time)+0.04,
   resolveActorCollision:(x,y,z,r)=>world.resolveHeroActorCollision?.(x,y,z,r),
   maxBounds:[WORLD_BOUNDS.min[0]+20,WORLD_BOUNDS.max[0]-20,WORLD_BOUNDS.min[2]+20,WORLD_BOUNDS.max[2]-20],

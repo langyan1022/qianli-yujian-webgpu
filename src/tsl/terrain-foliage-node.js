@@ -67,7 +67,7 @@ export const SONG_TERRAIN_TIME_UNIFORM = uniform(0.0);
  * Mutates a `SongStandardNodeMaterial` in-place, or upgrades a plain `MeshStandardMaterial`
  * into a `SongStandardNodeMaterial` and returns it.
  */
-export function applySongMountainTSL(material, { timeUniform = null, isEarth = false, wellSkirt = false } = {}) {
+export function applySongMountainTSL(material, { timeUniform = null, isEarth = false, wellSkirt = false, orchard = null } = {}) {
   const target = material?.isSongStandardNodeMaterial
     ? material
     : new SongStandardNodeMaterial({
@@ -189,9 +189,20 @@ export function applySongMountainTSL(material, { timeUniform = null, isEarth = f
     const cliff = shelf.mul(float(1).sub(coast));
     const reliefXY = mix(vec3(front.xy, 0), vec3(0, side.xy.y, side.xy.x), escarpment);
     const far = smoothstep(62, 560, viewDist);
-    const delta = mix(horizontalGradient(ledge.xy).mul(.93), reliefXY.mul(1.07), cliff);
+    // On the orchard island small-scale grass and grit share the mountain
+    // slope mask. There is no second surface or visible seam at a cliff foot.
+    const turf = orchard ? scan('grass_ground', vec2(wp.x, wp.z.negate()).div(3.15)) : null;
+    const path = orchard ? scan('grass_path_3', vec2(wp.x, wp.z.negate()).div(2.87)) : null;
+    const cover = orchard ? texture(orchard.map, wp.xz.sub(orchard.origin).div(orchard.size)) : null;
+    const meadow = orchard ? float(1).sub(smoothstep(.061, .312, slope.add(grain.sub(.5).mul(.11))))
+      .mul(float(1).sub(coast)) : null;
+    const tread = orchard ? smoothstep(.145, .733, cover.r.add(grain.sub(.5).mul(.33))
+      .add(path.albedo.g.sub(turf.albedo.g).mul(1.14)).sub(.058)) : null;
+    const ground = orchard ? mix(mix(ledge.xy, turf.xy, meadow), path.xy, tread) : ledge.xy;
+    const roughness = orchard ? mix(mix(ledge.roughness, turf.roughness, meadow), path.roughness, tread) : ledge.roughness;
+    const delta = mix(horizontalGradient(ground).mul(orchard ? 1.39 : .93), reliefXY.mul(1.07), cliff);
     target.normalNode = surfaceNormal(delta.mul(mix(1,.36,far)));
-    target.roughnessNode = surfaceRoughness(mix(ledge.roughness,
+    target.roughnessNode = surfaceRoughness(mix(roughness,
       mix(front.roughness, side.roughness, escarpment), cliff), coast.mul(.41));
 
     target.postDiffuseColorNode = Fn(() => {
@@ -216,8 +227,13 @@ export function applySongMountainTSL(material, { timeUniform = null, isEarth = f
       const gravel = mix(.711,1.311,smoothstep(.024,.218,ledge.albedo.g));
       const bank = mix(moss,vec3(.286,.195,.093),coast).mul(gravel);
       const rockCover = max(cliff,cap.mul(.61).mul(exposed));
-      const colour = mix(bank,bedrock,rockCover)
-        .mul(wash.mul(.654).add(.671)).mul(attribute('ridgeLight','float'));
+      const floorColour = orchard ? mix(bank, turf.albedo.mul(vec3(.91, 1.07, .74))
+        .add(mix(vec3(.111,.132,.055),vec3(.046,.134,.078),spurs)
+          .mul(turf.albedo.g.mul(5.26).add(.106))), meadow) : bank;
+      const face = mix(floorColour, bedrock, rockCover);
+      const surface = orchard ? mix(face.mul(float(1).sub(cover.b.mul(.327))),
+        path.albedo.mul(vec3(1.287, 1.154, .946)), tread) : face;
+      const colour = surface.mul(wash.mul(.654).add(.671)).mul(attribute('ridgeLight','float'));
       const aerial = smoothstep(170,1240,viewDist).mul(exp(h.div(-57)).mul(.136).add(.049));
       return mix(colour,vec3(.241,.387,.4),aerial);
     });
@@ -251,7 +267,9 @@ export function applySongMountainTSL(material, { timeUniform = null, isEarth = f
       const layeredMistTint = mix(uMistColor, uFogColor, smoothstep(817,2380,viewDist).mul(.727));
       const skyFill = vec3(.014,.027,.037).mul(dayStrength).mul(float(1).sub(sunFace))
         .mul(smoothstep(30,301,viewDist)).mul(.926);
-      return goldGlow.add(layeredMistTint.mul(mistAmount.mul(.633))).add(skyFill);
+      const fill = goldGlow.add(layeredMistTint.mul(mistAmount.mul(.633))).add(skyFill);
+      return orchard ? fill.add(vec3(.173, .078, .024).mul(cover.g).mul(uNightFactor)
+        .mul(turf.albedo.g.mul(2.85).add(.58))) : fill;
     })();
   }
 

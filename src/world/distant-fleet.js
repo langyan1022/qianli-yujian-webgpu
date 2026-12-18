@@ -3,10 +3,10 @@ import {skiffSection} from '../boat.js';
 import {carve} from './river-craft.js';
 import {SongStandardNodeMaterial} from '../tsl/material-base.js';
 
-// The curved ends, horseshoe roof, hat and mast still register at 50-80
-// pixels of hull length. Rope coils and individual bamboo ties do not.
-export function skiffSilhouette({cover,sail,action}){
-  return carve(({panel,post,box,span,oval})=>{
+// At this scale only the hull, cover and rigging are legible. The live crew
+// and their moving implements are mounted together when approaching.
+export function skiffSilhouette({cover,sail}){
+  return carve(({panel,post,box})=>{
     const pi=Math.PI;
     panel(18,8,(u,v)=>skiffSection(u,(v-.5)*pi),0x594127);
     panel(18,1,(u,v)=>{
@@ -34,18 +34,6 @@ export function skiffSilhouette({cover,sail,action}){
       box(2.538,.084,.081,0x7f5732,0,1.07,-1.35);
       panel(6,2,(u,v)=>[(u-.5)*2.3,1.17+3.1*v,-1.33+Math.sin(pi*u)*.27+.046*v],0xc8bb8d);
     }
-    const row=action==='row',x=action==='idle'?.41:row?0:.24,z=row?1.45:-1.77;
-    const short=row?.239:0;
-    for(const s of [-1,1]){
-      span([x+s*.092,.96-short,z],[x+s*.129,.169,z-.207*s],.087,.062,0x332a21,5);
-    }
-    post(.187,.673,0x5c5342,x,1.077-short,z,8,.222);
-    oval(.139,.178,.148,0xaa7850,x,1.589-short,z-.038,0,6);
-    post(.058,.193,0x897549,x,1.765-short,z-.038,10,.371);
-    if(action==='pole')span([.485,-.276,-.273],[.51,1.998,-2.57],.032,.027,0x79532b,5);
-    if(row)for(const s of [-1,1]){
-      span([s*.085,1,z],[s*1.638,-.312,z+.736],.035,.057,0x6a4d31,5);
-    }
   });
 }
 
@@ -60,10 +48,10 @@ export function distantFishingFleet(root,boats){
   const byKind=new Map();
   const entries=[];
   for(const boat of boats){
-    const {skiffCover:cover,hasSail:sail,action}=boat.userData;
+    const {skiffCover:cover,hasSail:sail}=boat.userData;
     if(cover===undefined||!boat.parent)continue;
-    const key=action+'-'+(cover?'covered':'open')+(sail?'-sailing':'');
-    if(!byKind.has(key))byKind.set(key,{action,cover,sail,key,count:0});
+    const key=(cover?'covered':'open')+(sail?'-sailing':'');
+    if(!byKind.has(key))byKind.set(key,{cover,sail,key,count:0});
     const batch=byKind.get(key);
     const crew=boat.getObjectByName('boat-crew');
     const ripple=boat.getObjectByName('pole-surface-ripple');

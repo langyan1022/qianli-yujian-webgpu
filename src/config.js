@@ -54,7 +54,7 @@ export const LANDMARKS = [
   {id:'diecuiTown',name:'叠翠梯田集',tier:'town',description:'山阴叠台古集，后山七叠月牙水镜梯田随等高线环抱山梁，东设飞泉双水车。',position:[-1120,32,-1635],radius:150},
   {id:'crimsonLoongValley',name:'翠嶂潜龙渊',tier:'wonder',description:'群峰环抱澄澈高山碧潭，潭上悬立流光太极秘境金阵，御剑入阵即破空进入独立《赤龙》洞天秘境。',position:[5376,48,-1555],radius:240},
   {id:'eastSea',name:'东海尽头',tier:'wonder',description:'海雾里，几缕白瀑挂在青峰下。桃花逐浪而来，循金阵可入花果山。',position:[eastSea.x,eastSea.altitude,eastSea.z],radius:254},
-  {id:'peachBlossomIsland',name:'东海桃花岛',tier:'wonder',description:'画卷极东无边沧海孤悬秘岛，老少奇桃灼灼成阵、落英如雪，内筑清音竹庄、潇湘竹楼、弹指峰听涛竹亭与试剑巨石。',position:[10420,42,192],radius:380},
+  {id:'peachBlossomIsland',name:'东海桃花岛',tier:'wonder',description:'自南岸桃花渡循白桃入阵，过月洞门便是清音竹庄。西边石坛可观剑，东上弹指峰可听箫。',position:[10420,42,192],radius:380},
   {id:'yanziwu',name:'燕子坞·参合庄',tier:'wonder',description:'姑苏五岛星罗万顷荷荡，中岛三进坐北朝南参合庄气象恢弘，南探双层听香水榭，西峙三层还施水阁，东筑琴韵小筑，南点曼陀茶花屿。',position:[3636,24,1085],radius:330},
   {id:'mistyAncientForest',name:'苍云迷踪密林',tier:'wonder',description:'百年板根古樟、苍松与万竿幽篁遮天蔽日，丁达尔晨曦穿透树冠洒入松风弈剑亭，梅花灵鹿漫步苔径。',position:[-620,26,1210],radius:180},
   {id:'qingxiCamp',name:'清溪演武大营',tier:'wonder',description:'城南郊外北宋禁厢驻防大营，尖桩排栅鹿角森严，点将崇台帅旗猎猎，步人甲长枪方阵、射圃与战马厩齐备。',position:[88,22,1108],radius:135},

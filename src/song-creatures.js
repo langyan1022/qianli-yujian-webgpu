@@ -1,12 +1,13 @@
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { shepherdPose, anglerPose } from './world/rural-poses.js';
 import { hillsideGoat } from './world/farm-animals.js';
 import { riverKoi } from './world/river-koi.js';
 import {
   bakeProceduralHumanWalkMorphs,
   createSongCrowdPBRTextures,
   registerPooledWorldHuman,
-  registerDistanceCulledFigure,
+  registerSkinnedShowcaseActor,
 } from './instanced-morph-pipeline.js';
 import {
   normalizeSongHumanParams,
@@ -1125,36 +1126,45 @@ const SONG_BUFFALO_GEO_CACHE = new Map();
 const SONG_DONKEY_GEO_CACHE = new Map();
 const SONG_CORMORANT_GEO_CACHE = new Map();
 
-// 精雕宋画点景人物构建器（统一接入参数化 3A 写实宋代人体与服饰系统，浏览器端 100% 自动升级为 Blender 5.2 精雕 GLB 真骨骼/形态人物，杜绝任何木偶人回退！）
-export function buildSongFigure(arg1 = {}, arg2 = null) {
-  const opts = (arg2 && typeof arg2 === 'object') ? arg2 : (arg1 || {});
-  const group = buildParametricSongFigure(opts);
-  const roleStr = String(opts.role || group?.userData?.role || 'villager').toLowerCase();
-  if (typeof window !== 'undefined' && !opts.skipPooled) {
-    registerPooledWorldHuman(group, {
-      role: roleStr,
-      seed: opts.seed ?? 1,
-      carrying: Boolean(opts.carrying),
-      isWalker: Boolean(opts.isWalker),
-      robeColor: opts.robeColor ?? null,
-    });
-  }
+// Towns and boats need a transform immediately, but never a second body
+// while their GLB is streaming. Keep authored props on the anchor.
+function humanAnchor(opts, animated) {
+  const params = normalizeSongHumanParams(opts);
+  const group = new THREE.Group();
+  group.name = (animated ? 'animated-song-' : 'song-') + params.role;
+  group.scale.setScalar(params.scale);
+  group.userData = {
+    role: params.role, carrying: params.carrying, kiteReel: params.kiteReel,
+    holdRightWeapon: params.armorStyle !== 'none' || params.role === 'bailiff',
+    humanParams: params,
+  };
+  group.addEventListener('childadded', ({child}) => {
+    child.visible = false;
+    child.traverse(o => { if (o.isMesh) o.userData.noConsolidate = true; });
+  });
+  registerPooledWorldHuman(group, {
+    role: params.role, seed: opts.seed ?? 1, carrying: params.carrying,
+    isWalker: animated || Boolean(opts.isWalker), robeColor: opts.robeColor ?? null,
+  });
   return group;
 }
 
-// 动态阔步行走宋代行旅/巡城兵丁/巡街衙役/僧道（浏览器端自动池化升级为 Blender 5.2 全精雕骨骼北宋人物！）
+export function buildSongFigure(arg1 = {}, arg2 = null) {
+  const opts = (arg2 && typeof arg2 === 'object') ? arg2 : (arg1 || {});
+  if (typeof window === 'undefined' || opts.skipPooled) return buildParametricSongFigure(opts);
+  return humanAnchor(opts, false);
+}
+
 export function buildAnimatedSongWalker(opts = {}) {
-  const res = buildParametricSongWalker(opts);
-  if (typeof window !== 'undefined' && res?.group) {
-    registerPooledWorldHuman(res.group, {
-      role: String(opts.role || res.role || 'villager').toLowerCase(),
-      seed: opts.seed ?? 1,
-      carrying: Boolean(opts.carrying),
-      isWalker: true,
-      robeColor: opts.robeColor ?? null,
-    });
-  }
-  return res;
+  if (typeof window === 'undefined') return buildParametricSongWalker(opts);
+  const group = humanAnchor(opts, true);
+  // Legacy route controllers still write limb angles. Keep these controls
+  // out of the graph. The skinned actor is driven by its displacement.
+  const [leftLeg, rightLeg, leftArm, rightArm] = Array.from({ length: 4 }, () => new THREE.Object3D());
+  return {
+    group, leftLeg, rightLeg, leftArm, rightArm, legs: [leftLeg, rightLeg], arms: [leftArm, rightArm],
+    role: group.userData.role, humanParams: group.userData.humanParams,
+  };
 }
 
 // 江南水牛精细建模（浑圆肋腹、高耸肩峰、垂颈、弯月双角、关节四肢与牛尾）
@@ -1307,241 +1317,7 @@ export function buildSongWaterBuffalo({
 // ============================================================================
 const SHEPHERD_TUNIC_PALETTE = [0x527470, 0x6b7f62, 0x8a7958, 0x4b6472, 0x7a6c54];
 
-export function buildSongShepherdBoyParts({
-  pose = 'flute', // 'flute' (骑牛横笛) | 'pointing' (骑牛遥指) | 'standing' (牵牛/持柳立姿)
-  seed = 0,
-} = {}) {
-  const robeHex = SHEPHERD_TUNIC_PALETTE[Math.abs(Math.round(seed * 13 + 3)) % SHEPHERD_TUNIC_PALETTE.length];
-  const skinHex = 0xd2ae8a;
-  const trouserHex = 0x3b4542;
-  const riding = pose === 'flute' || pose === 'pointing';
-
-  // 童子身材比例（约为成人 0.76，头身比更显稚气灵动）
-  // 骑牛时臀部稳坐于水牛宽阔脊背 y=1.36, z=-0.06 处，双小腿自然分开贴合牛腹两侧 rx=0.45
-  const rawParts = [];
-
-  if (riding) {
-    // 1. 跨坐牛背的宽口挽膝短裤与赤踝草鞋双腿（左右跨开贴合牛背弧度，绝不穿模牛腹）
-    for (const side of [-1, 1]) {
-      // 大腿斜向跨出牛背
-      rawParts.push(
-        taperedTube(
-          [
-            [side * 0.11, 0.86, 0.02],
-            [side * 0.34, 0.74, 0.11],
-            [side * 0.54, 0.56, 0.16],
-          ],
-          [0.095, 0.088, 0.076],
-          10,
-          10,
-          trouserHex,
-        ),
-      );
-      // 挽起裤管口白边
-      rawParts.push(
-        taperedTube(
-          [[side * 0.52, 0.58, 0.155], [side * 0.55, 0.53, 0.162]],
-          [0.080, 0.078],
-          9,
-          5,
-          0xe5dfd0,
-        ),
-      );
-      // 稚气赤足小腿垂于牛肋外侧 + 草鞋
-      rawParts.push(
-        taperedTube(
-          [
-            [side * 0.55, 0.54, 0.16],
-            [side * 0.59, 0.32, 0.12],
-            [side * 0.57, 0.14, 0.09],
-          ],
-          [0.052, 0.044, 0.036],
-          8,
-          9,
-          skinHex,
-        ),
-      );
-      rawParts.push(spherePart([0.048, 0.028, 0.098], [side * 0.57, 0.11, 0.12], 0xa99260, 8, [0.22, side * 0.15, 0]));
-    }
-  } else {
-    // 站立牧童挽裤露踝草鞋双腿
-    for (const side of [-1, 1]) {
-      const lx = side * 0.095;
-      rawParts.push(
-        loftRings(
-          [
-            { x: lx, y: 0.38, rx: 0.074, rz: 0.078 },
-            { x: lx, y: 0.58, rx: 0.088, rz: 0.092 },
-            { x: lx, y: 0.82, rx: 0.082, rz: 0.086 },
-          ],
-          11,
-          trouserHex,
-        ),
-      );
-      rawParts.push(
-        loftRings(
-          [
-            { x: lx, y: 0.07, rx: 0.038, rz: 0.040 },
-            { x: lx, y: 0.24, rx: 0.048, rz: 0.050 },
-            { x: lx, y: 0.39, rx: 0.056, rz: 0.058 },
-          ],
-          10,
-          skinHex,
-        ),
-      );
-      rawParts.push(spherePart([0.050, 0.028, 0.105], [lx, 0.030, 0.035], 0xa99260, 8));
-    }
-  }
-
-  // 2. 宋制交领右衽牧童短褐上衣
-  rawParts.push(
-    ...buildSongUpperTunicParts({
-      robeHex,
-      sashHex: 0xc8bfab,
-      hipDrop: 0,
-      peplumBottom: riding ? 0.72 : 0.60,
-    }),
-  );
-
-  // 3. 总角双丫髻头面部（头略微放大 1.08 倍呈现童子神态）
-  const headGroup = joinParts(
-    buildSculptedHeadParts({
-      baseY: 1.48,
-      headgear: 'twinBuns',
-      wrapColor: 0xb84335,
-    }),
-  );
-  headGroup.translate(0, -1.48, 0);
-  headGroup.scale(1.08, 1.06, 1.08);
-  if (pose === 'flute') headGroup.rotateZ(-0.08);
-  if (pose === 'pointing') headGroup.rotateY(-0.18);
-  headGroup.translate(0, 1.48, 0);
-  rawParts.push(headGroup);
-
-  // 4. 背负斜挂竹编斗笠（横笛与立姿牧童背挂竹笠；遥指牧童可斜戴或背负竹笠）
-  const backHat = createStrawHatGeometry(0.29, 0.135, 0xc4ad74);
-  backHat.rotateX(-Math.PI * 0.44);
-  backHat.rotateZ(0.18);
-  backHat.translate(0.03, 1.16, -0.19);
-  rawParts.push(backHat);
-  // 胸前斜挎笠绳
-  rawParts.push(
-    taperedTube(
-      [[-0.14, 1.34, -0.08], [0.02, 1.16, 0.162], [0.15, 0.98, -0.06]],
-      [0.006, 0.006, 0.006],
-      5,
-      10,
-      0x6e5a38,
-    ),
-  );
-
-  // 5. 三种经典宋画牧童手部动态与道具（青竹横笛 / 遥指杏花村+柳枝 / 牵牛绳+牧柳）
-  if (pose === 'flute') {
-    // 双臂抬起执笛横吹（「短笛无腔信口吹」）
-    rawParts.push(
-      taperedTube(
-        [[-0.175, 1.25, 0.01], [-0.24, 1.28, 0.16], [-0.08, 1.41, 0.16]],
-        [0.058, 0.064, 0.044],
-        9,
-        10,
-        robeHex,
-      ),
-      taperedTube(
-        [[0.175, 1.25, 0.01], [0.26, 1.29, 0.17], [0.14, 1.41, 0.16]],
-        [0.058, 0.064, 0.044],
-        9,
-        10,
-        robeHex,
-      ),
-      ...buildSculptedHandParts([-0.06, 1.42, 0.155], -1, skinHex),
-      ...buildSculptedHandParts([0.14, 1.42, 0.155], 1, skinHex),
-      // 青翠横竹短笛 + 笛尾红穗
-      taperedTube(
-        [[-0.14, 1.425, 0.152], [0.10, 1.425, 0.152], [0.34, 1.420, 0.148]],
-        [0.012, 0.012, 0.011],
-        7,
-        10,
-        0x6f8c4f,
-      ),
-      taperedTube(
-        [[0.33, 1.420, 0.148], [0.35, 1.34, 0.155], [0.36, 1.27, 0.148]],
-        [0.006, 0.008, 0.003],
-        5,
-        6,
-        0xb84335,
-      ),
-    );
-  } else if (pose === 'pointing') {
-    // 右臂高举遥指前方村落酒肆（「牧童遥指杏花村」），左手扶牛背执嫩绿柳枝
-    rawParts.push(
-      taperedTube(
-        [[0.175, 1.26, 0.02], [0.27, 1.42, 0.24], [0.32, 1.56, 0.48]],
-        [0.058, 0.056, 0.042],
-        9,
-        10,
-        robeHex,
-      ),
-      ...buildSculptedHandParts([0.33, 1.58, 0.50], 1, skinHex),
-      // 食指前伸遥指
-      taperedTube([[0.33, 1.57, 0.51], [0.35, 1.61, 0.59]], [0.009, 0.006], 6, 5, skinHex),
-      // 左手轻按牛肩执柳枝
-      taperedTube(
-        [[-0.175, 1.25, 0.01], [-0.24, 1.06, 0.14], [-0.16, 0.90, 0.26]],
-        [0.058, 0.062, 0.044],
-        9,
-        10,
-        robeHex,
-      ),
-      ...buildSculptedHandParts([-0.16, 0.90, 0.27], -1, skinHex),
-      taperedTube(
-        [[-0.16, 0.90, 0.27], [-0.34, 1.22, 0.46], [-0.50, 1.52, 0.58], [-0.62, 1.44, 0.66]],
-        [0.009, 0.007, 0.005, 0.002],
-        5,
-        12,
-        0x6e8546,
-      ),
-    );
-  } else {
-    // 站立/牵牛牧童：左手前伸牵牛绳，右手斜扛青柳牧枝
-    rawParts.push(
-      taperedTube(
-        [[-0.175, 1.25, 0.01], [-0.22, 1.08, 0.14], [-0.18, 0.96, 0.28]],
-        [0.058, 0.062, 0.044],
-        9,
-        10,
-        robeHex,
-      ),
-      ...buildSculptedHandParts([-0.18, 0.96, 0.29], -1, skinHex),
-      taperedTube(
-        [[0.175, 1.25, 0.01], [0.25, 1.16, 0.12], [0.19, 1.28, 0.22]],
-        [0.058, 0.062, 0.044],
-        9,
-        10,
-        robeHex,
-      ),
-      ...buildSculptedHandParts([0.19, 1.29, 0.23], 1, skinHex),
-      // 肩上青柳枝
-      taperedTube(
-        [[0.18, 1.24, 0.24], [0.22, 1.52, -0.10], [0.26, 1.78, -0.45], [0.30, 1.72, -0.72]],
-        [0.010, 0.008, 0.005, 0.003],
-        5,
-        12,
-        0x6a8444,
-      ),
-    );
-  }
-
-  // 统一按童子比例 0.76 缩放，骑姿自动落座于水牛背部 [0, 1.36 - 0.80*0.76, -0.06]
-  const boyMerged = joinParts(rawParts);
-  const childScale = 0.76;
-  boyMerged.scale(childScale, childScale, childScale);
-  if (riding) {
-    boyMerged.translate(0, 1.38 - 0.80 * childScale, -0.06);
-  }
-  return boyMerged;
-}
-
-// 完整宋画「牧童牧牛」组合场景构建器（支持骑牛吹笛、骑牛遥指杏花村、草坡牵牛牧放，静态自动合批为单网格！）
+// Herdsmen follow the animal's transform, including animated riverbank oxen.
 export function buildSongPastoralScene({
   mode = 'ridingFlute', // 'ridingFlute' | 'ridingPointing' | 'tendingGrazing'
   animated = false,
@@ -1553,64 +1329,24 @@ export function buildSongPastoralScene({
   const grazing = mode === 'tendingGrazing' && !animated;
   const buffalo = buildSongWaterBuffalo({ scale: 1, grazing, animated, tint: hideTint });
 
-  if (mode === 'ridingFlute' || mode === 'ridingPointing') {
-    const boyGeom = buildSongShepherdBoyParts({
-      pose: mode === 'ridingFlute' ? 'flute' : 'pointing',
-      seed,
-    });
-    // 牛鼻牵绳自牛鼻环自然垂绕至牛背前方
-    const headDrop = grazing ? -0.22 : 0;
-    const headZ = grazing ? 1.22 : 1.15;
-    const ropeGeom = taperedTube(
-      [
-        [0.05, 0.87 + headDrop, headZ + 0.36],
-        [0.22, 0.76 + headDrop * 0.6, 0.88],
-        [0.18, 1.18, 0.36],
-        [0.04, 1.38, 0.08],
-      ],
-      [0.008, 0.008, 0.008, 0.007],
-      5,
-      12,
-      0xb59c67,
-    );
-    const riderMesh = new THREE.Mesh(joinParts([boyGeom, ropeGeom]), getSongCreatureMaterial());
-    riderMesh.name = 'song-shepherd-boy-rider';
-    riderMesh.castShadow = true;
-    riderMesh.receiveShadow = true;
-    buffalo.group.add(riderMesh);
-    buffalo.group.name = `song-pastoral-${mode}`;
-    if (scale !== 1) buffalo.group.scale.setScalar(scale);
-    return buffalo;
-  }
-
-  // 'tendingGrazing': 牧童持柳立于低头吃草的水牛身侧前方，手中麻绳自然垂悬连向牛鼻铜环！
-  const group = new THREE.Group();
-  group.name = 'song-pastoral-tending';
-  group.add(buffalo.group);
-
-  const boyGeom = buildSongShepherdBoyParts({ pose: 'standing', seed });
-  boyGeom.rotateY(-2.35);
-  boyGeom.translate(0.78, 0, 1.62);
-
-  const tetherGeom = taperedTube(
-    [
-      [0.04, 0.66, 1.56],
-      [0.36, 0.52, 1.54],
-      [0.64, 0.73, 1.46],
-    ],
-    [0.008, 0.008, 0.007],
-    5,
-    12,
-    0xb89f68,
-  );
-  const boyAndRope = new THREE.Mesh(joinParts([boyGeom, tetherGeom]), getSongCreatureMaterial());
-  boyAndRope.name = 'song-shepherd-boy-standing';
-  boyAndRope.castShadow = true;
-  boyAndRope.receiveShadow = true;
-  group.add(boyAndRope);
-
-  if (scale !== 1) group.scale.setScalar(scale);
-  return { group, legs: buffalo.legs };
+  const group = buffalo.group;
+  const riding = mode !== 'tendingGrazing';
+  const points = riding
+    ? [[.05,.87,1.51],[.22,.76,.88],[.18,1.18,.36],[.04,1.38,.08]]
+    : [[.04,.66,1.56],[.36,.52,1.54],[.64,.73,1.46]];
+  const rope = taperedTube(points, points.map(() => .0075), 5, 12, 0xb59c67);
+  group.name = 'song-pastoral-' + (riding ? mode : 'tending');
+  const boy = new THREE.Group();
+  boy.name = riding ? 'song-shepherd-boy-rider' : 'song-shepherd-boy-standing';
+  group.add(boy);
+  registerSkinnedShowcaseActor(boy, {
+    archetype:'song-boy', role:'child', seed, mountRange:115, animRange:75,
+    robeColor:SHEPHERD_TUNIC_PALETTE[Math.abs(Math.round(seed*13+3)) % SHEPHERD_TUNIC_PALETTE.length],
+    dnaOverrides:{propType:'none',beardStyle:0}, followTransform:animated,
+    bindPose:shepherdPose(mode, new THREE.Mesh(rope, getSongCreatureMaterial())),
+  });
+  group.scale.setScalar(scale);
+  return buffalo;
 }
 
 // 竹筏鱼鹰（鸬鹚）精细点景模型（支持敛翅伫立与展翅晾羽两种姿态）
@@ -1763,12 +1499,11 @@ export function createCraneGeometries() {
 }
 
 // ============================================================================
-// 宋画「寒江独钓 / 矶石垂纶」银须钓叟（白眉银髯 + 青箬笠绿蓑衣 + 竹马扎/蒲团 + 弯竹长竿垂丝苇漂 + 鱼篓酒葫芦）
+// 宋画「寒江独钓 / 矶石垂纶」银须钓叟（白眉银髯 + 青箬笠 + 竹马扎/蒲团 + 弯竹长竿垂丝苇漂 + 鱼篓酒葫芦）
 // ============================================================================
 export function buildSongOldAngler({
   onStool = true,
   hat = true,
-  cape = true,
   rodLength = 2.75,
   dropToWaterY = -0.82,
   scale = 1,
@@ -1776,10 +1511,7 @@ export function buildSongOldAngler({
 } = {}) {
   const robePalette = [0x465d66, 0x586b60, 0x6c6452, 0x3f525c];
   const robeHex = robePalette[Math.abs(Math.round(seed * 11)) % robePalette.length];
-  const skinHex = 0xcba37c;
-  const beardWhite = 0xeeeae0;
   const seatH = onStool ? 0.34 : 0.08;
-  const hipDrop = onStool ? -0.38 : -0.62;
   const rawParts = [];
 
   // 1. 坐具：交脚竹马扎或蒲草圆垫
@@ -1799,89 +1531,8 @@ export function buildSongOldAngler({
     rawParts.push(spherePart([0.28, 0.065, 0.26], [0, 0.045, 0.02], 0xbda772, 12));
   }
 
-  // 2. 屈膝稳坐双腿与草鞋
-  for (const side of [-1, 1]) {
-    const kneeX = side * 0.16, kneeY = seatH + 0.14, kneeZ = 0.28;
-    const footX = side * (onStool ? 0.14 : 0.10), footZ = onStool ? 0.34 : 0.22;
-    rawParts.push(
-      taperedTube(
-        [[side * 0.10, seatH + 0.08, 0.02], [kneeX, kneeY, kneeZ], [footX, 0.05, footZ]],
-        [0.088, 0.078, 0.056],
-        9,
-        10,
-        0x364142,
-      ),
-      spherePart([0.052, 0.028, 0.11], [footX, 0.028, footZ + 0.04], 0xa68f5d, 8),
-    );
-  }
-
-  // 3. 微前倾垂钓躯干 + 蓑衣披肩
-  rawParts.push(
-    ...buildSongUpperTunicParts({
-      robeHex,
-      sashHex: 0x2c3638,
-      hipDrop,
-      peplumBottom: seatH + 0.04,
-    }),
-  );
-  if (cape) {
-    rawParts.push(
-      loftRings(
-        [
-          { y: 0.72 + hipDrop, rx: 0.28, rzFront: 0.22, rzBack: 0.24, pleat: 0.048, pleatFreq: 14 },
-          { y: 1.06 + hipDrop, rx: 0.25, rzFront: 0.19, rzBack: 0.21, pleat: 0.036, pleatFreq: 14 },
-          { y: 1.32 + hipDrop, rx: 0.17, rzFront: 0.14, rzBack: 0.15 },
-        ],
-        16,
-        0x7d6e46,
-        (x, y) => 0.84 + 0.20 * Math.sin(x * 36 + y * 18),
-      ),
-    );
-  }
-
-  // 4. 银须白眉老叟头部 + 青箬笠
-  const headY = 1.44 + hipDrop;
-  rawParts.push(
-    ...buildSculptedHeadParts({
-      baseY: headY,
-      headgear: hat ? 'strawHat' : 'clothWrap',
-      wrapColor: 0x5c6862,
-    }),
-    // 飘拂三缕银白长髯与白寿眉（「孤舟蓑笠翁」神韵核心！）
-    taperedTube(
-      [[0, headY - 0.055, 0.095], [0, headY - 0.16, 0.112], [0.01, headY - 0.28, 0.098]],
-      [0.032, 0.024, 0.007],
-      7,
-      10,
-      beardWhite,
-    ),
-    taperedTube(
-      [[-0.036, headY - 0.048, 0.082], [-0.048, headY - 0.15, 0.094]],
-      [0.016, 0.005],
-      6,
-      7,
-      beardWhite,
-    ),
-    taperedTube(
-      [[0.036, headY - 0.048, 0.082], [0.048, headY - 0.15, 0.094]],
-      [0.016, 0.005],
-      6,
-      7,
-      beardWhite,
-    ),
-    taperedTube([[-0.052, headY + 0.028, 0.092], [-0.016, headY + 0.032, 0.098]], [0.007, 0.005], 5, 5, beardWhite),
-    taperedTube([[0.052, headY + 0.028, 0.092], [0.016, headY + 0.032, 0.098]], [0.007, 0.005], 5, 5, beardWhite),
-  );
-
-  // 5. 双手持握青竹长钓竿 + 柔韧弯弧竿梢 + 垂丝钓线 + 朱白苇漂
-  const handY = 1.04 + hipDrop;
-  rawParts.push(
-    taperedTube([[-0.17, 1.24 + hipDrop, 0.02], [-0.14, handY + 0.04, 0.20], [-0.04, handY, 0.34]], [0.058, 0.054, 0.042], 8, 9, robeHex),
-    taperedTube([[0.17, 1.24 + hipDrop, 0.02], [0.15, handY + 0.05, 0.22], [0.05, handY + 0.03, 0.42]], [0.058, 0.054, 0.042], 8, 9, robeHex),
-    ...buildSculptedHandParts([-0.04, handY, 0.35], -1, skinHex),
-    ...buildSculptedHandParts([0.05, handY + 0.03, 0.43], 1, skinHex),
-  );
-
+  // Keep the rod, line, float and seat in one frame of reference.
+  const handY = seatH + .341;
   const tipY = handY + 0.92;
   const tipZ = 0.36 + rodLength;
   rawParts.push(
@@ -1927,11 +1578,19 @@ export function buildSongOldAngler({
     spherePart([0.018, 0.022, 0.018], [-0.32, 0.215, 0.10], 0xb2382a, 6),
   );
 
-  const mesh = new THREE.Mesh(joinParts(rawParts), getSongCreatureMaterial());
+  const gear = new THREE.Mesh(joinParts(rawParts), getSongCreatureMaterial());
+  gear.name = 'angler-rod-and-creel';
+  gear.receiveShadow = true;
+  const mesh = new THREE.Group();
   mesh.name = 'song-old-angler';
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  if (scale !== 1) mesh.scale.setScalar(scale);
+  mesh.scale.setScalar(scale);
+  const straw = hat ? new THREE.Mesh(createStrawHatGeometry(.275,.142,0xa69160), getSongCreatureMaterial()) : null;
+  registerSkinnedShowcaseActor(mesh, {
+    archetype:'song-commoner', role:'fisherman', seed, robeColor:robeHex,
+    mountRange:110, animRange:64, animSpeed:.58,
+    dnaOverrides:{propType:'none',beardStyle:3,beardColor:0xb0aaa2,ageGray:.79},
+    bindPose:anglerPose(gear,straw,seatH,handY),
+  });
   return {
     mesh,
     floatOffsetZ: (tipZ + 0.04) * scale,
@@ -3033,7 +2692,14 @@ export function createUrbanDynamicAssetGeometries({ compact = false } = {}) {
   const carriageBox = joinParts([...carriageNonTinted.slice(1).map(g => g.clone()), canopyTinted.clone()]);
   const carriage = joinParts([...carriageNonTinted, canopyTinted]);
 
-  // 1A-2. 独立实例化「宋代坐姿马车夫 + 双股牛皮缰绳 + 竹制赶车马鞭」（供 6 款 Blender 精雕宋式马车 1:1 配套，端坐前辕座清晰可见，彻底告别空车奔跑！）
+  const reins = [
+    // 双股深褐牛皮缰绳（自车夫双手柔和下垂弧线直连前方辕马笼头！）
+    taperedTube([[-0.15, 0.40, 0.44], [-0.18, 0.34, 1.02], [-0.11, 0.38, 1.62]], [0.014, 0.013, 0.012], 6, 5, 0x2b190d),
+    taperedTube([[0.15, 0.40, 0.44], [0.18, 0.34, 1.02], [0.11, 0.38, 1.62]], [0.014, 0.013, 0.012], 6, 5, 0x2b190d),
+    // 右手轻扬青竹马鞭
+    taperedTube([[0.16, 0.40, 0.44], [0.30, 0.70, 0.78], [0.40, 1.00, 1.12]], [0.014, 0.010, 0.005], 5, 5, 0x8a6434),
+  ];
+  const coachReins = joinParts(reins.map(g => g.clone()));
   const carriageCoachman = joinParts([
     // 坐姿布裙下摆与挺拔上躯（青靛宋式短褐 + 绯红腰带，坐面基准 y=0.0 -> 端坐车前辕座清晰醒目！）
     loftRings(
@@ -3057,11 +2723,7 @@ export function createUrbanDynamicAssetGeometries({ compact = false } = {}) {
     taperedTube([[0.20, 0.50, 0.04], [0.19, 0.38, 0.26], [0.15, 0.40, 0.42]], [0.062, 0.050, 0.040], 6, 5, 0x345c72),
     spherePart([0.046, 0.044, 0.050], [-0.15, 0.40, 0.44], 0xd4ae8a, 7),
     spherePart([0.046, 0.044, 0.050], [0.15, 0.40, 0.44], 0xd4ae8a, 7),
-    // 双股深褐牛皮缰绳（自车夫双手柔和下垂弧线直连前方辕马笼头！）
-    taperedTube([[-0.15, 0.40, 0.44], [-0.18, 0.34, 1.02], [-0.11, 0.38, 1.62]], [0.014, 0.013, 0.012], 6, 5, 0x2b190d),
-    taperedTube([[0.15, 0.40, 0.44], [0.18, 0.34, 1.02], [0.11, 0.38, 1.62]], [0.014, 0.013, 0.012], 6, 5, 0x2b190d),
-    // 右手轻扬青竹马鞭
-    taperedTube([[0.16, 0.40, 0.44], [0.30, 0.70, 0.78], [0.40, 1.00, 1.12]], [0.014, 0.010, 0.005], 5, 5, 0x8a6434),
+    ...reins,
     // 宋代精雕头部 + 浅金竹篾斗笠（清晰醒目！）
     ...buildSculptedHeadParts({ baseY: 0.72, headgear: 'strawHat' }).map(g => {
       g.translate(0, 0, 0.02);
@@ -3238,6 +2900,7 @@ export function createUrbanDynamicAssetGeometries({ compact = false } = {}) {
   const builtDyn = {
     carriage,
     carriageBox,
+    coachReins,
     carriageCoachman,
     saddledStandingHorse,
     donkeyPack,

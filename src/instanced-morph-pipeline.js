@@ -7,7 +7,7 @@ export { walkingCrowd };
 import { captureClipPose } from './world/clip-pose.js';
 import { carriageRanges } from './world/carriage-detail.js';
 import { courtRobes } from './song-court-colours.js';
-import { paceWalker } from './world/walker-pace.js';
+import { paceWalker, sampleFootsteps } from './world/walker-pace.js';
 import {
   Fn,
   If,
@@ -1187,10 +1187,13 @@ export function buildSeatedRiderGeometryFromHuman(humanEntry, {
   saddleY = 1.42,
   saddleZ = 0.02,
   scale = 0.85,
+  coach = false,
 } = {}) {
   if (!humanEntry?.sourceScene) return null;
-  const cached = seatedRiderGeoCache.get(humanEntry);
-  if (cached) return cached;
+  const key = [saddleY, saddleZ, scale, coach].join(',');
+  let variants = seatedRiderGeoCache.get(humanEntry);
+  if (!variants) seatedRiderGeoCache.set(humanEntry, variants = new Map());
+  if (variants.has(key)) return variants.get(key);
 
   const clone = SkeletonUtils.clone(humanEntry.sourceScene);
   let skinned = null;
@@ -1250,11 +1253,11 @@ export function buildSeatedRiderGeometryFromHuman(humanEntry, {
   tiltBoneWorldX('chest', 0.04);
   tiltBoneWorldX('head', -0.05);
 
-  // 2) 双腿外跨骑乘马背（左腿 +X 外跨前伸，右腿 -X 外跨前伸；小腿自然垂直微收落入两侧铁马镫！）
-  aimBoneToWorldDir('thigh.l', 'calf.l',  0.62, -0.54,  0.57);
-  aimBoneToWorldDir('thigh.r', 'calf.r', -0.62, -0.54,  0.57);
-  aimBoneToWorldDir('calf.l',  'foot.l',  0.05, -0.96, -0.25);
-  aimBoneToWorldDir('calf.r',  'foot.r', -0.05, -0.96, -0.25);
+  // A driver rests both feet on the footboard, a rider straddles the saddle.
+  for (const [side, sign] of [['l', 1], ['r', -1]]) {
+    aimBoneToWorldDir('thigh.' + side, 'calf.' + side, ...(coach ? [.16 * sign, -.20, .98] : [.62 * sign, -.54, .57]));
+    aimBoneToWorldDir('calf.' + side, 'foot.' + side, ...(coach ? [.02 * sign, -.97, .18] : [.05 * sign, -.96, -.25]));
+  }
 
   // 3) 双臂自然垂肘前伸执缰（大臂略前垂，前臂水平前伸并向内微合，双手稳握鞍前双侧缰绳！）
   aimBoneToWorldDir('upperarm.l', 'forearm.l',  0.22, -0.82,  0.53);
@@ -1288,7 +1291,7 @@ export function buildSeatedRiderGeometryFromHuman(humanEntry, {
     let y = v.y * baseScale + shiftY;
     let z = v.z * baseScale + shiftZ;
     // 长袍/裙摆自然分披马腹与前鞍桥：侧翼平滑外扩包覆马肋，中轴前后摆轻托鞍桥之上（绝不撕裂中线三角面！）
-    if (y < saddleY + 0.02 && y > saddleY - 0.82 && Math.abs(z - saddleZ) < 0.48) {
+    if (!coach && y < saddleY + 0.02 && y > saddleY - 0.82 && Math.abs(z - saddleZ) < 0.48) {
       const belowT = THREE.MathUtils.smoothstep(saddleY + 0.02 - y, 0.0, 0.24);
       const ax = Math.abs(x);
       // 仅对离开中轴 (|x| > 0.065) 的侧袍/大腿内侧做柔和外扩，中线点平滑过渡绝不左右撕裂
@@ -1325,7 +1328,7 @@ export function buildSeatedRiderGeometryFromHuman(humanEntry, {
   geo.computeBoundingBox();
   geo.computeBoundingSphere();
 
-  seatedRiderGeoCache.set(humanEntry, geo);
+  variants.set(key, geo);
   return geo;
 }
 
@@ -1483,7 +1486,8 @@ export function createHumanNearSkinnedLODPool({
       slot.holder.visible = true;
       for (const caster of slot.casters) caster.castShadow = walkingShadows && c.d2 < 16 * 16;
       slot.holder.position.set(c.x, c.y, c.z);
-      slot.holder.rotation.set(0, c.yaw, 0);
+      if (c.orientation) slot.holder.quaternion.copy(c.orientation);
+      else slot.holder.rotation.set(0, c.yaw, 0);
       const dna = c.dna || null;
       const finalScale = dna ? (c.scale * dna.heightScale) : c.scale;
       slot.holder.scale.setScalar(finalScale);
@@ -1699,7 +1703,7 @@ export function loadRealSongHumanPack(manifestUrlOrOpts = './assets/humans/manif
               : null;
             return { key, cfg, gltf, lod1Gltf, distant };
           } catch (err) {
-            console.warn(`[song-human-pipeline] 加载 ${key} (${cfg.url}) 失败，保持程序化回退:`, err?.message || err);
+            console.warn(`[song-human-pipeline] 加载 ${key} (${cfg.url}) 失败，跳过此角色`, err?.message || err);
             return null;
           }
         }));
@@ -1791,7 +1795,7 @@ export function loadRealSongHumanPack(manifestUrlOrOpts = './assets/humans/manif
             state.partial[key] = entryObj;
             batchAdded++;
           } catch (err) {
-            console.warn(`[song-human-pipeline] 烘焙 ${key} 失败，保持程序化回退:`, err?.message || err);
+            console.warn(`[song-human-pipeline] 烘焙 ${key} 失败，跳过此角色`, err?.message || err);
           }
         }
         if (batchAdded > 0 && state.listeners.size > 0) {
@@ -1838,15 +1842,8 @@ function requestShowcaseHumanPack() {
     .then(mergeShowcasePack);
 }
 
-// ============================================================================
-// 全局 25 套北宋人物池化 LOD 管理器（覆盖主世界 18 个城镇/乡野/寺观/边塞/舟楫/小品模块！）
-// - 凡浏览器端 buildSongFigure / buildAnimatedSongWalker 非坐姿人物自动登记，
-//   彻底告别主世界残留的程序化木偶，全量升级为 Blender 5.2 全精雕骨骼人物 + 发丝胡须微雕！
-// - 远/中景 (40m..240m): 按原型合批至 25 组轻量 LOD1 GPU Morph InstancedMesh（零内存暴涨！）
-// - 近景 (<= 40m): 自动提升为真骨骼 SkinnedMesh + AnimationMixer + 完整参数化 DNA 微雕！
-// ============================================================================
+// Shared rig pools for street, courtyard, boat and landmark actors.
 const pooledWorldHumans = [];
-const distanceCulledFigures = [];
 const pooledRecordsByArch = new Map();
 let pooledIndexedCount = 0;
 let pooledPackRequested = false;
@@ -1855,28 +1852,10 @@ let pooledSceneMounted = false;
 let pooledGroupRoot = null;
 let pooledContacts = null;
 const pooledArchBuckets = new Map();
-const _pWorldPos = new THREE.Vector3();
 const _pDummy = new THREE.Object3D();
 const _pColor = new THREE.Color();
 let pooledTick = 0;
 let pooledElapsed = 0;
-let procCullTick = 0;
-let procCullCamX = Infinity;
-let procCullCamZ = Infinity;
-
-export function registerDistanceCulledFigure(group, maxDist = 155) {
-  if (typeof window === 'undefined' || !group) return;
-  distanceCulledFigures.push({
-    group,
-    maxR2: maxDist * maxDist,
-    wx: 0,
-    wz: 0,
-    initWorld: false,
-    isMoving: false,
-    movingChecked: false,
-  });
-}
-
 function setPlaceholderChildrenVisible(placeholder, vis) {
   const ch = placeholder.children;
   for (let i = 0; i < ch.length; i++) {
@@ -1945,44 +1924,6 @@ function pickPooledHumanArchetype(role = 'villager', seed = 1, carrying = false)
   }
   const archId = pool[s % pool.length];
   return { archId, dnaRole };
-}
-
-function noopUpdateMatrixWorld() {}
-
-function setBranchMatrixFrozen(obj, frozen) {
-  if (!obj) return;
-  if (frozen) {
-    obj.updateMatrixWorld = noopUpdateMatrixWorld;
-  } else if (obj.updateMatrixWorld === noopUpdateMatrixWorld) {
-    delete obj.updateMatrixWorld;
-    obj.updateMatrixWorld(true);
-  }
-}
-
-function hidePlaceholderProceduralMeshes(placeholder, isMoving = false) {
-  if (!placeholder) return;
-  const toDetach = [];
-  placeholder.traverse(o => {
-    if (o.isMesh) {
-      o.visible = false;
-      o.userData.noConsolidate = true;
-    }
-    if (o !== placeholder && o.parent === placeholder) {
-      toDetach.push(o);
-    }
-  });
-  // 浏览器端真骨骼/实例化人物接管后，直接将 2 万+ 旧程序化肢体子网格从场景树摘除（仅保留轻量锚点 Group），彻底消除每帧场景图空遍历开销！
-  if (typeof window !== 'undefined' && toDetach.length > 0) {
-    for (let i = 0; i < toDetach.length; i++) {
-      placeholder.remove(toDetach[i]);
-    }
-  }
-  if (!isMoving) {
-    placeholder.updateWorldMatrix(true, false);
-    placeholder.matrixAutoUpdate = false;
-    placeholder.matrixWorldAutoUpdate = false;
-    placeholder.updateMatrixWorld = noopUpdateMatrixWorld;
-  }
 }
 
 function findSceneRoot(obj) {
@@ -2081,9 +2022,6 @@ export function registerPooledWorldHuman(placeholderGroup, {
     dna,
     isWalker: Boolean(isWalker),
     phase: ((Math.abs(seed * 1.37) % 1) * Math.PI * 2),
-    hiddenProc: false,
-    registeredInBucket: false,
-    cachedStatic: false,
     wx: 0,
     wy: 0,
     wz: 0,
@@ -2111,7 +2049,6 @@ let pooledFastCooldown = 0;
 let pooledNextBucketTime = 0;
 let pooledNextNearPoolTime = 0;
 
-// 占位回退与替换 Morph 绘制共用同一视距边界（120m），彻底杜绝 100m 接管后退至 120m 处人物凭空隐身或中远景回显木偶人！
 const POOLED_HUMAN_DRAW_DIST = 120;
 const POOLED_HUMAN_DRAW_DIST_R2 = POOLED_HUMAN_DRAW_DIST * POOLED_HUMAN_DRAW_DIST;
 
@@ -2121,69 +2058,6 @@ function setsEqual(a, b) {
     if (!b.has(v)) return false;
   }
   return true;
-}
-
-function updateProceduralFigureDistanceCull(camPos) {
-  if (!camPos || !Number.isFinite(camPos.x) || !Number.isFinite(camPos.z)) return;
-  const cx = camPos.x;
-  const cz = camPos.z;
-  procCullTick++;
-  const movedSq = (cx - procCullCamX) ** 2 + (cz - procCullCamZ) ** 2;
-  if (procCullTick > 2 && movedSq < 100 && (procCullTick % 12) !== 0) return;
-  procCullCamX = cx;
-  procCullCamZ = cz;
-
-  const PROC_CULL_R2 = POOLED_HUMAN_DRAW_DIST_R2;
-  for (let i = 0; i < pooledWorldHumans.length; i++) {
-    const rec = pooledWorldHumans[i];
-    if (rec.hiddenProc) continue;
-    const ph = rec.placeholder;
-    if (!ph || !ph.parent) continue;
-    if (!rec.initWorld || rec.isMovingParent || (procCullTick % 24) === 0) {
-      ph.updateWorldMatrix(true, false);
-      rec.initWorld = true;
-    }
-    const e = ph.matrixWorld.elements;
-    const dx = e[12] - cx;
-    const dz = e[14] - cz;
-    const inRange = (dx * dx + dz * dz) <= PROC_CULL_R2;
-    if (rec._procVis !== inRange) {
-      rec._procVis = inRange;
-      setPlaceholderChildrenVisible(ph, inRange);
-      if (!rec.isMovingParent) setBranchMatrixFrozen(ph, !inRange);
-    }
-  }
-
-  for (let i = 0; i < distanceCulledFigures.length; i++) {
-    const item = distanceCulledFigures[i];
-    const g = item.group;
-    if (!g || !g.parent) continue;
-    if (!item.movingChecked) {
-      item.movingChecked = true;
-      let p = g.parent;
-      while (p) {
-        if (typeof p.name === 'string' && /raft|boat|ship|louchuan|skiff|ferry|carriage|walker|patrol|vessel|crew|fisher|procession/i.test(p.name)) {
-          item.isMoving = true;
-          break;
-        }
-        p = p.parent;
-      }
-    }
-    if (!item.initWorld || item.isMoving) {
-      g.updateWorldMatrix(true, false);
-      const e = g.matrixWorld.elements;
-      item.wx = e[12];
-      item.wz = e[14];
-      item.initWorld = true;
-    }
-    const dx = item.wx - cx;
-    const dz = item.wz - cz;
-    const inRange = (dx * dx + dz * dz) <= item.maxR2;
-    if (g.visible !== inRange) {
-      g.visible = inRange;
-      setBranchMatrixFrozen(g, !inRange);
-    }
-  }
 }
 
 export function preparePooledContacts(scene) {
@@ -2199,7 +2073,6 @@ export function preparePooledContacts(scene) {
 }
 
 function updatePooledWorldHumans(dt, camPos, maxDist = 48, light = null) {
-  updateProceduralFigureDistanceCull(camPos);
   if (!pooledHumanPack || !pooledWorldHumans.length) return;
 
   if (!pooledSceneMounted) {
@@ -2213,7 +2086,6 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48, light = null) {
     if (!pooledSceneMounted) return;
   }
 
-  // 将新登记的占位人物归入轻量级按原型分组表（绝不提前摘除尚未加载或尚未就绪的占位网格，防止未就绪人物消失！）
   const detectMovingAncestor = (obj, roleStr) => {
     if (/^(rafter|boatman|sailor|fisherman|passenger|rower|helmsman|ferryman|crew|emperor|empress|dancer|musician)$/i.test(roleStr || '')) return true;
     let p = obj;
@@ -2233,10 +2105,9 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48, light = null) {
       pooledRecordsByArch.set(rec.archId, arr);
     }
     arr.push(rec);
-    rec.isMovingParent = rec.isWalker || detectMovingAncestor(rec.placeholder, rec.rawRole);
-    if (rec.isMovingParent) {
-      setBranchMatrixFrozen(rec.placeholder, false);
-    }
+    rec.onDeck = rec.placeholder.parent?.name === 'boat-crew';
+    if (rec.onDeck) rec.orientation = new THREE.Quaternion();
+    rec.isMovingParent = rec.isWalker || rec.onDeck || detectMovingAncestor(rec.placeholder, rec.rawRole);
     const existingBk = pooledArchBuckets.get(rec.archId);
     if (existingBk) {
       existingBk.syncedAfterMount = false;
@@ -2298,7 +2169,6 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48, light = null) {
       }
     }
     if (!bk) {
-      // 仅当该原型 GLB 已流式加载就绪时才尝试建桶，未加载原型保持占位可见！
       const hEntry = pooledHumanPack[archId];
       if (!hEntry?.geometry || !hEntry?.sourceScene) continue;
       // 疾飞抵达山亭时不跳过轻量 Morph 桶创建（单帧最多创建 4 桶、0.04s 短冷却，仅对重型真骨骼 LOD 池保留疾飞节流！）
@@ -2337,6 +2207,9 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48, light = null) {
     }
 
     // 阶段 1：收集本帧视距内可见人物变换与近景真骨骼候选列表（先于 nearPool 与 Morph 装填，确保两层严格互斥无延迟！）
+    for (const prev of bk.visibleRecs) {
+      if (prev.placeholder.children.length) setPlaceholderChildrenVisible(prev.placeholder, false);
+    }
     bk.visibleRecs.length = 0;
     bk.nearCands.length = 0;
     for (let i = 0; i < recs.length; i++) {
@@ -2361,6 +2234,7 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48, light = null) {
       if (view && !view.sees(rec.wx,rec.wy+1,rec.wz,2.63)) continue;
 
       rec.yaw = Math.atan2(e[8], e[10]);
+      if (rec.onDeck) ph.getWorldQuaternion(rec.orientation);
       if (!rec.scInit) {
         const sy = Math.hypot(e[4], e[5], e[6]);
         rec.sc = (Number.isFinite(sy) && sy > 0.25 && sy < 4.0) ? sy : 1.0;
@@ -2376,6 +2250,7 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48, light = null) {
           y: rec.wy,
           z: rec.wz,
           yaw: rec.yaw,
+          orientation: rec.orientation,
           scale: rec.sc,
           tint: rec.dna.primaryTint,
           tintStrength: bk.tintStrength,
@@ -2437,23 +2312,20 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48, light = null) {
     let nearbyStride = false;
     for (let i = 0; i < bk.visibleRecs.length; i++) {
       const rec = bk.visibleRecs[i];
-      if (bk.occupied.has(rec)) {
-        // 近景真骨骼槽位已就绪并接管渲染，安全隐藏旧程序化占位网格
-        if (!rec.hiddenProc) {
-          hidePlaceholderProceduralMeshes(rec.placeholder, rec.isMovingParent);
-          rec.hiddenProc = true;
-        }
-        rec.registeredInBucket = true;
-        continue;
+      const near = bk.occupied.has(rec);
+      if (rec.placeholder.children.length && (near || active < bk.cap)) {
+        setPlaceholderChildrenVisible(rec.placeholder, true);
       }
+      if (near) continue;
       if (active >= bk.cap) continue;
 
       _pDummy.position.set(rec.wx, rec.wy, rec.wz);
-      _pDummy.rotation.set(0, rec.yaw, 0);
+      if (rec.orientation) _pDummy.quaternion.copy(rec.orientation);
+      else _pDummy.rotation.set(0, rec.yaw, 0);
       _pDummy.scale.set(
         rec.sc * rec.dna.shoulderScale,
         rec.sc * rec.dna.heightScale,
-        rec.sc * rec.dna.torsoDepth,
+        rec.sc * (rec.isWalker && bk.hEntry?.strideMeters ? rec.dna.heightScale : rec.dna.torsoDepth),
       );
       _pDummy.updateMatrix();
       bk.inst.setMatrixAt(active, _pDummy.matrix);
@@ -2467,11 +2339,6 @@ function updatePooledWorldHumans(dt, camPos, maxDist = 48, light = null) {
         bk.driver.setPhase(active, rec.gait ?? 0, rec.effort ?? 0);
         if (rec.isWalker && (rec.wx-cx)**2+(rec.wz-cz)**2 < 42**2) nearbyStride = true;
       }
-      if (!rec.hiddenProc) {
-        hidePlaceholderProceduralMeshes(rec.placeholder, rec.isMovingParent);
-        rec.hiddenProc = true;
-      }
-      rec.registeredInBucket = true;
       active++;
     }
 
@@ -2627,10 +2494,18 @@ function mountShowcaseActor(rec, pack) {
     idleAct.time = ((rec.seed || 0) * 0.43) % Math.max(0.1, entry.idleClip.duration || 2.0);
     idleAct.timeScale = 0.85 * dna.strideSpeedMul;
   }
+  if (rec.distanceClock && walkAct) {
+    rec.cycle = (entry.strideMeters || 1.24) * scaleFactor;
+    rec.walkAct = walkAct;
+    walkAct.timeScale = 0;
+    rec.phase = rec.seed * .37;
+  }
   rec.advance = captureClipPose(paramKit.bones);
   rec.advance(mixer, .016);
   applyParametricDNAFrame(paramKit, dna, true);
   if (rec.perfMode) applyPerformanceChoreography(clone, paramKit, rec.perfMode, pooledElapsed, rec.seed);
+  rec.perform = rec.bindPose?.(clone, anchor);
+  rec.perform?.(pooledElapsed);
   anchor.updateMatrixWorld(true);
   rec.anchor = anchor;
   rec.mixer = mixer;
@@ -2651,6 +2526,8 @@ export function registerSkinnedShowcaseActor(placeholderGroup, {
   walkWeight = 0,
   animSpeed = 0.88,
   perfMode = null,
+  bindPose = null,
+  distanceClock = false,
   followTransform = false,
   mountRange = null,
   animRange = null,
@@ -2674,7 +2551,7 @@ export function registerSkinnedShowcaseActor(placeholderGroup, {
     pose,
     walkWeight,
     animSpeed,
-    perfMode,
+    perfMode, bindPose, distanceClock,
     followTransform: Boolean(followTransform),
     mountRange,
     animRange,
@@ -2695,7 +2572,7 @@ export function registerSkinnedShowcaseActor(placeholderGroup, {
 
 export function updateSkinnedShowcaseActors(dt, camPos = null, maxDist = 48, light = null) {
   const safeDt = Math.min(Math.max(dt, 0), 0.1);
-  if (pooledWorldHumans.length || distanceCulledFigures.length) {
+  if (pooledWorldHumans.length) {
     updatePooledWorldHumans(safeDt, camPos, maxDist, light);
   } else if (camPos && Number.isFinite(camPos.x) && Number.isFinite(camPos.z)) {
     if (Number.isFinite(pooledPrevCamX) && safeDt > 1e-4) {
@@ -2758,6 +2635,11 @@ export function updateSkinnedShowcaseActors(dt, camPos = null, maxDist = 48, lig
     if (rec.anchor) rec.anchor.visible = vis;
     else if (rec.clone) rec.clone.visible = vis;
     if (!rec.mixer || !vis || (camPos && d2 > animR2)) continue;
+    if (rec.walkAct) {
+      const { x, z } = rec.anchor.position;
+      const steps = sampleFootsteps(rec, pooledElapsed, x, z, rec.cycle * rec.anchor.scale.y);
+      rec.walkAct.time = steps.gait * rec.walkAct.getClip().duration;
+    }
     rec.advance(rec.mixer, safeDt);
     if (rec.paramKit && rec.dna) {
       applyParametricDNAFrame(rec.paramKit, rec.dna, false);
@@ -2765,6 +2647,7 @@ export function updateSkinnedShowcaseActors(dt, camPos = null, maxDist = 48, lig
     if (rec.perfMode && rec.clone && rec.paramKit) {
       applyPerformanceChoreography(rec.clone, rec.paramKit, rec.perfMode, pooledElapsed, rec.seed);
     }
+    rec.perform?.(pooledElapsed);
   }
 }
 

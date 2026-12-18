@@ -8,9 +8,14 @@ import {getWalkableArchitectureSurfaces,hitsWalkablePlinthWall} from '../src/wal
 
 const scene=new THREE.Scene(),world=createWorld(scene,{textures:false}),life=world.villageLife,ground=world.landscape.groundAt;
 
+const poses=()=>life.villagers.map(actor=>actor.matrix.toArray());
+
 test('村民沿真实干燥道路行走，院中动作与挑担持续变化',()=>{
   const start=life.villagers.map(actor=>actor.position.clone());
-  const body=life.actorMeshes[0],initialBody=body.instanceMatrix.array.slice();
+  const initialBody=poses();
+  // Routes must still run before the skinned cast arrives. No dummy bodies.
+  assert.equal(life.actorMeshes.length,0);
+  life.root.traverse(o=>assert.doesNotMatch(o.name,/^villager-(robes|heads|hands|walking-feet|sleeves)$/));
   const smokePosAttr = life.smoke.userData.particleAttributes?.position ?? life.smoke.geometry.attributes.position;
   const smoke=smokePosAttr.array.slice();
   let walking=0;
@@ -34,7 +39,8 @@ test('村民沿真实干燥道路行走，院中动作与挑担持续变化',()=
   assert.ok(walking>=8);
   assert.ok(life.workers.length>=4);
   assert.ok(life.villagers.some(actor=>actor.userData.carrying));
-  assert.notDeepEqual(body.instanceMatrix.array,initialBody);
+  assert.notDeepEqual(poses(),initialBody);
+  assert.ok(life.villagers.some((actor,i)=>actor.userData.carrying&&actor.position.distanceTo(start[i])>.25));
   assert.notDeepEqual(smokePosAttr.array,smoke);
 });
 
@@ -51,10 +57,10 @@ test('草木根部使用实际地形，树林与竹丛位于山地并分区绘�
 
 test('暂停会冻结村民、炊烟、草木风动以及实例姿态',()=>{
   const smokePosAttr2 = life.smoke.userData.particleAttributes?.position ?? life.smoke.geometry.attributes.position;
-  const positions=life.villagers.map(actor=>actor.position.toArray()),pose=life.actorMeshes[0].instanceMatrix.array.slice(),smoke=smokePosAttr2.array.slice(),wind=life.windTime.value;
+  const positions=life.villagers.map(actor=>actor.position.toArray()),pose=poses(),smoke=smokePosAttr2.array.slice(),wind=life.windTime.value;
   life.update(0);
   assert.deepEqual(life.villagers.map(actor=>actor.position.toArray()),positions);
-  assert.deepEqual(life.actorMeshes[0].instanceMatrix.array,pose);
+  assert.deepEqual(poses(),pose);
   assert.deepEqual(smokePosAttr2.array,smoke);
   assert.equal(life.windTime.value,wind);
   assert.throws(()=>life.update(-.1),RangeError);

@@ -2,14 +2,14 @@ import { DataTexture, RepeatWrapping, LinearFilter, LinearMipmapLinearFilter } f
 
 // The unclipped height grid is the prefix of the final coast mesh.
 // Compare opposite horizons so even steep planar faces don't self-occlude.
-export function bakeRidgeLight(position, divisions, rx, rz) {
+export function bakeRidgeLight(position, divisions, rx, rz, depthDivisions = divisions) {
   const side = divisions + 1;
-  const spacingX = 2 * rx / divisions, spacingZ = 2 * rz / divisions;
+  const spacingX = 2 * rx / divisions, spacingZ = 2 * rz / depthDivisions;
   const diag = Math.hypot(spacingX, spacingZ);
   const axes = [[1,0,spacingX],[0,1,spacingZ],[1,1,diag],[1,-1,diag]];
   const light = new Float32Array(position.count).fill(1);
   const xyz = position.array;
-  for (let j = 1; j < divisions; j++) for (let i = 1; i < divisions; i++) {
+  for (let j = 1; j < depthDivisions; j++) for (let i = 1; i < divisions; i++) {
     const k = j * side + i, y = xyz[k * 3 + 1];
     if (y <= .4) continue;
     let hollow = 0, crest = 0;
@@ -17,7 +17,7 @@ export function bakeRidgeLight(position, divisions, rx, rz) {
       const axis = axes[a], dx = axis[0], dz = axis[1], offset = dx + dz * side;
       let rise = -Infinity, fall = -Infinity;
       for (let s = 1; s <= 8; s *= 2) {
-        if (dx && (i < s || i+s > divisions) || dz && (j < s || j+s > divisions)) break;
+        if (dx && (i < s || i+s > divisions) || dz && (j < s || j+s > depthDivisions)) break;
         const scale = 1 / (s * axis[2]);
         rise = Math.max(rise, (xyz[(k+s*offset)*3+1] - y) * scale);
         fall = Math.max(fall, (xyz[(k-s*offset)*3+1] - y) * scale);

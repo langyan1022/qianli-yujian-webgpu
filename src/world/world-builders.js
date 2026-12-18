@@ -41,7 +41,6 @@ import {
 import { createSongTreasureShips, buildJiangnanPleasureBarge } from '../song-treasure-ships.js';
 import { createSongNorthernFrontier } from '../song-northern-frontier.js';
 import { createSongWaterCity } from '../song-water-city.js';
-import { createSongWuxiaWondersAndCamps } from '../song-wuxia-wonders-and-camps.js';
 import { createSongFarmlandsAndSuburbs } from '../song-farmlands-and-suburbs.js';
 import { createWorldCollisionGuard } from '../world-collision-guard.js';
 import { createRoadCorridorGuard } from '../road-corridor-guard.js';
@@ -483,9 +482,10 @@ function makeRibbon(parent,material,{positions,uvs,indices}){
 }
 
 export function shoreline(parent, surface, material) {
-  const positions = [], uvs = [], indices = [], segments = 96;
+  const positions = [], uvs = [], indices = [], segments = surface.shorelineRadius ? 384 : 96;
   for (let i = 0; i <= segments; i++) {
-    const a = i / segments * TAU, contour = 1 + .095 * Math.sin(a * 3 + surface.x * .017) + .045 * Math.sin(a * 7 + surface.z * .013);
+    const a = i / segments * TAU;
+    const contour = surface.shorelineRadius?.(a) ?? (1 + .095 * Math.sin(a * 3 + surface.x * .017) + .045 * Math.sin(a * 7 + surface.z * .013));
     for (const radius of [.99, 1.09]) {
       positions.push(surface.x + Math.cos(a) * surface.rx * radius * contour, .075, surface.z + Math.sin(a) * surface.rz * radius * contour);
       uvs.push((radius - .99) / .10, i / segments);

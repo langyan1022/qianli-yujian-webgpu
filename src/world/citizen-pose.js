@@ -32,7 +32,7 @@ function aim(bone, child, dest, strength) {
   q.setFromUnitVectors(c.applyQuaternion(inv), to.applyQuaternion(inv)).multiply(bone.quaternion);
   bone.quaternion.slerp(q, strength);
 }
-function reach(actor, arm, sign, x, y, z, strength) {
+export function reach(actor, arm, sign, x, y, z, strength) {
   if (strength < .001) return;
   // Updating the wrist also commits its ancestors through the shoulder
   // and the actor. Reuse that one chain for the complete two-link solve.
@@ -41,11 +41,14 @@ function reach(actor, arm, sign, x, y, z, strength) {
   a.setFromMatrixPosition(arm.arm.matrixWorld);
   b.setFromMatrixPosition(arm.elbow.matrixWorld);
   c.setFromMatrixPosition(arm.wrist.matrixWorld);
-  const upper = a.distanceTo(b), lower = b.distanceTo(c);
+  // An oar is grasped in the palm, some distance past the wrist pivot.
+  const upper = a.distanceTo(b), lower = b.distanceTo(c) * (arm.extension ?? 1);
   const length = clamp(a.distanceTo(target), Math.abs(upper - lower) + .001, upper + lower - .001);
   direction.copy(target).sub(a).normalize();
   target.copy(a).addScaledVector(direction, length);
-  pole.set(sign * .52, -1, -.34).transformDirection(actor.matrixWorld);
+  if (arm.knee) pole.set(sign * .093, .06, 1);
+  else pole.set(sign * .52, -1, -.34);
+  pole.transformDirection(actor.matrixWorld);
   pole.addScaledVector(direction, -pole.dot(direction)).normalize();
   const along = (upper ** 2 - lower ** 2 + length ** 2) / (2 * length);
   joint.copy(a).addScaledVector(direction, along).addScaledVector(pole, Math.sqrt(Math.max(0, upper ** 2 - along ** 2)));

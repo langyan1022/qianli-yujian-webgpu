@@ -1,11 +1,10 @@
+import { sampleFootsteps } from './world/walker-pace.js';
 import * as THREE from 'three/webgpu';
 import { uploadInstances } from './instance-upload.js';
 import { riverBamboo } from './world/river-bamboo.js';
 import { createVillagePlantWindTSLMaterial } from './tsl/terrain-foliage-node.js';
-import { createVillagerClothTSLMaterial } from './tsl/crowd-fauna-node.js';
 import { createChimneySmokeSprite } from './tsl/vfx-world-node.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {createVillagerGeometries} from './song-creatures.js';
 import {
   loadRealSongHumanPack,
   createSongHumanPBRMaterial,
@@ -519,33 +518,13 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
   });
   const scheduled=[...housekeepers,...neighbours,...hosts,...grooms,...mills.millers,...travellers,...gateWalkers,...fieldWorkers];
   const conversation=createVillageTalk(villagers);
-  const villagerParts=createVillagerGeometries();
-  const clothMaterial=createVillagerClothTSLMaterial();
-  const detailMaterial=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.86,side:THREE.DoubleSide});
-  const skinMaterial=new THREE.MeshStandardMaterial({color:0xcfa984,vertexColors:true,roughness:.84,side:THREE.DoubleSide});
-  const multiToneMaterial=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.91,side:THREE.DoubleSide});
-  const strawMaterial=new THREE.MeshStandardMaterial({color:0xc2ab72,vertexColors:true,roughness:.93,side:THREE.DoubleSide});
-  const poleMaterial=new THREE.MeshStandardMaterial({color:0x8c7345,vertexColors:true,roughness:.88});
-  const body=instances(root,'villager-robes',villagerParts.robe,clothMaterial,villagers.length);
-  const head=instances(root,'villager-heads',villagerParts.head,detailMaterial,villagers.length);
-  const hats=instances(root,'villager-straw-hats',villagerParts.strawHat,strawMaterial,villagers.length);
-  const sleeves=instances(root,'villager-sleeves',villagerParts.sleeve,clothMaterial,villagers.length*2);
-  const hands=instances(root,'villager-hands',villagerParts.hand,skinMaterial,villagers.length*2);
-  const feet=instances(root,'villager-walking-feet',villagerParts.foot,multiToneMaterial,villagers.length*2);
-  const baskets=instances(root,'villager-carrying-baskets',villagerParts.basket,multiToneMaterial,villagers.length*2);
-  const poles=instances(root,'villager-shoulder-poles',villagerParts.pole,poleMaterial,villagers.length);
   if(typeof window!=='undefined')teaStalls(parent,workers,villageLighting);
   const brooms=typeof window!=='undefined' && housekeepers.length ? reedBrooms(housekeepers.length) : null;
-  if(brooms)root.add(brooms);
+  if(brooms){brooms.count=0;brooms.visible=false;root.add(brooms);}
   const contact = typeof window !== 'undefined' ? createGroundShade(root,202,'village-contact',{opacity:.74,walker:true,boots:true}) : null;
-  const actorMeshes=[body,head,hats,sleeves,hands,feet,baskets,poles],palette=[0x4c6e69,0x897859,0x455f6b,0x6e806d,0x8e866d,0x5c6f58,0x7a6955];
-  villagers.forEach((actor,index)=>{const color=new THREE.Color(palette[index%palette.length]);body.setColorAt(index,color);sleeves.setColorAt(index*2,color);sleeves.setColorAt(index*2+1,color);});
-  const bodyBaseCol=body.instanceColor?new Float32Array(body.instanceColor.array):null;
-  const sleevesBaseCol=sleeves.instanceColor?new Float32Array(sleeves.instanceColor.array):null;
-  let actorsCompacted=false;
-  actorMeshes.forEach(mesh=>mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage));
-
-  // 浏览器端将乡村行走村民与庭院劳作村妇全量升级为 Blender 5.2 全精雕骨骼北宋乡野人物（12 套原型 + 发丝胡须/体型微雕 + 近景真骨骼 LOD！）
+  // Actors keep following their routes during streaming. Only bound
+  // characters can draw a body, shadow, tool or shoulder load.
+  const actorMeshes=[];
   const VILLAGE_ARCHETYPES=[
     {id:'song-commoner',role:'townsfolk',ts:0.84},
     {id:'song-laborer',role:'porter',ts:0.80},
@@ -591,7 +570,7 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
         if(data.working||data.carrying)dna.propType='none';
         data._dna=dna;
         data._archId=pickSpec.id;
-        grouped.get(pickSpec.id).items.push({index:i,actor,data,dna});
+        grouped.get(pickSpec.id).items.push({actor,data,dna});
       }
       const buckets=[];
       for(const {spec,items} of grouped.values()){
@@ -620,14 +599,12 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
         inst.visible=false;
         await precompileObjectAsync(inst);
         root.add(inst);
+        actorMeshes.push(inst);
         // 近景真骨骼池改为首次进入 <=38m 近景时按需懒创建，零启动期 SkeletonUtils.clone 卡顿！
         buckets.push({id:spec.id,ts:spec.ts,hEntry,items,inst,driver,nearPool:null,nearCands:[],occupied:new Set()});
         await yieldMacro();
       }
-      if(buckets.length){
-        actorMeshes.forEach(mesh=>{mesh.visible=false;});
-        sculptedVillagerBuckets=buckets;
-      }
+      if(buckets.length)sculptedVillagerBuckets=buckets;
     });
   }
 
@@ -649,16 +626,6 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
   const smokeGeometry={attributes:smokeBuilt.attributes};
   root.add(smoke);
 
-  const matrix=new THREE.Matrix4(),part=new THREE.Object3D();
-  // WebGPU 安全隐藏矩阵（严禁向 InstancedMesh 写入 scale=0 奇异矩阵，规避 WGSL 法线逆矩阵 NaN！）
-  function pose(mesh,index,actor,x,y,z,rx=0,rz=0,sx=1,sy=sx,sz=sx){
-    if(sx<=0||sy<=0||sz<=0){
-      part.position.set(0,-9999,0);part.rotation.set(0,0,0);part.scale.setScalar(0.001);part.updateMatrix();
-      mesh.setMatrixAt(index,part.matrix);return;
-    }
-    part.position.set(x,y,z);part.rotation.set(rx,0,rz);part.scale.set(sx,sy,sz);part.updateMatrix();
-    matrix.multiplyMatrices(actor.matrix,part.matrix);mesh.setMatrixAt(index,matrix);
-  }
   let lastVillageVx=Infinity,lastVillageVz=Infinity,visitor=null;
   function followPath(actor,dt){
     const a=actor.userData;
@@ -681,10 +648,10 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
       ((viewerPos.y??0)>24 && viewerPos.y-sampleSurface(vx,vz)>24));
     if(hasViewer){lastVillageVx=vx;lastVillageVz=vz;}
     let villageLazyPoolsThisFrame=0;
-    const VILLAGER_R2=sculptedVillagerBuckets?(180*180):(145*145),SMOKE_R2=520*520;
+    const VILLAGER_R2=180*180,SMOKE_R2=520*520;
     if(sculptedVillagerBuckets){
       vMorphTick++;
-      let basketCount=0, poleCount=0, broomCount=0;
+      let broomCount=0;
       const NEAR_R2=38*38;
       for(let bi=0;bi<sculptedVillagerBuckets.length;bi++){
         const bk=sculptedVillagerBuckets[bi];
@@ -692,7 +659,7 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
         const colArr=bk.inst.instanceColor?.array;
         let act=0;
         for(let j=0;j<bk.items.length;j++){
-          const {index,actor,data,dna}=bk.items[j];
+          const {actor,data,dna}=bk.items[j];
           if(data.indoors)continue;
           const px=actor.position.x,pz=actor.position.z;
           const dx=px-vx,dz=pz-vz,d2=dx*dx+dz*dz;
@@ -715,15 +682,9 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
           const effort=conversation.isTalking(actor)?0:data.effort;
           if (data.chore==='sweep-yard' && brooms && nd2<55*55) {
             brush=holdBroom(brooms,broomCount++,actor,dna.heightScale,elapsed,effort,sampleSurface);
-          }else if(data.carrying && bk.id!=='song-porter' && nd2<85*85){
-            actor.updateMatrix();
-            const tilt=Math.sin(elapsed*2.45+index)*walking*.022;
-            const shoulder=1.34*dna.heightScale;
-            pose(poles,poleCount++,actor,0,shoulder,-.10,0,tilt);
-            for(const sign of [-1,1])pose(baskets,basketCount++,actor,sign*.72,shoulder-.72+sign*.72*Math.sin(tilt),-.10);
           }
           const strideMetres=bk.hEntry.strideMeters;
-          const gait=strideMetres?(data.stride??0)*1.24/(strideMetres*.98*dna.heightScale):data.stride;
+          const steps=sampleFootsteps(data,elapsed,ax,az,(strideMetres||1.24)*.98*dna.heightScale);
           if(hasViewer&&nd2<=NEAR_R2){
             const waveTime = conversation.waveTime(actor);
             if(data.seat)data.seat.greets=waveTime;
@@ -735,8 +696,8 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
               effort,brush:brush??data.grip,
               elapsed:data.seat?elapsed:waveTime??elapsed,
               tint:dna.primaryTint,tintStrength:bk.ts,dna,
-              isMoving:walking>0.5,phase:data.phase*TAU,metresPerSecond:data.speed,
-              gait,animSpeed:walking>0.5?data.speed/1.24:.84,d2:nd2,
+              isMoving:steps.metresPerSecond>0,phase:data.phase*TAU,
+              gait:steps.gait,distanceClock:true,d2:nd2,
             });
           }
           // A standing walk-cycle impostor would put the visitor through the rail.
@@ -751,7 +712,7 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
             colArr[act*3]=vColor.r;colArr[act*3+1]=vColor.g;colArr[act*3+2]=vColor.b;
           }
           if(bk.driver){
-            bk.driver.setPhase(act,walking>0.5?gait:0,walking>0.5?1.0:0.0);
+            bk.driver.setPhase(act,steps.gait,steps.effort);
           }
           act++;
         }
@@ -780,76 +741,20 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
         }
         if(bk.nearPool)bk.occupied=bk.nearPool.update(dt,isFastVillageFlight?[]:bk.nearCands,parent.userData.walkingShadows);
       }
-      for(const [mesh,count] of [[baskets,basketCount],[poles,poleCount],[brooms,broomCount]]){
-        if(!mesh)continue;
-        mesh.count=count;
-        mesh.visible=count>0;
-        if(count)uploadInstances(mesh);
+      if(brooms){
+        brooms.count=broomCount;
+        brooms.visible=broomCount>0;
+        if(broomCount)uploadInstances(brooms);
       }
     }else{
-    if(!hasViewer&&actorsCompacted){
-      actorsCompacted=false;
-      body.count=head.count=hats.count=poles.count=villagers.length;
-      sleeves.count=hands.count=feet.count=baskets.count=villagers.length*2;
-      actorMeshes.forEach(mesh=>{mesh.visible=true;});
-      if(bodyBaseCol&&body.instanceColor){body.instanceColor.array.set(bodyBaseCol);body.instanceColor.needsUpdate=true;}
-      if(sleevesBaseCol&&sleeves.instanceColor){sleeves.instanceColor.array.set(sleevesBaseCol);sleeves.instanceColor.needsUpdate=true;}
-    }
-    const dstBodyCol=hasViewer&&bodyBaseCol&&body.instanceColor?body.instanceColor.array:null;
-    const dstSleeveCol=hasViewer&&sleevesBaseCol&&sleeves.instanceColor?sleeves.instanceColor.array:null;
-    let active=0;
-    let actorsDirty=false;
-    for(let index=0;index<villagers.length;index++){
-      const actor=villagers[index],data=actor.userData;
-      if(data.indoors || (data.seat&&hasViewer))continue;
-      if(hasViewer){
-        const dx=actor.position.x-vx,dz=actor.position.z-vz;
-        if(dx*dx+dz*dz>VILLAGER_R2)continue;
+      for(const actor of villagers){
+        const data=actor.userData;
+        if(data.indoors || (data.seat&&hasViewer))continue;
+        if(hasViewer&&(actor.position.x-vx)**2+(actor.position.z-vz)**2>VILLAGER_R2)continue;
+        if(data.path&&!conversation.isTalking(actor))followPath(actor,dt);
+        actor.rotation.y=data.heading;
+        actor.updateMatrix();
       }
-      const slot=hasViewer?active:index;
-      if(hasViewer){
-        if(dstBodyCol){const s=index*3,d=slot*3;dstBodyCol[d]=bodyBaseCol[s];dstBodyCol[d+1]=bodyBaseCol[s+1];dstBodyCol[d+2]=bodyBaseCol[s+2];}
-        if(dstSleeveCol){const s=index*6,d=slot*6;for(let k=0;k<6;k++)dstSleeveCol[d+k]=sleevesBaseCol[s+k];}
-        active++;
-      }
-      actorsDirty=true;
-      let walking=0;
-      if(data.path&&!conversation.isTalking(actor)){
-        walking=followPath(actor,dt);
-      }
-      actor.rotation.y=data.heading;actor.updateMatrix();
-      if(hasViewer&&(actor.position.x-vx)**2+(actor.position.z-vz)**2<45*45){
-        contact?.person(actor.position.x,actor.position.y,actor.position.z,1,sampleSurface);
-      }
-      const gait=Math.sin(elapsed*2.45+index)*walking,bob=Math.abs(gait)*.018;
-      const working=data.working&&!conversation.isTalking(actor)&&!walking;
-      const w=working?(.24+.14*Math.sin(elapsed*1.1+data.phase*TAU))*(data.effort??1):0;
-      const hipOffsetY=bob+.78*(1-Math.cos(w)),hipOffsetZ=-.78*Math.sin(w);
-      pose(body,slot,actor,0,hipOffsetY,hipOffsetZ,w);
-      pose(head,slot,actor,0,hipOffsetY,hipOffsetZ,w);
-      pose(hats,slot,actor,0,hipOffsetY,hipOffsetZ,w,0,index%2===0?1:0);
-      const sy=bob+.78+.44*Math.cos(w),sz=.44*Math.sin(w),poleTilt=Math.sin(elapsed*2.45+index)*walking*.022;
-      for(let side=0;side<2;side++){
-        const sign=side===0?-1:1,arm=working?-.64-w*.55:data.carrying?-.58:gait*sign*.20;
-        const rzArm=sign*.09,sx=sign*.188,L=.448,cz=.028,y1=-L*Math.cos(rzArm);
-        pose(sleeves,slot*2+side,actor,sx,sy,sz,arm,rzArm);
-        pose(hands,slot*2+side,actor,sx+L*Math.sin(rzArm),sy+y1*Math.cos(arm)-cz*Math.sin(arm),sz+y1*Math.sin(arm)+cz*Math.cos(arm),arm,rzArm);
-        pose(feet,slot*2+side,actor,sign*.102,.76+bob,0,gait*sign*.23);
-        const hasBasket=data.carrying;
-        pose(baskets,slot*2+side,actor,data.working?0:sign*.72,data.working?.17:.59+bob+sign*.72*Math.sin(poleTilt),data.working?.62:.02,0,0,hasBasket?1:0);
-      }
-      pose(poles,slot,actor,0,1.31+bob,.02,0,poleTilt,data.carrying?1:0);
-    }
-    if(hasViewer){
-      actorsCompacted=true;
-      body.count=head.count=hats.count=poles.count=active;
-      sleeves.count=hands.count=feet.count=baskets.count=active*2;
-      const anyVisible=active>0;
-      actorMeshes.forEach(mesh=>{mesh.visible=anyVisible;});
-      if(anyVisible)actorMeshes.forEach(uploadInstances);
-    }else if(actorsDirty){
-      actorMeshes.forEach(uploadInstances);
-    }
     }
     contact?.commit();
     const sFactor=Number.isFinite(currentSmokeFactor)?Math.max(0,Math.min(1,currentSmokeFactor)):1;
@@ -901,6 +806,7 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
     elapsed+=dt;windTime.value=elapsed;render(dt,viewerPos);
   }
   function collectActors(query) {
+    if(typeof window!=='undefined' && !sculptedVillagerBuckets)return;
     for(const actor of villagers){
       const p=actor.position;
       if (Math.abs(p.x-query.x)>4 || Math.abs(p.z-query.z)>4 || actor.userData.indoors) continue;
@@ -918,7 +824,7 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
     return query.solve();
   }
   render(0,null);
-  const dynamicMeshes=[...actorMeshes,brooms,contact?.mesh].filter(Boolean);
+  const dynamicMeshes=[brooms,contact?.mesh].filter(Boolean);
   return {root,update,talk:conversation.talk,answerWave:conversation.answerWave,collectActors,resolveActorCollision,villagers,workers,fieldWorkers,teaVisit,travellers,hosts,neighbours,paths,grass,reeds,flowers,forest,copse,bamboo,vegetation,smoke,smokeSources,windTime,actorMeshes,dynamicMeshes};
 }
 

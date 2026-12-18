@@ -1,3 +1,4 @@
+import { sampleFootsteps } from './world/walker-pace.js';
 import {CrowdSlots} from './bianliang/crowd-slots.js';
 import {carriageDetail} from './world/carriage-detail.js';
 import {besideTianqing,moveOffSteps} from './bianliang/pagoda-visitors.js';
@@ -3230,7 +3231,6 @@ export function createBianliangLivingCrowd({
 
       const { mesh, cap, list, animAttr, morphDriver } = grp;
       const scMul = grp.scaleMul ?? 1.0;
-      const mSpd = grp.morphSpeedMul ?? 1.12;
       const archId = grp.archetypeId || null;
       const stride = humanPackRef?.[archId]?.strideMeters;
       const nearList = (humanNearPools && hasCam && archId) ? humanNearCands[archId] : null;
@@ -3242,11 +3242,8 @@ export function createBianliangLivingCrowd({
       const slots=grp.slots??=new CrowdSlots();
       let activeCount = 0;
 
-      const emitPerson = (p, rawX, rawY, rawZ, yaw, isMoving = false, moveSpeed = 0) => {
+      const emitPerson = (p, rawX, rawY, rawZ, yaw) => {
         const baseSc = p.scale * scMul;
-        const effStride = Math.max(.67, stride ? stride * baseSc * (p._dna?.heightScale ?? 1) : 1.24 * baseSc);
-        const effAnimSpeed = isMoving && moveSpeed > .05 ? Math.min(2.4, moveSpeed / effStride) : 0;
-        p._animPhase = (p._animPhase ?? p.phase * 0.35) + (effAnimSpeed > 0 ? grpDt * effAnimSpeed : 0);
         // Crossing and right-of-way use the full planar street grid.
         // Resolve the exact foot height on entry to the settle band,
         // even for a stationary actor after a camera cut or a red light.
@@ -3328,6 +3325,9 @@ export function createBianliangLivingCrowd({
           });
           if (yielded) { x = yielded.x; y = yielded.y; z = yielded.z; }
         }
+        const cycle = (stride || 1.24) * baseSc * (p._dna?.heightScale ?? 1);
+        const steps = sampleFootsteps(p, lakeTime, x, z, cycle);
+        const isMoving = steps.metresPerSecond > 0;
         let d2 = Infinity;
         if (hasCam) {
           const rdx = x - camX, rdz = z - camZ;
@@ -3350,8 +3350,7 @@ export function createBianliangLivingCrowd({
               dna: p._dna || null,
               isMoving,
               phase: p.phase,
-              metresPerSecond: moveSpeed, gait: p._animPhase,
-              animSpeed: isMoving ? Math.max(0.55, effAnimSpeed) : 0.85,
+              distanceClock: true, gait: steps.gait,
               d2,
             });
           }
@@ -3377,7 +3376,7 @@ export function createBianliangLivingCrowd({
           p.floorPending=true;
           p._a2=speed?.42:0;
           p._a3=speed?0:1;
-          emitPerson(p,p.curX,p.curY,p.curZ,p.curYaw,speed>0,speed);
+          emitPerson(p, p.curX, p.curY, p.curZ, p.curYaw);
           continue;
         }
         if(p.court){
@@ -3394,14 +3393,14 @@ export function createBianliangLivingCrowd({
           p._hiddenFar=hasCam&&d2>CROWD_DRAW_R2;
           if(p._hiddenFar)continue;
           p.floorPending=true;
-          emitPerson(p,p.curX,p.curY,p.curZ,p.curYaw,v>.001,v);
+          emitPerson(p, p.curX, p.curY, p.curZ, p.curYaw);
           continue;
         }
         if (p.offStreet||p.atCounter||p.inField) continue;
         if (p.ward) {
           p._a2 = p.liveSpeed > 0 ? .42 : 0;
           p._a3 = p.liveSpeed > 0 ? 0 : 1;
-          emitPerson(p, p.curX, p.curY, p.curZ, p.curYaw, p.liveSpeed > 0, p.liveSpeed);
+          emitPerson(p, p.curX, p.curY, p.curZ, p.curYaw);
           continue;
         }
         if (p.mode !== 'walk') {
@@ -3522,7 +3521,7 @@ export function createBianliangLivingCrowd({
               p.dwellTimer = pSched.dwell[0] + rng() * Math.max(0.5, pSched.dwell[1] - pSched.dwell[0]);
             }
           }
-          emitPerson(p, p.curX, p.curY, p.curZ, p.curYaw, !blocked && p.dwellTimer <= 0, !blocked ? liveSpeed : 0);
+          emitPerson(p, p.curX, p.curY, p.curZ, p.curYaw);
           continue;
         }
 
@@ -3605,7 +3604,7 @@ export function createBianliangLivingCrowd({
             if(p.fixedY==null)p.floorPending=true;
             p.curYaw = yaw;
           }
-          emitPerson(p, p.curX, p.curY, p.curZ, p.curYaw, !blocked, !blocked ? mps : 0);
+          emitPerson(p, p.curX, p.curY, p.curZ, p.curYaw);
           continue;
         }
 
@@ -3640,13 +3639,12 @@ export function createBianliangLivingCrowd({
           p.curYaw = Math.atan2(dx, dz);
         }
 
-        const laneMetersPerSec = (p.speed || 0) * (p.len || 1) * speedMul;
-        emitPerson(p, p.curX, p.curY, p.curZ, p.curYaw, !blocked, !blocked ? laneMetersPerSec : 0);
+        emitPerson(p, p.curX, p.curY, p.curZ, p.curYaw);
       }
 
       const order=slots.arrange(activeCount);
       for(let slot=0;slot<activeCount;slot++){
-        const {person:p,x,y,z,yaw,scale:baseSc,moving:isMoving}=order[slot];
+        const {person:p,x,y,z,yaw,scale:baseSc}=order[slot];
         const dna = p._dna;
         if (dna) {
           writeFlatMatrix(arr, slot, x, y, z, yaw, baseSc * dna.shoulderScale, baseSc * dna.heightScale, baseSc * (stride ? dna.heightScale : dna.torsoDepth));
@@ -3662,7 +3660,7 @@ export function createBianliangLivingCrowd({
           animArr[ao] = p._a0 ?? 0; animArr[ao + 1] = p._a1 ?? 1.75; animArr[ao + 2] = p._a2 ?? 0; animArr[ao + 3] = p._a3 ?? 1;
         }
         if (morphDriver) {
-          morphDriver.setPhase(slot, p._animPhase, isMoving ? 1.0 : 0.0);
+          morphDriver.setPhase(slot, p.footsteps.gait, p.footsteps.effort);
         }
       }
       grp._hasNear = grpFoundNear;
