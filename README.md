@@ -60,7 +60,7 @@
 
 [![主角从身后环住安妙依，两人同御一柄剑飞过青绿山水，她回眸望向他](docs/screenshots/27-shared-flight.webp)][shared-flight-film]
 
-**[▶ 观看完整实机视频][shared-flight-film]**　23.7 秒 · 1080p · 游戏原声　[MP4 文件](docs/videos/yijian-xiangyi.mp4)
+**[下载 1080p 原声版][shared-flight-film]**　MP4 · 23.7 秒 · 37.4 MB　[在仓库中查看文件](docs/videos/yijian-xiangyi.mp4)
 
 两人从[听澜草堂](#听澜草堂)门前贴水起飞。飞到江心，安妙依回过头，主角也侧过脸看她。演示使用了[本地装配的安妙依](tools/tinglan/README.md)，公开仓库不含她的模型和衣装。
 
