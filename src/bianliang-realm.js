@@ -1,4 +1,7 @@
 import * as THREE from 'three/webgpu';
+import {createCompanion} from './companion.js';
+import {frameSharedSword,trackSharedSword} from './shared-flight.js';
+import {clearRideView,stayOutsideCabin} from './ride-camera.js';
 import {prepareSurfaceMaps} from './tsl/surface-maps.js';
 import {prepareOutdoor} from './tsl/outdoor-blocks.js';
 import { displayOptions,renderRatio,fitDisplay,watchScreen } from './display-mode.js';
@@ -48,6 +51,7 @@ import {
   skyReflection,
   mountWebGPUBadge,
   registerActiveWebGPUContext,
+  precompileObjectAsync,
   precompileSceneMaterialsAsync,
 } from './tsl/webgpu-core.js';
 
@@ -847,6 +851,12 @@ async function initBianliangRealm() {
     },
     flightKeyHint: 'F',
   });
+  const companionLight={};
+  const companion=createCompanion({
+    prepare:precompileObjectAsync,
+    scene,sim,touring,signal:events.signal,notify:showToast,away:'bianliang',
+    world:{player:heroPlayer,surfaceYAt:(x,z,h)=>world.surfaceYAt(x,z,h),actorGround:companionLight},
+  });
   function setWalkingMode(next, silent = false) { return touring.setMode(next ? 'walk' : 'flight', { silent }); }
   function toggleWalkingMode() { return touring.toggleWalk(); }
   function toggleBoatingMode() { return touring.toggleBoat(); }
@@ -931,7 +941,7 @@ async function initBianliangRealm() {
     const cosP = Math.cos(effPitch);
     camera.up.set(0, 1, 0);
     if (cameraMode === 'first' && !orbit.active) {
-      const eyeFwd = tCam?.eyeOffsetFwd ?? 0.22;
+      const eyeFwd = tCam?.eyeOffsetFwd ?? (companion.joined?1.148:.22);
       const eyeY = p.position[1] + (tCam?.eyeHeight ?? 1.66);
       const eyeSide=tCam?.eyeSide??0;
       camera.position.set(p.position[0]+fx*eyeFwd-fz*eyeSide,eyeY,p.position[2]+fz*eyeFwd+fx*eyeSide);
@@ -998,6 +1008,7 @@ async function initBianliangRealm() {
   }
   function greetShop() {
     const s = stallInReach();
+    if(!s&&companion.interact(false))return;
     if(s?.respond){s.respond(showToast);return;}
     if (!s || !world.eastMarket.greet(s.index)) return;
     const count = visits.get(s.index) || 0;
@@ -1474,8 +1485,10 @@ async function initBianliangRealm() {
     if(!paused||e.code==='KeyF')leaveProcession();
     if (e.code === 'KeyF' && paused) { setPaused(false); toggleWalkingMode(); return; }
     if (paused || uiKit.isPhotoOpen || interiorGuide.isPanelOpen) return;
+    if (e.code === 'KeyL'&&!uiKit.isMapOpen&&!e.ctrlKey&&!e.altKey&&!e.metaKey) { companion.toggle(); return; }
     if (e.code === 'KeyX') { greetShop(); return; }
     if (e.code === 'KeyY' && !uiKit.isMapOpen) {
+      if(companion.interact(true))return;
       greetHero(heroPlayer, showToast).then(started => {
         if (started && !paused && !portal.active && !picker?.open && touring.isWalking) {
           if(!world.harbor?.life.answerWave(sim.state.player,showToast)&&
@@ -1806,6 +1819,7 @@ async function initBianliangRealm() {
   // 主循环
   const lookTarget = new THREE.Vector3();
   const desiredCam = new THREE.Vector3();
+  const carryCamera=trackSharedSword();
   let lastT = null;
   let elapsed = 0;
   let fpsCount = 0;
@@ -1873,6 +1887,7 @@ async function initBianliangRealm() {
           camera.position.distanceToSquared(heroPosNow)>64*64) snapCameraNow();
       world.update(dt, elapsed, timeSnap.nightFactor, camera.position, timeSnap, heroPosNow);
 
+      if(portal.active||introActive)companion.update(dt,true);
       if (portal.active) {
         const p = sim.state.player;
         heroPlayer.position.fromArray(p.position);
@@ -1956,9 +1971,13 @@ async function initBianliangRealm() {
         if (touring.mode === 'flight') {
           heroPlayer.position.fromArray(p.position);
           heroPlayer.rotation.set(p.pitch * 0.4, -p.yaw, p.bank * 0.35, 'YXZ');
-        } else {
-          touring.applyHeroPose();
         }
+        sim.state.dayNight=timeSnap;
+        sim.state.weather=climate;
+        companionLight.direction=sunDir;
+        companionLight.sunlight=heroPosNow.sunlight;
+        companion.update(dt);
+        if(touring.mode!=='flight')touring.applyHeroPose();
         const rider=heroPlayer.userData?.hero?.rider;
         const riderHidden=rider&&!rider.visible;
         if (rider) rider.visible = !isFirst;
@@ -1991,7 +2010,7 @@ async function initBianliangRealm() {
           }
         }
         if (touring.mode === 'flight') {
-          effects.update(dt, elapsed, sim.state, { firstPerson: isFirst });
+          effects.update(dt, elapsed, sim.state, { firstPerson: isFirst, shared: companion.joined&&companion.ready });
         }
 
         const fx = Math.sin(p.yaw), fz = -Math.cos(p.yaw);
@@ -2022,6 +2041,8 @@ async function initBianliangRealm() {
         }
         const effPitch = safePitch(p.pitch);
         if(watchParty&&(touring.mode!=='flight'||orbit.active||steerDrag.active||keys.size||!watchParty()))leaveProcession();
+        const sharedSword=companion.joined&&companion.ready&&(touring.mode==='flight'||touring.isWaterWalking);
+        carryCamera(sharedSword&&!watchParty&&!isFirst,p.position,camera.position);
         if (watchParty) {
           // Camera already set from the current litter pose.
         } else if (isFirst) {
@@ -2030,7 +2051,7 @@ async function initBianliangRealm() {
             : (touring.isCarriage && p.speed > 0.4
               ? Math.sin(elapsed * (6.2 + p.speed * 0.45)) * 0.018 * Math.min(1, p.speed / 5)
               : Math.sin(elapsed * 2.15) * 0.008);
-          const eyeFwd = tCam?.eyeOffsetFwd ?? 0.22;
+          const eyeFwd = tCam?.eyeOffsetFwd ?? (companion.joined?1.148:.22);
           const eyeY = p.position[1] + (tCam?.eyeHeight ?? 1.66) + walkBob;
           const eyeSide=tCam?.eyeSide??0;
           camera.position.set(p.position[0]+fx*eyeFwd+rx*eyeSide,eyeY,p.position[2]+fz*eyeFwd+rz*eyeSide);
@@ -2066,10 +2087,16 @@ async function initBianliangRealm() {
               touring.resolveCameraCollision(p.position[0], p.position[1] + 1.48, p.position[2], desiredCam);
             }
             lookTarget.set(p.position[0], p.position[1] + 1.15, p.position[2]);
+          } else if(sharedSword&&(cameraMode==='follow'||cameraMode==='side')) {
+            frameSharedSword(desiredCam,lookTarget,p.position,p.yaw,effPitch,p.speed,1,cameraMode==='side');
+            desiredCam.y=Math.max(desiredCam.y,world.surfaceYAt(desiredCam.x,desiredCam.z)+.95);
+            if(touring.isWaterWalking)touring.resolveCameraCollision(p.position[0],p.position[1]+1.15,p.position[2],desiredCam);
           } else {
+            const together=companion.joined&&companion.ready&&cameraMode==='follow';
             let dist = baseDist, camH = height, sideOff = tCam?.sideOff ?? 0;
             if (cameraMode === 'follow') {
               dist = baseDist * Math.cos(effPitch * 0.55);
+              if(together&&touring.isWalking)sideOff=.366;
               camH = Math.max(tCam ? 0.72 : 1.05, height - Math.sin(effPitch) * baseDist * (tCam ? 0.55 : 0.45));
             } else if (!tCam && cameraMode === 'side') {
               sideOff = baseDist * 0.95;
@@ -2090,7 +2117,9 @@ async function initBianliangRealm() {
               cz,
             );
             if (touring.mode !== 'flight' && cameraMode !== 'aerial') {
+              const outer=touring.isCarriage||touring.isBoating?desiredCam.clone():null;
               touring.resolveCameraCollision(p.position[0], p.position[1] + 1.48, p.position[2], desiredCam);
+              if(outer)clearRideView(sim,p,desiredCam,outer);
             }
             if (cameraMode !== 'follow') {
               lookTarget.set(p.position[0], p.position[1] + (tCam?.lookUp ?? 1.15) + Math.sin(effPitch) * 6, p.position[2]);
@@ -2105,6 +2134,7 @@ async function initBianliangRealm() {
             }
           }
           camera.position.lerp(desiredCam, 1 - Math.exp(-(steerDrag.active ? 16 : 8.5) * dt));
+          if(!orbit.active&&(touring.isBoating||touring.isCarriage))stayOutsideCabin(p,camera.position,desiredCam);
           world.eastMarket?.resolveCamera(p.position,camera.position,touring.mode,cameraMode);
           if(touring.isWalking&&cameraMode!=='aerial')clearGardenGate(world.lots,p.position,camera.position);
           if(touring.isWalking){
@@ -2222,7 +2252,7 @@ async function initBianliangRealm() {
   rafId = requestAnimationFrame(frame);
 
   window.__bianliang = {
-    sim, world, timeSystem, effects, audio, uiKit, touring, camera, renderer, pipeline, interiorGuide,
+    sim, world, timeSystem, effects, audio, uiKit, touring, companion, camera, renderer, pipeline, interiorGuide,
     setPaused, cycleCameraMode, cycleTimeOfDay, cycleTimeFlowSpeed, cycleWeather, cycleQuality,
     setWeather, atmosphere, get weather(){return WEATHER_PRESETS[weatherIndex].id;},
     cycleSpeedScale, toggleAudioMute, toggleWalkingMode, toggleBoatingMode, toggleCarriageMode,

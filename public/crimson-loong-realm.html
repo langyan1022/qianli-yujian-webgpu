@@ -80,7 +80,7 @@ canvas#c:active{cursor:grabbing}
 <div id="cr">双龙演出取自 ChetasLua《赤龍》</div>
 
 <script type="module">
-import { THREE, THREE_BUILD, prepareValleyRider, buildValleyPlaces, fitCrown, clearApproach, bindLakeReflection, valleyDial, createRealmInscription } from './valley-engine.js';
+import { THREE, THREE_BUILD, prepareValleyRider, frameSharedSword, trackSharedSword, buildValleyPlaces, fitCrown, clearApproach, bindLakeReflection, valleyDial, createRealmInscription } from './valley-engine.js';
 // Keep the original inspection API for the standalone film.
 window.THREE = THREE;
 // ===== 00_util.js =====
@@ -13688,6 +13688,7 @@ const RealmTeleport = (() => {
   }
 
   const camLookCurrent = new THREE.Vector3(-2.5, 12.5, 52.5);
+  const carryCamera = trackSharedSword();
 
   function update(t, dt, camera, look, onEnterPortal, onNearPortalChange) {
     if (!root) return;
@@ -13845,10 +13846,11 @@ const RealmTeleport = (() => {
       heroGroup.rotation.set(player.pitch * 0.40, -player.yaw, player.bank * 0.36, 'YXZ');
       RealmHero.updateHero(heroGroup, safeDt, t, { player });
 
+      const tail = .85 + heroGroup.userData.hero.sword.position.z;
       wakeAnchor.set(
-        player.pos.x - sinY * 0.85,
-        player.pos.y + hoverBob + 0.04,
-        player.pos.z + cosY * 0.85
+        player.pos.x - sinY * tail,
+        player.pos.y + hoverBob + .04,
+        player.pos.z + cosY * tail
       );
       swordWake.step(wakeAnchor, player.yaw, player.bank, player.speed, boost);
 
@@ -13864,18 +13866,23 @@ const RealmTeleport = (() => {
           player.pos.z + Math.cos(ang) * orbit.distance * Math.cos(orbit.pitch)
         );
         camLook.set(player.pos.x, player.pos.y + 1.15, player.pos.z);
+      } else if (heroGroup.userData.hero.companion?.riding) {
+        frameSharedSword(camTarget, camLook, player.pos, player.yaw, player.pitch, player.speed, orbit.distance / 7.4);
+        camTarget.y = Math.max(1.25, camTarget.y);
       } else {
+        const ahead = 22;
         camTarget.set(
           player.pos.x - sinY * followDist,
           Math.max(1.25, player.pos.y + followH),
           player.pos.z + cosY * followDist
         );
         camLook.set(
-          player.pos.x + sinY * 22.0,
+          player.pos.x + sinY * ahead,
           player.pos.y + 1.35 + Math.sin(player.pitch) * 14.0,
-          player.pos.z - cosY * 22.0
+          player.pos.z - cosY * ahead
         );
       }
+      carryCamera(!!heroGroup.userData.hero.companion?.riding, player.pos, camCurrent, camLookCurrent);
       const camPulledIn = resolveCameraSpringArm(pivotX, pivotY, pivotZ, camTarget);
       camCurrent.lerp(camTarget, 1 - Math.exp(-safeDt * (camPulledIn ? 14.0 : 7.5)));
       camLookCurrent.lerp(camLook, 1 - Math.exp(-safeDt * 12.0));
@@ -14106,6 +14113,7 @@ const RealmTeleport = (() => {
 
   return {
     build,
+    get companion() { return heroGroup?.userData.hero.model?.companion; },
     disposeRider() { heroGroup?.userData.hero.model?.dispose(); },
     armIdleAfterCompile,
     update,
@@ -14789,7 +14797,7 @@ const RealmTeleport = (() => {
   const KEY_BY_CHAR = {
     w: 'KeyW', a: 'KeyA', s: 'KeyS', d: 'KeyD',
     e: 'KeyE', q: 'KeyQ', c: 'KeyC', v: 'KeyV',
-    f: 'KeyF', t: 'KeyT', g: 'KeyG', j: 'KeyJ', m: 'KeyM', p: 'KeyP',
+    f: 'KeyF', t: 'KeyT', g: 'KeyG', j: 'KeyJ', m: 'KeyM', p: 'KeyP', l: 'KeyL',
     ' ': 'Space', spacebar: 'Space',
     shift: 'ShiftLeft',
     arrowup: 'ArrowUp', arrowdown: 'ArrowDown', arrowleft: 'ArrowLeft', arrowright: 'ArrowRight',
@@ -14824,6 +14832,12 @@ const RealmTeleport = (() => {
       return;
     }
     if (!indexList.hidden && (code.startsWith('Digit') || WAKE_FLIGHT_CODES.has(code))) showIndex(false);
+    if (code === 'KeyL' && !repeat && !nativeEvent?.ctrlKey && !nativeEvent?.altKey && !nativeEvent?.metaKey
+      && RealmTeleport.companion?.toggle()) {
+      nativeEvent?.preventDefault?.();
+      pill(RealmTeleport.companion.joined ? '妙依与你同御一剑' : '妙依先回了草堂', 2400);
+      return;
+    }
     if (code === 'KeyF' && !repeat) {
       nativeEvent?.preventDefault?.();
       triggerReturnRitual('crimsonLoong', '千里江山');
@@ -14911,6 +14925,7 @@ const RealmTeleport = (() => {
     get state() { return { paused, locked, level, tier, quality, div, tickMs: +tickMs.toFixed(2), audible: audible(), t: G.t }; }
   };
   window.__realm = {
+    get companion() { return RealmTeleport.companion; },
     seekTo,
     setPaused,
     toggleSound: go,

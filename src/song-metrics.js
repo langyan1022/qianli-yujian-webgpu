@@ -9,9 +9,14 @@ import * as THREE from 'three/webgpu';
 //      单次调用同时产出视觉 Mesh、精确 OBB 碰撞体与可站立踏面，从源头根除「视觉与物理两张皮」。
 // ============================================================================
 
+// Stature is measured ankle-supported to the crown, without shoes or hair.
+// The HD rig has no bare scalp mesh. Its bounds include the 52 mm rise
+// of the hair knot over the crown and a 20 mm outsole.
+export const heroTrim=.052+.020;
 export const SONG_METRICS = Object.freeze({
   HERO_HEIGHT_M: 1.78,
-  HERO_EYE_HEIGHT_M: 1.62,
+  HERO_EYE_HEIGHT_M: 1.67,
+  COMPANION_HEIGHT_M: 1.68,
   HERO_COLLISION_RADIUS_M: 0.42,
 
   // 硬红线（由 tests/world-experience-invariants.test.js 自动审计）

@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { FLIGHT } from './config.js';
+import { sharedBladeZ } from './shared-flight.js';
 import { sampleRiverSurfaceY } from './river.js';
 import {
   createAirRibbonTSLMaterial,
@@ -447,24 +448,27 @@ export class FlightEffects {
       this.airOuter.material.uniforms.uStrength.value = this.strength;
       this.airOuter.material.uniforms.uBank.value = player.bank;
 
-      // 更新贴身国风「御剑流风护体气纱」与「破空云气微弧」
+      // 同乘时让风沿剑脊分开，气环从两人身后散出，侧跟镜头不会隔着白雾看脸。
+      const shared = options.shared;
+      const wake = shared ? sharedBladeZ : 0;
+      if (shared) this.origin.addScaledVector(this.direction, -wake);
       const qiVisible = this.qiOpacity > 0.015;
       this.qiShield.visible = qiVisible;
       if (qiVisible) {
         this._qiBack.copy(this.direction).negate();
         this._qiBasis.makeBasis(this.right, this.up, this._qiBack);
         this._qiQuat.setFromRotationMatrix(this._qiBasis);
-        this.qiShield.position.set(
-          p[0] + this.up.x * 0.86 + this.direction.x * 0.08,
-          p[1] + this.up.y * 0.86 + this.direction.y * 0.08,
-          p[2] + this.up.z * 0.86 + this.direction.z * 0.08,
-        );
+        this.qiShield.position.fromArray(p)
+          .addScaledVector(this.up, shared ? .19 : .86)
+          .addScaledVector(this.direction, shared ? -.104 : .08);
+        if (shared) this.qiShield.scale.set(.72, .366, 1.18);
+        else this.qiShield.scale.setScalar(1);
         this.qiShield.quaternion.copy(this._qiQuat);
         const su = this.qiShield.material.uniforms;
         su.uTime.value = this.clock;
         su.uSpeedTier.value = this.qiTier;
         su.uAltFactor.value = this.qiAltFactor;
-        su.uOpacity.value = this.qiOpacity;
+        su.uOpacity.value = this.qiOpacity * (shared ? .62 : 1);
         su.uFirstPerson.value = options.firstPerson ? 1.0 : 0.0;
       }
 
@@ -477,15 +481,13 @@ export class FlightEffects {
         ring.mesh.visible = showRing;
         if (!showRing) continue;
         const frac = (this.clock * ringCycleSpeed + ring.phase) % 1.0;
-        const along = THREE.MathUtils.lerp(0.42, -2.85, frac);
+        const along = THREE.MathUtils.lerp(0.42, -2.85, frac) - wake;
         const sc = THREE.MathUtils.lerp(0.48, 1.15 + this.qiTier * 0.25, frac);
-        ring.mesh.position.set(
-          p[0] + this.up.x * 0.82 + this.direction.x * along,
-          p[1] + this.up.y * 0.82 + this.direction.y * along,
-          p[2] + this.up.z * 0.82 + this.direction.z * along,
-        );
+        ring.mesh.position.fromArray(p)
+          .addScaledVector(this.up, shared ? .136 : .82)
+          .addScaledVector(this.direction, along);
         ring.mesh.quaternion.copy(this._qiQuat);
-        ring.mesh.scale.setScalar(sc);
+        ring.mesh.scale.setScalar(shared ? sc * .52 : sc);
         const fade = Math.sin(frac * Math.PI);
         const ru = ring.mesh.material.uniforms;
         ru.uTime.value = this.clock + i * 1.7;
@@ -497,9 +499,9 @@ export class FlightEffects {
       if (speed > 3.5 && this.sampleClock >= 0.025) {
         this.sampleClock %= 0.025;
         const index = this.historyHead * 6;
-        this.history[index] = p[0];
-        this.history[index + 1] = p[1] + 0.08;
-        this.history[index + 2] = p[2];
+        this.history[index] = this.origin.x;
+        this.history[index + 1] = this.origin.y + .08;
+        this.history[index + 2] = this.origin.z;
         this.history[index + 3] = player.yaw;
         this.history[index + 4] = this.clock;
         this.history[index + 5] = this.strength;

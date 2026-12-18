@@ -132,7 +132,7 @@ export class UI {
         </aside>
         <div class="neighbour-actions" hidden>
           <button class="village-talk" data-action="talk"><kbd>X</kbd> <span>搭话</span></button>
-          <button class="village-talk" data-action="wave"><kbd>Y</kbd> 招手</button>
+          <button class="village-talk" data-action="wave"><kbd>Y</kbd> <span>招手</span></button>
         </div>
         <div class="controls-note">
           <span><kbd>W</kbd> 前行</span><span class="flight-key"><kbd>空格</kbd> 上升</span>
@@ -798,16 +798,18 @@ export class UI {
     const p = this.state?.player;
     const panel=this.elements['flight-help'];
     const mode=this.root.dataset.tour || 'flight';
-    const walking=mode==='walk', flying=mode==='flight';
+    const walking=mode==='walk', flying=mode==='flight',coach=mode==='carriage';
     const compact=guided&&flying&&!this.touchMode;
     panel.classList.toggle('first-steps',compact);
-    panel.querySelector('.help-heading span').textContent=compact?'御剑 1/3':flying?'御剑':walking?'漫步':'泛舟';
+    panel.querySelector('.help-heading span').textContent=compact?'御剑 1/3':flying?'御剑':walking?'漫步':coach?'驾车':'泛舟';
     panel.querySelector('.ground-guide').textContent=walking
       ? 'W / S 前进与后退，A / D 转向。按空格跳跃，按住 Shift 疾跑。靠近街坊时按 X 搭话，站稳后按 Y 招手。'
+      : coach?'W / S 前进与倒车，A / D 转向。按空格切换自动驾车，按 K 下车。'
       : 'W / S 进退，A / D 掌舵。按空格切换自动行舟。按 B 收舟。';
     panel.querySelector('.touch-guide').textContent=(flying
       ? '左摇杆控制转向和俯仰。点前飞开始巡航，再点悬停。按住疾飞加速。'
       : walking?'推摇杆进退和转向。轻点跳跃，按住疾跑。走近街坊就能搭话或招手。'
+      : coach?'推摇杆进退和转向。到菜单的「游历」里下车。'
       : '推摇杆进退和掌舵，点巡航自动行舟。到菜单的「游历」里收舟。')+' 单指拖动画面环顾，双指缩放，轻点画面回正。';
     this.help = {
       compact,
@@ -839,12 +841,15 @@ export class UI {
       if(!prompt.hidden)prompt.hidden=true;
       return;
     }
-    const listen=kind==='listen';
-    const wave=prompt.querySelector('[data-action="wave"]');
-    if(wave.hidden!==listen){
-      wave.hidden=listen;
-      prompt.querySelector('[data-action="talk"] span').textContent=listen?'听剑':'搭话';
+    const labels=typeof kind==='object'?kind:
+      kind==='listen'?{action:'听剑'}:{action:'搭话',second:'招手'};
+    for(const [action,text] of [['talk',labels.action],['wave',labels.second]]){
+      const button=prompt.querySelector('[data-action="'+action+'"]');
+      if(button.hidden!==!text)button.hidden=!text;
+      const label=button.querySelector('span');
+      if(text&&label.textContent!==text)label.textContent=text;
     }
+    prompt.title=labels.hint??'';
     if(prompt.hidden)prompt.hidden=false;
   }
 
@@ -898,6 +903,18 @@ export class UI {
     line.title = snapshot.perk;
   }
 
+  setCompanion(enabled,together,hand,ready) {
+    const button=this.root.querySelector('[data-action="companion"]');
+    if(!button)return;
+    button.hidden=!enabled;
+    button.setAttribute('aria-pressed',String(together));
+    button.querySelector('strong').textContent=together?'结束同游':'邀安妙依同游';
+    button.title=together?(ready?(hand?'并肩时牵手，按 Y 松手':'并肩时按 Y 牵手'):'正在赴约'):'一起散步、御剑、泛舟或驾车';
+    const note=this.root.querySelector('#leaf-visit .folio-note');
+    if(note)note.innerHTML=together?'与妙依同游　<kbd>Y</kbd> 牵手或松手　<kbd>L</kbd> 结束同游':
+      '走近乡人　<kbd>X</kbd> 搭话　<kbd>Y</kbd> 招手';
+  }
+
   setTouringMode(info) {
     if (!info) return;
     if(this.help && this.root.dataset.tour!==info.mode)this.hideHelp();
@@ -905,6 +922,11 @@ export class UI {
 
     const walkBtn = this.root.querySelector('.walk-mode-button');
     const boatBtn = this.root.querySelector('.boat-mode-button');
+    const coachBtn = this.root.querySelector('[data-action="coachMode"]');
+    if(coachBtn){
+      coachBtn.setAttribute('aria-pressed',String(info.mode==='carriage'));
+      coachBtn.querySelector('strong').textContent=info.mode==='carriage'?'离车御剑':'驾车';
+    }
     if (walkBtn) {
       const isWalk = info.mode === 'walk';
       walkBtn.classList.toggle('is-active', isWalk);

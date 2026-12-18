@@ -6,6 +6,7 @@ import {createSongGLTFLoader} from '../gltf-loader-factory.js';
 import {herdLevels,herdSkin} from './herd-skin.js';
 import {grazerRig,grazingHerd} from './grazing-herd.js';
 import {distantFlock} from './distant-flock.js';
+import {yieldToPaintFrame} from './build-sections.js';
 
 const claw={feet:['LFoot','RFoot'],heel:.016,mark:.136,
   rim:[[-.034,.069],[.034,.069],[.034,-.031],[-.034,-.031]]};
@@ -44,6 +45,7 @@ function barred(skin){
 export async function preparePheasant(gltf){
   const skin=gltf.scene.getObjectByProperty('isSkinnedMesh',true);
   const [mid,shadow]=await herdLevels(gltf);
+  await yieldToPaintFrame();
   const silk=skin.material=new SongStandardNodeMaterial({vertexColors:true});
   silk.name='golden-pheasant-plumage';
   const sun=SONG_MOUNTAIN_LIGHT_UNIFORMS.uNightFactor.mul(-.95).add(1);
@@ -62,7 +64,7 @@ export async function preparePheasant(gltf){
       };
     }
   });
-  create.distant=distantFlock(create,shadow,{
+  create.distant=await distantFlock(create,shadow,{
     name:'golden-pheasant',stride,duration:rigs.clips.Graze.duration,gap,
     variants:[{hen:false},{hen:true}],variant:a=>a.hen?1:0,
     tap:u=>THREE.MathUtils.smoothstep(u,.052,.264)*(1-THREE.MathUtils.smoothstep(u,.753,.957))*
@@ -80,7 +82,8 @@ function loadPheasant(){
 }
 
 export function pheasantFlock(parent,list,heightAt,load=loadPheasant){
+  // Allow time for both plumage variants to bake before reaching the original draw range.
   return grazingHerd(parent,list,heightAt,load,{
-    name:'golden-pheasants',slots:7,reach:39,preload:112,farRange:104
+    name:'golden-pheasants',slots:7,reach:39,preload:132,farRange:104
   });
 }

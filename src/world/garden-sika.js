@@ -6,6 +6,7 @@ import {precompileObjectAsync} from '../tsl/webgpu-core.js';
 import {createSongGLTFLoader} from '../gltf-loader-factory.js';
 import {herdLevels,herdSkin} from './herd-skin.js';
 import {grazerRig,grazingHerd} from './grazing-herd.js';
+import {yieldToPaintFrame} from './build-sections.js';
 
 const {euclideanModulo:mod,smoothstep:ease}=THREE.MathUtils;
 const stride=.81;
@@ -99,6 +100,7 @@ export async function prepareSika(gltf) {
       return a=>antlers.scale.setScalar(a.stag?1:.00001);
     }
   });
+  await yieldToPaintFrame();
   create.distant=farCoat(skin,shadow,create);
   return create;
 }
@@ -113,6 +115,6 @@ function loadSika(){
 
 export function sikaHerd(parent,list,heightAt,load=loadSika) {
   return grazingHerd(parent,list,heightAt,load,{
-    name:'sika-herd',slots:12,reach:56,preload:172,farRange:152
+    name:'sika-herd',slots:12,reach:56,preload:186,farRange:152
   });
 }

@@ -1,4 +1,6 @@
 import {MathUtils,Vector3} from 'three/webgpu';
+import {frameSharedSword} from '../shared-flight.js';
+import {SONG_METRICS} from '../song-metrics.js';
 import {createXianxiaTouringController,travelKeys} from '../xianxia-touring-modes.js';
 import {clipBoom,insideRider} from '../world/hero-clearance.js';
 import {insideCollider} from '../simulation.js';
@@ -89,13 +91,15 @@ export function islandAction(p,monkeys,peak,tablet){
   return monkeys.action;
 }
 
-export function followRider(camera,land,{sim,tour,p}){
-  const pivot=new Vector3(),want=new Vector3(),eye=new Vector3(),probe=[0,0,0];
+export function followRider(camera,land,{sim,tour,p,companion}){
+  const pivot=new Vector3(),want=new Vector3(),eye=new Vector3(),focus=new Vector3(),probe=[0,0,0];
   let zoom=1,first=false,obscured=false;
   function frame(){
     const walk=tour.isWalking;
     const [x,y,z]=p.position;
     const dx=sin(p.yaw),dz=-cos(p.yaw);
+    const pair=companion?.joined&&companion.ready;
+    const shared=pair&&(tour.mode==='flight'||tour.isWaterWalking);
     const radius=(walk?4.54:9.83)*zoom;
     const angle=p.pitch-(walk?.101:.182);
     const length=radius*cos(angle);
@@ -106,14 +110,16 @@ export function followRider(camera,land,{sim,tour,p}){
       camera.updateProjectionMatrix();
     }
     if(first){
-      camera.position.set(x+dx*.082,y+(walk?1.626:1.474),z+dz*.082);
+      const forward=shared?1.136:.082;
+      camera.position.set(x+dx*forward,y+(walk?SONG_METRICS.HERO_EYE_HEIGHT_M:shared?1.64:1.474),z+dz*forward);
       camera.lookAt(camera.position.x+dx*cos(p.pitch),camera.position.y+sin(p.pitch),camera.position.z+dz*cos(p.pitch));
       return;
     }
     // As the boom meets the ground when looking up, move the lens over
     // the right shoulder. Clip the offset as part of the same swept boom.
-    const shoulder=walk?MathUtils.smoothstep(p.pitch,.215,.69)*length*.318:0;
-    want.set(x-dx*length-dz*shoulder,pivot.y-sin(angle)*radius+.666,z-dz*length+dx*shoulder);
+    const shoulder=walk?MathUtils.smoothstep(p.pitch,.215,.69)*length*.318+(pair?.363:0):0;
+    if(shared)frameSharedSword(want,focus,p.position,p.yaw,p.pitch,p.speed,zoom);
+    else want.set(x-dx*length-dz*shoulder,pivot.y-sin(angle)*radius+.666,z-dz*length+dx*shoulder);
     clipBoom(sim,pivot.x,pivot.y,pivot.z,want,.163);
     // Clip the whole boom, including against a concave ceiling and trees.
     const steps=Math.ceil(pivot.distanceTo(want)/.205);
@@ -126,7 +132,8 @@ export function followRider(camera,land,{sim,tour,p}){
     }
     camera.position.copy(want);
     obscured=insideRider(want,p.position,obscured);
-    const offset=shoulder?dx*(want.z-z)-dz*(want.x-x):0;
+    if(shared){camera.lookAt(focus);return;}
+    const offset=shoulder&&walk?dx*(want.z-z)-dz*(want.x-x):0;
     camera.lookAt(pivot.x+dx*.27-dz*offset,pivot.y+.067,pivot.z+dz*.27+dx*offset);
   }
   return {

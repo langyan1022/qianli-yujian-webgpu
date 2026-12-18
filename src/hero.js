@@ -1,3 +1,5 @@
+import { seatOnSword } from './shared-flight.js';
+import { SONG_METRICS, heroTrim } from './song-metrics.js';
 import * as THREE from 'three/webgpu';
 import { createSongGLTFLoader, downscaleMaterialTextures } from './gltf-loader-factory.js';
 import {modelBlocks} from './tsl/surface-blocks.js';
@@ -2912,7 +2914,7 @@ export function createHero(quality = 'high', renderer, { portrait = false } = {}
               }
               await stitchSkin(skin);
 
-              // 自动旋转朝向、归一化身高至 1.78m 并严丝合缝立于青霜仙剑剑脊之上 (y = 0.044)
+              // 归一化净身高，包围盒另计发髻和靴底。
               inner.rotation.y = glbBaseYaw;
               glbHolder.updateMatrixWorld(true);
               const box = new THREE.Box3().setFromObject(inner);
@@ -2920,9 +2922,10 @@ export function createHero(quality = 'high', renderer, { portrait = false } = {}
               const center = new THREE.Vector3();
               box.getSize(size);
               box.getCenter(center);
-              const targetHeight = 1.78;
+              const targetHeight = SONG_METRICS.HERO_HEIGHT_M + heroTrim;
               const scale = size.y > 0.001 ? targetHeight / size.y : 1;
               inner.scale.setScalar(scale);
+              player.userData.hero.strideScale = scale;
               inner.position.set(
                 -center.x * scale,
                 0.044 - box.min.y * scale,
@@ -3011,9 +3014,17 @@ export function updateHero(player, dt, time, state = {}, walkingShadows = false)
   const speed = Math.abs(state.player?.speed || 0);
   const velY = state.player?.velocity?.[1] || 0;
   const boosting = Boolean(state.player?.boosting);
-  const touringMode = state.touringMode || (hero.sword && !hero.sword.visible ? 'walk' : 'flight');
+  const skimming=!!hero.companion?.skimming;
+  const touringMode = skimming ? 'flight' : state.touringMode || (hero.sword && !hero.sword.visible ? 'walk' : 'flight');
+  if(skimming||hero.skimming){
+    if(hero.sword)hero.sword.visible=touringMode==='flight';
+    if(hero.swordAura)hero.swordAura.visible=touringMode==='flight';
+    hero.skimming=skimming;
+  }
   if (hero.glbSkin) hero.glbSkin.castShadow = walkingShadows && touringMode === 'walk';
-  if (dt === 0 && hero.motionMode === touringMode) return;
+  const carrying=!!hero.companion?.embrace;
+  if (dt === 0 && hero.motionMode === touringMode && carrying===hero.carrying) return;
+  hero.carrying=carrying;
   const isWalk = touringMode === 'walk';
   const isWalkJumping = isWalk && (state.player?.walkAirborne ?? (Math.abs(velY) > 1.15));
   const isWaterWalk = Boolean(state.waterWalking) && isWalk;
@@ -3083,6 +3094,7 @@ export function updateHero(player, dt, time, state = {}, walkingShadows = false)
     ? (isWalk || isBoat || isCarriage ? -0.044 : 0)
     : (isWalk ? -0.052 : (isBoat || isCarriage ? -0.044 : 0));
   hero.rider.position.y = footGroundOffset + (hasSkeletalClips ? 0 : (breath * 0.004 + walkBob)) + glideFloat;
+  seatOnSword(hero,hero.companion?.riding && touringMode==='flight');
   hero.rider.rotation.z = hero.bank * (isWaterWalk ? 0.48 : 0.32)
     + (hasSkeletalClips ? 0 : (microSway * 0.006 + (isWalk && !isWaterWalk ? walkSin * (0.024 + runB * 0.022) * Math.min(1, hero.walkAmp) : 0)));
   const walkLean = hasSkeletalClips
@@ -3176,7 +3188,7 @@ export function updateHero(player, dt, time, state = {}, walkingShadows = false)
         const walkStride = hero.captureStride ?? 1.65;
         const runStride = hero.captureRunStride ?? 3.12;
         // 起步时混有站姿，步幅较小。按当前真实混合权重推算每周期位移。
-        const stride = Math.max(.96, cw.Walk * walkStride + cw.Run * runStride);
+        const stride = Math.max(.96, (cw.Walk * walkStride + cw.Run * runStride) * (hero.strideScale ?? 1));
         const nextPhase = (hero.stridePhase ?? 0) + (along < 0 ? -1 : 1) * speed * dt / stride;
         hero.stridePhase = nextPhase - Math.floor(nextPhase);
       } else if (isWalk && !movingWalk && cw.Idle > .995) {
@@ -3200,7 +3212,7 @@ export function updateHero(player, dt, time, state = {}, walkingShadows = false)
         ? (-hero.bank * 0.14)
         : (isBoat ? (0.10 - hero.bank * 0.08) : (0.12 - hero.bank * 0.10));
       hero.glbHolder.rotation.y = isCarriage ? 0 : THREE.MathUtils.lerp(hero.glbHolder.rotation.y, baseYaw, dt > 0 ? (1 - Math.exp(-dt * 10.0)) : 0);
-      hero.glbHolder.position.y = 0.0;
+      hero.glbHolder.position.set(0,0,0);
       hero.motion?.pose(player, dt, p, touringMode, isWalkJumping, isWaterWalk);
       return;
     }

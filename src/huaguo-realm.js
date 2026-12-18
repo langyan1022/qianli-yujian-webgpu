@@ -1,8 +1,9 @@
 import * as T from 'three/webgpu';
+import {createCompanion} from './companion.js';
 import {displayOptions,fitDisplay,watchScreen} from './display-mode.js';
 import {prepareSurfaceMaps} from './tsl/surface-maps.js';
 import {prepareOutdoor} from './tsl/outdoor-blocks.js';
-import {createSongWebGPURenderer,precompileSceneMaterialsAsync,registerActiveWebGPUContext} from './tsl/webgpu-core.js';
+import {createSongWebGPURenderer,precompileSceneMaterialsAsync,precompileObjectAsync,registerActiveWebGPUContext} from './tsl/webgpu-core.js';
 import {SONG_TERRAIN_TIME_UNIFORM as clock} from './tsl/terrain-foliage-node.js';
 import {createRendering} from './rendering.js';
 import {createHero,updateHero} from './hero.js';
@@ -139,6 +140,12 @@ async function boot(){
   if(signal.aborted){monkeys.dispose();return;}
   const rider=createExcursion(scene,land,colliders,hero,(...args)=>ui.note(...args),monkeys.obstacle);
   const {p,tour,sim}=rider;
+  const companion=createCompanion({
+    prepare:precompileObjectAsync,
+    scene,sim,touring:tour,signal,away:'huaguo',notify:(...args)=>ui.note(...args),
+    world:{player:hero,surfaceYAt:(x,z,h)=>land.surface(x,z,h)},
+  });
+  rider.companion=companion;
   const follow=followRider(camera,land,rider);
   const tablet=cave.tablet;
   function read(){
@@ -160,7 +167,7 @@ async function boot(){
       if(cave.listen(p))audio.streamEcho(tablet.x,tablet.y+1.78,tablet.z,p);
       return '花果山福地　水簾洞洞天';
     }
-    if(monkeys.current||monkeys.gift.active)return '';
+    if(monkeys.current||monkeys.gift.active||companion.interact(false))return '';
     if(rider.locationName().startsWith('水帘洞'))return '沿碑右的石脊往里走，潭中立着定海神针。';
     return '沿石径穿过水帘，往洞里寻一方古碑。';
   }
@@ -191,6 +198,7 @@ async function boot(){
     waters.update(p);
     falls.update(dt,p);
     gate.update(wall,p,camera,!ui.paused);
+    sim.state.dayNight=snap;
     if(!gate.active)follow.frame();
     cave.light(camera.position,scene.fog,rendering,moon);
     cloudBank.visible=camera.position.y>104;
@@ -199,6 +207,7 @@ async function boot(){
       hero.position.fromArray(p.position);
       hero.rotation.set(p.pitch*.4,-p.yaw,p.bank*.35,'YXZ');
     }
+    companion.update(dt,gate.active);
     hero.visible=!follow.hideRider||gate.active;
     setCanopyFocus(hero.position,true);
     updateHero(hero,dt,time,{player:p,touringMode:tour.mode,waterWalking:tour.isWaterWalking},tour.isWalking);
@@ -241,7 +250,7 @@ async function boot(){
   draw(.016,0);
   await renderer.backend.device?.queue.onSubmittedWorkDone();
   if(signal.aborted)return;
-  window.__huaguo={scene,camera,renderer,rendering,day,hero,rider,sim,tour,follow,gate,land,trail,
+  window.__huaguo={scene,camera,renderer,rendering,day,hero,rider,companion,sim,tour,follow,gate,land,trail,
     orchard,waters,cave,falls,peak,monkeys,bough,ui,visit:rider.visit,get time(){return time;}};
   loading.hidden=true;
   document.getElementById('hud').hidden=false;

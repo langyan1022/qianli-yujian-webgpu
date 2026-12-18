@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { SONG_METRICS } from './song-metrics.js';
 import {
   Fn,
   float,
@@ -28,6 +29,7 @@ import { tslNoise2 } from './tsl/material-base.js';
 import { loadRealSongHumanPack, loadRealSongCarriagePack, createSongCarriagePBRMaterial } from './instanced-morph-pipeline.js';
 import { loadRiverHorses } from './world/stable-horses.js';
 import { mountPlayerTeam } from './world/player-coach.js';
+import { coachNose, coachRoad } from './world/coach-road.js';
 import { precompileObjectAsync } from './tsl/webgpu-core.js';
 
 // ============================================================================
@@ -370,6 +372,26 @@ function buildPlayerSkiff(scene) {
   }
   skiff.scale.setScalar(1.16);
 
+  // A removable thwart is anchored to the hull, so the bench and both
+  // riders follow the very same heave, pitch and roll.
+  const thwart=new THREE.Group();
+  thwart.name='skiff-shared-seat';
+  const wood=new THREE.MeshStandardMaterial({color:0x815534,roughness:.79});
+  const cushion=new THREE.MeshStandardMaterial({color:0x547269,roughness:.94});
+  function plank(w,h,d,x,y,z,mat){
+    const part=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);
+    part.position.set(x,y,z);part.castShadow=part.receiveShadow=true;
+    thwart.add(part);
+  }
+  plank(1.226,.063,.416,0,.321,0,wood);
+  for(const s of [-1,1]){
+    plank(.082,.31,.355,s*.511,.149,0,wood);
+    plank(.51,.034,.369,s*.291,.369,0,cushion);
+  }
+  thwart.position.set(0,.168,-1.349);
+  thwart.visible=false;
+  skiff.add(thwart);
+
   // 优雅右舷斜挑弯竹灯杆 + 宋式六角鎏金暖绢宫灯（杆根稳插右舷木帮 x=0.40, z=-2.85 绝不悬空于水面之上！）
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x4b3622, roughness: 0.82 });
   const poleCurve = new THREE.CatmullRomCurve3([
@@ -408,7 +430,7 @@ function buildPlayerSkiff(scene) {
 
   skiff.visible = false;
   scene.add(skiff);
-  return { skiff, bowLanternMat, lanternGrp, wakeSkirt };
+  return { skiff, bowLanternMat, lanternGrp, wakeSkirt, thwart };
 }
 
 /**
@@ -1072,6 +1094,8 @@ export function createXianxiaTouringController({
   onToast = () => {},
   onModeChange = () => {},
   flightKeyHint = 'F',
+  coachKeyHint = 'C',
+  pedestrianOnly = null,
 }) {
   let mode = 'flight'; // 'flight' | 'walk' | 'boat' | 'carriage'
   let waterWalking = false;
@@ -1485,15 +1509,15 @@ export function createXianxiaTouringController({
     return sy < wy + 0.16;
   }
 
-  function isDrivableRoad(x, z, clearance = 1.08, opts = undefined) {
-    if (x < maxBounds[0] + 12 || x > maxBounds[1] - 12 || z < maxBounds[2] + 12 || z > maxBounds[3] - 12) return false;
-    if (isOnWaterSurface(x, z)) return false;
+  function roadHeight(x, z, clearance, opts) {
+    if (pedestrianOnly?.(x, z, clearance)) return NaN;
+    if (x < maxBounds[0] + 12 || x > maxBounds[1] - 12 || z < maxBounds[2] + 12 || z > maxBounds[3] - 12) return NaN;
     const sy = surfaceYAt(x, z);
-    const wy = waterYAt(x, z);
-    if (sy < wy + 0.35) return false;
-    if (hitsSolidWall(x, z, sy, clearance, opts)) return false;
-    return true;
+    if (sy < waterYAt(x, z) + 0.35 || hitsSolidWall(x, z, sy, clearance, opts)) return NaN;
+    return sy;
   }
+  const road = coachRoad(roadHeight);
+  const staticRoad = { ignoreDynamic: true };
 
   function isNavigableWater(x, z, clearance = 2.4) {
     if (x < maxBounds[0] + 10 || x > maxBounds[1] - 10 || z < maxBounds[2] + 10 || z > maxBounds[3] - 10) return false;
@@ -1600,46 +1624,12 @@ export function createXianxiaTouringController({
 
     if (nextMode === 'carriage') {
       ensureCarriage();
-      let cx = p.position[0], cz = p.position[2];
-      let found = isDrivableRoad(cx, cz, 1.08);
-      if (!found) {
-        for (const r of [6, 12, 20, 32, 48, 72, 105, 145, 200]) {
-          for (let a = 0; a < 16; a++) {
-            const ang = (a / 16) * Math.PI * 2;
-            const tx = p.position[0] + Math.cos(ang) * r;
-            const tz = p.position[2] + Math.sin(ang) * r;
-            if (isDrivableRoad(tx, tz, 1.08)) {
-              cx = tx; cz = tz; found = true; break;
-            }
-          }
-          if (found) break;
-        }
-      }
-      if (!found) {
-        if (!silent) onToast('附近未见可通行街路，请飞近大道或城街再按 C 乘车', 2.8);
+      const departure = road.start(p.position[0], p.position[2], p.yaw);
+      if (!departure) {
+        if (!silent) onToast(`附近没有可供车马通行的路，请靠近大道再按 ${coachKeyHint} 驾车`, 2.8);
         return false;
       }
-
-      // 优先保持玩家当前朝向（前方 >= 13.5m 畅通即直接顺向发车，绝不无故倒头！）
-      let bestYaw = p.yaw;
-      let curOpen = 0;
-      for (let s = 1; s <= 7; s++) {
-        if (isDrivableRoad(cx + Math.sin(p.yaw) * s * 4.5, cz - Math.cos(p.yaw) * s * 4.5, 0.96)) curOpen++;
-        else break;
-      }
-      if (curOpen < 3) {
-        let bestOpen = curOpen;
-        const candYaws = [0, Math.PI, Math.PI * 0.5, -Math.PI * 0.5, Math.PI * 0.25, -Math.PI * 0.25, Math.PI * 0.75, -Math.PI * 0.75];
-        for (let k = 0; k < candYaws.length; k++) {
-          const ang = candYaws[k];
-          let openSteps = 0;
-          for (let s = 1; s <= 7; s++) {
-            if (isDrivableRoad(cx + Math.sin(ang) * s * 4.5, cz - Math.cos(ang) * s * 4.5, 0.96)) openSteps++;
-            else break;
-          }
-          if (openSteps > bestOpen) { bestOpen = openSteps; bestYaw = ang; }
-        }
-      }
+      const {x: cx, z: cz, yaw: bestYaw} = departure;
 
       mode = 'carriage';
       waterWalking = false;
@@ -1674,7 +1664,7 @@ export function createXianxiaTouringController({
       carriageAsset.syncTeam?.(0,0,carriageSpeed);
 
       if (!silent) {
-        onToast('彩棚香车已备 · 坐乘游汴（鼠标拖拽视角 · W/S 策马进退 · A/D 驭缰 · Shift 疾驰 · 空格自动巡城 · V 切视角 · C 下车）', 4.4);
+        onToast(`香车已备 · W/S 进退 · A/D 转向 · Shift 疾驰 · 空格巡游 · V 切视角 · ${coachKeyHint} 下车`, 4.4);
       }
       emitMode();
       return true;
@@ -2389,8 +2379,13 @@ export function createXianxiaTouringController({
 
     if (mode === 'carriage') {
       const steerRate = 1.62 * (0.78 + 0.22 * Math.min(1, Math.abs(carriageSpeed) / 7.5));
-      p.yaw += turn * steerRate * dt;
-      p.yaw = Math.atan2(Math.sin(p.yaw), Math.cos(p.yaw));
+      const turnCoach = rate => {
+        const yaw = p.yaw + rate * dt;
+        if (!road.fits(p.position[0], p.position[2], yaw, staticRoad)) return false;
+        p.yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
+        return true;
+      };
+      if (turn) turnCoach(turn * steerRate);
       if (Math.abs(pitchInput) > 1e-4) {
         p.pitch = THREE.MathUtils.clamp(p.pitch + pitchInput * 1.15 * dt, -0.85, 0.85);
       } else {
@@ -2418,9 +2413,9 @@ export function createXianxiaTouringController({
 
       // 检测是否恰被行进中的圣驾卤簿/闭合城门动态包络，或因擦边陷入沟沿/桥头边缘（彻底根除桥前冲撞圣驾卡死！）
       const dynBodyNow = typeof extraObstacleAt === 'function' && extraObstacleAt(p.position[0], p.position[2], curY, 1.05);
-      const dynNoseNow = typeof extraObstacleAt === 'function' && extraObstacleAt(p.position[0] + fx * 2.15, p.position[2] + fz * 2.15, curY, 0.78);
+      const dynNoseNow = typeof extraObstacleAt === 'function' && extraObstacleAt(p.position[0] + fx * coachNose, p.position[2] + fz * coachNose, curY, 0.72);
       const inDynamicNow = dynBodyNow || dynNoseNow;
-      const curRoadOk = isDrivableRoad(p.position[0], p.position[2], 0.92, { ignoreDynamic: true });
+      const curRoadOk = Number.isFinite(roadHeight(p.position[0], p.position[2], 0.92, staticRoad));
 
       const canCarriageDrive = (tx, tz) => {
         // 若已被移动中的圣驾仪仗包络，只要正在远离御道中轴 (|tx| > |curX|)、倒车退离或驶出动态障碍，立即放行动态屏障（仍严守静态坊墙/河岸/桥栏！）
@@ -2429,21 +2424,7 @@ export function createXianxiaTouringController({
           || Math.abs(tx) > Math.abs(p.position[0]) + 0.002
           || !extraObstacleAt(tx, tz, curY, 0.96)
         );
-        const roadOpts = escapingDynamic ? { ignoreDynamic: true } : undefined;
-        if (!isDrivableRoad(tx, tz, 0.96, roadOpts)) return false;
-        const ny = surfaceYAt(tx, tz);
-        if (Math.abs(ny - curY) > 1.35) return false;
-        // 前进时检马首 (fx*2.15)，倒车 (S 键) 时改检车尾 (-fx*1.25)，彻底根除原版倒车被马首卡死在 0 速的死锁 Bug！
-        if (!isReversing) {
-          const hx = tx + fx * 2.15;
-          const hz = tz + fz * 2.15;
-          if (!isDrivableRoad(hx, hz, 0.70, roadOpts)) return false;
-        } else {
-          const bx = tx - fx * 1.25;
-          const bz = tz - fz * 1.25;
-          if (!isDrivableRoad(bx, bz, 0.70, roadOpts)) return false;
-        }
-        return true;
+        return road.fits(tx, tz, p.yaw, escapingDynamic ? staticRoad : undefined);
       };
 
       let movedX = 0, movedZ = 0;
@@ -2456,28 +2437,17 @@ export function createXianxiaTouringController({
           p.position[2] += subZ;
           movedX += subX;
           movedZ += subZ;
-        } else if (Math.abs(subX) > 1e-4 && canCarriageDrive(p.position[0] + subX, p.position[2])) {
-          p.position[0] += subX * 0.78;
-          movedX += subX * 0.78;
-        } else if (Math.abs(subZ) > 1e-4 && canCarriageDrive(p.position[0], p.position[2] + subZ)) {
-          p.position[2] += subZ * 0.78;
-          movedZ += subZ * 0.78;
         } else {
           blocked = true;
           break;
         }
       }
 
-      // 礼让圣驾安全侧移：同步检验车身与马首双点，且严禁将马车推入御沟 (|x|>8.2) 或桥栏边沿；若侧翼受窄则顺路轻柔后退留出通道！
+      // 避让仪仗时也要给马蹄、两侧车轮和车尾留出落脚处。
       if (inDynamicNow) {
         const prefDir = p.position[0] >= 0 ? 1 : -1;
         const yieldStep = Math.min(0.45, 5.2 * dt);
-        const safeYieldAt = (nx, nz) => {
-          if (!isDrivableRoad(nx, nz, 0.98, { ignoreDynamic: true })) return false;
-          if (Math.abs(surfaceYAt(nx, nz) - curY) > 1.15) return false;
-          if (!isDrivableRoad(nx + fx * 2.15, nz + fz * 2.15, 0.72, { ignoreDynamic: true })) return false;
-          return true;
-        };
+        const safeYieldAt = (nx, nz) => road.fits(nx, nz, p.yaw, staticRoad);
         let yielded = false;
         for (const sgn of [prefDir, -prefDir]) {
           const nx = p.position[0] + sgn * yieldStep;
@@ -2518,7 +2488,7 @@ export function createXianxiaTouringController({
             const ang = (a / 12) * Math.PI * 2;
             const tx = p.position[0] + Math.cos(ang) * r;
             const tz = p.position[2] + Math.sin(ang) * r;
-            if (isDrivableRoad(tx, tz, 1.02, { ignoreDynamic: true }) && Math.abs(surfaceYAt(tx, tz) - curY) <= 1.4) {
+            if (road.fits(tx, tz, p.yaw, staticRoad) && Math.abs(surfaceYAt(tx, tz) - curY) <= .4 + r * .32) {
               const pull = Math.min(1, (6.0 * dt) / r);
               p.position[0] += (tx - p.position[0]) * pull;
               p.position[2] += (tz - p.position[2]) * pull;
@@ -2534,14 +2504,15 @@ export function createXianxiaTouringController({
       const movedMagPre = Math.hypot(movedX, movedZ);
       if (blocked || (carriageAutoCruise && stepMag > 0.02 && movedMagPre < stepMag * 0.35)) {
         if (carriageAutoCruise) {
-          // 自动巡城遇障或擦栏时试探左右开阔街口优雅转向，绝不贴栏僵持！
-          const leftOk = isDrivableRoad(p.position[0] + Math.sin(p.yaw - 0.85) * 6, p.position[2] - Math.cos(p.yaw - 0.85) * 6, 1.0);
-          p.yaw += (leftOk ? -1.45 : 1.45) * dt;
+          const left = road.run(p.position[0], p.position[2], p.yaw - .85, 4);
+          const right = road.run(p.position[0], p.position[2], p.yaw + .85, 4);
+          const rate = left > right ? -1.45 : 1.45;
+          if (!turnCoach(rate) && !turnCoach(-rate)) carriageAutoCruise = false;
           carriageSpeed *= 0.65;
         } else if (blocked && !inDynamicNow) {
           carriageSpeed *= 0.15;
           if (bankToastCooldown <= 0) {
-            onToast('前方坊墙/河岸/仪仗挡道，请倒车（S）、拨缰转向（A/D）或按 C 下车', 2.4);
+            onToast(`前方路窄 · S 倒车 · A/D 转向 · ${coachKeyHint} 下车`, 2.4);
             bankToastCooldown = 3.8;
           }
         }
@@ -2633,35 +2604,59 @@ export function createXianxiaTouringController({
     return false;
   }
 
+  function sharedRide(passenger){
+    const seat=mode==='carriage'?carriageAsset?.seat:skiffAsset?.thwart;
+    if(!seat||!passenger)return;
+    const coach=mode==='carriage';
+    seat.localToWorld(passenger.position.set(coach?.305:.296,coach?-.142:0,0));
+    seat.getWorldQuaternion(passenger.quaternion);
+  }
+
   function applyHeroPose() {
     if (mode === 'flight' || !heroPlayer) return;
     const p = sim.state.player;
     if (mode === 'boat') {
+      const shared=!!heroPlayer.userData?.hero?.companion?.riding;
+      if(skiffAsset?.thwart)skiffAsset.thwart.visible=shared;
+      if(shared&&skiffAsset?.thwart){
+        skiffAsset.thwart.localToWorld(heroPlayer.position.set(-.296,0,0));
+        skiffAsset.thwart.getWorldQuaternion(heroPlayer.quaternion);
+        return;
+      }
       const fx = Math.sin(p.yaw), fz = -Math.cos(p.yaw);
       heroPlayer.position.set(p.position[0] + fx * 1.65, p.position[1], p.position[2] + fz * 1.65);
       heroPlayer.rotation.set(0, -p.yaw, (p.bank || 0) * 0.45, 'YXZ');
     } else if (mode === 'carriage') {
       // 由座榻本地坐标定位，坡面、转弯和车厢颠簸时乘客与车体同步。
       const seat = carriageAsset.seat;
-      seat.localToWorld(heroPlayer.position.set(0, -0.40, 0));
+      seat.localToWorld(heroPlayer.position.set(heroPlayer.userData?.hero?.companion?.riding?-.305:0, -0.40, 0));
       seat.getWorldQuaternion(heroPlayer.quaternion);
     } else {
       heroPlayer.scale.set(1, 1, 1);
       heroPlayer.position.fromArray(p.position);
       heroPlayer.rotation.set(0, -p.yaw, (p.bank || 0) * 0.35, 'YXZ');
       const hero=heroPlayer.userData?.hero;
-      if(hero)garmentSpace(sim,p,hero.walkSpace??={});
+      if(waterWalking&&hero?.companion?.skimming)heroPlayer.position.y+=.128;
+      else if(hero)garmentSpace(sim,p,hero.walkSpace??={});
     }
   }
 
   function getCameraParams(cameraMode) {
+    const pair=heroPlayer?.userData?.hero?.companion?.riding;
+    if(pair&&cameraMode==='side'){
+      if(mode==='carriage')return {dist:-3.28,height:2.285,sideOff:6.35,lookUp:1.46,fov:57};
+      if(mode==='boat')return {dist:-4.17,height:2.076,sideOff:5.744,lookUp:.96,fov:49};
+    }
+    if(pair&&cameraMode==='follow'&&mode==='boat'){
+      return {dist:6.16,height:3.226,sideOff:4.238,lookUp:1.04,lookDist:1.779,fov:55};
+    }
     if (mode === 'carriage') {
       // 车厢坐乘第一人称视角：端坐锦榻正中，透过雕花门额、金丝束带锦帷、执缰车夫与双股牛皮缰绳直视《五马图》骏马与东京街景！
       if (cameraMode === 'first') {
         // Look past the coachman's shoulder. Keep the eye in the cabin
         // as it pitches up the approaches to a bridge.
         const back = carriageAsset.seat.position.z * .716;
-        return { eyeOffsetFwd:-back, eyeSide:.372,
+        return { eyeOffsetFwd:-back, eyeSide:pair?-.305:.372,
           eyeHeight:carriageAsset.seat.position.y+1.21-Math.sin(carriagePitch)*back,
           dist:7.8,height:3.10,sideOff:0,lookUp:1.48,fov:68 };
       }
@@ -2670,13 +2665,16 @@ export function createXianxiaTouringController({
       return { dist: 7.8, height: 3.10, sideOff: 0, lookUp: 1.48, fov: 60 };
     }
     if (mode === 'boat') {
+      if (cameraMode === 'first'&&pair) return {
+        eyeOffsetFwd:1.737,eyeSide:-.345,eyeHeight:1.19,dist:9.4,height:3.55,sideOff:0,lookUp:1.18,fov:68
+      };
       if (cameraMode === 'first') return { eyeOffsetFwd: 2.05, eyeHeight: 1.74, dist: 9.4, height: 3.55, sideOff: 0, lookUp: 1.35, fov: 68 };
       if (cameraMode === 'side') return { dist: 8.6, height: 3.0, sideOff: 7.4, lookUp: 1.2, fov: 60 };
       if (cameraMode === 'aerial') return { dist: 16.0, height: 11.5, sideOff: 0, lookUp: 1.0, fov: 56 };
       return { dist: 9.4, height: 3.55, sideOff: 0, lookUp: 1.35, fov: 62 };
     }
     if (mode === 'walk') {
-      if (cameraMode === 'first') return { eyeOffsetFwd: 0.24, eyeHeight: 1.72, dist: 5.2, height: 2.30, sideOff: 0, lookUp: 1.42, fov: 66 };
+      if (cameraMode === 'first') return { eyeOffsetFwd: 0.24, eyeHeight: SONG_METRICS.HERO_EYE_HEIGHT_M, dist: 5.2, height: 2.30, sideOff: 0, lookUp: 1.42, fov: 66 };
       if (cameraMode === 'side') return { dist: 5.2, height: 2.1, sideOff: 4.5, lookUp: 1.4, fov: 60 };
       if (cameraMode === 'aerial') return { dist: 11.5, height: 8.5, sideOff: 0, lookUp: 1.2, fov: 56 };
       return { dist: 5.2, height: 2.30, sideOff: 0, lookUp: 1.42, fov: 62 };
@@ -2702,6 +2700,7 @@ export function createXianxiaTouringController({
     toggleAutoCruise,
     update,
     applyHeroPose,
+    sharedRide,
     getCameraParams,
   };
 }

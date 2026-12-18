@@ -22,6 +22,7 @@ export { clearApproach } from './src/valley/bridge-approaches.js';
 export { fitCrown } from './src/valley/joinery.js';
 export { buildValleyPlaces } from './src/valley/places.js';
 export { prepareValleyRider } from './src/valley/rider.js';
+export { frameSharedSword, trackSharedSword } from './src/shared-flight.js';
 export const THREE_BUILD = threeBuild(THREE.REVISION);
 
 // The virtual gold reflects towards the viewer. World-locked wavelets break

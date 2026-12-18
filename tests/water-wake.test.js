@@ -15,6 +15,25 @@ test('江面波高采样与尾迹缓冲初始化连续稳定', () => {
   assert.ok(trail.every(item => item.w === 0));
 });
 
+test('双人疾飞时罡气沿剑脊离开脸部，独行恢复原有护体气罩', () => {
+  const fx=new FlightEffects(new THREE.Scene(),()=>0);
+  const player={position:[0,40,0],velocity:[0,0,-95],yaw:0,pitch:0,bank:0,boosting:true};
+  for(let i=0;i<48;i++){
+    fx.update(1/30,i/30,{player},{shared:true});
+    if(i<12)continue;
+    assert.ok(fx.qiShield.visible);
+    assert.ok(fx.qiShield.position.y-40+1.3*fx.qiShield.scale.y<.8);
+    for(const {mesh} of fx.qiRings){
+      assert.ok(mesh.visible&&mesh.position.z>.5);
+      assert.ok(mesh.position.y-40+mesh.scale.y<.9);
+    }
+  }
+  fx.update(.04,1.64,{player});
+  assert.equal(fx.qiShield.scale.y,1);
+  assert.equal(fx.qiShield.position.y,40.86);
+  assert.equal(fx.origin.z,0);
+});
+
 test('低空悬停水面时生成同心镇水涟漪且不误触发高速破浪水幕', () => {
   const scene = new THREE.Scene();
   const effects = new FlightEffects(scene, () => -4.2);

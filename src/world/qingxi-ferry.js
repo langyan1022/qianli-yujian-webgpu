@@ -64,5 +64,8 @@ export function ferryQuay(parent,cx,ground,box,ashlar){
     }
   });
   solid(parent,'qingxi-ferry-stones',geo,paintedStone(),false);
-  return {sample,steps,deck,z,bank,jettyEnd,gate:{x:cx,z:z+1.73,y:sample(cx,z+1.73)-.135}};
+  // Cargo fingers and the stairs down to the water are only for people.
+  // Share the surveyed edge with the coach so the team turns on the quay.
+  const landing=(x,w,radius)=>w<bank+radius&&w>jettyEnd-radius&&abs(x-cx)<half+radius;
+  return {sample,steps,deck,z,bank,jettyEnd,landing,gate:{x:cx,z:z+1.73,y:sample(cx,z+1.73)-.135}};
 }

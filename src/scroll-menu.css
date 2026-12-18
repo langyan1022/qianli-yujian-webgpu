@@ -220,6 +220,9 @@ body.touch-mode #interface[data-tour="walk"] .game-hud .toast {
 body.touch-mode .lizhu-ask { min-height: 46px; }
 body:has(#interface .flight-help.visible) .lizhu-ask { display: none; }
 body.touch-mode #interface .neighbour-actions { z-index: 2; }
+body:not(.touch-mode) #interface[data-tour="walk"]:has(.neighbour-actions:not([hidden])) .game-hud .toast {
+  top: max(84px,13dvh); bottom: auto; height: fit-content;
+}
 @media (max-width: 670px) and (orientation: portrait) {
   body.touch-mode #interface .neighbour-actions,
   body.touch-mode .lizhu-ask { bottom: max(31dvh,211px); }
@@ -306,6 +309,8 @@ body.touch-mode #interface .neighbour-actions { z-index: 2; }
   color: #204c41; text-align: left; padding: 7px 2px; line-height: 1.5;
 }
 #rest-folio .walk-stops button[data-visit="lizhu"] { color: var(--seal); }
+#rest-folio .walk-stops button[data-visit="retreat"] { color: var(--seal); }
+#interface .neighbour-actions button[hidden] { display: none; }
 .folio-note {
   display: flex; align-items: center; gap: 6px; margin-top: 20px;
   color: #476658; font-size: 13px; line-height: 1.8;

@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import {Fn,attribute,mix,positionLocal} from 'three/tsl';
 import {precompileObjectAsync} from '../tsl/webgpu-core.js';
+import {yieldToPaintFrame} from './build-sections.js';
 
 const {euclideanModulo:mod,smoothstep}=THREE.MathUtils;
 const flat=()=>0;
@@ -45,10 +46,16 @@ function sample(create,index,variant,stride,peak){
   return {attributes,elements,mat};
 }
 
-export function distantFlock(create,index,{
+export async function distantFlock(create,index,{
   name,stride,duration,gap,variants,variant,tap,peak=.393
 }){
-  const samples=variants.map(a=>sample(create,index,a,stride,peak));
+  // Each coat skins four poses. Separate these from the GLB decode and
+  // from one another so passing a flock at speed does not stall the camera.
+  const samples=[];
+  for(const a of variants){
+    await yieldToPaintFrame();
+    samples.push(sample(create,index,a,stride,peak));
+  }
   return (parent,count)=>{
     const transform=new THREE.Matrix4();
     const flocks=samples.map(({attributes,elements,mat},i)=>{

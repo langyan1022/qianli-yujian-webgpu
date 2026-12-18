@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as T from 'three/webgpu';
 import { displayOptions,displayPreference,renderRatio,highDensityAA,realmAddress,fitDisplay,watchScreen } from '../src/display-mode.js';
 import { precompileObjectAsync, registerActiveWebGPUContext } from '../src/tsl/webgpu-core.js';
+import { riverbankPool } from '../src/world/riverbank-pool.js';
 import { reserveView } from '../src/tsl/view-warmup.js';
 import { StableLighting } from '../src/tsl/stable-lights.js';
 import { compactShading } from '../src/world/static-shading.js';
@@ -130,6 +131,25 @@ test('empty woodland batches stage bark and shoots even before the first tree en
   assert.ok(models.every(m=>m.visible && m.count===1 && m.boundingSphere===null));
   restore();
   assert.ok(models.every(m=>!m.visible && m.count===0));
+});
+
+test('无柳树入镜时先准备河岸的树干和枝叶，完成后归还原有的空批次',()=>{
+  const root=new T.Group(),camera=new T.PerspectiveCamera();
+  const bank=riverbankPool(root,'longxu','stream');
+  bank.place(bank.willow,510,11,5,0,1,1,0xd4e5bb);
+  const update=bank.install();
+  update(camera.position);
+  const idle=()=>root.children.every(o=>o.count===0 && !o.visible && o.frustumCulled);
+  assert.ok(idle());
+  const restore=reserveView(root,camera,(_,mat)=>mat.uuid,480);
+  const staged=root.children.filter(o=>o.visible);
+  assert.equal(new Set(staged.map(o=>o.material)).size,2);
+  assert.ok(staged.every(o=>o.count===1 && !o.frustumCulled && !o.userData.reflectionDetail));
+  restore();
+  assert.ok(idle());
+  update(new T.Vector3(260,80,5));
+  const far=root.getObjectByName('longxu-willow-branches-distant');
+  assert.ok(far.visible && far.count===1 && far.boundingSphere.center.x>500);
 });
 
 test('Reserve near and dormant pooled batches, leave distant and shadow-only objects alone',()=>{

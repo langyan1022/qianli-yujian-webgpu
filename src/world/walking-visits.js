@@ -1,9 +1,11 @@
 import {quayPoint} from './fishing-plan.js';
 import {stop} from './relay-plan.js';
 import {lizhu} from './lizhu-plan.js';
+import {home} from './retreat-plan.js';
 
 // Local walks stay in the current scroll. For buildings, use the surveyed entrance.
 export const walkingVisits = [
+  {id:'retreat',name:'归家小院',x:home.x,z:home.z-5.627,yaw:Math.PI},
   {id:'ferry',name:'清溪渡口',x:178,z:763.25,yaw:0},
   {id:'lizhu',name:'骊珠廊桥',x:lizhu.x-16.14,z:lizhu.z,yaw:Math.PI/2},
   {id:'longxu',name:'龙须溪畔',x:lizhu.x+5.17,z:lizhu.z+17.67,yaw:0},

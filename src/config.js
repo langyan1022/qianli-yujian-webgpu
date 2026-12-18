@@ -1,4 +1,5 @@
 import {eastSea} from './realm-links.js';
+import {home} from './world/retreat-plan.js';
 
 export const MAP = { start: [-250, 28, 200] };
 
@@ -24,6 +25,7 @@ export const BAMBOO_VILLAGE=Object.freeze({
 });
 
 export const LANDMARKS = [
+  {id:'retreat',name:home.name,description:'月门外一竿江水，廊下半盏新茶。',position:[home.x,home.y,home.z],radius:35},
   {id:'river',name:'江上',description:'远山与江面之间，自由御剑。',position:[-250,28,200],radius:110},
   {id:'bridge',name:'长桥春渡',description:'桥亭跨水，小舟往来。',position:[-310,26,-35],radius:80},
   {id:'peaks',name:'千峰青翠',description:'石青覆顶，层峦接天。',position:[-170,145,-240],radius:100},

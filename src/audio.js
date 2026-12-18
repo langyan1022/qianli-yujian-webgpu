@@ -1,4 +1,5 @@
 import {locateSound,strikeModes,qinModes} from './spatial-instrument.js';
+import {home} from './world/retreat-plan.js';
 
 export class AudioSystem {
   constructor() {
@@ -109,6 +110,68 @@ export class AudioSystem {
     if(tap)strikeModes(this.context,tap,hz,qinModes(hz));
   }
 
+  zheng(x,y,z,hz,force,player){
+    if(!this.context||this.muted||this.context.state!=='running')return;
+    const tap=locateSound(this.context,this.master,x,y,z,player,player.yaw,force*.165,12);
+    if(!tap)return;
+    const decay=2.19+225/(hz+66);
+    // Brass-wound low strings sustain longer. Close modes beat gently;
+    // the narrow bridge transient dies away before the soundboard.
+    strikeModes(this.context,tap,hz,[[1,.81,decay],[1.0018,.184,decay*.83],
+      [2.002,.542,decay*.781],[3.007,.312,1.394],[4.016,.179,.787],
+      [5.027,.119,.46],[6.046,.131,.22],[9.09,.046,.138],
+      [193/hz,.087,.382],[2891/hz,.061,.054]]);
+  }
+
+  cup({x,y,z},player){
+    if(!this.context||this.muted||this.context.state!=='running')return;
+    const tap=locateSound(this.context,this.master,x,y+.767,z-.434,player,player.yaw,.057,7);
+    strikeModes(this.context,tap,1067,[[1,.7,.286],[1.52,.38,.092],[3.48,.09,.128]]);
+  }
+
+  floatBell({x,y,z},player){
+    if(!this.context||this.muted||this.context.state!=='running')return;
+    const tap=locateSound(this.context,this.master,x+.24,y+.441,z-2.58,player,player.yaw,.093,12);
+    strikeModes(this.context,tap,793,[[1,.767,.976],[2.52,.35,.491],[3.08,.17,.342]]);
+  }
+
+  retreat(state,t){
+    const {player,weather={},dayNight={}}=state;
+    const [px,py,pz]=player.position;
+    if(Math.abs(px-home.x)>25||Math.abs(pz-home.z)>28||py>12||this.muted||this.context.state!=='running')return;
+    const tap=(x,y,z,gain,radius)=>locateSound(this.context,this.master,
+      x+home.x,y+home.y,z+home.z,player,player.yaw,gain,radius);
+    if(weather.rain>.091&&t>(this.dripAt??0)){
+      // Irregular drips alternate between the two ends of the eaves.
+      this.dripAt=t+.096+Math.random()*.472;
+      const d=tap(4.64*Math.sin(t*17.74),.124,1.16,.083*weather.rain,12);
+      strikeModes(this.context,d,536+Math.random()*603,[[1,.49,.161],[1.76,.124,.075]]);
+    }
+    if(t>(this.chimeAt??0)){
+      this.chimeAt=t+10.627+Math.random()*14.752;
+      const c=tap(-1.473,2.811,2.108,.069,18);
+      strikeModes(this.context,c,Math.sin(t*2.16)>0?586.9:493.8,[[1,.61,2.135],[1.004,.54,1.729],[2.637,.193,.977]]);
+    }
+    if(t>(this.larkAt??0)&&dayNight.hour>5&&dayNight.hour<18.3&&weather.rain<.38&&weather.snow<.25){
+      this.larkAt=t+7.972+Math.random()*16.184;
+      const bird=tap(Math.sin(t*2.17)>0?6.47:-7.291,3.946,-3.518,.049,26);
+      if(!bird)return;
+      const env=this.context.createGain(),osc=this.context.createOscillator();
+      osc.connect(env).connect(bird.pan);
+      const f=2318+Math.random()*526;
+      for(const [a,b,hz] of [[0,.196,f],[.227,.31,f*.856],[.396,.617,f*.957]]){
+        osc.frequency.setValueAtTime(hz*.836,t+a);
+        osc.frequency.exponentialRampToValueAtTime(hz*1.178,t+(a+b)*.5);
+        osc.frequency.exponentialRampToValueAtTime(hz*.91,t+b);
+        env.gain.setValueAtTime(0,t+a);
+        env.gain.linearRampToValueAtTime(bird.gain*.64,t+a+.027);
+        env.gain.exponentialRampToValueAtTime(.00001,t+b);
+      }
+      osc.start(t);osc.stop(t+.641);
+      osc.onended=()=>{osc.disconnect();env.disconnect();bird.pan.disconnect();};
+    }
+  }
+
   streamEcho(x,y,z,player){
     if(!this.context||this.muted||this.context.state!=='running')return;
     const tap=locateSound(this.context,this.master,x,y,z,player,player.yaw,.201,23);
@@ -148,6 +211,7 @@ export class AudioSystem {
     this.lastUpdateAt = time;
     const speed = Math.hypot(...state.player.velocity);
     const active = !state.paused;
+    if(active)this.retreat(state,time);
     const touringMode = state.touringMode || 'flight';
     const waterWalking = Boolean(state.waterWalking);
     const waterDistance = state.waterDistance ?? state.player.position[1];

@@ -93,6 +93,20 @@ test('站立、低头和抬头期间，鹿角避开前腿和草地',()=>{
   assert.ok(antlerClear>.34&&nearest>.11);
 });
 
+test('高速接近鹿群时提前准备动作，152 米外不增加绘制',async()=>{
+  const group=sikaHerd(new Group(),[animal()],()=>1,async()=>pack);
+  const eye=new Vector3(5,1,22);
+  const approach=(distance,time)=>group.update(eye.setX(5+distance),time);
+  assert.equal(approach(178,1).size,0);
+  await Promise.resolve();
+  const batch=group.root.getObjectByName('sika-beyond-the-path');
+  assert.equal(batch?.count,0);
+  assert.equal(approach(160,1.1).size,0);
+  assert.ok(!group.root.visible);
+  assert.equal(approach(146,1.3).size,1);
+  assert.equal(batch.count,1);
+});
+
 test('母鹿、幼鹿和公鹿轮用骨骼，切远处仍保持各自的姿势',async()=>{
   const a={...animal(),stag:true};
   const b={...animal(.728),cx:88,stag:false};

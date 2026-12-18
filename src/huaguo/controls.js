@@ -88,7 +88,8 @@ export function islandInterface({rider,follow,hero,day,read,dispose,signal,audio
     switch(code){
       case 'KeyF':rider.toggle();break;
       case 'KeyV':follow.change();break;
-      case 'KeyY':greetHero(hero,note);break;
+      case 'KeyL':rider.companion.toggle();break;
+      case 'KeyY':if(!rider.companion.interact(true))greetHero(hero,note);break;
       case 'KeyM':note(audio.toggle()?'已静音':'山间声响已开启');break;
       case 'KeyH':hidden=!hidden;hud.hidden=hidden;break;
       case 'KeyX':{

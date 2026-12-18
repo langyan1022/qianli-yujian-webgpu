@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { uniform } from 'three/tsl';
+import { buildRetreat } from './world/retreat.js';
 import { buildPeachTerrain } from './wuxia/peach-terrain.js';
 import { SongStandardNodeMaterial } from './tsl/material-base.js';
 import { SONG_TERRAIN_TIME_UNIFORM, SONG_MOUNTAIN_LIGHT_UNIFORMS } from './tsl/terrain-foliage-node.js';
@@ -137,7 +138,7 @@ import {
 
 // Progress budgets follow measured world construction costs. Report a step
 // immediately before its work so the text names the operation in flight.
-function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
+function* generateWorld(scene, { textures = true, quality = 'high', storage } = {}) {
   const step = (stage, percent, label, detail) => ({ stage, percent, label, detail });
   yield step('mountains', 0, '石青石绿', '正在铺设江面、山石与木构的底色');
   const detailScale = quality === 'low' ? .35 : quality === 'medium' ? .72 : 1;
@@ -2203,6 +2204,12 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   const relays=relayBuildings(transportSystem,colliders,villageLighting,fishingVillages);
   const lakeHalls=lakePavilions(countyTown.cuiwei,colliders,villageLighting,fishingVillages);
   const lizhuBridge=buildLizhuBridge(colliders,villageLighting,fishingVillages);
+  const retreat=buildRetreat(mats,colliders,villageLighting,fishingVillages,storage);
+  indexSurface(retreat.shore);
+  // The meadow and woodland floor reseed around the camera. Preserve the
+  // island's own plantings, including the gap below the overhanging dock.
+  const {min:shoreLo,max:shoreHi}=retreat.shore;
+  groundAt.addPavedZone(shoreLo[0],shoreHi[0],shoreLo[2],shoreHi[2]);
   const longxu=buildLongxuPool(groundAt,lizhuBridge.wood,lizhuBridge.relic.pulse);
   indexSurface(longxu.ledges.field);
   colliders.push(longxu.ledges.field);
@@ -3079,7 +3086,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   };
 
   yield step('company',98.1,'水榭人家','正在安放渡口、廊桥与驿路上的行人');
-  root.add(fishingVillages.root,relays.root,lakeHalls.root,lizhuBridge.root,longxu.group);
+  root.add(fishingVillages.root,relays.root,lakeHalls.root,lizhuBridge.root,longxu.group,retreat.root);
   const roadBanks=ribbon.banks.build(root);
   fishingVillages.residents=fishingResidents(fishingVillages.root,fishingVillages.sites,fishingVillages.wood,passing,null,landings);
   const residentPack=fishingVillages.residents.pack;
@@ -3396,6 +3403,18 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
     relays.update(viewerPosition);
     lakeHalls.update(viewerPosition);
     lizhuBridge.update(viewerPosition);
+    retreat.update(viewerPosition,dt,time,state);
+    // Keep the bounce light shared by both faces under the eaves. Moving
+    // the existing source avoids compiling a second set of light shaders.
+    const sitting=state?.player?.leisure;
+    const paired=player.userData.hero?.companion;
+    const seat=sitting?.spot?.id;
+    const targetX=paired?.seatedPartner?(seat==='window'?.37:seat==='strings'?-.532:0):
+      (paired?.hand?.weight??0)*.359;
+    const fillMix=1-Math.exp(-Math.max(0,dt??0)*7);
+    const fill=heroFill.position;
+    fill.x+=(targetX-fill.x)*fillMix;
+    fill.y+=((sitting?.spot?.shelter?1.47:1.72)-fill.y)*fillMix;
     lizhuBridge.relic.update(dt,viewerPosition);
     nearbyLights?.update(activeViewer,state.dayNight?.nightFactor??0);
     const smokeHour = state?.dayNight?.hour ?? 12.0;
@@ -3655,7 +3674,7 @@ function* generateWorld(scene, { textures = true, quality = 'high' } = {}) {
   return {
     root, player, heroFill, actorGround, colliders, waterMeshes, mats, update, setGrowth, boats, terrainLOD, districtStats:districts.stats,
     birds: ambient.birds, ambient, villageLife, livingWorld, collisionGuard, roadCorridorGuard,
-    paddyMirror, surfaceYAt, resolveHeroActorCollision, bridge, landscape, lizhuBridge, longxu,
+    paddyMirror, surfaceYAt, resolveHeroActorCollision, bridge, landscape, lizhuBridge, longxu, retreat,
     riverWalkers, riverRafts, riverLandmarkSites, roadTravelers:scrollSettlements.roadTravelers, wayfarers, sanitizedVertices,
     southShuttles, southWalkers, southBuoys, southVillageCenters, fishingVillages, relays, roadBanks, lakeHalls,
     songVignettes, countyTown, marketTowns, pagodas, mountainSanctuaries, treasureShips, northernFrontier,

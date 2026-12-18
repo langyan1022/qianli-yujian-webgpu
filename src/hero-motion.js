@@ -4,7 +4,9 @@ import { createHemContact } from './hero-cloth.js';
 import { updateGreeting } from './hero-gesture.js';
 import { repairHeroBelt } from './hero-skinning.js';
 import { repairHeroHead } from './hero-head.js';
+import { joinHands,poseLeisure,wrapArms } from './hero-leisure.js';
 import { attachEyelids } from './hero-eyelids.js';
+import { sharedGlance } from './shared-flight.js';
 
 const { clamp, damp } = THREE.MathUtils;
 
@@ -163,7 +165,7 @@ export function createHeroMotion(mesh,idle,eyeMaterials) {
     const speed = Math.abs(p.speed || 0);
     const yaw = p.yaw || 0;
     const walk = mode === 'walk';
-    updateGreeting(player.userData.hero, dt, walk && !airborne && !onWater && speed < .12);
+    updateGreeting(player.userData.hero, dt, walk && !airborne && !onWater && speed < .12 && !p.leisure);
     if (mode !== lastMode) {
       lastMode = mode;
       lastYaw = yaw;
@@ -186,6 +188,11 @@ export function createHeroMotion(mesh,idle,eyeMaterials) {
     }
 
     eyes?.update(dt,turn);
+    const companion=player.userData.hero.companion;
+    if((walk && p.leisure)||(mode==='boat'&&companion?.riding)){
+      poseLeisure(player,joints,rotate,walk?p.leisure:companion.boat);
+      return;
+    }
     if (walk && !airborne && !onWater && speed < .55) {
       // 原地转身交替提脚换重心，起步后交还给步态片段。
       const lift = Math.sin(pivotPhase) * Math.abs(turn) * (1 - THREE.MathUtils.smoothstep(speed, .04, .55));
@@ -214,18 +221,33 @@ export function createHeroMotion(mesh,idle,eyeMaterials) {
       rotate('CloakLower', -1.98);
     }
     // 视线先于肩膀转向。加速压低上身，刹停后回正，落地时收腹缓冲。
-    const bow = lean * 0.09 + landing * 0.15;
+    const paired = mode==='flight' && companion?.embrace;
+    const bow = paired ? 0 : lean * 0.09 + landing * 0.15;
     // GLB 朝 +Z，控制器朝 -Z，向右观察对应负的模型 Y 轴角度。
-    rotate('Spine', bow, -turn * 0.08, turn * 0.055);
-    rotate('Spine2', bow * 0.55, -turn * 0.07, turn * 0.04);
-    rotate('Head', -bow * 0.75, -turn * 0.25, -turn * 0.055);
+    if(!paired){
+      rotate('Spine', bow, -turn * 0.08, turn * 0.055);
+      rotate('Spine2', bow * 0.55, -turn * 0.07, turn * 0.04);
+    }
+    if(!paired)rotate('Head', -bow * 0.75, -turn * 0.25, -turn * 0.055);
     if (mode === 'flight' && player.userData.hero.rider) {
       const hero = player.userData.hero;
-      rotate('Spine2', 0, 0, -.128 * (hero.bank || 0));
+      if(paired){
+        hero.rider.rotation.x=0;
+        hero.glbHolder.rotation.y=.042;
+        rotate('Spine',.021,0,-.049);
+        rotate('Spine2',-.006,0,-.054);
+        rotate('Neck',.046,-.076,-.235);
+        const glance=sharedGlance(paired,.374);
+        rotate('Head',.059+.108*glance,-.063-.161*glance-.097*turn,.213+.037*glance);
+        rotate('LeftShoulder',0,-.555,.171);
+        rotate('RightShoulder',0,.534,-.154);
+      }else rotate('Spine2', 0, 0, -.128 * (hero.bank || 0));
       alignSlope?.(player, hero, dt, true);
+      if(paired)wrapArms(player,joints,paired);
     }
     if (walk && !onWater) fitPose(player.userData.hero.walkSpace,player,yaw);
     if (walk && !airborne && !onWater) settleFeet(player, player.userData.hero.glbClipWeights.Run, dt);
+    if(walk&&!airborne&&!onWater)joinHands(player,joints,companion?.hand);
   }
   return { restore, pose, soles, eyes };
 }

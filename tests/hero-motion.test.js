@@ -42,6 +42,40 @@ async function loadHero(t, hd = false, capture = true) {
   }
 }
 
+test('牵手时掌心跟随握点，前臂分担转动，不把腕部蒙皮扭进手掌',async t=>{
+  const actor=await loadHero(t,true);
+  const hand={x:.752*.496,y:.959,z:-.122,weight:1};
+  const hero=actor.userData.hero;
+  hero.companion={hand};
+  const {bones,boneInverses}=hero.glbSkin.skeleton;
+  const wrist=bones.find(b=>b.name==='RightHand');
+  const bind=bone=>new THREE.Quaternion().setFromRotationMatrix(
+    new THREE.Matrix4().extractRotation(boneInverses[bones.indexOf(bone)]));
+  const neutral=bind(wrist.parent).multiply(bind(wrist).invert());
+  const player={yaw:.43,speed:0,velocity:[0,0,0]};
+  actor.rotation.y=-player.yaw;
+  actor.position.set(618,22,-373);
+  const target=new THREE.Vector3(),actual=new THREE.Vector3();
+  let dev=0,bend=0,tick=0;
+  for(const speed of [0,1.62,4.4,0]){
+    player.speed=speed;
+    player.velocity=[speed*Math.sin(player.yaw),0,-speed*Math.cos(player.yaw)];
+    for(let i=0;i<90;i++){
+      const sway=.027*Math.sin(2*Math.PI*i/36);
+      hand.y=.959+sway*.419;
+      hand.z=-.122+sway;
+      updateHero(actor,1/60,++tick/60,{player,touringMode:'walk'});
+      target.set(hand.x-.052,hand.y-.011,hand.z+.033);
+      wrist.getWorldPosition(actual);
+      dev=Math.max(dev,actor.worldToLocal(actual).distanceTo(target));
+      bend=Math.max(bend,wrist.quaternion.angleTo(neutral));
+    }
+  }
+  t.diagnostic('牵手腕部最大偏差 '+(dev*1000).toFixed(2)+' mm，最大弯折 '+(bend*180/Math.PI).toFixed(1)+'°');
+  assert.ok(dev<.005);
+  assert.ok(bend<Math.PI/3);
+});
+
 test('高精模型奔跑骨架不符时两组动作一起回退', async t => {
   const actor = await loadHero(t, true, false);
   const hero = actor.userData.hero;

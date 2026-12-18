@@ -1,8 +1,12 @@
+import { seatOnSword } from '../shared-flight.js';
 import { AnimationMixer, Box3, Group, MathUtils, Vector3 } from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { bindHeroDetail, HD_HERO } from '../hero-detail.js';
 import { createHeroMotion } from '../hero-motion.js';
 import { valleyFace } from './face.js';
+import { valleySilk } from './silk.js';
+import { createCompanion } from '../companion.js';
+import { SONG_METRICS, heroTrim } from '../song-metrics.js';
 
 function release(root) {
   root.removeFromParent();
@@ -42,7 +46,7 @@ export async function prepareValleyRider(patch, loader = new GLTFLoader()) {
     inner.rotation.y = Math.PI;
     holder.updateMatrixWorld(true);
     const box = new Box3().setFromObject(inner), mid = box.getCenter(new Vector3());
-    const scale = 1.78 / (box.max.y - box.min.y);
+    const scale = (SONG_METRICS.HERO_HEIGHT_M + heroTrim) / (box.max.y - box.min.y);
     inner.scale.setScalar(scale);
     inner.position.set(-mid.x * scale, .044 - box.min.y * scale, -mid.z * scale);
     holder.updateMatrixWorld(true);
@@ -53,6 +57,13 @@ export async function prepareValleyRider(patch, loader = new GLTFLoader()) {
 
     function attach(player, camera) {
       const hero = player.userData.hero;
+      const controller = new AbortController();
+      const traveller = { position:[0,0,0], speed:0 };
+      const companion = createCompanion({
+        scene: player, world: {player}, sim: { state:{ player:traveller } },
+        touring: { mode:'flight' }, away:'crimsonLoong', signal:controller.signal,
+        finish: mesh => valleySilk(mesh,patch),
+      });
       hero.rider.add(holder);
       hero.glbLoaded = true;
       hero.glbSkin = skin;
@@ -60,7 +71,11 @@ export async function prepareValleyRider(patch, loader = new GLTFLoader()) {
       hero.motion = motion;
       hero.sword?.scale.set(1.38, 1.05, 1);
       hero.model = {
+        companion,
         update(dt, state) {
+          traveller.speed = state.speed || 0;
+          companion.update(dt);
+          seatOnSword(hero,hero.companion?.riding);
           action.timeScale = MathUtils.clamp(.85 + hero.wind * .85, .85, 2.2);
           motion.restore();
           mixer.update(dt);
@@ -70,6 +85,7 @@ export async function prepareValleyRider(patch, loader = new GLTFLoader()) {
           detail?.(camera, player);
         },
         dispose() {
+          controller.abort();
           mixer.stopAllAction();
           mixer.uncacheRoot(body);
           release(holder);

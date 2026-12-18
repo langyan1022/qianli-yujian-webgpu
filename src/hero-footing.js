@@ -258,7 +258,11 @@ export function createSlopeFooting(soles) {
       // Reduce toe-down roll on the planted boot. A supported heel and
       // toe can share one stone even while the other leg swings to the next.
       if(leg.soleNormal){
-        const weight=.88*step*(1-smoothstep(clearance,.012,.112));
+        // On a descent the trailing ankle is already higher than the root.
+        // Subtract the rise under the heel before deciding it is mid-swing.
+        const down=forward.x*slope.x+forward.z*slope.z<0;
+        const lift=down?Math.max(0,stairs(ankle.x,ankle.z,origin.y,.56)-origin.y):0;
+        const weight=.88*step*(1-smoothstep(clearance-lift,.012,.112));
         delta.setFromUnitVectors(dir.copy(leg.soleNormal).applyQuaternion(ankleQ),up);
         ankleQ.premultiply(tilt.identity().slerp(delta,weight));
       }

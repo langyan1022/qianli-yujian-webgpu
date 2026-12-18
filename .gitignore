@@ -10,6 +10,7 @@ __pycache__/
 *.py[cod]
 
 # Private character working files and uncompressed texture masters.
+/src/local-residents/
 /source-assets/characters/lizhu/8k/
 /source-assets/characters/lizhu/*.blend*
 /source-assets/characters/lizhu/制作资料/

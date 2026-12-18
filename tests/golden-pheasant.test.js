@@ -52,6 +52,20 @@ test('锦鸡沿椭圆转身、停步和啄食，脚爪不打滑，尾羽及喙�
   }
 });
 
+test('高速接近锦鸡时提前准备动作，104 米外不增加绘制',async()=>{
+  const group=pheasantFlock(new Group(),[bird],()=>1,async()=>pack);
+  const eye=new Vector3(5,1,22);
+  const approach=(distance,time)=>group.update(eye.setX(5+distance),time);
+  assert.equal(approach(124,1).size,0);
+  await Promise.resolve();
+  const batch=group.root.getObjectByName('golden-pheasant-flock-0');
+  assert.equal(batch?.count,0);
+  assert.equal(approach(112,1.1).size,0);
+  assert.ok(!group.root.visible);
+  assert.equal(approach(101,1.3).size,1);
+  assert.equal(batch.count,1);
+});
+
 test('雄雌两套羽色、冠羽和长尾随骨架实例更替，中远景保留性别与步态',async()=>{
   const hen={...bird,cx:65,hen:true,scale:.85};
   const group=pheasantFlock(new Group(),[bird,hen],()=>2,async()=>pack);

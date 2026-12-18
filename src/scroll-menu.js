@@ -39,10 +39,12 @@ export const folio=`
             </div>
             <div>
               <h3>出行</h3>
+              <button class="menu-choice" data-action="companion" aria-pressed="false" aria-keyshortcuts="L" hidden><strong>邀安妙依同游</strong><kbd>L</kbd></button>
               <button class="menu-choice" data-action="eastSea">东海寻山 <small>花果山金阵</small></button>
               <button class="menu-choice halls-button" data-action="enterableHalls">走进殿宇 <kbd>I</kbd></button>
               <button class="menu-choice" data-action="walkMode">漫步或御剑 <kbd>F</kbd></button>
               <button class="menu-choice boat-mode-button" data-action="boatMode" aria-pressed="false"><strong>泛舟</strong><kbd>B</kbd></button>
+              <button class="menu-choice" data-action="coachMode" aria-pressed="false" aria-keyshortcuts="K"><strong>驾车</strong><kbd>K</kbd></button>
               <button class="menu-choice" data-action="teleport">寻找传送阵 <kbd>G</kbd></button>
               <button class="menu-choice" data-action="home">回到江面</button>
             </div>

@@ -68,6 +68,12 @@ export function riverbankPool(parent,prefix,site='street'){
     if(list.length===0)return;
     const mesh=new THREE.InstancedMesh(geo,mat,list.length);
     mesh.userData.noConsolidate=true;
+    // Empty willow rows have no bounds at the ferry. Stage a sample for
+    // both the HDR view and the river mirror before the first fast pass.
+    if(list===willow){
+      mesh.userData.woodlandBatch=true;
+      mesh.matrixAutoUpdate=false;
+    }
     mesh.name=prefix+'-'+name;
     mesh.castShadow=cast;
     mesh.receiveShadow=true;

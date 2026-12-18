@@ -12,7 +12,7 @@ const bowl=new T.LatheGeometry([[0,0],[.036,0],[.041,.016],[.069,.038],[.095,.10
   [.096,.12],[.084,.123],[.079,.107],[.061,.064],[.031,.035],[0,.035]].map(([x,y])=>new T.Vector2(x,y)),18);
 const teaGreen=0x93a698,mist=0x96825d,amber=0x75472b;
 
-function table(m,x,z,w,d,h,tag){
+export function table(m,x,z,w,d,h,tag){
   m.solid(x,0,z,w,h,d,tag);
   m.box(gum,x,h-.074,z,w-.016,.052,d-.018);
   const n=Math.max(2,Math.round(d/.227));
@@ -29,7 +29,7 @@ function table(m,x,z,w,d,h,tag){
   }
 }
 
-function cakes(m,x,y,z){
+export function cakes(m,x,y,z){
   m.part(stem,0xbba277,x,y+.031,z,.197,.039,.176,0,0,0,STRAW);
   m.part(ring,mist,x,y+.054,z,.189,.165,.162,half);
   for(let i=0;i<5;i++){
@@ -39,7 +39,7 @@ function cakes(m,x,y,z){
   m.part(dome,0xb77643,x-.017,y+.14,z-.018,.067,.045,.067);
 }
 
-function kettle(m,x,y,z,glaze){
+export function kettle(m,x,y,z,glaze){
   m.part(dome,glaze,x,y+.125,z,.159,.117,.142,0,0,0,PAINT);
   m.part(stem,ink,x,y+.015,z,.075,.027,.075);
   m.part(stem,glaze,x,y+.221,z,.095,.034,.095,0,0,0,PAINT);
