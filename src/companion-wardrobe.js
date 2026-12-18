@@ -2,8 +2,8 @@ import {createSongGLTFLoader} from './gltf-loader-factory.js';
 import {residentMotion} from './companion-motion.js';
 import {home} from './world/retreat-plan.js';
 
-// This private resident is optional in public source checkouts. No URL is
-// requested when the owner hasn't built a local copy of the fitted mesh.
+// The game ships with all three outfits. Explicit globs also let a partial
+// checkout fall back to the base outfit or to solo play without a 404.
 const sources=import.meta.env?import.meta.glob([
   './local-residents/tinglan.glb',
   './local-residents/tinglan-garden.glb',

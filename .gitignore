@@ -9,8 +9,13 @@ output/
 __pycache__/
 *.py[cod]
 
+# Only the three playable Tinglan packages belong in the repository.
+/src/local-residents/*
+!/src/local-residents/tinglan.glb
+!/src/local-residents/tinglan-garden.glb
+!/src/local-residents/tinglan-voyage.glb
+
 # Private character working files and uncompressed texture masters.
-/src/local-residents/
 /source-assets/characters/lizhu/8k/
 /source-assets/characters/lizhu/*.blend*
 /source-assets/characters/lizhu/制作资料/

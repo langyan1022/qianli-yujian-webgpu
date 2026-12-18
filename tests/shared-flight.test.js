@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync,readFileSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {Group,Matrix4,MeshStandardMaterial,Vector3} from 'three/webgpu';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
@@ -16,7 +16,7 @@ test('两人的回眸有先后，加速时都把视线转回前路',()=>{
   assert.ok(sharedGlance({...beat,speed:58})<.13);
 });
 
-const files=['tinglan','tinglan-voyage'].map(id=>new URL('../src/local-residents/'+id+'.glb',import.meta.url));
+const files=['tinglan','tinglan-garden','tinglan-voyage'].map(id=>new URL('../src/local-residents/'+id+'.glb',import.meta.url));
 async function load(url){
   const data=readFileSync(url);
   const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).register(()=>({
@@ -25,18 +25,20 @@ async function load(url){
   return (await loader.parseAsync(data.buffer.slice(data.byteOffset,data.byteOffset+data.length),'')).scene;
 }
 
-// This integration check is available in the local edition. The source-only
-// build has neither GLB and still exercises the shared pose in valley-rider.
-test('青竹实模在独立和随剑挂载时都站稳，姿态变化不拖脚或松手',{
-  skip:!files.every(url=>existsSync(url))&&'未安装本地人物与衣裙',
-},async()=>{
-  const [shape,outfit]=await Promise.all(files.map(load));
+test('安妙依三套装束能共用骨架，换上青竹后独立和随剑挂载时都不拖脚或松手',async()=>{
+  const [shape,garden,outfit]=await Promise.all(files.map(load));
   const passenger=new Group(),actor=new Group(),world=new Group();
   world.add(actor);
   passenger.add(shape);
   const model=residentMotion(shape,()=>{});
+  model.fit(garden,'garden')();
   model.fit(outfit,'voyage')();
-  assert.ok(model.wear('voyage'));
+  for(const key of ['garden','blossom','voyage']){
+    assert.ok(model.wear(key));
+    assert.equal(garden.visible,key==='garden');
+    assert.equal(model.meshes.Blossom.visible,key==='blossom');
+    assert.equal(outfit.visible,key==='voyage');
+  }
   assert.equal(SONG_METRICS.HERO_HEIGHT_M,1.78);
   assert.ok(Math.abs(model.scale*1.75-1.68)<1e-6);
   const shoes=outfit.getObjectByName('Jade');
