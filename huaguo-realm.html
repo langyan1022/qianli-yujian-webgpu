@@ -7,6 +7,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 fill=%22%23e8dfc8%22/%3E%3Cpath d=%22M8 44 L24 20 L34 34 L44 16 L56 44 Z%22 fill=%22%234f7d74%22/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./src/huaguo/island.css">
   <link rel="stylesheet" href="/assets/gates/inscription.css">
+  <link rel="stylesheet" href="/almanac.css">
 </head>
 <body>
   <canvas id="island" aria-label="花果山实景" tabindex="0"></canvas>
@@ -27,7 +28,8 @@
     </nav>
     <footer>
       <span id="status"></span>
-      <span class="help">移动 <kbd>W S</kbd>　转向 <kbd>A D</kbd>　拖动视角　疾行 <kbd>Shift</kbd>　<span id="lift"></span></span>
+      <span class="help" id="walk-help">移动 <kbd>W S</kbd>　转向 <kbd>A D</kbd>　拖动视角　疾行 <kbd>Shift</kbd>　<span id="lift"></span></span>
+      <span class="help" id="pair-help" hidden>慢走 <kbd>W S</kbd>　转身 <kbd>A D</kbd></span>
       <button data-key="KeyF" id="toggle"></button>
     </footer>
     <button id="listen" data-key="KeyX" hidden></button>

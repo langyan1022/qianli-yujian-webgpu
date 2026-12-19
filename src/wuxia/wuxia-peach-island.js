@@ -1,3 +1,4 @@
+import {petalDensity} from '../tsl/seasonal-foliage.js';
 import * as THREE from 'three/webgpu';
 import { plantBlossoms, petalDrifts } from '../world/blossom-grove.js';
 import {
@@ -406,8 +407,10 @@ export function buildPeachBlossomIsland({
       else if (viewer) eye.fromArray(viewer);
       updatePlants(eye);
       const cx = eye.x, cz = eye.z;
+      const density = petalDensity();
+      petals.count = Math.round(petals.instanceMatrix.count * density);
       let count=0;
-      for (let i = 0; i < petalCount; i++) {
+      for (let i = 0; i < petalCount * density; i++) {
         const base=i*5, px=petalState[base], pz=petalState[base+2];
         if ((cx-px)**2+(cz-pz)**2>56*56) continue;
         const ph=petalState[base+3], sc=petalState[base+4];

@@ -1,3 +1,4 @@
+import { clockLabel } from './world-time.js';
 import { createEventScope } from './lifecycle.js';
 import { LANDMARKS, WORLD_BOUNDS, INTRO_TIMING } from './config.js';
 import {formatTime,medalTargetsFor} from './challenge.js';
@@ -58,7 +59,7 @@ export class UI {
           <span class="game-wordmark">千里<br>江山</span>
           <h2 class="location-name">江上</h2>
           <button class="teleport-prompt-btn" type="button" data-action="teleport" aria-keyshortcuts="G" aria-haspopup="dialog" hidden>再选去处 <kbd aria-hidden="true">G</kbd></button>
-          <p class="scroll-position"><span class="scroll-section">画卷 · 卷首群峰</span><span class="scroll-percent">0%</span></p>
+          <p class="scroll-position"><span class="scroll-section">画卷 · 卷首群峰</span><span class="scroll-percent">0%</span><span class="world-clock" title="N 切换时辰，Shift + N 调整流速"></span></p>
         </div>
         ${playTools}
         <div class="photo-frame" hidden><span class="photo-title"></span><span class="photo-hint">O 退出 · 点击画面保存</span><div class="photo-presets"><button data-action="photoCamera" data-mode="follow">跟随</button><button data-action="photoCamera" data-mode="first">第一人称</button><button data-action="photoCamera" data-mode="side">侧跟</button><button data-action="photoCamera" data-mode="aerial">航拍</button></div>
@@ -133,6 +134,7 @@ export class UI {
         <div class="neighbour-actions" hidden>
           <button class="village-talk" data-action="talk"><kbd>X</kbd> <span>搭话</span></button>
           <button class="village-talk" data-action="wave"><kbd>Y</kbd> <span>招手</span></button>
+          <button class="village-talk" data-action="hug" hidden><kbd>Z</kbd> <span>拥抱</span></button>
         </div>
         <div class="controls-note">
           <span><kbd>W</kbd> 前行</span><span class="flight-key"><kbd>空格</kbd> 上升</span>
@@ -175,7 +177,7 @@ export class UI {
       </section>
       <div class="teleport-warp-flash" aria-hidden="true"></div>`;
 
-    const names = ['painting', 'painting-caption', 'title-block', 'subtitle', 'title-story', 'enter-button', 'start-help', 'intro-progress', 'location-name', 'location-description', 'scroll-section', 'scroll-percent', 'seek-progress', 'seek-count', 'seek-total', 'cultivation', 'cultivation-realm', 'cultivation-xp', 'cultivation-bar', 'pause-location', 'flight-state', 'height-value', 'flight-help', 'codex-panel', 'codex-progress', 'codex-list', 'map-panel', 'map-toggle', 'map-player-status', 'toast','challenge-hud','challenge-progress','challenge-clock','challenge-title','challenge-tip','challenge-stages','crane-marker','marker-arrow','marker-label','marker-altitude','marker-direction','bird-marker','flight-result','result-gates','result-time','result-best'];
+    const names = ['painting', 'painting-caption', 'title-block', 'subtitle', 'title-story', 'enter-button', 'start-help', 'intro-progress', 'location-name', 'location-description', 'scroll-section', 'scroll-percent', 'world-clock', 'seek-progress', 'seek-count', 'seek-total', 'cultivation', 'cultivation-realm', 'cultivation-xp', 'cultivation-bar', 'pause-location', 'flight-state', 'height-value', 'flight-help', 'codex-panel', 'codex-progress', 'codex-list', 'map-panel', 'map-toggle', 'map-player-status', 'toast','challenge-hud','challenge-progress','challenge-clock','challenge-title','challenge-tip','challenge-stages','crane-marker','marker-arrow','marker-label','marker-altitude','marker-direction','bird-marker','flight-result','result-gates','result-time','result-best'];
     this.elements = Object.fromEntries(names.map(name => [name, this.root.querySelector(`.${name}`)]));
     for(const name of ['challenge-score','challenge-combo','combo-countdown','sword-energy','energy-value','energy-status','result-score','result-combo','result-medal','result-gold','gold-time-target','gold-time-status','gold-score-target','gold-score-status','pass-feedback','pass-quality','pass-score','pass-detail','route-picker','route-list'])this.elements[name]=this.root.querySelector(`.${name}`);
     for(const name of ['painting-viewer','painting-scroll','painting-zoom-range','painting-zoom-label','painting-fit','teleport-picker','teleport-kicker','teleport-list','teleport-prompt-btn','teleport-warp-flash','tailwind-badge'])this.elements[name]=this.root.querySelector(`.${name}`);
@@ -434,8 +436,15 @@ export class UI {
   }
 
   setDayNightState(dnState) {
+    if (!dnState) return;
+    const clock = this.elements['world-clock'];
+    const next = clockLabel(dnState);
+    if (clock && clock.textContent !== next) clock.textContent = next;
+    const date = this.elements['rest-date'] ??= this.root.querySelector('.rest-date');
+    const text = dnState.calendar?.dateLabel;
+    if (date && text && date.textContent !== text) date.textContent = text;
     const button = this.root.querySelector('.daynight-button');
-    if (!button || !dnState) return;
+    if (!button) return;
     const span = button.querySelector('span');
     const label = dnState.shortLabel || dnState.label || '辰巳晴翠';
     if (span && span.textContent !== label) {
@@ -843,7 +852,7 @@ export class UI {
     }
     const labels=typeof kind==='object'?kind:
       kind==='listen'?{action:'听剑'}:{action:'搭话',second:'招手'};
-    for(const [action,text] of [['talk',labels.action],['wave',labels.second]]){
+    for(const [action,text] of [['talk',labels.action],['wave',labels.second],['hug',labels.hug]]){
       const button=prompt.querySelector('[data-action="'+action+'"]');
       if(button.hidden!==!text)button.hidden=!text;
       const label=button.querySelector('span');
@@ -911,7 +920,7 @@ export class UI {
     button.querySelector('strong').textContent=together?'结束同游':'邀安妙依同游';
     button.title=together?(ready?(hand?'并肩时牵手，按 Y 松手':'并肩时按 Y 牵手'):'正在赴约'):'一起散步、御剑、泛舟或驾车';
     const note=this.root.querySelector('#leaf-visit .folio-note');
-    if(note)note.innerHTML=together?'与妙依同游　<kbd>Y</kbd> 牵手或松手　<kbd>L</kbd> 结束同游':
+    if(note)note.innerHTML=together?'与妙依同游　<kbd>Y</kbd> 牵手或松手　<kbd>Z</kbd> 拥抱':
       '走近乡人　<kbd>X</kbd> 搭话　<kbd>Y</kbd> 招手';
   }
 

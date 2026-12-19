@@ -1,3 +1,4 @@
+import {fall,shed,leafColour,lotus} from './seasonal-foliage.js';
 import * as THREE from 'three/webgpu';
 import {
   Fn,
@@ -155,7 +156,8 @@ export function applySongMountainTSL(material, { timeUniform = null, isEarth = f
         select(speciesField.lessThan(0.62), clamWhiteDab, select(speciesField.lessThan(0.86), indigoDab, rougeDab)),
       );
       const washStrength = mix(.018, .19, farSoftness).add(grandSeaMask.mul(.195).mul(farSoftness));
-      grassPigment.assign(mix(grassPigment, flowerTint, flowerSpeck.mul(washStrength)));
+      const meadowTint = leafColour(grassPigment, .69);
+      grassPigment.assign(mix(meadowTint, flowerTint, flowerSpeck.mul(washStrength).mul(shed.oneMinus())));
       const silt = gravel.albedo.mul(vec3(1.176,1.128,.984))
         .mul(mix(.58, 1.38, smoothstep(.12, 1.16, h)));
       const loam = mix(grassPigment, silt, soilMix)
@@ -230,7 +232,7 @@ export function applySongMountainTSL(material, { timeUniform = null, isEarth = f
       const floorColour = orchard ? mix(bank, turf.albedo.mul(vec3(.91, 1.07, .74))
         .add(mix(vec3(.111,.132,.055),vec3(.046,.134,.078),spurs)
           .mul(turf.albedo.g.mul(5.26).add(.106))), meadow) : bank;
-      const face = mix(floorColour, bedrock, rockCover);
+      const face = mix(leafColour(floorColour, .68), bedrock, rockCover);
       const surface = orchard ? mix(face.mul(float(1).sub(cover.b.mul(.327))),
         path.albedo.mul(vec3(1.287, 1.154, .946)), tread) : face;
       const colour = surface.mul(wash.mul(.654).add(.671)).mul(attribute('ridgeLight','float'));
@@ -516,15 +518,19 @@ export function createIrrigationCanalTSLMaterial(timeUniform = null) {
 /** Riverbank atlas. Blueprints place the petiole 5% above each tile base. */
 export function createBianliangFoliageTSLMaterial(map, alphaTest=.315, roughness=.86, swayFlex=1) {
   const mat = new SongStandardNodeMaterial({
-    snowProfile:'leaves',
+    snowProfile:'riverbank',
     map, alphaTest, roughness, vertexColors:true, side:THREE.DoubleSide,
   });
   const culm = uv().x.lessThan(0);
   mat.maskNode=visibleShoot;
   if (map) mat.colorNode = select(culm, vec4(1), texture(map,uv()));
   mat.normalNode = normalViewGeometry;
+  const fan = uv().x.greaterThanEqual(0).and(uv().y.lessThan(.5));
+  const flowers = uv().y.greaterThan(.5).and(uv().x.greaterThan(.5)).and(uv().x.lessThan(.75));
+  const thin = select(fan,shed.mul(uv().x.mul(.28).add(.837)),
+    select(flowers,fall.add(shed).min(1),float(0)));
   mat.alphaTestNode = mix(float(alphaTest), float(.112),
-    smoothstep(17,136,length(cameraPosition.sub(positionWorld))));
+    smoothstep(17,136,length(cameraPosition.sub(positionWorld)))).add(thin);
   mat.emissiveNode = diffuseColor.rgb.mul(vec3(.042,.043,.026));
   const { uWindDir, uWindTime, uWindStrength } = GLOBAL_WIND_UNIFORMS;
   mat.positionNode = Fn(() => {
@@ -543,8 +549,15 @@ export function createBianliangFoliageTSLMaterial(map, alphaTest=.315, roughness
 /**
  * Bianliang Floating Lotus Pad / Blossom Bobbing Wind Material
  */
-export function createLotusBobTSLMaterial({color=0xffffff,roughness=.62}={}){
-  const mat=new THREE.MeshStandardNodeMaterial({color,roughness,side:THREE.DoubleSide,vertexColors:true});
+// Scale about each plant's own waterline before instancing. The ward
+// renderer can still compact its near and far batches with the same IDs.
+function padExtent(){
+  return shed.oneMinus().mul(fall.mul(.28).oneMinus()).mul(lotus.mul(.29).add(.71));
+}
+export function createLotusBobTSLMaterial({color=0xffffff,roughness=.62,pad=false}={}){
+  const mat=new SongStandardNodeMaterial({color,roughness,side:THREE.DoubleSide,vertexColors:true});
+  mat.localPositionNode=()=>positionLocal.mul(pad?padExtent():lotus);
+  if(pad)mat.postDiffuseColorNode=()=>leafColour(diffuseColor.rgb);
   const {uWindTime,uWindStrength,uWindDir}=GLOBAL_WIND_UNIFORMS;
   mat.positionNode=Fn(()=>{
     const p=positionLocal;
@@ -584,11 +597,11 @@ export function makeWorldTreeWindPositionNode() {
 /**
  * Woodland Wind Foliage Material (`song-woodlands.js`)
  */
-export function createWoodlandWindTSLMaterial({ swayAmp = 0.085, roughness = 0.92, side = THREE.DoubleSide } = {}) {
-  const key = `${swayAmp.toFixed(3)}|${roughness.toFixed(2)}|${side}`;
+export function createWoodlandWindTSLMaterial({ evergreen = false, swayAmp = 0.085, roughness = 0.92, side = THREE.DoubleSide } = {}) {
+  const key = `${evergreen}|${swayAmp.toFixed(3)}|${roughness.toFixed(2)}|${side}`;
   if (WOODLAND_WIND_MAT_CACHE.has(key)) return WOODLAND_WIND_MAT_CACHE.get(key);
   const mat = new SongStandardNodeMaterial({
-    snowProfile:'leaves',
+    snowProfile:evergreen?'needles':'leaves',
     color: 0xffffff,
     vertexColors: true,
     roughness,
@@ -728,7 +741,7 @@ export function createCropWindTSLMaterial(timeUniform = null, { ampX = 0.075, am
 export function createSimpleBambooWindTSLMaterial() {
   if (SIMPLE_BAMBOO_WIND_MAT) return SIMPLE_BAMBOO_WIND_MAT;
   const mat = new SongStandardNodeMaterial({
-    snowProfile:'leaves',
+    snowProfile:'needles',
     color: 0xffffff,
     vertexColors: true,
     roughness: 0.82,
@@ -828,6 +841,7 @@ export function createForkedVeinLotusPadTSLMaterial(timeUniform = null, isCupped
     side: THREE.DoubleSide,
   });
   mat.userData.noCastShadow = true;
+  mat.localPositionNode = () => positionLocal.mul(padExtent());
 
   const uTime = timeUniform?.isNode ? timeUniform : GLOBAL_WIND_UNIFORMS.uWindTime;
   const aPadMeta = attribute('aPadMeta', 'vec3');
@@ -850,7 +864,7 @@ export function createForkedVeinLotusPadTSLMaterial(timeUniform = null, isCupped
     const r = clamp(length(lp), 0.0, 1.08);
     const ang = atan(lp.y, lp.x);
     const seed = aPadMeta.x;
-    const age = aPadMeta.y;
+    const age = max(aPadMeta.y,fall);
     const wetness = aPadMeta.z;
 
     const lushJade = vec3(0.18, 0.39, 0.21);
@@ -912,6 +926,7 @@ export function createNoddingBlossomTSLMaterial(timeUniform = null) {
     side: THREE.DoubleSide,
   });
   mat.userData.noCastShadow = true;
+  mat.localPositionNode = () => positionLocal.mul(lotus);
   const uTime = timeUniform?.isNode ? timeUniform : GLOBAL_WIND_UNIFORMS.uWindTime;
 
   mat.positionNode = Fn(() => {

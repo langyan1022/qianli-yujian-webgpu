@@ -1,3 +1,4 @@
+import {moonOutline} from '../ink-moon.js';
 import * as T from 'three/webgpu';
 
 const {sin,cos,PI}=Math;
@@ -47,18 +48,28 @@ function paper(){
       column(entry.title,622,174,88,'#2f473f');
       column(entry.first,460,145,64);
       column(entry.second,274,228,64);
+      if(entry.inscription)column(entry.inscription,118,144,Math.min(44,427/entry.inscription.length),'#7a3e25');
       column(entry.light,118,704,53,'#7a3e25');
     }else{
       // One continuous wash per ridge, with a few dry-brush reflections.
       const dark=entry.light==='夜深'||entry.light==='入夜';
       const wintry=entry.id==='snow';
+      const ridges=entry.season==='winter'?['#aec0ba99','#708c92b8','#354f5cba']:
+        entry.season==='autumn'?['#b59b696d','#9575439c','#76472ab5']:['#81877177','#3e7466a8','#254637b5'];
       c.save();c.beginPath();c.rect(58,72,652,841);c.clip();
       if(dark){c.fillStyle='#53626748';c.fillRect(0,0,768,992);}
       const seed=entry.id.charCodeAt(0)+index;
       c.fillStyle=dark||wintry?'#fff6d9':'#c4522dc4';
-      c.beginPath();c.arc(266+59*sin(seed),298,55,0,2*PI);c.fill();
+      const xMoon=266+59*sin(seed);
+      if(dark && entry.date){
+        c.save();c.translate(xMoon,298);c.scale(55/9,55/9);
+        c.fill(new Path2D(moonOutline(entry.date)));
+        c.restore();
+      }else{
+        c.beginPath();c.arc(xMoon,298,55,0,2*PI);c.fill();
+      }
       for(let j=0;j<3;j++){
-        c.fillStyle=['#81877177','#3e7466a8','#254637b5'][j];
+        c.fillStyle=ridges[j];
         c.beginPath();c.moveTo(0,770);
         for(let x=0;x<=768;x+=3){
           const ridge=sin(x*.011+j*1.41+seed)*85+cos(x*.031+seed)*26+cos(x*.107)*4.4+rnd()*11;

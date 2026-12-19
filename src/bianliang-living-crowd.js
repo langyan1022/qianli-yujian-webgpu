@@ -1,3 +1,6 @@
+import {renderedWorld} from './world/character-runtime.js';
+import { coachCrew } from './world/coachman.js';
+import { streetCast } from './world/street-cast.js';
 import { sampleFootsteps } from './world/walker-pace.js';
 import {CrowdSlots} from './bianliang/crowd-slots.js';
 import {carriageDetail} from './world/carriage-detail.js';
@@ -164,32 +167,11 @@ export function createBianliangLivingCrowd({
     return 'merchant';
   };
 
-  const useBrowserMorph = typeof window !== 'undefined';
+  const useBrowserMorph = renderedWorld;
   const crowdPBR = createSongCrowdPBRTextures();
-  const crowdGeos = createUrbanCrowdGeometries({ compact: true, withMorphs: useBrowserMorph });
+  const crowdGeos = useBrowserMorph ? null : createUrbanCrowdGeometries({ compact: true });
   const dynAssets = createUrbanDynamicAssetGeometries({ compact: true });
-  const crowdMat = useBrowserMorph
-    ? createMorphInstancedPBRMaterial({
-        clothTint: true,
-        bumpMap: crowdPBR.silkBump,
-        roughnessMap: crowdPBR.silkRough,
-        bumpScale: 0.022,
-        roughness: 0.64,
-        metalness: 0.05,
-        doubleSide: false,
-      })
-    : createUrbanCrowdMaterial(timeUniform);
-  const crowdMatDouble = useBrowserMorph
-    ? createMorphInstancedPBRMaterial({
-        clothTint: true,
-        bumpMap: crowdPBR.silkBump,
-        roughnessMap: crowdPBR.silkRough,
-        bumpScale: 0.022,
-        roughness: 0.64,
-        metalness: 0.05,
-        doubleSide: true,
-      })
-    : crowdMat;
+  const crowdMat = useBrowserMorph ? null : createUrbanCrowdMaterial(timeUniform);
   const carriageMat = createCarriageRiderTSLMaterial(timeUniform, { isCarriage: true });
   const riderMat = createCarriageRiderTSLMaterial(timeUniform, { isCarriage: false });
   const bannerMat = createBannerTSLMaterial(timeUniform);
@@ -955,12 +937,14 @@ export function createBianliangLivingCrowd({
 
   for (const role of crowdRoles) {
     const list = roleBuckets[role];
-    const prototype=role==='courtClerk'?crowdGeos.courtOfficial:crowdGeos[role];
-    if (!list.length || !prototype) continue;
+    if (!list.length) continue;
     totalPeople += list.length - (wardLife.pools[role]?.length || 0);
-    const geo = prototype.clone();
-    let animAttr = null;
+    const instCap = useBrowserMorph ? Math.min(list.length, 180) : list.length;
+    // The headless traffic tests need instance matrices. In the game a
+    // route is data only until its skinned cast is ready. No stand-in draw.
+    let animAttr = null, inst = null;
     if (!useBrowserMorph) {
+      const geo = crowdGeos[role === 'courtClerk' ? 'courtOfficial' : role].clone();
       const animArr = new Float32Array(list.length * 4);
       for (let i = 0; i < list.length; i++) {
         const item = list[i];
@@ -976,14 +960,13 @@ export function createBianliangLivingCrowd({
       animAttr = new THREE.InstancedBufferAttribute(animArr, 4);
       animAttr.setUsage(THREE.DynamicDrawUsage);
       geo.setAttribute('aCrowdAnim', animAttr);
+      inst = new THREE.InstancedMesh(geo, crowdMat, instCap);
+      inst.name = `bianliang-sculpted-crowd-${role}`;
+      inst.frustumCulled = false;
+      inst.receiveShadow = true;
+      inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      crowdRoot.add(inst);
     }
-    const roleMat = (role === 'parasolLady' || role === 'hawker') ? crowdMatDouble : crowdMat;
-    const instCap = useBrowserMorph ? Math.min(list.length, 180) : list.length;
-    const inst = new THREE.InstancedMesh(geo, roleMat, instCap);
-    inst.name = `bianliang-sculpted-crowd-${role}`;
-    inst.frustumCulled = false;
-    inst.receiveShadow = true;
-    inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
     for (let i = 0; i < list.length; i++) {
       const item = list[i];
@@ -991,11 +974,11 @@ export function createBianliangLivingCrowd({
       item._r = tmpColor.r;
       item._g = tmpColor.g;
       item._b = tmpColor.b;
-      if (i < instCap) inst.setColorAt(i, tmpColor);
+      if (inst) inst.setColorAt(i, tmpColor);
       if (item.ward) {
         allWalkers.push(item);
       } else if (item.mode === 'idle') {
-        if (i < instCap) {
+        if (inst) {
           dummy.position.set(item.x, item.y, item.z);
           dummy.rotation.set(0, item.yaw, 0);
           dummy.scale.setScalar(item.scale);
@@ -1027,13 +1010,11 @@ export function createBianliangLivingCrowd({
         lanternBearers.push(item.lamp);
       }
     }
-    if (inst.instanceColor) {
+    if (inst?.instanceColor) {
       inst.instanceColor.setUsage(THREE.DynamicDrawUsage);
       inst.instanceColor.needsUpdate = true;
     }
-    const morphDriver = useBrowserMorph ? createInstancedMorphDriver(inst) : null;
-    crowdRoot.add(inst);
-    crowdGroups.push({ role, mesh: inst, cap: instCap, list, animAttr, morphDriver, accumDt: 0 });
+    crowdGroups.push({ role, mesh: inst, cap: instCap, list, animAttr, accumDt: 0 });
   }
 
   const handLanternGeo = buildMiniHandLanternGeo();
@@ -1245,8 +1226,14 @@ export function createBianliangLivingCrowd({
     crowdRoot.add(mesh);
     return mesh;
   };
-  const carriageMesh = makeVehicleInst(dynAssets.carriage, carriageMat, carriageList, 'bianliang-sculpted-carriages', 9.6, 0.36);
-  const riderMesh = makeVehicleInst(dynAssets.rider, riderMat, riderList, 'bianliang-sculpted-riders', 12.6, 0.42);
+  const carriageMesh = useBrowserMorph ? null : makeVehicleInst(dynAssets.carriage, carriageMat, carriageList, 'bianliang-sculpted-carriages', 9.6, 0.36);
+  const riderMesh = makeVehicleInst(useBrowserMorph ? dynAssets.riderSaddle : dynAssets.rider, riderMat, riderList, 'bianliang-sculpted-riders', 12.6, 0.42);
+  if (useBrowserMorph) {
+    riderMesh.geometry.translate(0, .02, .02);
+    riderMesh.name = 'bianliang-rider-saddles';
+    riderMesh.count = 0;
+    riderMesh.visible = false;
+  }
   let sculptedCarriageBuckets = null;
 
   // =========================================================================
@@ -1626,29 +1613,16 @@ export function createBianliangLivingCrowd({
   let morphCraneDriver = null;
   let carriageHorseMorphMesh = null;
   let carriageHorseMorphDriver = null;
-  let carriageCoachmanMesh = null;
+  let carriageCoachmanMesh = null, coachReins = null;
   let pendingSculptedCarriageBuckets = null;
   const activateBianliangCarriagesIfReady = () => {
-    if (!pendingSculptedCarriageBuckets || !carriageHorseMorphMesh) return;
+    if (!pendingSculptedCarriageBuckets || !carriageHorseMorphMesh?.parent || !coachReins?.parent) return;
     sculptedCarriageBuckets = pendingSculptedCarriageBuckets;
     pendingSculptedCarriageBuckets = null;
-    carriageMesh.visible = false;
   };
   let riderHorseMorphMesh = null;
   let riderHorseMorphDriver = null;
   let sculptedRiderBuckets = null;
-  let riderSaddleSwapped = false;
-  const swapRiderMeshToSaddleOnly = () => {
-    if (riderSaddleSwapped || !riderHorseMorphMesh || !sculptedRiderBuckets || !dynAssets.riderSaddle) return;
-    riderSaddleSwapped = true;
-    const oldAnim = riderMesh.userData._animAttr;
-    const sadGeo = dynAssets.riderSaddle.clone();
-    sadGeo.translate(0, 0.02, 0.02);
-    if (oldAnim) sadGeo.setAttribute('aVehAnim', oldAnim);
-    const oldGeo = riderMesh.geometry;
-    riderMesh.geometry = sadGeo;
-    oldGeo?.dispose?.();
-  };
   let foxNearLOD = null;
   let foxNearOccupied = null;
 
@@ -1689,14 +1663,7 @@ export function createBianliangLivingCrowd({
         });
 
         // (a) 148 辆马车辕马
-        if (carriageList.length > 0 && dynAssets.carriageBox) {
-          const oldAnim = carriageMesh.userData._animAttr;
-          const boxGeo = dynAssets.carriageBox.clone();
-          if (oldAnim) boxGeo.setAttribute('aVehAnim', oldAnim);
-          const oldGeo = carriageMesh.geometry;
-          carriageMesh.geometry = boxGeo;
-          oldGeo?.dispose?.();
-
+        if (carriageList.length > 0) {
           const cHorseCap = carriageList.length;
           carriageHorseMorphMesh = new THREE.InstancedMesh(pack.horse.geometry.clone(), hMat, cHorseCap);
           carriageHorseMorphMesh.name = 'bianliang-carriage-horses-morph';
@@ -1714,32 +1681,14 @@ export function createBianliangLivingCrowd({
           }
           carriageHorseMorphDriver = createInstancedMorphDriver(carriageHorseMorphMesh);
           await precompileObjectAsync(carriageHorseMorphMesh);
+          carriageHorseMorphMesh.count = 0;
+          carriageHorseMorphMesh.visible = false;
           crowdRoot.add(carriageHorseMorphMesh);
-          // 1:1 配套宋代坐姿马车夫 + 双股牛皮缰绳 + 竹鞭（彻底根除全城空马车奔跑！）
-          if (dynAssets.carriageCoachman && !carriageCoachmanMesh) {
-            const cmMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.74, metalness: 0.04 });
-            carriageCoachmanMesh = new THREE.InstancedMesh(dynAssets.carriageCoachman.clone(), cmMat, cHorseCap);
-            carriageCoachmanMesh.name = 'bianliang-carriage-coachmen';
-            carriageCoachmanMesh.frustumCulled = false;
-            carriageCoachmanMesh.receiveShadow = true;
-            carriageCoachmanMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-            carriageCoachmanMesh.count = 0;
-            carriageCoachmanMesh.visible = false;
-            crowdRoot.add(carriageCoachmanMesh);
-          }
           activateBianliangCarriagesIfReady();
         }
 
         // (b) 100 名驰骋骑士战马（按 Horse.glb 全帧抬蹄归一化后真实背高严密落鞍 +0.02m，紧贴马背零悬空零陷背！）
-        if (riderList.length > 0 && dynAssets.riderTop) {
-          const oldAnim = riderMesh.userData._animAttr;
-          const topGeo = dynAssets.riderTop.clone();
-          topGeo.translate(0, 0.02, 0.02);
-          if (oldAnim) topGeo.setAttribute('aVehAnim', oldAnim);
-          const oldGeo = riderMesh.geometry;
-          riderMesh.geometry = topGeo;
-          oldGeo?.dispose?.();
-
+        if (riderList.length > 0) {
           const rHorseCap = Math.min(riderList.length, 80);
           riderHorseMorphMesh = new THREE.InstancedMesh(pack.horse.geometry.clone(), hMat, rHorseCap);
           riderHorseMorphMesh.name = 'bianliang-rider-horses-morph';
@@ -1756,8 +1705,9 @@ export function createBianliangLivingCrowd({
             riderHorseMorphMesh.instanceColor.needsUpdate = true;
           }
           riderHorseMorphDriver = createInstancedMorphDriver(riderHorseMorphMesh);
+          riderHorseMorphMesh.count = 0;
+          riderHorseMorphMesh.visible = false;
           crowdRoot.add(riderHorseMorphMesh);
-          swapRiderMeshToSaddleOnly();
         }
 
         // (c) 马厩静立备鞍骏马保留四蹄稳踏地面的 saddledStandingHorse（绝不替换为腾空奔跑姿 Horse.glb！）
@@ -2120,126 +2070,66 @@ export function createBianliangLivingCrowd({
   const humanNearOccupied = new Set();
 
   if (useBrowserMorph) {
-    const palacePack=workers.length?loadRealSongHumanPack(palaceHumanManifest):null;
-    Promise.all([loadRealSongHumanPack(),palacePack]).then(async ([common,court]) => {
-      if (!common) return;
-      const humanPack={...common,...court};
-      const sharedMorphMats = new Map();
-      const getMorphMat = (archId, tintStrength, srcMat) => {
-        const matKey = `${archId}_${tintStrength.toFixed(2)}`;
-        let hMat = sharedMorphMats.get(matKey);
-        if (!hMat) {
-          hMat = createSongHumanPBRMaterial(srcMat, {
-            isInstancedMorph: true,
-            tintStrength,
-            archetypeKey: archId,
-          });
-          sharedMorphMats.set(matKey, hMat);
-        }
-        return hMat;
-      };
-      const buildMorphInst = async (roleLabel, origRole, spec, listSlice, capSlice) => {
-        const entry = humanPack[spec.id];
-        if (!entry?.geometry) return null;
-        const hMat = getMorphMat(spec.id, spec.tintStrength, entry.srcMaterial);
-        const hInst = walkingCrowd(entry.geometry, hMat, Math.max(1, capSlice));
-        hInst.name = `bianliang-blender-human-${roleLabel}`;
-        hInst.frustumCulled = false;
-        hInst.receiveShadow = true;
-        hInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        for (let i = 0; i < listSlice.length; i++) {
-          const it = listSlice[i];
-          const dna = computeCitizenParametricDNA((it.id || i + 1) + spec.id.length * 97, origRole, spec.id);
-          it._dna = dna;
-          it.tint = dna.primaryTint;
-          tmpColor.setHex(dna.primaryTint);
-          it._r = tmpColor.r; it._g = tmpColor.g; it._b = tmpColor.b;
-          if (i < capSlice) hInst.setColorAt(i, tmpColor);
-        }
-        if (hInst.instanceColor) {
-          hInst.instanceColor.setUsage(THREE.DynamicDrawUsage);
-          hInst.instanceColor.needsUpdate = true;
-        }
-        const hDriver = createInstancedMorphDriver(hInst);
-        hInst.count = 0;
-        hInst.visible = false;
-        await precompileObjectAsync(hInst);
-        crowdRoot.add(hInst);
-        const speedMul =
-          (spec.id === 'song-lady' || spec.id === 'song-lady-cloak' || spec.id === 'song-elder-woman' || spec.id === 'song-monk') ? 0.88
-            : (spec.id === 'song-boy' || spec.id === 'song-girl' || spec.id === 'song-kid-straw') ? 1.15
-              : (spec.id === 'song-guard' || spec.id === 'song-patrol') ? 1.06 : 0.98;
-        return { hInst, hDriver, speedMul };
-      };
-
-      const origLen = crowdGroups.length;
-      for (let g = 0; g < origLen; g++) {
-        const grp = crowdGroups[g];
-        const origRole = grp.role;
-        const cfg = ROLE_TO_HUMAN_ARCHETYPE[origRole];
-        if (!cfg) continue;
-
-        if (cfg.split) {
-          const validSplits = cfg.split.filter(s => humanPack[s.id]?.geometry);
-          if (!validSplits.length) continue;
-          const buckets = validSplits.map(() => []);
-          for (let i = 0; i < grp.list.length; i++) {
-            buckets[i % validSplits.length].push(grp.list[i]);
-          }
-          grp.mesh.visible = false;
-          for (let si = 0; si < validSplits.length; si++) {
-            const spec = validSplits[si];
-            const subList = buckets[si];
-            if (!subList.length) continue;
-            const subCap = Math.max(1, Math.min(grp.cap, subList.length));
-            const built = await buildMorphInst(`${origRole}-${spec.id}-${si}`, origRole, spec, subList, subCap);
-            if (!built) continue;
-            if (si === 0) {
-              grp.list = subList;
-              grp.cap = subCap;
-              grp.mesh = built.hInst;
-              grp.animAttr = null;
-              grp.morphDriver = built.hDriver;
-              grp.scaleMul = spec.scaleMul;
-              grp.archetypeId = spec.id;
-              grp.tintStrength = spec.tintStrength;
-              grp.morphSpeedMul = built.speedMul;
-            } else {
-              crowdGroups.push({
-                role: `${origRole}_${spec.id}_${si}`,
-                mesh: built.hInst,
-                cap: subCap,
-                list: subList,
-                animAttr: null,
-                morphDriver: built.hDriver,
-                accumDt: 0,
-                scaleMul: spec.scaleMul,
-                archetypeId: spec.id,
-                tintStrength: spec.tintStrength,
-                morphSpeedMul: built.speedMul,
-              });
-            }
-          }
-          continue;
-        }
-
-        const built = await buildMorphInst(origRole, origRole, cfg, grp.list, grp.cap);
-        if (!built) continue;
-        grp.mesh.visible = false;
-        grp.mesh = built.hInst;
-        grp.animAttr = null;
-        grp.morphDriver = built.hDriver;
-        grp.scaleMul = cfg.scaleMul;
-        grp.archetypeId = cfg.id;
-        grp.tintStrength = cfg.tintStrength;
-        grp.morphSpeedMul = built.speedMul;
+    const humanPack = humanPackRef = {};
+    humanNearPools = {};
+    const sharedMorphMats = new Map();
+    const getMorphMat = (archId, tintStrength, srcMat) => {
+      const matKey = `${archId}_${tintStrength.toFixed(2)}`;
+      let hMat = sharedMorphMats.get(matKey);
+      if (!hMat) {
+        hMat = createSongHumanPBRMaterial(srcMat, {
+          isInstancedMorph: true,
+          tintStrength,
+          archetypeKey: archId,
+        });
+        sharedMorphMats.set(matKey, hMat);
       }
+      return hMat;
+    };
+    const addCast = streetCast(crowdGroups, ROLE_TO_HUMAN_ARCHETYPE, async (group, spec, entry) => {
+      const {role:origRole, list:listSlice, cap:capSlice} = group;
+      const roleLabel = origRole + '-' + spec.id + '-' + group.choices.indexOf(group.spec);
+      const hMat = getMorphMat(spec.id, spec.tintStrength, entry.srcMaterial);
+      const hInst = walkingCrowd(entry.geometry, hMat, Math.max(1, capSlice));
+      hInst.name = `bianliang-blender-human-${roleLabel}`;
+      hInst.frustumCulled = false;
+      hInst.receiveShadow = true;
+      hInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      for (let i = 0; i < listSlice.length; i++) {
+        const it = listSlice[i];
+        const dna = computeCitizenParametricDNA((it.id || i + 1) + spec.id.length * 97, origRole, spec.id);
+        it._dna = dna;
+        it.tint = dna.primaryTint;
+        tmpColor.setHex(dna.primaryTint);
+        it._r = tmpColor.r; it._g = tmpColor.g; it._b = tmpColor.b;
+        if (i < capSlice) hInst.setColorAt(i, tmpColor);
+      }
+      if (hInst.instanceColor) {
+        hInst.instanceColor.setUsage(THREE.DynamicDrawUsage);
+        hInst.instanceColor.needsUpdate = true;
+      }
+      const hDriver = createInstancedMorphDriver(hInst);
+      hInst.count = 0;
+      hInst.visible = false;
+      await precompileObjectAsync(hInst);
+      crowdRoot.add(hInst);
+      return {mesh:hInst, morphDriver:hDriver};
+    });
+    function onBatch(snapshot) {
+      Object.assign(humanPack, snapshot);
+      addCast(humanPack);
+    }
+    const palacePack = workers.length ? loadRealSongHumanPack(palaceHumanManifest, onBatch) : null;
+    Promise.all([loadRealSongHumanPack({onBatch}), palacePack]).then(async ([common, court]) => {
+      Object.assign(humanPack, common, court);
+      await addCast(humanPack, true);
 
-      // 25 套近景真骨骼池改为首次靠近 <= 24m 时按需懒创建（每帧最多建 1 组），彻底根除加载完瞬间克隆百余骨骼触发 Windows GPU 冻屏！
-      humanPackRef = humanPack;
-      humanNearPools = {};
-
-      // 将全城所有骑马骑士从旧程序化木偶（riderTop）无缝升级为 5 类 Blender 精雕骨骼跨鞍北宋骑士（禁军骑将/巡城马卒/朝服骑官/策马书生/行商骑客）！
+      const crew = await coachCrew(crowdRoot, humanPack, dynAssets.coachReins, carriageList.length, 'bianliang');
+      if (crew) {
+        carriageCoachmanMesh = crew.driver;
+        coachReins = crew.lines;
+        activateBianliangCarriagesIfReady();
+      }
       if (riderList.length > 0) {
         const RIDER_ARCHS = [
           { id: 'song-guard',    tintStrength: 0.72 },
@@ -2290,7 +2180,6 @@ export function createBianliangLivingCrowd({
           }
           if (rBuckets.length > 0) {
             sculptedRiderBuckets = rBuckets;
-            swapRiderMeshToSaddleOnly();
           }
         }
       }
@@ -3051,10 +2940,12 @@ export function createBianliangLivingCrowd({
         writeVehicleMesh(bk.list, bk.mesh, { isCarriage: true, scaleMul: bk.scaleMul });
         bk.detail(camPos);
       }
-    } else {
+    } else if (carriageMesh) {
       writeVehicleMesh(carriageList, carriageMesh, { isCarriage: true });
     }
-    writeVehicleMesh(riderList, riderMesh, { riderGallopBob: Boolean(riderHorseMorphMesh), morphRate: 1.22, morphAmp: 0.95 });
+    if (!useBrowserMorph || (sculptedRiderBuckets && riderHorseMorphMesh)) {
+      writeVehicleMesh(riderList, riderMesh, { riderGallopBob: Boolean(riderHorseMorphMesh), morphRate: 1.22, morphAmp: 0.95 });
+    }
     if (sculptedRiderBuckets && riderHorseMorphMesh) {
       for (let ri = 0; ri < sculptedRiderBuckets.length; ri++) {
         const rb = sculptedRiderBuckets[ri];
@@ -3076,7 +2967,7 @@ export function createBianliangLivingCrowd({
     }
 
     // 同步写实 Horse.glb 15 帧奔行 Morph 辕马 + 1:1 坐姿宋代执缰车夫（绝无空车/脱马，停车稳立四蹄！）
-    if (carriageHorseMorphMesh && carriageHorseMorphDriver) {
+    if (sculptedCarriageBuckets && carriageHorseMorphMesh && carriageHorseMorphDriver) {
       const hCap = carriageHorseMorphMesh.instanceMatrix.count;
       const hArr = carriageHorseMorphMesh.instanceMatrix.array;
       const hColAttr = carriageHorseMorphMesh.instanceColor;
@@ -3118,8 +3009,8 @@ export function createBianliangLivingCrowd({
         active++;
 
         if (cmArr && activeCm < cmCap) {
-          const seatZ = (vc._seatZ ?? 0.56) * vc.scale;
-          const seatY = (vc._seatY ?? 0.98) * vc.scale;
+          const seatZ = (vc._seatZ ?? 0.56) * vc.scale * coachScale;
+          const seatY = (vc._seatY ?? 0.98) * vc.scale * coachScale;
           const cyBase = axleFloor(vc);
           const cmX = vc.curX + vc.ux * seatZ;
           const cmZ = vc.curZ + vc.uz * seatZ;
@@ -3146,12 +3037,12 @@ export function createBianliangLivingCrowd({
         if (commitHorseMorph || updateFrameTick < 3) carriageHorseMorphDriver.commit();
       }
       if (carriageCoachmanMesh) {
-        carriageCoachmanMesh.count = activeCm;
-        carriageCoachmanMesh.visible = activeCm > 0;
+        coachReins.count = carriageCoachmanMesh.count = activeCm;
+        coachReins.visible = carriageCoachmanMesh.visible = activeCm > 0;
         if (activeCm > 0) markBufRange(carriageCoachmanMesh.instanceMatrix, activeCm, 16);
       }
     }
-    if (riderHorseMorphMesh && riderHorseMorphDriver) {
+    if (sculptedRiderBuckets && riderHorseMorphMesh && riderHorseMorphDriver) {
       const rCap = riderHorseMorphMesh.instanceMatrix.count;
       const rArr = riderHorseMorphMesh.instanceMatrix.array;
       const rColAttr = riderHorseMorphMesh.instanceColor;
@@ -3222,6 +3113,7 @@ export function createBianliangLivingCrowd({
 
     for (let g = 0; g < crowdGroups.length; g++) {
       const grp = crowdGroups[g];
+      if (!grp.mesh) continue;
       grp.accumDt = (grp.accumDt || 0) + safeDt;
       const needs60Hz = Boolean(humanNearPools && grp._hasNear);
       if (compactVehicles && updateFrameTick >= 4 && !needs60Hz && !marketChanged && ((g & 1) !== (updateFrameTick & 1))) continue;
@@ -3229,16 +3121,12 @@ export function createBianliangLivingCrowd({
       grp.accumDt = 0;
       if (contacts) (grp.footprints ??= []).length = 0;
 
-      const { mesh, cap, list, animAttr, morphDriver } = grp;
+      const { list } = grp;
       const scMul = grp.scaleMul ?? 1.0;
       const archId = grp.archetypeId || null;
       const stride = humanPackRef?.[archId]?.strideMeters;
       const nearList = (humanNearPools && hasCam && archId) ? humanNearCands[archId] : null;
       let grpFoundNear = false;
-      const arr = mesh.instanceMatrix.array;
-      const colAttr = mesh.instanceColor;
-      const colArr = colAttr?.array;
-      const animArr = animAttr?.array;
       const slots=grp.slots??=new CrowdSlots();
       let activeCount = 0;
 
@@ -3355,13 +3243,10 @@ export function createBianliangLivingCrowd({
             });
           }
         }
-        const skinned = humanNearOccupied.has(p);
-        if (activeCount >= cap && !skinned) return;
         if (p.lamp) {
           const l = p.lamp;
           l.visible = true; l.x = x; l.y = y; l.z = z; l.yaw = yaw;
         }
-        if (skinned) return;
         slots.stage(activeCount++,p,x,y,z,yaw,baseSc,isMoving);
       };
 
@@ -3642,38 +3527,8 @@ export function createBianliangLivingCrowd({
         emitPerson(p, p.curX, p.curY, p.curZ, p.curYaw);
       }
 
-      const order=slots.arrange(activeCount);
-      for(let slot=0;slot<activeCount;slot++){
-        const {person:p,x,y,z,yaw,scale:baseSc}=order[slot];
-        const dna = p._dna;
-        if (dna) {
-          writeFlatMatrix(arr, slot, x, y, z, yaw, baseSc * dna.shoulderScale, baseSc * dna.heightScale, baseSc * (stride ? dna.heightScale : dna.torsoDepth));
-        } else {
-          writeFlatMatrix(arr, slot, x, y, z, yaw, baseSc);
-        }
-        if (colArr) {
-          const co = slot * 3;
-          colArr[co] = p._r ?? 1; colArr[co + 1] = p._g ?? 1; colArr[co + 2] = p._b ?? 1;
-        }
-        if (animArr) {
-          const ao = slot * 4;
-          animArr[ao] = p._a0 ?? 0; animArr[ao + 1] = p._a1 ?? 1.75; animArr[ao + 2] = p._a2 ?? 0; animArr[ao + 3] = p._a3 ?? 1;
-        }
-        if (morphDriver) {
-          morphDriver.setPhase(slot, p.footsteps.gait, p.footsteps.effort);
-        }
-      }
       grp._hasNear = grpFoundNear;
-      mesh.count = activeCount;
-      mesh.visible = activeCount > 0;
-      if (activeCount > 0) {
-        markBufRange(mesh.instanceMatrix, activeCount, 16);
-        if (colAttr) markBufRange(colAttr, activeCount, 3);
-        if (animAttr) markBufRange(animAttr, activeCount, 4);
-        // Compact walk weights follow the actor every frame. Only the
-        // fallback uses the slower full texture updates.
-        if (morphDriver && (mesh.walkCycle || (g % 4) === (updateFrameTick % 4) || updateFrameTick < 4)) morphDriver.commit();
-      }
+      grp.staged = activeCount;
     }
 
     if (contacts) commitWalkerShadows(contacts, crowdGroups, heroPos);
@@ -3725,6 +3580,53 @@ export function createBianliangLivingCrowd({
           const occ = pool.update(safeDt, cands);
           for (const ref of occ) humanNearOccupied.add(ref);
         }
+      }
+    }
+
+    // Decide which bodies have real skeletons before committing this frame's
+    // instance rows. Last frame's ownership would drop or double a passer-by
+    // on a camera cut, or whenever two walkers exchange the last close slot.
+    for (let g = 0; g < crowdGroups.length; g++) {
+      const grp = crowdGroups[g];
+      if (grp.staged === undefined) continue;
+      const { mesh, slots, animAttr, morphDriver } = grp;
+      const stride = humanPackRef?.[grp.archetypeId]?.strideMeters;
+      const arr = mesh.instanceMatrix.array;
+      const colAttr = mesh.instanceColor;
+      const colArr = colAttr?.array;
+      const animArr = animAttr?.array;
+      const order = slots.arrange(grp.staged, humanNearOccupied, grp.cap);
+      const activeCount = order.length;
+      grp.staged = undefined;
+      for(let slot=0;slot<activeCount;slot++){
+        const {person:p,x,y,z,yaw,scale:baseSc}=order[slot];
+        const dna = p._dna;
+        if (dna) {
+          writeFlatMatrix(arr, slot, x, y, z, yaw, baseSc * dna.shoulderScale, baseSc * dna.heightScale, baseSc * (stride ? dna.heightScale : dna.torsoDepth));
+        } else {
+          writeFlatMatrix(arr, slot, x, y, z, yaw, baseSc);
+        }
+        if (colArr) {
+          const co = slot * 3;
+          colArr[co] = p._r ?? 1; colArr[co + 1] = p._g ?? 1; colArr[co + 2] = p._b ?? 1;
+        }
+        if (animArr) {
+          const ao = slot * 4;
+          animArr[ao] = p._a0 ?? 0; animArr[ao + 1] = p._a1 ?? 1.75; animArr[ao + 2] = p._a2 ?? 0; animArr[ao + 3] = p._a3 ?? 1;
+        }
+        if (morphDriver) {
+          morphDriver.setPhase(slot, p.footsteps.gait, p.footsteps.effort);
+        }
+      }
+      mesh.count = activeCount;
+      mesh.visible = activeCount > 0;
+      if (activeCount > 0) {
+        markBufRange(mesh.instanceMatrix, activeCount, 16);
+        if (colAttr) markBufRange(colAttr, activeCount, 3);
+        if (animAttr) markBufRange(animAttr, activeCount, 4);
+        // Compact walk weights follow the actor every frame. Only the
+        // fallback uses the slower full texture updates.
+        if (morphDriver && (mesh.walkCycle || (g % 4) === (updateFrameTick % 4) || updateFrameTick < 4)) morphDriver.commit();
       }
     }
 

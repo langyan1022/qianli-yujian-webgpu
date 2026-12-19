@@ -31,7 +31,7 @@ function upload(a,n){
 }
 
 const bodies=/^bianliang-blender-human-/;
-const trains=/^bianliang-(?:blender-carriage-|carriage-horses-morph|carriage-coachmen|sculpted-rider-|rider-horses-morph)/;
+const trains=/^bianliang-(?:blender-carriage-|carriage-horses-morph|rider-saddles|sculpted-rider-|rider-horses-morph)/;
 export function streetActors(group,sun){
   const cache=new WeakMap(),changed=[];
   const p=new T.Vector3(),box=new T.Box3();

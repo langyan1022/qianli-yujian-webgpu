@@ -1,5 +1,6 @@
 import {Vector3,Quaternion,Matrix4,MathUtils} from 'three/webgpu';
 import {flightWrist,steadyHand} from './shared-flight.js';
+import {cradlePalm,heroReach} from './affection-pose.js';
 import {cupGrip,turnWrist} from './tea-gesture.js';
 
 const {sin,cos,sqrt,PI}=Math;
@@ -34,7 +35,9 @@ function arm(actor,joints,side,x,y,z,weight,reach=.057,pose=''){
   const a=lower.position.length(),b=hand.position.length()+reach*toParent.getMaxScaleOnAxis();
   const d=clamp(dir.length(),Math.abs(a-b)+.0003,a+b-.0003);
   dir.normalize();
-  if(pose==='embrace')pole.set(side,side>0?-.525:-.864,-.143);
+  if(pose?.isVector3)pole.copy(pose);
+  else if(pose==='embrace')pole.set(side,side>0?-.525:-.864,-.143);
+  else if(pose==='sleep')pole.set(side*.75,-.638,.028);
   else if(pose==='hold')pole.set(.062,-.35,1);
   else pole.set(side*.53,-1,.353);
   pole.transformDirection(toParent);
@@ -101,6 +104,18 @@ export function joinHands(actor,j,state){
   turnForearm(j,'Right',weight);
 }
 
+const support=new Vector3();
+export function embraceArms(actor,j,a){
+  if(!a.reach||!jointsReady.every(name=>j[name]))return;
+  for(const side of [-1,1]){
+    const p=heroReach(a,side,wristPoint,support);
+    const prefix=side>0?'Right':'Left';
+    arm(actor,j,side,p.x,p.y,p.z,a.reach,0,support);
+    cradlePalm(actor,j[prefix+'Hand'].bone,side,a);
+    turnForearm(j,prefix,a.reach);
+  }
+}
+
 export function wrapArms(actor,j,embrace){
   if(!jointsReady.every(name=>j[name]))return;
   for(const side of [-1,1]){
@@ -118,7 +133,8 @@ export function poseLeisure(actor,j,rotate,s){
   const {kind,elapsed:t,weight:w}=s;
   const holder=actor.userData.hero.glbHolder;
   const bend=kind==='garden'?s.pour:0;
-  const rest=kind==='rest'?s.recline:0;
+  const sleeping=kind==='sleep';
+  const rest=kind==='rest'||sleeping?s.recline:0;
   if(kind==='garden'){
     rotate('Spine',(.17+.336*bend)*w);
     rotate('Spine2',.177*w);
@@ -132,27 +148,27 @@ export function poseLeisure(actor,j,rotate,s){
   const string=s.playing??s.string;
   const bass=kind==='qin'?clamp((-.317-(string?.z??-.48))/.325,0,1):0;
   const lean=kind==='qin'?.18+.485*bass:kind==='tea'?lerp(.308,.115,s.sip):kind==='fish'?.123:kind==='read'?.209:-.1;
-  const slant=lerp(.804,1.025,rest);
+  const slant=lerp(.804,sleeping?1.56:1.025,rest);
   rotate('Hips',-slant*w);
-  rotate('Spine',(slant+lean)*(1-rest)*w);
-  rotate('Neck',lerp(.055+.035*sin(t*.874),.123,rest)*w);
+  rotate('Spine',((slant+lean)*(1-rest)+(sleeping?.134*rest:0))*w);
+  rotate('Neck',lerp(.055+.035*sin(t*.874),sleeping?.084:.123,rest)*w);
   if(kind==='qin')rotate('Neck',(.131-.328*bass)*w);
   rotate('Head',(.034*sin(t*.83)-(s.tilt??0)*.157)*w,.077*sin(.536*t)*w);
-  rotate('CloakUpper',(.163-.31*rest)*w);
-  rotate('CloakMid',-.11*w);
+  rotate('CloakUpper',(.163-(sleeping?.414:.31)*rest)*w);
+  rotate('CloakMid',(-.11-(sleeping?.131*rest:0))*w);
   // A cloak drapes down the back of a stool or folds at the edge of the mat.
   if(j.CloakLower){
     j.CloakLower.bone.position.multiplyScalar(1-.341*w);
-    rotate('CloakLower',(-.54-1.161*rest)*w);
+    rotate('CloakLower',(-.54+(sleeping?.343:-1.161)*rest)*w);
   }
   actor.updateWorldMatrix(true,false);
   inv.copy(actor.matrixWorld).invert();
   j.Hips.bone.getWorldPosition(target).applyMatrix4(inv);
-  holder.position.y=(s.seatHeight+lerp(.091,.178,rest)-target.y)*w;
+  holder.position.y=(s.seatHeight+lerp(.091,sleeping?.148:.178,rest)-target.y)*w;
   holder.position.z=((kind==='qin'?-.073:-.011)-target.z)*w;
   for(const side of [-1,1]){
     ankle.copy(side<0?a:b);
-    legs(actor,j,side,rest,w);
+    legs(actor,j,side,sleeping?s.legs:rest,w);
     let x=side*.182,y=.627,z=-.329;
     if(kind==='tea'){
       cupGrip(wristPoint,wristTurn,side,s.spot.id==='supper',s.sip,s.tilt??0,false);
@@ -181,6 +197,12 @@ export function poseLeisure(actor,j,rotate,s){
       x=side>0?.168:-.106;
       y=side>0?.826+s.pull*.174:.686;
       z=side>0?-.443+s.pull*.129:-.382;
+    }else if(sleeping){
+      x=side*lerp(.238,.097,rest);
+      y=s.seatHeight+lerp(.124,.372+.013*side+.008*sin(t*1.778),rest);
+      z=lerp(-.211,.186+.061*side,rest);
+      arm(actor,j,side,x,y,z,w,.056,'sleep');
+      continue;
     }else if(kind==='rest'){
       x=side*lerp(.213,.174,rest);
       y=lerp(.677,.851,rest);

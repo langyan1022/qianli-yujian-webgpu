@@ -1,3 +1,4 @@
+import {worldTime} from '../world-time.js';
 import { seatOnSword } from '../shared-flight.js';
 import { AnimationMixer, Box3, Group, MathUtils, Vector3 } from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -59,8 +60,9 @@ export async function prepareValleyRider(patch, loader = new GLTFLoader()) {
       const hero = player.userData.hero;
       const controller = new AbortController();
       const traveller = { position:[0,0,0], speed:0 };
+      const timeline=worldTime(), sharedState={player:traveller};
       const companion = createCompanion({
-        scene: player, world: {player}, sim: { state:{ player:traveller } },
+        scene: player, world: {player}, sim: { state:sharedState },
         touring: { mode:'flight' }, away:'crimsonLoong', signal:controller.signal,
         finish: mesh => valleySilk(mesh,patch),
       });
@@ -74,6 +76,7 @@ export async function prepareValleyRider(patch, loader = new GLTFLoader()) {
         companion,
         update(dt, state) {
           traveller.speed = state.speed || 0;
+          sharedState.dayNight = timeline.sample();
           companion.update(dt);
           seatOnSword(hero,hero.companion?.riding);
           action.timeScale = MathUtils.clamp(.85 + hero.wind * .85, .85, 2.2);

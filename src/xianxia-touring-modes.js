@@ -1,3 +1,4 @@
+import {roomForTwo} from './companion-affection.js';
 import * as THREE from 'three/webgpu';
 import { SONG_METRICS } from './song-metrics.js';
 import {
@@ -1886,6 +1887,21 @@ export function createXianxiaTouringController({
     const wind = getGlobalWindState();
 
     if (mode === 'walk') {
+      const pair=heroPlayer?.userData?.hero?.companion?.affection;
+      if(pair){
+        if(!pair.moving){
+          // A direction held during the lift becomes the first walking
+          // step. It must not put her down before either foot is raised.
+          if(pair.phase!=='lift'&&pair.phase!=='lower'&&(forward||turn||jump))pair.release=true;
+          forward=turn=0;
+        }else{
+          speedScale=.688;
+          turn*=.704;
+          if(turn&&!roomForTwo(sim,effectiveSurfaceYAt,...p.position,p.yaw+turn*2.05*dt,true))turn=0;
+        }
+        jump=boost=false;
+        jumpBufferTimer=0;
+      }
       const turnRate = waterWalking ? 2.15 : 2.05;
       p.yaw += turn * turnRate * dt;
       p.yaw = Math.atan2(Math.sin(p.yaw), Math.cos(p.yaw));
@@ -1959,6 +1975,7 @@ export function createXianxiaTouringController({
         moveSpeed = THREE.MathUtils.damp(previous, goalSpeed, braking ? 20 : 13, dt);
         if (Math.abs(moveSpeed - goalSpeed) < .035) moveSpeed = goalSpeed;
       }
+      if(pair&&!pair.moving)moveSpeed=0;
       const dx = fx * moveSpeed * dt;
       const dz = fz * moveSpeed * dt;
 
@@ -1984,6 +2001,11 @@ export function createXianxiaTouringController({
           return false;
         }
         const nextOnWater = isOnWaterSurface(tx, tz, stepFootY, maxStepUp);
+        if(pair?.moving){
+          if(nextOnWater)return false;
+          const floor=effectiveSurfaceYAt(tx,tz,stepFootY,maxStepUp);
+          if(Math.abs(floor-curFloorY)>.18||!roomForTwo(sim,effectiveSurfaceYAt,tx,floor,tz,p.yaw,true))return false;
+        }
         const nextFloorY = nextOnWater
           ? waterYAt(tx, tz) + 0.12
           : effectiveSurfaceYAt(tx, tz, stepFootY, maxStepUp);

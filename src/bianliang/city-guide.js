@@ -76,6 +76,7 @@ function commands(weather){
     <button id="bl-time-btn">时辰 <span></span><kbd>N</kbd></button>
     <button id="bl-clock-btn">时间流速 <span>流转</span><kbd>K</kbd></button>
     <label>天象 <select id="bl-weather-btn" aria-label="选择汴梁天象">
+      <option value="auto">随四时流转</option>
       ${weather.map(p=>`<option value="${p.id}">${p.name} · ${p.windTag}</option>`).join('')}
     </select><kbd>T</kbd></label>
     <button id="bl-cam-btn">视角 <span>跟随</span><kbd>V</kbd></button>

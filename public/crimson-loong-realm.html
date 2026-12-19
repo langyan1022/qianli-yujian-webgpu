@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>潜龙秘境 · 丹枫赤龙谷 (Crimson Loong)</title>
 <link rel="stylesheet" href="./assets/gates/inscription.css">
+<link rel="stylesheet" href="./almanac.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 fill=%22%23e8dfc8%22/%3E%3Cpath d=%22M8 44 L24 20 L34 34 L44 16 L56 44 Z%22 fill=%22%234f7d74%22/%3E%3C/svg%3E" />
 <style>
 html,body{margin:0;height:100%;background:#0a0506;overflow:hidden;user-select:none;-webkit-user-select:none;font-family:"STKaiti","Kaiti SC","Songti SC","Noto Serif SC",Georgia,serif}
@@ -80,7 +81,7 @@ canvas#c:active{cursor:grabbing}
 <div id="cr">双龙演出取自 ChetasLua《赤龍》</div>
 
 <script type="module">
-import { THREE, THREE_BUILD, prepareValleyRider, frameSharedSword, trackSharedSword, buildValleyPlaces, fitCrown, clearApproach, bindLakeReflection, valleyDial, createRealmInscription } from './valley-engine.js';
+import { worldTime, clockLabel, rateText, createAlmanac, valleyLight, THREE, THREE_BUILD, prepareValleyRider, frameSharedSword, trackSharedSword, buildValleyPlaces, fitCrown, clearApproach, bindLakeReflection, valleyDial, createRealmInscription } from './valley-engine.js';
 // Keep the original inspection API for the standalone film.
 window.THREE = THREE;
 // ===== 00_util.js =====
@@ -354,14 +355,17 @@ const Daylight = (() => {
     S.lift = (1 + STORM.lift * S.gloom) * (1 + 1.5 * sm(82.0, 88.2, t));
     return S;
   }
-  function apply(t) {
+  function apply(t, visit = null) {
     state(t, S);
+    S.visit = !!visit;
+    S.night = 0;
+    if (visit) valleyLight(visit.hour, S, Film.post, visit.calendar);
     U.clA.value.set(S.offU, S.offV, S.cloud, S.dusk);
     U.clB.value.set(S.stormC, S.storm, S.duskC, S.duskK);
     U.clC.value.set(S.tint[0] - 1, S.tint[1] - 1, S.tint[2] - 1, S.flash);
     for (let k = 0; k < 6; k++) U.clTear.value[k].set(S.tear[k * 4], S.tear[k * 4 + 1], S.tear[k * 4 + 2], S.tear[k * 4 + 3]);
     U.clTearR.value.set(S.tearR[0], S.tearR[1]);
-    U.clGloom.value.set(S.ceil, S.gloom, S.bolt, 0);
+    U.clGloom.value.set(S.ceil, S.gloom, S.bolt, S.night);
     return S;
   }
   const SQ = rec();                                         // the record sunAt works in: a query for another time never disturbs the frame's own S
@@ -474,6 +478,7 @@ vec3 clFog(vec3 col, vec3 wp, vec3 cam){
   float dusk = clA.w, f2 = fw * fw, f14 = f2 * f2 * f2; f14 *= f14 * f2; float ph = 0.42 + 0.50 * f2 + 1.3 * f14;
   vec3 sky = mix(vec3(0.33, 0.38, 0.54), vec3(0.17, 0.22, 0.42), dusk);     // what the haze scatters of the sky above it
   sky = mix(sky, vec3(0.150, 0.180, 0.250), clGloom.y * 0.85);              // under the storm that sky is the grey-blue base of the cloud
+  sky *= mix(vec3(1.), vec3(.15,.23,.42), clGloom.w);
   vec3 mist = sky * 0.92 + key * (lit * ph * 0.86) + vec3(0.40, 0.50, 0.85) * clC.w;
   vec3 air = sky * mix(1.04, 0.90, smoothstep(40.0, 260.0, wp.y)) + key * (lit * (0.10 + 0.55 * f2 + 1.2 * f14)) + vec3(0.26, 0.33, 0.55) * clC.w;
   vec3 fc = (mist * tm + air * ta) / max(tm + ta, 1e-6);
@@ -1176,6 +1181,7 @@ const Sky = (() => {
     total = jobs.length;
     // display mesh: a full-screen triangle
     uni = { tN: { value: rtN.texture }, tLow: { value: rtLow.textures[0] }, uSw: { value: new Float32Array(NW) }, uAf: { value: new Float32Array(12) }, uTs: { value: new THREE.Vector3() }, uTnD: { value: NHEADD },
+      uMoon: { value: new THREE.Vector2(0,1) },
       uT: { value: new THREE.Vector4() }, uSt: { value: new THREE.Vector4() }, uCir: { value: new THREE.Vector4() }, uPal: { value: new Float32Array(NPAL * 3) },
       uAnv: { value: new THREE.Vector4() }, uAnv2: { value: new THREE.Vector4(ANV.h, 0.05, 0, 0) }, uRf: { value: new THREE.Vector4() },
       uPI: { value: new THREE.Matrix4() }, uCW: { value: new THREE.Matrix4() }, uEnv: { value: 0 }, uFxOn: { value: 0 }, uFx: { value: new THREE.Vector4() },
@@ -1192,6 +1198,7 @@ const Sky = (() => {
         uniform sampler2D tC0, tA0, tC1, tA1, tC2, tA2, tC3, tA3, tLow; uniform highp sampler3D tN;
         uniform mat3 uM0, uM1, uM2, uM3;                 // world direction -> each layer's fisheye frame, its drift included
         uniform vec4 uK0, uK1, uK2, uK3;                 // per layer: 0.5 / rim angle, flow reach (uv per cycle), swell, rim angle
+        uniform vec2 uMoon;
         uniform vec4 uT;                                 // film time, flow phase, -, 1 = plain (the lake's mirror)
         uniform vec4 uSt;                                // storm churn 0..1, moving shade, share of the dusk sky, the storm tower's own rain shade
         uniform float uSw[${NW}];                           // the swell's waves: where each one stands in its rise and fall
@@ -1280,7 +1287,22 @@ const Sky = (() => {
             c = mix(c, uPal[11], ci * 0.70); }
           float s2 = sd * sd, s6 = s2 * s2 * s2, s24 = s6 * s6 * s6 * s6, s48 = s24 * s24;
           c += mix(uPal[10] * (s6 * 0.16 + s48 * 0.6), vec3(1.3, 0.52, 0.18) * (s6 * 0.42) + vec3(2.4, 1.25, 0.46) * (s48 * 0.8), kd);
-          c += (vec3(6.0, 3.6, 1.6) * pow(sd, 700.0) + vec3(60.0, 38.0, 17.0) * smoothstep(0.99962, 0.99982, sd)) * disc;
+          c += (vec3(6.0, 3.6, 1.6) * pow(sd, 700.0) + vec3(60.0, 38.0, 17.0) * smoothstep(0.99962, 0.99982, sd)) * disc * (1.0-uT.z);
+          // Stars belong to the distant sky. Both the mirror and the camera
+          // see the same sky directions through the moving cloud transmittance.
+          if (uT.z > .001 && d.y > 0.) {
+            vec2 g = 285. * d.xz / (1. + d.y);
+            vec3 p = fract(floor(g).xyx * vec3(.1031,.11369,.13787));
+            p += dot(p, p.yzx + 19.19);
+            vec3 ran = fract((p.xxy + p.yzz) * p.zyx);
+            vec2 q = fract(g) - .19 - .62 * ran.xy;
+            float star = (1.-smoothstep(.0, .026, dot(q,q))) * smoothstep(.987,1.,ran.z);
+            c += uT.z * smoothstep(.04,.4,d.y) * star * vec3(.58,.69,.88);
+            float x = dot(d.xz,normalize(vec2(-SUN_DIR.z,SUN_DIR.x))) / .023;
+            float depth = sqrt(max(0.,1.-(1.-sd*sd)/(.023*.023)));
+            float lit = smoothstep(-.035,.045,dot(vec2(x,depth),uMoon));
+            c += uT.z * vec3(.79,.91,1.) * (1.65*smoothstep(.99972,.99979,sd)*lit + .11*(1.+uMoon.y)*pow(sd,370.));
+          }
           if (d.y < 0.0) c = mix(c, mix(uPal[9] * 0.30, vec3(0.17, 0.13, 0.15), kd), smoothstep(0.0, -0.25, d.y));
           return c; }
         void main(){ vec3 d = normalize(vDir); vec4 c = vec4(0.0, 0.0, 0.0, 1.0); vec3 col;
@@ -1572,12 +1594,22 @@ const Sky = (() => {
   const growAt = t => 0.93 + 0.07 * sm(26.5, 30.5, t) + 0.10 * clamp((t - 30.5) / 37);
   function update(camera, t) {
     if (camera) { uni.uPI.value.copy(camera.projectionMatrixInverse); uni.uCW.value.copy(camera.matrixWorld); }
-    const ch = churnAt(t), kS = gloomAt(t), kD = duskAt(t);
+    const Lnow = Daylight.S;
+    const ch = churnAt(t), kS = gloomAt(t), kD = Lnow.visit ? Lnow.dusk : duskAt(t);
     for (let i = 0; i < LAY.length; i++) { const L = LAY[i]; setM(L, L.phi(t)); L.K.y = flowK(L); L.K.z = NOSWELL ? 0 : L.sw; L.K.w = ONLY >= 0 && ONLY !== i ? 0 : L.th; }
     LAY[1].K.y *= 1 + 0.6 * ch; LAY[1].K.z *= 1 + 0.8 * ch;                                     // the storm rolls and heaves harder on the same clock: no faster cycle
-    uni.uT.value.set(t, t / CYC, 0, camera && camera !== G.camera ? 1 : 0);
+    if (Lnow.night) uni.uMoon.value.set(Math.sin(Lnow.moonAngle),-Math.cos(Lnow.moonAngle));
+    uni.uT.value.set(t, t / CYC, Lnow.night || 0, camera && camera !== G.camera ? 1 : 0);
     uni.uSt.value.set(ch, OFF.has('shade') ? 0 : 0.26, kD, kS);
-    setPal(kS, kD, typeof Daylight !== 'undefined' && typeof Film !== 'undefined' ? DS.tint : ONE);
+    setPal(kS, kD, Lnow.visit ? Lnow.tint : DS.tint);
+    if (Lnow.night) {
+      const rows = uni.uPal.value;
+      for (let j = 0; j < rows.length; j += 3) {
+        rows[j] *= 1 - .925 * Lnow.night;
+        rows[j+1] *= 1 - .837 * Lnow.night;
+        rows[j+2] *= 1 - .649 * Lnow.night;
+      }
+    }
     uni.uCir.value.set(WX * WIND.cirrus * t, 0.05 * WIND.cirrus * t, WX * 1.7 * WIND.cirrus * t, -0.10 * WIND.cirrus * t);
     for (let i = 0; i < NW; i++) uni.uSw.value[i] = WAVES[i].a * Math.sin(WAVES[i].w * t + WAVES[i].ps);
     { const ts = Math.max(t - 17.5, 0), ph = phiStorm(t), cs = Math.cos(ph), sn = Math.sin(ph);       // it rides with the tower, then spreads downwind of it
@@ -3509,14 +3541,53 @@ const Flora = (() => {
   // one foliage program for every leaf in the valley; the kind picks the palette (uFo3.w: 0 maple, 1 shrub and blossom, 2 pine, 3 colour straight from the map)
   //   maple  0 maroon, .25 crimson, .45 scarlet, .62 orange, .78 gold, 1 the odd one still green
   //   shrub  0 dark green .. .45 olive, .6 crimson, .78 orange, .95 gold, beyond 1.05 blossom pink to white
-  const PAL = /* glsl */`
+  // Both the branches and leaves torn loose by the dragon use this palette.
+  // The film is graded in autumn colours; restore it exactly in viewing mode.
+  const flush = { value: new THREE.Vector3() }, foliageTarget = new THREE.Vector3();
+  let lastVisit = false;
+  function turnYear(visit, dt) {
+    if (!visit) { flush.value.set(0,0,0); lastVisit = false; return; }
+    const g = visit.calendar.growth;
+    foliageTarget.set(g.bloom, g.green, g.winter);
+    flush.value.lerp(foliageTarget,lastVisit ? 1 - Math.exp(-dt * 2.45) : 1);
+    lastVisit = true;
+  }
+  const MAPLE = /* glsl */`
+    uniform vec3 uLeafLife;
+    vec3 mapleYear(vec3 base, float h) {
+      float k = smoothstep(0.06, 0.78, h);
+      vec3 buds = mix(vec3(.232,.023,.038),vec3(.877,.433,.357),k);
+      vec3 jade = mix(vec3(.025,.085,.032),vec3(.293,.398,.064),k);
+      vec3 rime = mix(vec3(.115,.042,.029),vec3(.617,.672,.708),smoothstep(.13,.59,h));
+      vec3 leaf = mix(base,buds,.64*uLeafLife.x);
+      leaf = mix(leaf,jade,(.52+.47*k)*uLeafLife.y);
+      return mix(leaf,rime,.948*uLeafLife.z);
+    }`;
+  const PAL = MAPLE + /* glsl */`
     vec3 flPal(float h, float kind){
-      if (kind < 0.5){ vec3 c = mix(vec3(0.150, 0.012, 0.022), vec3(0.400, 0.016, 0.028), smoothstep(0.0, 0.25, h)); c = mix(c, vec3(0.640, 0.045, 0.020), smoothstep(0.25, 0.45, h));
-        c = mix(c, vec3(0.760, 0.180, 0.022), smoothstep(0.45, 0.62, h)); c = mix(c, vec3(0.800, 0.430, 0.045), smoothstep(0.62, 0.78, h)); return mix(c, vec3(0.240, 0.300, 0.040), smoothstep(0.84, 1.0, h)); }
-      if (kind < 1.5){ vec3 c = mix(vec3(0.030, 0.085, 0.022), vec3(0.070, 0.180, 0.034), smoothstep(0.0, 0.25, h)); c = mix(c, vec3(0.185, 0.250, 0.045), smoothstep(0.25, 0.46, h));
-        c = mix(c, vec3(0.460, 0.040, 0.026), smoothstep(0.50, 0.60, h)); c = mix(c, vec3(0.700, 0.185, 0.026), smoothstep(0.66, 0.78, h)); c = mix(c, vec3(0.740, 0.470, 0.050), smoothstep(0.84, 0.95, h));
-        c = mix(c, vec3(0.800, 0.330, 0.400), smoothstep(1.02, 1.10, h)); return mix(c, vec3(0.900, 0.700, 0.700), smoothstep(1.14, 1.34, h)); }
-      vec3 c = mix(vec3(0.026, 0.062, 0.034), vec3(0.062, 0.138, 0.042), smoothstep(0.0, 0.5, h)); return mix(c, vec3(0.210, 0.270, 0.052), smoothstep(0.5, 1.05, h)); }
+      // Keep a single initialized result through ANGLE's D3D translation,
+      // including the constant-kind path used for airborne maple leaves.
+      vec3 c = vec3(0.);
+      if (kind < 0.5) {
+        c = mix(vec3(0.150, 0.012, 0.022), vec3(0.400, 0.016, 0.028), smoothstep(0.0, 0.25, h));
+        c = mix(c, vec3(0.640, 0.045, 0.020), smoothstep(0.25, 0.45, h));
+        c = mix(c, vec3(0.760, 0.180, 0.022), smoothstep(0.45, 0.62, h));
+        c = mix(c, vec3(0.800, 0.430, 0.045), smoothstep(0.62, 0.78, h));
+        c = mapleYear(mix(c, vec3(0.240, 0.300, 0.040), smoothstep(0.84, 1.0, h)),h);
+      } else if (kind < 1.5) {
+        c = mix(vec3(0.030, 0.085, 0.022), vec3(0.070, 0.180, 0.034), smoothstep(0.0, 0.25, h));
+        c = mix(c, vec3(0.185, 0.250, 0.045), smoothstep(0.25, 0.46, h));
+        c = mix(c, vec3(0.460, 0.040, 0.026), smoothstep(0.50, 0.60, h));
+        c = mix(c, vec3(0.700, 0.185, 0.026), smoothstep(0.66, 0.78, h));
+        c = mix(c, vec3(0.740, 0.470, 0.050), smoothstep(0.84, 0.95, h));
+        c = mix(c, vec3(0.800, 0.330, 0.400), smoothstep(1.02, 1.10, h));
+        c = mix(c, vec3(0.900, 0.700, 0.700), smoothstep(1.14, 1.34, h));
+      } else {
+        c = mix(vec3(0.026, 0.062, 0.034), vec3(0.062, 0.138, 0.042), smoothstep(0.0, 0.5, h));
+        c = mix(c, vec3(0.210, 0.270, 0.052), smoothstep(0.5, 1.05, h));
+      }
+      return c;
+    }
     vec3 flPalT(float h, float kind){
       // Sample the transmitted colour once and keep the palette and bias
       // initialized on every path through the D3D shader compiler.
@@ -3610,6 +3681,7 @@ const Flora = (() => {
       reflectedLight.indirectDiffuse += diffuseColor.rgb * (mix(vec3(0.110, 0.066, 0.066), vec3(0.300, 0.165, 0.210), ny * 0.5 + 0.5) + vec3(0.060, 0.012, 0.0) * (1.0 - ny * ny)); }`;
   function foliage(map, o) {
     const m = new THREE.MeshLambertMaterial({ map, alphaTest: o.alphaTest ?? 0.36, side: THREE.DoubleSide, vertexColors: true, alphaToCoverage: true }), u = foU(o);
+    u.uLeafLife = flush;
     patch(m, s => {
       Object.assign(s.sh.uniforms, Wake.U, u);
       s.vHead(`${BEND_HEAD(o)}\nattribute vec4 aTree; varying vec4 vTree; varying float vGs;`);
@@ -4205,7 +4277,7 @@ const Flora = (() => {
     prog(1);
   }
   const where = {}, trunks = [];
-  return { build, T, mats, fit, where, trunks, PAL, get barkMat() { return barkM; } };
+  return { build, T, mats, fit, where, trunks, PAL, MAPLE, flush, turnYear, get barkMat() { return barkM; } };
 })();
 
 // ===== 58_dlook.js =====
@@ -6101,6 +6173,7 @@ vec4 wkBend(vec3 base, vec4 e0, vec4 e1, vec4 e2, float w, float z){            
         lSz = max(aB.w, lAir * lCd * (9.6 / (projectionMatrix[1][1] * 1080.0))) * smoothstep(0.0, 0.10, lT) * (1.0 - smoothstep(86.3, 88.3, uWkT)) * smoothstep(1.2, 4.5, lCd); vHue = aQ.w; vAir = lAir;      // (a leaf never fills the lens; in the air it is never less than about 4.5 pixels of a 1080-line frame)
         vec3 objectNormal = normalize(cross(lAx, lAy));`);
       s.v('#include <begin_vertex>', 'vec3 transformed = lP + (lAx * position.x + lAy * position.y) * lSz;');
+      s.sh.uniforms.uLeafLife = Flora.flush;
       s.fHead(`varying float vHue, vAir;\n${Flora.PAL}`);
       s.f('#include <map_fragment>', '{ vec4 sp = texture2D(map, vMapUv); diffuseColor = vec4(flPal(vHue, 0.0) * (dot(sp.rgb, vec3(0.6, 0.3, 0.1)) * 2.4 + 0.15), sp.a); }');
       s.f('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.62, 0.40) * (0.85 + 1.15 * vAir);');      // a leaf in the air is lit through as much as on: it never goes black against the haze
@@ -7673,14 +7746,29 @@ const FX = (() => {
       float bh(float n){ return fract(sin(n * 127.1 + uSeed * 311.7) * 43758.5453); }
       float bs(float x, float s){ float i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(bh(i + s), bh(i + 1.0 + s), f) * 2.0 - 1.0; }      // a slow sweep
       float bn(float x, float s){ float i = floor(x), f = fract(x); return mix(bh(i + s), bh(i + 1.0 + s), f) * 2.0 - 1.0; }                                    // straight runs between sharp corners
-      vec3 chan(float u){ vec3 ab = uB - uA; float L = length(ab); vec3 d = ab / L; vec3 n1 = normalize(cross(d, vec3(0.31, 0.9, 0.29))), n2 = cross(d, n1);
+      vec3 path(float s){
+        // A fork begins on the main channel. Use one shared, finite basis
+        // even while a bolt is dormant and the two endpoints coincide.
+        bool forked = aBr.w >= 0.5;
+        float u = forked ? aBr.x : s;
+        vec3 ab = uB - uA;
+        float L = length(ab);
+        vec3 d = ab / max(L, 1e-6);
+        vec3 axis = cross(d, vec3(0.31, 0.9, 0.29));
+        vec3 n1 = axis * inversesqrt(max(dot(axis, axis), 1e-12)), n2 = cross(d, n1);
         float e = pow(max(sin(3.14159 * clamp(u, 0.0, 1.0)), 0.0), 0.55);
-        float o1 = 0.8 * bs(u * 2.3, 1.0) + 0.62 * bn(u * 7.0, 7.0) + 0.30 * bn(u * 19.0, 13.0), o2 = 0.8 * bs(u * 2.3, 31.0) + 0.62 * bn(u * 7.0, 37.0) + 0.30 * bn(u * 19.0, 43.0);
-        return uA + ab * u + (n1 * o1 + n2 * o2) * (uAmp * L * e); }
-      vec3 path(float s){ if (aBr.w < 0.5) return chan(s);
-        vec3 ab = uB - uA; float L = length(ab); vec3 d = ab / L; vec3 n1 = normalize(cross(d, vec3(0.31, 0.9, 0.29))), n2 = cross(d, n1);
-        vec3 lat = n1 * cos(aBr.z) + n2 * sin(aBr.z); float id = aBr.w * 17.0;
-        return chan(aBr.x) + (d * 0.72 + lat * 0.62) * (s * aBr.y * L) + (n1 * bn(s * 5.0, id) + n2 * bn(s * 5.0, id + 5.0) + lat * 0.4 * bn(s * 13.0, id + 9.0)) * (uAmp * L * 0.55 * sqrt(max(s, 0.0))); }
+        float o1 = 0.8 * bs(u * 2.3, 1.0) + 0.62 * bn(u * 7.0, 7.0) + 0.30 * bn(u * 19.0, 13.0);
+        float o2 = 0.8 * bs(u * 2.3, 31.0) + 0.62 * bn(u * 7.0, 37.0) + 0.30 * bn(u * 19.0, 43.0);
+        vec3 point = uA + ab * u + (n1 * o1 + n2 * o2) * (uAmp * L * e);
+        if (forked) {
+          vec3 lat = n1 * cos(aBr.z) + n2 * sin(aBr.z);
+          float id = aBr.w * 17.0;
+          point += (d * 0.72 + lat * 0.62) * (s * aBr.y * L)
+            + (n1 * bn(s * 5.0, id) + n2 * bn(s * 5.0, id + 5.0) + lat * 0.4 * bn(s * 13.0, id + 9.0))
+            * (uAmp * L * 0.55 * sqrt(max(s, 0.0)));
+        }
+        return point;
+      }
       vec3 sideAt(vec3 tangent, vec3 eye){
         vec3 s = cross(mat3(viewMatrix) * tangent, eye);
         return s * inversesqrt(max(dot(s, s), 1e-12));
@@ -9090,7 +9178,7 @@ const Air = (() => {
       aA.set([t.x + Math.cos(th) * sq * rr, t.y + u * rr * 0.8, t.z + Math.sin(th) * sq * rr, 1], i * 4); aB.set([r(), r(), r(), r()], i * 4); aC.set([t.gy, t.cls, (r() - .5) * 0.7, 0], i * 4);
     }
     const m = new THREE.ShaderMaterial({ side: THREE.DoubleSide, fog: false, alphaToCoverage: true,
-      uniforms: { ...Wake.U, ...U, uWind: G.uWind, tLeaf: { value: Flora.T.leaf } },
+      uniforms: { ...Wake.U, ...U, uWind: G.uWind, uLeafLife: Flora.flush, tLeaf: { value: Flora.T.leaf } },
       vertexShader: /* glsl */`${GLSL_U}${GLSL_GUST}${wakeGLSL()} attribute vec4 aA, aB, aC; varying vec2 vUv; varying vec3 vW, vN; varying float vHue;
         const vec2 WD = vec2(${f3(WX * 0.929)}, 0.370);
         vec2 rot2(vec2 v, float a){ float c = cos(a), s = sin(a); return vec2(v.x * c - v.y * s, v.x * s + v.y * c); }
@@ -9124,9 +9212,9 @@ const Air = (() => {
           vec3 ax = normalize(vec3(cos(a1), sin(a1) * 0.6, sin(a1))), ay = normalize(cross(ax, vec3(sin(a2), cos(a2), 0.3))); vN = normalize(cross(ax, ay));
           vec3 w = p + (ax * position.x + ay * position.y) * sz; vW = w; vUv = position.xy + 0.5; vHue = fract(aB.x * 7.13 + aB.z * 3.7);
           gl_Position = sz > 0.001 ? projectionMatrix * viewMatrix * vec4(w, 1.0) : vec4(2.0, 2.0, 2.0, 1.0); }`,
-      fragmentShader: /* glsl */`${GLSL_NOISE}${GLSL_FOG} uniform sampler2D tLeaf; uniform vec4 uAK, uAE; varying vec2 vUv; varying vec3 vW, vN; varying float vHue;
+      fragmentShader: /* glsl */`${GLSL_NOISE}${GLSL_FOG} ${Flora.MAPLE} uniform sampler2D tLeaf; uniform vec4 uAK, uAE; varying vec2 vUv; varying vec3 vW, vN; varying float vHue;
         void main(){ vec4 t = texture2D(tLeaf, vUv); if (t.a < 0.4) discard; float lum = dot(t.rgb, vec3(0.6, 0.3, 0.1)) * 2.4 + 0.15;
-          vec3 c = mix(vec3(0.40, 0.016, 0.028), vec3(0.64, 0.045, 0.020), smoothstep(0.0, 0.35, vHue)); c = mix(c, vec3(0.76, 0.18, 0.022), smoothstep(0.35, 0.62, vHue)); vec3 base = mix(c, vec3(0.80, 0.43, 0.045), smoothstep(0.62, 0.92, vHue)) * lum;
+          vec3 c = mix(vec3(0.40, 0.016, 0.028), vec3(0.64, 0.045, 0.020), smoothstep(0.0, 0.35, vHue)); c = mix(c, vec3(0.76, 0.18, 0.022), smoothstep(0.35, 0.62, vHue)); vec3 base = mapleYear(mix(c, vec3(0.80, 0.43, 0.045), smoothstep(0.62, 0.92, vHue)), vHue) * lum;
           float nl = abs(dot(normalize(vN), SUN_DIR));
           c = base * (${SUNC} * ${sunAt('vW')} * (1.7 * (0.3 + 0.7 * nl)) * (1.0 - ${HAS_SUN ? '0.0' : '0.6'} * uAK.y) + vec3(0.30, 0.27, 0.40) * (1.0 - 0.45 * uAE.x) + vec3(0.5, 0.6, 1.0) * uAK.w * 0.6);
           gl_FragColor = vec4(clFog(c, vW, cameraPosition), 1.0); }` });
@@ -14143,6 +14231,8 @@ const RealmTeleport = (() => {
   const st = $('st'), ld = $('ld'), snd = $('snd'), cr = $('cr'), barBox = $('bar');
   const hud = $('realm-hud'), clockEl = $('realm-clock'), sndBtn = $('realm-snd-btn'), pauseBtn = $('realm-pause-btn'), modeBtn = $('realm-mode-btn'), tpBtn = $('realm-tp-btn'), exitBtn = $('realm-exit-btn');
   const flightGuide = $('realm-flight-guide');
+  const timeline = worldTime();
+  let visitTime = timeline.sample();
   const actBtns = Array.from(document.querySelectorAll('.realm-act-btn'));
   const spotBtns = Array.from(document.querySelectorAll('.realm-spot-btn'));
   const indexBtn = $('realm-index-btn'), indexList = $('realm-list');
@@ -14161,7 +14251,8 @@ const RealmTeleport = (() => {
     if (e.relatedTarget && !indexWrap.contains(e.relatedTarget)) showIndex(false);
   });
 
-  let disposed = false;
+  let disposed = false, almanac;
+  const almanacEvents = new AbortController();
   let rafId = 0;
 
   const ACTS = [
@@ -14414,7 +14505,14 @@ const RealmTeleport = (() => {
     if (disposed) return;
     G.t = t; G.uTime.value = t;
     Film.apply(t, camera, look);
-    dayFill(Daylight.apply(t));
+    visitTime = timeline.sample();
+    const visit = RealmTeleport.isFlightMode && !CAPTURE ? visitTime : null;
+    Flora.turnYear(visit,dt);
+    const lighting = Daylight.apply(t, visit);
+    dayFill(lighting);
+    hemi.intensity *= 1 - .47 * lighting.night;
+    scene.environmentIntensity *= 1 - .66 * lighting.night;
+    sun.intensity = 6.9 * (1 - .57 * lighting.night);
     RealmTeleport.update(t, dt, camera, look, openTeleportPickerFromRealm, onNearPortalChange);
     if (disposed) return; // 传送回调可能已经释放了 WebGL 上下文。
     camera.updateProjectionMatrix();
@@ -14429,6 +14527,7 @@ const RealmTeleport = (() => {
   window.__frameAt = t => { frame(t); return true; };
   window.__dbg = {
     G, scene, fx, camera, R, Post, Sky, frame,
+    get dayNight() { return {...visitTime, nightFactor: Daylight.S.night}; },
     get info() { return { ...G.info, calls: R.info.render.calls, tris: R.info.render.triangles, w: Post.W, h: Post.H, samples: Post.samples }; }
   };
   window.__INFO = G.info;
@@ -14483,18 +14582,25 @@ const RealmTeleport = (() => {
     indexBtn.textContent = fly ? '秘境八景' : '双龙五幕';
     $('realm-spots').hidden = !fly;
     $('realm-acts').hidden = fly;
-    clockEl.hidden = fly;
+    clockEl.hidden = false;
+    almanac?.setEnabled(fly);
     flightGuide.hidden = !fly;
     if (!fly) {
       onNearPortalChange(false);
       updateHudClock(G.t);
     } else {
+      updateHudClock(G.t);
       for (const b of spotBtns) b.setAttribute('aria-current', String(b.classList.contains('is-active')));
     }
   }
 
   function updateHudClock(t) {
-    if (RealmTeleport.isFlightMode || !clockEl) return;
+    if (!clockEl) return;
+    if (RealmTeleport.isFlightMode) {
+      const label = clockLabel(visitTime);
+      if (clockEl.textContent !== label) clockEl.textContent = label;
+      return;
+    }
     let cur = ACTS[0];
     for (const a of ACTS) if (t >= a.t - 0.3) cur = a;
     const title = cur.label + '　' + String(Math.floor(t)).padStart(2,'0') + ' / 90 秒';
@@ -14622,6 +14728,7 @@ const RealmTeleport = (() => {
   function disposeRealm() {
     if (disposed) return;
     disposed = true;
+    almanacEvents.abort();
     if (rafId) cancelAnimationFrame(rafId);
     RealmTeleport.disposeRider();
     try { if (HAS && Score.pause) Score.pause(); } catch (e) {}
@@ -14663,11 +14770,22 @@ const RealmTeleport = (() => {
     if (playing()) hush();
   });
 
+  almanac = createAlmanac({
+    timeline, trigger:clockEl, signal:almanacEvents.signal,
+    allowed:()=>RealmTeleport.isFlightMode && !RealmTeleport.isRitualActive && !disposed,
+    onOpen(){ RealmTeleport.flightKeys.clear(); },
+    onChange(stamp){
+      visitTime = stamp;
+      updateHudClock(G.t);
+      redraw = shadowDue = true;
+      pill(clockLabel(stamp)+' · '+(stamp.calendar.festival||stamp.calendar.term),2800);
+    },
+  });
   let uiClockTick = 0;
   function loop(ts) {
     if (disposed) return;
     rafId = requestAnimationFrame(loop);
-    if (lost) return;
+    if (lost || almanac.open) { lastTs = ts; last = 0; return; }
     const d = ts - lastTs; lastTs = ts;
     if (d > 2 && d < minD) minD = d;
     if (++nTick === 8 || nTick % 64 === 0) {
@@ -14832,6 +14950,15 @@ const RealmTeleport = (() => {
       return;
     }
     if (!indexList.hidden && (code.startsWith('Digit') || WAKE_FLIGHT_CODES.has(code))) showIndex(false);
+    if (code === 'KeyN' && !repeat && RealmTeleport.isFlightMode && !RealmTeleport.isRitualActive) {
+      const shift = nativeEvent?.shiftKey || RealmTeleport.flightKeys.has('ShiftLeft') || RealmTeleport.flightKeys.has('ShiftRight');
+      const h = timeline.sample().hour;
+      visitTime = shift ? timeline.cycleRate() : timeline.setHour([5.85,9.5,12.8,17.85,22].find(x=>x>h+.01) ?? 5.85);
+      updateHudClock(G.t);
+      redraw = shadowDue = true;
+      pill(shift ? '四境时辰 · '+rateText(visitTime.timeScale) : clockLabel(visitTime), 2100);
+      return;
+    }
     if (code === 'KeyL' && !repeat && !nativeEvent?.ctrlKey && !nativeEvent?.altKey && !nativeEvent?.metaKey
       && RealmTeleport.companion?.toggle()) {
       nativeEvent?.preventDefault?.();
@@ -14910,7 +15037,8 @@ const RealmTeleport = (() => {
     else if (d.type === 'seek-crimson-loong-realm') seekTo(d.t);
     else if (d.type === 'pause-crimson-loong-realm') setPaused(Boolean(d.paused));
     else if (d.type === 'realm-key-event') {
-      if (d.down) handleRealmKeyDown(d.code, d.key, Boolean(d.repeat), null);
+      if (d.down && almanac.key(d.code,d.repeat)) return;
+      if (d.down) handleRealmKeyDown(d.code, d.key, Boolean(d.repeat), {shiftKey:Boolean(d.shiftKey)});
       else handleRealmKeyUp(d.code, d.key);
     } else if (d.type === 'cancel-realm-teleport-picker') {
       RealmTeleport.flightKeys.clear();

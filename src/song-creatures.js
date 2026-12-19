@@ -1,3 +1,4 @@
+import {renderedWorld} from './world/character-runtime.js';
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { shepherdPose, anglerPose } from './world/rural-poses.js';
@@ -1151,12 +1152,12 @@ function humanAnchor(opts, animated) {
 
 export function buildSongFigure(arg1 = {}, arg2 = null) {
   const opts = (arg2 && typeof arg2 === 'object') ? arg2 : (arg1 || {});
-  if (typeof window === 'undefined' || opts.skipPooled) return buildParametricSongFigure(opts);
+  if (!renderedWorld) return buildParametricSongFigure(opts);
   return humanAnchor(opts, false);
 }
 
 export function buildAnimatedSongWalker(opts = {}) {
-  if (typeof window === 'undefined') return buildParametricSongWalker(opts);
+  if (!renderedWorld) return buildParametricSongWalker(opts);
   const group = humanAnchor(opts, true);
   // Legacy route controllers still write limb angles. Keep these controls
   // out of the graph. The skinned actor is driven by its displacement.
@@ -2699,37 +2700,7 @@ export function createUrbanDynamicAssetGeometries({ compact = false } = {}) {
     // 右手轻扬青竹马鞭
     taperedTube([[0.16, 0.40, 0.44], [0.30, 0.70, 0.78], [0.40, 1.00, 1.12]], [0.014, 0.010, 0.005], 5, 5, 0x8a6434),
   ];
-  const coachReins = joinParts(reins.map(g => g.clone()));
-  const carriageCoachman = joinParts([
-    // 坐姿布裙下摆与挺拔上躯（青靛宋式短褐 + 绯红腰带，坐面基准 y=0.0 -> 端坐车前辕座清晰醒目！）
-    loftRings(
-      [
-        { y: -0.02, z: 0.06, rx: 0.23, rzFront: 0.21, rzBack: 0.17 },
-        { y: 0.16,  z: 0.03, rx: 0.22, rzFront: 0.19, rzBack: 0.16 },
-        { y: 0.48,  z: 0.02, rx: 0.23, rzFront: 0.17, rzBack: 0.15 },
-        { y: 0.64,  z: 0.02, rx: 0.11, rzFront: 0.10, rzBack: 0.10 },
-      ],
-      12,
-      0x345c72,
-    ),
-    // 坐姿垂放双小腿与乌靴
-    taperedTube([[-0.12, 0.08, 0.22], [-0.13, -0.18, 0.29], [-0.13, -0.28, 0.35]], [0.072, 0.052, 0.048], 7, 5, 0x262524),
-    taperedTube([[0.12, 0.08, 0.22], [0.13, -0.18, 0.29], [0.13, -0.28, 0.35]], [0.072, 0.052, 0.048], 7, 5, 0x262524),
-    // 宋式绯红束腰带与白布领缘
-    boxPart([0.45, 0.07, 0.34], [0, 0.22, 0.03], 0x8f2e24),
-    boxPart([0.24, 0.05, 0.22], [0, 0.61, 0.04], 0xe8dec6),
-    // 前伸稳握缰绳的左右双臂 + 暖肤双手
-    taperedTube([[-0.20, 0.50, 0.04], [-0.19, 0.38, 0.26], [-0.15, 0.40, 0.42]], [0.062, 0.050, 0.040], 6, 5, 0x345c72),
-    taperedTube([[0.20, 0.50, 0.04], [0.19, 0.38, 0.26], [0.15, 0.40, 0.42]], [0.062, 0.050, 0.040], 6, 5, 0x345c72),
-    spherePart([0.046, 0.044, 0.050], [-0.15, 0.40, 0.44], 0xd4ae8a, 7),
-    spherePart([0.046, 0.044, 0.050], [0.15, 0.40, 0.44], 0xd4ae8a, 7),
-    ...reins,
-    // 宋代精雕头部 + 浅金竹篾斗笠（清晰醒目！）
-    ...buildSculptedHeadParts({ baseY: 0.72, headgear: 'strawHat' }).map(g => {
-      g.translate(0, 0, 0.02);
-      return g;
-    }),
-  ]);
+  const coachReins = joinParts(reins);
 
   // 1A-3. 静立备鞍北宋骏马（四蹄稳踏地面 + 朱锦障泥雕鞍 + 笼头缰绳，专为马厩/拴马桩打造，绝不出现僵死腾空奔跑马！）
   const saddledStandingHorse = joinParts([
@@ -2778,44 +2749,49 @@ export function createUrbanDynamicAssetGeometries({ compact = false } = {}) {
   // 鞍架与竹编驮篓精准前移 +0.09m 居中坐落驴背脊正中，绝不偏后压臀！
   donkeyPack.translate(0, 0.0, 0.09);
 
-  // 2. 执缰骏马骑士（骏马 + 雕花鞍鞯 + 端坐执缰宋代骑士，衣袍可染色）
-  const mountHorse = beasts.horse.clone();
-  const riderNonTinted = [
-    mountHorse,
-    // 朱漆描金马鞍与贴服障泥鞍鞯（收紧外形紧贴马背绝不浮空不穿腹！）
-    boxPart([0.56, 0.10, 0.50], [0, 1.29, 0.04], 0x7c2d22),
-    boxPart([0.62, 0.28, 0.44], [0, 1.13, 0.04], 0x363f45),
-    // 双腿跨鞍与马镫乌靴（外跨至 ±0.35m 严贴马腹外侧不穿胸肋！）
-    taperedTube([[-0.26, 1.20, 0.04], [-0.35, 0.90, 0.12], [-0.32, 0.64, 0.08]], [0.070, 0.058, 0.045], 8, 8, 0x2c3438),
-    taperedTube([[0.26, 1.20, 0.04], [0.35, 0.90, 0.12], [0.32, 0.64, 0.08]], [0.070, 0.058, 0.045], 8, 8, 0x2c3438),
-    spherePart([0.048, 0.032, 0.105], [-0.32, 0.60, 0.12], 0x202326, 7),
-    spherePart([0.048, 0.032, 0.105], [0.32, 0.60, 0.12], 0x202326, 7),
-    // 缰绳顺斜直连马衔
-    taperedTube([[-0.12, 1.48, 0.32], [-0.09, 1.32, 0.90]], [0.008, 0.007], 4, 5, 0x523b26),
-    taperedTube([[0.12, 1.48, 0.32], [0.09, 1.32, 0.90]], [0.008, 0.007], 4, 5, 0x523b26),
-    ...buildSculptedHeadParts({ baseY: 1.98, headgear: 'bailiffFutou' }).map(g => {
-      g.translate(0, 0, 0.02);
-      return g;
-    }),
-  ];
-  const riderTinted = markTintableCloth(
-    joinParts([
-      loftRings(
-        [
-          { y: 1.24, z: 0.02, rx: 0.22, rzFront: 0.18, rzBack: 0.18 },
-          { y: 1.48, z: 0.02, rx: 0.17, rzFront: 0.14, rzBack: 0.14 },
-          { y: 1.74, z: 0.03, rx: 0.20, rzFront: 0.15, rzBack: 0.14 },
-          { y: 1.88, z: 0.02, rx: 0.09, rzFront: 0.08, rzBack: 0.08 },
-        ],
-        14,
-        0xffffff,
-        (x, y) => 0.88 + 0.16 * ((y - 1.24) / 0.64),
-      ),
-      taperedTube([[-0.18, 1.74, 0.03], [-0.20, 1.56, 0.18], [-0.12, 1.49, 0.32]], [0.062, 0.056, 0.044], 7, 7, 0xffffff),
-      taperedTube([[0.18, 1.74, 0.03], [0.20, 1.56, 0.18], [0.12, 1.49, 0.32]], [0.062, 0.056, 0.044], 7, 7, 0xffffff),
-    ]),
-  );
-  // 独立保留骑士上半身与马鞍 riderTop（Node 兜底），以及流线贴背宋式雕鞍+薄障泥+马镫+缰绳 riderSaddle（精确匹配 Horse.glb 实测脊高 y≈1.37m 与马腹半宽 0.28m！）
+  // Only the headless vehicle geometry tests consume the combined fixtures.
+  let rider, riderTop;
+  if (!renderedWorld) {
+    // 2. 执缰骏马骑士（骏马 + 雕花鞍鞯 + 端坐执缰宋代骑士，衣袍可染色）
+    const mountHorse = beasts.horse.clone();
+    const riderNonTinted = [
+      mountHorse,
+      // 朱漆描金马鞍与贴服障泥鞍鞯（收紧外形紧贴马背绝不浮空不穿腹！）
+      boxPart([0.56, 0.10, 0.50], [0, 1.29, 0.04], 0x7c2d22),
+      boxPart([0.62, 0.28, 0.44], [0, 1.13, 0.04], 0x363f45),
+      // 双腿跨鞍与马镫乌靴（外跨至 ±0.35m 严贴马腹外侧不穿胸肋！）
+      taperedTube([[-0.26, 1.20, 0.04], [-0.35, 0.90, 0.12], [-0.32, 0.64, 0.08]], [0.070, 0.058, 0.045], 8, 8, 0x2c3438),
+      taperedTube([[0.26, 1.20, 0.04], [0.35, 0.90, 0.12], [0.32, 0.64, 0.08]], [0.070, 0.058, 0.045], 8, 8, 0x2c3438),
+      spherePart([0.048, 0.032, 0.105], [-0.32, 0.60, 0.12], 0x202326, 7),
+      spherePart([0.048, 0.032, 0.105], [0.32, 0.60, 0.12], 0x202326, 7),
+      // 缰绳顺斜直连马衔
+      taperedTube([[-0.12, 1.48, 0.32], [-0.09, 1.32, 0.90]], [0.008, 0.007], 4, 5, 0x523b26),
+      taperedTube([[0.12, 1.48, 0.32], [0.09, 1.32, 0.90]], [0.008, 0.007], 4, 5, 0x523b26),
+      ...buildSculptedHeadParts({ baseY: 1.98, headgear: 'bailiffFutou' }).map(g => {
+        g.translate(0, 0, 0.02);
+        return g;
+      }),
+    ];
+    const riderTinted = markTintableCloth(
+      joinParts([
+        loftRings(
+          [
+            { y: 1.24, z: 0.02, rx: 0.22, rzFront: 0.18, rzBack: 0.18 },
+            { y: 1.48, z: 0.02, rx: 0.17, rzFront: 0.14, rzBack: 0.14 },
+            { y: 1.74, z: 0.03, rx: 0.20, rzFront: 0.15, rzBack: 0.14 },
+            { y: 1.88, z: 0.02, rx: 0.09, rzFront: 0.08, rzBack: 0.08 },
+          ],
+          14,
+          0xffffff,
+          (x, y) => 0.88 + 0.16 * ((y - 1.24) / 0.64),
+        ),
+        taperedTube([[-0.18, 1.74, 0.03], [-0.20, 1.56, 0.18], [-0.12, 1.49, 0.32]], [0.062, 0.056, 0.044], 7, 7, 0xffffff),
+        taperedTube([[0.18, 1.74, 0.03], [0.20, 1.56, 0.18], [0.12, 1.49, 0.32]], [0.062, 0.056, 0.044], 7, 7, 0xffffff),
+      ]),
+    );
+    riderTop = joinParts([...riderNonTinted.slice(1).map(g => g.clone()), riderTinted.clone()]);
+    rider = joinParts([...riderNonTinted, riderTinted]);
+  }
   const riderSaddle = joinParts([
     // 贴背朱漆薄鞍垫 + 前后微翘鞍桥（严合 Horse.glb 脊背高度 y=1.37m，零悬空零陷背！）
     boxPart([0.48, 0.055, 0.48], [0, 1.37, 0.02], 0x7c2d22),
@@ -2833,8 +2809,6 @@ export function createUrbanDynamicAssetGeometries({ compact = false } = {}) {
     taperedTube([[-0.12, 1.59, 0.34], [-0.11, 1.45, 0.90]], [0.008, 0.007], 4, 5, 0x523b26),
     taperedTube([[0.12, 1.59, 0.34], [0.11, 1.45, 0.90]], [0.008, 0.007], 4, 5, 0x523b26),
   ]);
-  const riderTop = joinParts([...riderNonTinted.slice(1).map(g => g.clone()), riderTinted.clone()]);
-  const rider = joinParts([...riderNonTinted, riderTinted]);
 
   // 3. 迎风招展宋式高竿旌旗与酒肆招幌（旗杆在 x=0，细分旗面在 x∈[0.05, 1.48], y∈[2.85, 4.45]，顶点着色器按 x 距离波动）
   const poleParts = [
@@ -2901,7 +2875,6 @@ export function createUrbanDynamicAssetGeometries({ compact = false } = {}) {
     carriage,
     carriageBox,
     coachReins,
-    carriageCoachman,
     saddledStandingHorse,
     donkeyPack,
     rider,

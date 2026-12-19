@@ -1,3 +1,4 @@
+import {weatherAt, weatherWatch} from './weather/almanac.js';
 import * as THREE from 'three/webgpu';
 import { WIND_BY_SKY, updateGlobalWind, createWindGustRibbons, getGlobalWindState } from './wind-field.js';
 import { createWeatherSplashTSLMaterial } from './tsl/vfx-world-node.js';
@@ -394,6 +395,7 @@ export function createWeatherSystem({
   blendSky(WEATHER_PRESETS[currentMode],1);
   atmosphere.change(WEATHER_PRESETS[currentMode],0,true);
   let stateTimer = 83;
+  let lastWatch, lastStamp;
 
   let smoothGlobalRain = WEATHER_PRESETS[currentMode].globalRain;
   let smoothCellPeak = WEATHER_PRESETS[currentMode].localCellPeak;
@@ -454,7 +456,10 @@ export function createWeatherSystem({
   function setWeather(mode, options = {}) {
     if (mode === 'auto') {
       autoCycle = true;
-      onWeatherChange?.(getState());
+      if (lastStamp) {
+        lastWatch = weatherWatch(lastStamp);
+        applyModeTarget(weatherAt(lastStamp), options);
+      } else onWeatherChange?.(getState());
       return getState();
     }
     if (!Object.hasOwn(WEATHER_PRESETS,mode)) return getState();
@@ -526,11 +531,19 @@ export function createWeatherSystem({
 
   let splashX = Infinity, splashZ = Infinity;
 
-  function update(dt, focusPosition = [0, 20, 0], { photoMode = false } = {}) {
+  function update(dt, focusPosition = [0, 20, 0], { photoMode = false, stamp } = {}) {
     const step = Math.max(0, Math.min(dt, 0.1));
     elapsedClock += step;
 
-    if (autoCycle && step > 0) {
+    if (stamp?.calendar) {
+      lastStamp = stamp;
+      const watch = weatherWatch(stamp);
+      if (autoCycle && watch !== lastWatch) {
+        const next = weatherAt(stamp);
+        if (next !== currentMode) applyModeTarget(next,{immediate:lastWatch === undefined});
+        lastWatch = watch;
+      }
+    } else if (autoCycle && step > 0) {
       stateTimer -= step;
       if (stateTimer <= 0) {
         applyModeTarget(pickNextRandomMode());

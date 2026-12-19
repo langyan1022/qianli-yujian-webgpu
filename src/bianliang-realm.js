@@ -1,4 +1,9 @@
+import {createAlmanac} from './almanac.js';
+import {updateFoliage} from './tsl/seasonal-foliage.js';
+import {weatherAt, weatherWatch} from './weather/almanac.js';
+import { worldTime, clockLabel } from './world-time.js';
 import * as THREE from 'three/webgpu';
+import {companionActions} from './companion-actions.js';
 import {createCompanion} from './companion.js';
 import {frameSharedSword,trackSharedSword} from './shared-flight.js';
 import {clearRideView,stayOutsideCabin} from './ride-camera.js';
@@ -95,6 +100,10 @@ styleEl.textContent = `
   .bl-hud.is-hidden-intro { opacity: 0; }
   #bl-market-talk { pointer-events:auto; border-radius:4px; padding:10px 18px; margin-bottom:24px;
     background:rgba(42,34,24,.92); color:#fff0ca; border:1px solid #b39764; letter-spacing:2px; }
+  .bl-hud .partner-actions:not([hidden]) { display:flex; align-items:center; margin-bottom:20px; background:#251e17d9; border-block:1px solid #b397648c; }
+  .partner-actions button { pointer-events:auto; border:0; background:none; color:#fff0ca; font:inherit; padding:10px clamp(7px,1.35vw,18px); cursor:pointer; }
+  .partner-actions button:hover { color:#fff; background:#eddbab22; }
+  .partner-actions kbd { color:#f0cd86; }
   .bl-hud .bl-toast { text-align:center; max-width:min(86vw,540px); line-height:1.6; border-radius:4px; }
   .bl-hud.is-hidden-intro * { pointer-events: none !important; }
   .bl-top {
@@ -146,6 +155,9 @@ styleEl.textContent = `
     .bl-actions button { min-width: 44px; padding-inline: 8px; font-size: 14px; }
     .bl-actions .scroll-icon { display: none; }
     .bl-title-card p { font-size: 11px; }
+    .bl-title-card #bl-loc-sub {
+      position: absolute; left: 0; top: calc(100% + 7px); max-width: calc(100vw - 24px);
+    }
   }
   @media (max-width: 370px) {
     .bl-title-card .bl-seal { display: none; }
@@ -538,8 +550,8 @@ async function initBianliangRealm() {
     if (realmDisposed) return;
   }
 
-  const timeSystem = new BianliangTimeSystem({ startDay: 1, startHour: 8.5, realSecondsPerGameHour: 40, timeScale: 1.0 });
-  let weatherIndex = 0;
+  const timeSystem = new BianliangTimeSystem({ timeline: isPreview ? null : worldTime() });
+  let weatherIndex = 0, autoSky = !isPreview, lastWatch;
   let transitionTime = 0;
   const climate = {...WEATHER_PRESETS[0],cloud:0,snow:0};
   const skyGrey = new THREE.Color(0xbdcfd8);
@@ -576,6 +588,7 @@ async function initBianliangRealm() {
     }
     skySystem.applyPreset({
       skyTop: tp.skyTop,
+      moonAngle: tp.moonAngle,
       skyHorizon: tp.skyHorizon,
       sunColor: tp.sunColor,
       sunPos: tp.sunPos,
@@ -857,6 +870,13 @@ async function initBianliangRealm() {
     scene,sim,touring,signal:events.signal,notify:showToast,away:'bianliang',
     world:{player:heroPlayer,surfaceYAt:(x,z,h)=>world.surfaceYAt(x,z,h),actorGround:companionLight},
   });
+  const updatePartnerActions=companionActions(talk.parentNode,companion,events.signal,code=>{
+    if(paused||portal.active||uiKit.isMapOpen||uiKit.isPhotoOpen||interiorGuide.isPanelOpen)return;
+    audio.unlock();
+    if(code==='KeyZ')companion.hug();
+    else if(code==='KeyX'&&!companion.embracing)greetShop();
+    else companion.interact(code==='KeyY');
+  });
   function setWalkingMode(next, silent = false) { return touring.setMode(next ? 'walk' : 'flight', { silent }); }
   function toggleWalkingMode() { return touring.toggleWalk(); }
   function toggleBoatingMode() { return touring.toggleBoat(); }
@@ -934,13 +954,14 @@ async function initBianliangRealm() {
     if (!steerDrag.active && renderer.domElement) renderer.domElement.style.cursor = '';
   }
   function snapCameraNow() {
+    const viewMode = companion.viewMode(cameraMode);
     const p = sim.state.player;
     const fx = Math.sin(p.yaw), fz = -Math.cos(p.yaw);
-    const tCam = touring.getCameraParams(cameraMode);
+    const tCam = touring.getCameraParams(viewMode);
     const effPitch = safePitch(p.pitch);
     const cosP = Math.cos(effPitch);
     camera.up.set(0, 1, 0);
-    if (cameraMode === 'first' && !orbit.active) {
+    if (viewMode === 'first' && !orbit.active) {
       const eyeFwd = tCam?.eyeOffsetFwd ?? (companion.joined?1.148:.22);
       const eyeY = p.position[1] + (tCam?.eyeHeight ?? 1.66);
       const eyeSide=tCam?.eyeSide??0;
@@ -964,8 +985,8 @@ async function initBianliangRealm() {
     if (touring.mode !== 'flight') {
       touring.resolveCameraCollision(p.position[0], p.position[1] + 1.48, p.position[2], camera.position);
     }
-    world.eastMarket?.resolveCamera(p.position,camera.position,touring.mode,cameraMode);
-    if(touring.isWalking&&cameraMode!=='aerial')clearGardenGate(world.lots,p.position,camera.position);
+    world.eastMarket?.resolveCamera(p.position,camera.position,touring.mode,viewMode);
+    if(touring.isWalking&&viewMode!=='aerial')clearGardenGate(world.lots,p.position,camera.position);
     const lookDist = tCam ? 24 : 32;
     camera.lookAt(
       p.position[0] + fx * cosP * lookDist,
@@ -1116,7 +1137,9 @@ async function initBianliangRealm() {
     showToast(`视角已切换 · ${cameraModeName(cameraMode)}`, 2.2);
   }
   function syncClockHud(snap) {
-    const txt = `第${snap.day}日·${snap.subName} ${snap.clockStr}`;
+    const speed = timeSystem.getTimeScaleLabel();
+    if (clockLabelEl && clockLabelEl.textContent !== speed) clockLabelEl.textContent = speed;
+    const txt = `${snap.calendar.dateLabel}·${snap.subName} ${snap.clockStr}`;
     if (txt !== lastClockHudText && timeLabelEl) {
       timeLabelEl.textContent = txt;
       lastClockHudText = txt;
@@ -1128,7 +1151,7 @@ async function initBianliangRealm() {
     const snap = timeSystem.getSnapshot();
     syncClockHud(snap);
     world.update(0.016, elapsed, snap.nightFactor, camera.position, snap);
-    showToast(`第${snap.day}日 ${snap.subName}（${kf.name}）· ${kf.toast}`, 3.4);
+    showToast(`${snap.calendar.dateLabel} ${snap.subName}（${kf.name}）· ${kf.toast}`, 3.4);
   }
   function cycleTimeFlowSpeed() {
     timeSystem.cycleTimeScale();
@@ -1136,12 +1159,25 @@ async function initBianliangRealm() {
     if (clockLabelEl) clockLabelEl.textContent = lbl;
     showToast(`大宋十二时辰 · ${lbl}模式 (K)`, 2.2);
   }
-  function setWeather(id,{immediate=false}={}) {
-    const i = WEATHER_PRESETS.findIndex(p=>p.id===id);
+  function followSky(stamp, immediate = false) {
+    const watch = weatherWatch(stamp);
+    if (!autoSky || watch === lastWatch) return;
+    lastWatch = watch;
+    setWeather('auto',{immediate,stamp,silent:true});
+  }
+  function setWeather(id,{immediate=false,stamp,silent=false}={}) {
+    const next = id === 'auto' ? weatherAt(stamp ?? timeSystem.getSnapshot(), true) : id;
+    const i = WEATHER_PRESETS.findIndex(p=>p.id===next);
     if (i < 0) return;
-    weatherIndex = i;
+    autoSky = id === 'auto';
     const wp = WEATHER_PRESETS[i];
-    weatherMenu.value = wp.id;
+    weatherMenu.value = id;
+    if (silent && weatherIndex === i && !immediate) return;
+    weatherIndex = i;
+    climate.id = wp.id;
+    climate.wind = wp.wind;
+    climate.name = wp.name;
+    climate.windTag = wp.windTag;
     transitionTime = immediate ? 0 : 9;
     if (immediate) {
       for (const key of ['cloud','snow','rain','sunMul','fogMul']) climate[key] = wp[key] ?? 0;
@@ -1149,7 +1185,7 @@ async function initBianliangRealm() {
       applyAtmosphere(false);
       updateGlobalWind(0,{targetStrength:wp.wind,rainIntensity:wp.rain,immediate:true});
     }
-    showToast(`天象风候 · ${wp.name}（${wp.windTag}）`,2.6);
+    if (!silent) showToast(autoSky ? '天象随四时流转' : `天象风候 · ${wp.name}（${wp.windTag}）`,2.6);
   }
 
   function cycleWeather() {
@@ -1486,7 +1522,12 @@ async function initBianliangRealm() {
     if (e.code === 'KeyF' && paused) { setPaused(false); toggleWalkingMode(); return; }
     if (paused || uiKit.isPhotoOpen || interiorGuide.isPanelOpen) return;
     if (e.code === 'KeyL'&&!uiKit.isMapOpen&&!e.ctrlKey&&!e.altKey&&!e.metaKey) { companion.toggle(); return; }
-    if (e.code === 'KeyX') { greetShop(); return; }
+    if (e.code === 'KeyZ'&&!uiKit.isMapOpen&&!e.ctrlKey&&!e.altKey&&!e.metaKey){companion.hug();return;}
+    if (e.code === 'KeyX') {
+      if(companion.embracing)companion.interact(false);
+      else greetShop();
+      return;
+    }
     if (e.code === 'KeyY' && !uiKit.isMapOpen) {
       if(companion.interact(true))return;
       greetHero(heroPlayer, showToast).then(started => {
@@ -1507,7 +1548,7 @@ async function initBianliangRealm() {
     if (e.code === 'KeyB') { toggleBoatingMode(); return; }
     if (e.code === 'Space' && (touring.isBoating || touring.isCarriage)) { touring.toggleAutoCruise(); return; }
     if (e.code === 'KeyV') { cycleCameraMode(); snapCameraNow(); return; }
-    if (e.code === 'KeyN') { cycleTimeOfDay(); return; }
+    if (e.code === 'KeyN') { if (e.shiftKey) cycleTimeFlowSpeed(); else cycleTimeOfDay(); return; }
     if (e.code === 'KeyK') { cycleTimeFlowSpeed(); return; }
     if (e.code === 'KeyT') { cycleWeather(); return; }
     if (e.code === 'KeyW') { endOrbitDrag(); orbit.active = false; pointer.x = pointer.y = 0; }
@@ -1620,6 +1661,7 @@ async function initBianliangRealm() {
       window.dispatchEvent(new KeyboardEvent(d.down ? 'keydown' : 'keyup', {
         code: d.code,
         key: d.key || '',
+        shiftKey: Boolean(d.shiftKey),
         repeat: Boolean(d.repeat),
         bubbles: true,
         cancelable: true,
@@ -1678,6 +1720,9 @@ async function initBianliangRealm() {
   updateHero(heroPlayer, 0.016, 0, { player: sim.state.player });
   updateFollowingSunShadow(0, 20, 620);
   const bootSnap = timeSystem.getSnapshot();
+  updateFoliage(bootSnap.calendar,0);
+  followSky(bootSnap,true);
+  if (!autoSky) weatherMenu.value = WEATHER_PRESETS[weatherIndex].id;
   syncClockHud(bootSnap);
   world.update(0.016, 0, bootSnap.nightFactor, null, bootSnap);
   skySystem.update(0, 0, camera.position);
@@ -1830,9 +1875,27 @@ async function initBianliangRealm() {
   let discoveryTimer = 0;
   let lastAnnouncedOutingId = 0;
 
+  const almanac=createAlmanac({
+    timeline:timeSystem.timeline,trigger:locSubEl,signal:events.signal,
+    allowed:()=>!isPreview&&!introActive&&!portal.active&&!picker?.open&&!uiKit.isMapOpen&&
+      !uiKit.isPhotoOpen&&!interiorGuide.isPanelOpen,
+    onOpen(){
+      keys.clear();pointer.x=pointer.y=0;endOrbitDrag();endSteerDrag();
+    },
+    onChange(stamp){
+      timeSystem.syncClock(stamp);
+      const snap=timeSystem.getSnapshot();
+      syncClockHud(snap);
+      followSky(snap);
+      applyAtmosphere(false,true);
+      if(paused)setPaused(false);
+      showToast(clockLabel(snap)+' · '+(stamp.calendar.festival||stamp.calendar.term),3);
+    },
+  });
   function frame(now) {
     if (realmDisposed) return;
     rafId = requestAnimationFrame(frame);
+    if (almanac.open) { lastT=null; return; }
     checkDensity();
     const wallDelta = lastT === null ? .016 : Math.max(0, (now - lastT) / 1000);
     const dt = Math.min(.05, wallDelta);
@@ -1848,12 +1911,16 @@ async function initBianliangRealm() {
       fpsAccum = 0;
     }
 
-    const wpNow = WEATHER_PRESETS[weatherIndex];
     let timeSnap = timeSystem.getSnapshot();
 
     if (!paused) {
       elapsed += dt;
+      const beforeClock = timeSnap;
       timeSnap = timeSystem.update(dt);
+      const jumped = Math.abs(timeSnap.hour - beforeClock.hour) > .25 || timeSnap.day !== beforeClock.day;
+      updateFoliage(timeSnap.calendar,dt);
+      followSky(timeSnap);
+      const wpNow = WEATHER_PRESETS[weatherIndex];
       atmosphere.change(wpNow,dt);
       if (transitionTime > 0) {
         transitionTime = Math.max(0,transitionTime-dt);
@@ -1863,7 +1930,7 @@ async function initBianliangRealm() {
         }
         applyAtmosphere();
         atmoSyncAccum = 0;
-      } else if (timeSystem.timeScale > 0 && (atmoSyncAccum += dt) >= .8) {
+      } else if (jumped || timeSystem.timeScale > 0 && (atmoSyncAccum += dt) >= .8) {
         atmoSyncAccum = 0;
         applyAtmosphere();
       }
@@ -1967,7 +2034,6 @@ async function initBianliangRealm() {
         }
 
         const p = sim.state.player;
-        const isFirst = cameraMode === 'first' && !orbit.active;
         if (touring.mode === 'flight') {
           heroPlayer.position.fromArray(p.position);
           heroPlayer.rotation.set(p.pitch * 0.4, -p.yaw, p.bank * 0.35, 'YXZ');
@@ -1977,6 +2043,8 @@ async function initBianliangRealm() {
         companionLight.direction=sunDir;
         companionLight.sunlight=heroPosNow.sunlight;
         companion.update(dt);
+        const viewMode = companion.viewMode(cameraMode);
+        const isFirst = viewMode === 'first' && !orbit.active;
         if(touring.mode!=='flight')touring.applyHeroPose();
         const rider=heroPlayer.userData?.hero?.rider;
         const riderHidden=rider&&!rider.visible;
@@ -2015,8 +2083,8 @@ async function initBianliangRealm() {
 
         const fx = Math.sin(p.yaw), fz = -Math.cos(p.yaw);
         const rx = Math.cos(p.yaw), rz = Math.sin(p.yaw);
-        let tCam = touring.getCameraParams(cameraMode);
-        const palaceTalk=touring.isWalking&&cameraMode==='follow'&&!orbit.active&&world.palaceStaff?.nearby(p);
+        let tCam = touring.getCameraParams(viewMode);
+        const palaceTalk=touring.isWalking&&viewMode==='follow'&&!orbit.active&&world.palaceStaff?.nearby(p);
         // Keep a conversational distance without changing the player's aim.
         // Turn, move away or switch to first person to recover the normal lens.
         if(palaceTalk?.kind==='court-notice'){
@@ -2029,14 +2097,14 @@ async function initBianliangRealm() {
           const b=palaceTalk.board;
           const range=THREE.MathUtils.clamp((b.x-p.position[0])*fx+(b.z-p.position[2])*fz,.96,2.293);
           tCam={...tCam,dist:1.28,height:1.891,lookUp:1.248,fov:49,sideOff:1.312,lookDist:range};
-        }else if(touring.isWalking&&cameraMode==='follow'&&!orbit.active&&
+        }else if(touring.isWalking&&viewMode==='follow'&&!orbit.active&&
           ((world.harbor?.life.nearby(p)&&world.harbor.life.nearby(p,true))||
            (world.courts?.life?.nearby(p)&&world.courts.life.nearby(p,true))||
            palaceTalk||world.fieldCrew?.nearby(p))){
           tCam={...tCam,dist:2.57,height:1.579,lookUp:1.44,fov:56,sideOff:1.116};
-        }else if(touring.isWalking&&cameraMode==='follow'&&!orbit.active&&world.vendors?.nearby(p)){
+        }else if(touring.isWalking&&viewMode==='follow'&&!orbit.active&&world.vendors?.nearby(p)){
           tCam={...tCam,dist:1.939,height:1.732,lookUp:1.384,fov:54,sideOff:1.111};
-        }else if(touring.isWalking&&cameraMode==='follow'&&!orbit.active&&world.theatres?.nearby(p,true)){
+        }else if(touring.isWalking&&viewMode==='follow'&&!orbit.active&&world.theatres?.nearby(p,true)){
           tCam={...tCam,dist:2.469,height:1.716,lookUp:2.219,fov:56,sideOff:1.11};
         }
         const effPitch = safePitch(p.pitch);
@@ -2087,22 +2155,22 @@ async function initBianliangRealm() {
               touring.resolveCameraCollision(p.position[0], p.position[1] + 1.48, p.position[2], desiredCam);
             }
             lookTarget.set(p.position[0], p.position[1] + 1.15, p.position[2]);
-          } else if(sharedSword&&(cameraMode==='follow'||cameraMode==='side')) {
-            frameSharedSword(desiredCam,lookTarget,p.position,p.yaw,effPitch,p.speed,1,cameraMode==='side');
+          } else if(sharedSword&&(viewMode==='follow'||viewMode==='side')) {
+            frameSharedSword(desiredCam,lookTarget,p.position,p.yaw,effPitch,p.speed,1,viewMode==='side');
             desiredCam.y=Math.max(desiredCam.y,world.surfaceYAt(desiredCam.x,desiredCam.z)+.95);
             if(touring.isWaterWalking)touring.resolveCameraCollision(p.position[0],p.position[1]+1.15,p.position[2],desiredCam);
           } else {
-            const together=companion.joined&&companion.ready&&cameraMode==='follow';
+            const together=companion.joined&&companion.ready&&viewMode==='follow';
             let dist = baseDist, camH = height, sideOff = tCam?.sideOff ?? 0;
-            if (cameraMode === 'follow') {
+            if (viewMode === 'follow') {
               dist = baseDist * Math.cos(effPitch * 0.55);
               if(together&&touring.isWalking)sideOff=.366;
               camH = Math.max(tCam ? 0.72 : 1.05, height - Math.sin(effPitch) * baseDist * (tCam ? 0.55 : 0.45));
-            } else if (!tCam && cameraMode === 'side') {
+            } else if (!tCam && viewMode === 'side') {
               sideOff = baseDist * 0.95;
               camH = Math.max(0.9, height * 0.55 - Math.sin(effPitch) * baseDist * 0.35);
               targetFov = 60;
-            } else if (!tCam && cameraMode === 'aerial') {
+            } else if (!tCam && viewMode === 'aerial') {
               dist = baseDist * 1.6;
               camH = Math.max(2.5, baseDist * 0.95 - Math.sin(effPitch) * baseDist * 0.42);
               targetFov = 54;
@@ -2116,12 +2184,12 @@ async function initBianliangRealm() {
               Math.max(world.surfaceYAt(cx, cz) + 0.95, p.position[1] + camH),
               cz,
             );
-            if (touring.mode !== 'flight' && cameraMode !== 'aerial') {
+            if (touring.mode !== 'flight' && viewMode !== 'aerial') {
               const outer=touring.isCarriage||touring.isBoating?desiredCam.clone():null;
               touring.resolveCameraCollision(p.position[0], p.position[1] + 1.48, p.position[2], desiredCam);
               if(outer)clearRideView(sim,p,desiredCam,outer);
             }
-            if (cameraMode !== 'follow') {
+            if (viewMode !== 'follow') {
               lookTarget.set(p.position[0], p.position[1] + (tCam?.lookUp ?? 1.15) + Math.sin(effPitch) * 6, p.position[2]);
             } else {
               const lookDist = tCam?.lookDist ?? (tCam ? 24 : 32);
@@ -2133,10 +2201,12 @@ async function initBianliangRealm() {
               );
             }
           }
-          camera.position.lerp(desiredCam, 1 - Math.exp(-(steerDrag.active ? 16 : 8.5) * dt));
+          if(!orbit.active&&viewMode==='follow'&&touring.isWalking)companion.framePair(desiredCam,lookTarget);
+          const leavingEyes=viewMode!==cameraMode&&insideRider(camera.position,p.position);
+          camera.position.lerp(desiredCam, leavingEyes ? 1 : 1 - Math.exp(-(steerDrag.active ? 16 : 8.5) * dt));
           if(!orbit.active&&(touring.isBoating||touring.isCarriage))stayOutsideCabin(p,camera.position,desiredCam);
-          world.eastMarket?.resolveCamera(p.position,camera.position,touring.mode,cameraMode);
-          if(touring.isWalking&&cameraMode!=='aerial')clearGardenGate(world.lots,p.position,camera.position);
+          world.eastMarket?.resolveCamera(p.position,camera.position,touring.mode,viewMode);
+          if(touring.isWalking&&viewMode!=='aerial')clearGardenGate(world.lots,p.position,camera.position);
           if(touring.isWalking){
             const [x,y,z]=p.position;
             clipBoom(sim,x,y+1.46,z,camera.position);
@@ -2188,7 +2258,7 @@ async function initBianliangRealm() {
         if (gateLink.hidden !== hideGate) gateLink.hidden = hideGate;
         if(placeEl.textContent!==nearName)placeEl.textContent=nearName;
         const detail=document.body.classList.contains('show-performance')?` · ${Math.round(p.speed)} m/s · ${liveFps} FPS · ${renderer.domElement.width}×${renderer.domElement.height}`:'';
-        const hudLine=`${timeSnap.subName} ${timeSnap.clockStr} · ${modeTag}${detail}`;
+        const hudLine=`${clockLabel(timeSnap)} · ${timeSnap.subName} · ${modeTag}${detail}`;
         if (hudLine !== lastHudText) {
           locSubEl.textContent = hudLine;
           lastHudText = hudLine;
@@ -2212,10 +2282,12 @@ async function initBianliangRealm() {
       hidden: introActive || portal.active || uiKit.isPhotoOpen || uiKit.isMapOpen || uiKit.isUIHidden || paused,
     });
 
-    const stall=stallInReach();
-    talk.hidden=!stall;
-    if(stall){
-      const label=stall.label??stalls[stall.kind][0];
+    const stall=!companion.embracing&&stallInReach();
+    const label=stall&&(stall.label??stalls[stall.kind][0]);
+    const pairedBar=updatePartnerActions(paused||portal.active||introActive||uiKit.isMapOpen||uiKit.isPhotoOpen||
+      uiKit.isUIHidden||interiorGuide.isPanelOpen,label);
+    talk.hidden=!stall||pairedBar||uiKit.isUIHidden;
+    if(!talk.hidden){
       if(talk.dataset.kind!==stall.kind||talk.dataset.label!==label){
         talk.dataset.kind=stall.kind;
         talk.dataset.label=label;
@@ -2226,7 +2298,7 @@ async function initBianliangRealm() {
       marketActivity: world.eastMarket.stats.open / world.eastMarket.stats.stalls,
       paused: paused || introActive,
       walking: (touring.isWalking && !touring.isWaterWalking) || touring.isCarriage,
-      windStrength: wpNow.wind,
+      windStrength: climate.wind,
       nearWater: touring.isBoating || touring.isWaterWalking || world.groundAt.isWater(sim.state.player.position[0], sim.state.player.position[2], 32) || world.groundAt.isInUrbanCreek(sim.state.player.position[0], sim.state.player.position[2], 14),
     });
 

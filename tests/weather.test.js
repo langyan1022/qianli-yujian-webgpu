@@ -1,3 +1,5 @@
+import {calendarDay} from '../src/world-calendar.js';
+import {weatherAt} from '../src/weather/almanac.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three/webgpu';
@@ -141,4 +143,46 @@ test('snow records planted boots only, clears tracks on thaw and never bridges a
   tick(false,open,1,29);
   assert.equal(map.count,0);
   assert.equal(map.map.image.data.some(Boolean),false);
+});
+
+test('自动天象随画历走，盛夏不落雪，清明有雨，大雪下雪，中秋夜放晴',()=>{
+  const stamp=(day,hour)=>({day,hour,calendar:calendarDay(day)});
+  for(const city of [false,true]){
+    let snow=0,heavy=[0,0,0,0];
+    for(let d=1;d<=720;d++)for(let h=0;h<24;h+=2){
+      const here=stamp(d,h);
+      const mode=weatherAt(here,city);
+      assert.equal(mode,weatherAt(stamp(d,h+1.997),city));
+      assert.ok(WEATHER_MODE_ORDER.includes(mode));
+      if(city)assert.ok(!mode.startsWith('localized'));
+      if(mode==='snow'){
+        assert.equal(here.calendar.season,'winter');
+        snow++;
+      }
+      if(mode.endsWith('heavy'))heavy[here.calendar.seasonIndex]++;
+    }
+    assert.ok(snow>300);
+    assert.ok(heavy[1]>heavy[0]*2&&heavy[1]>heavy[2]*2);
+    assert.equal(weatherAt(stamp(61,10),city),'global-light');
+    assert.equal(weatherAt(stamp(301,10),city),'snow');
+    assert.equal(weatherAt(stamp(225,21),city),'clear');
+  }
+});
+
+test('天象跟随跨季跳转并尊重玩家固定值，定格后不按现实秒数重新抽天气',()=>{
+  const {weather}=fixture();
+  const tick=(day,hour=9.5)=>weather.update(.1,[5,2,0],{stamp:{day,hour,calendar:calendarDay(day)}});
+  tick(1);
+  assert.equal(weather.getState().mode,'clear');
+  tick(301);
+  assert.equal(weather.getState().mode,'snow');
+  for(let i=0;i<1500;i++)tick(301);
+  assert.equal(weather.getState().mode,'snow');
+  weather.setWeather('mist',{immediate:true,lockAuto:true});
+  tick(361);
+  assert.equal(weather.getState().mode,'mist');
+  weather.setWeather('auto');
+  assert.equal(weather.getState().mode,'clear');
+  tick(421);
+  assert.equal(weather.getState().mode,'global-light');
 });

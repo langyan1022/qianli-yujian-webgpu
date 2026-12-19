@@ -1,10 +1,11 @@
 import * as T from 'three/webgpu';
+import { makeLinen } from './retreat-linen.js';
 import { marketSteam } from './market-steam.js';
 import { timberSites } from './timber-sites.js';
 import { plaqueGlyphs } from '../plaque.js';
 import { openKitchen,study } from './retreat-wings.js';
 import { climbers } from './retreat-vines.js';
-import { home,homeSeats } from './retreat-plan.js';
+import { court,home,homeSeats } from './retreat-plan.js';
 import { retreatShore } from './retreat-shore.js';
 import { gardenTrees,pathStones } from './retreat-garden.js';
 import { retreatHouse,jetty,yard } from './retreat-house.js';
@@ -24,7 +25,7 @@ function hangingScroll(detail){
   const scroll=new T.Mesh(new T.PlaneGeometry(2.231,1.255),material);
   scroll.name='tinglan-wall-scroll';
   scroll.rotation.y=Math.PI;
-  scroll.position.set(home.x,home.floor+1.877,home.z+9.102);
+  scroll.position.set(home.x+court.bay,home.floor+1.877,home.z+court.rear-.308);
   scroll.receiveShadow=true;
   detail.add(scroll);
   let version=0;
@@ -107,7 +108,7 @@ function porchDepth(timber){
   return viewer=>{
     // In the open garden this pass just repeats triangle work. Use it only
     // inside or beside the buildings, where the timber fills the view.
-    const inside=Math.abs(viewer.x-home.x)<15&&viewer.z>home.z+.29&&viewer.z<home.z+10.6&&viewer.y<home.y+4.17;
+    const inside=Math.abs(viewer.x-home.x)<15&&viewer.z>home.z+.29&&viewer.z<home.z+court.rear+1.19&&viewer.y<home.y+4.17;
     for(const mask of parts){
       mask.visible=inside&&mask.parent.material===timber.wood;
       if(mask.visible)mask.geometry=mask.parent.geometry;
@@ -124,8 +125,8 @@ export function buildRetreat(mats,colliders,lighting,materials,storage){
   const timber=timberSites('tinglan-house',[{...home,yaw:0}],colliders,lighting,()=>({
     prefix:'tinglan',label:'tinglan-garden',draw(p,group,place){
       place('porch',retreatHouse,0,p.floor);
-      place('kitchen',openKitchen,11.37,p.wing,4.29);
-      place('study',study,-11.37,p.wing,4.29);
+      place('kitchen',openKitchen,court.wingX,p.wing,court.wingZ);
+      place('study',study,-court.wingX,p.wing,court.wingZ);
       place('walls',yard,0,p.y);
       place('chaise',bambooChair,-3.64,p.y,-3.32);
       place('landing',jetty,0,p.pier);
@@ -140,6 +141,7 @@ export function buildRetreat(mats,colliders,lighting,materials,storage){
   const book=gardenBook(storage);
   const bloom=flowerBeds(detail,book);
   const hang=hangingScroll(detail);
+  const linen=makeLinen(detail);
   const steam=marketSteam(detail,'tinglan-kettle-steam',4);
   steam.steam.material.opacity=.139;
   let drizzle=0;
@@ -153,13 +155,14 @@ export function buildRetreat(mats,colliders,lighting,materials,storage){
     detail.visible=d<110**2;
     if(!detail.visible)return;
     bloom.update(dt,time);
+    linen(state.player?.leisure);
     if(d<36**2){
-      const x=home.x+12.959,z=home.z+5.674;
+      const x=home.x+court.wingX+1.589+court.outer-court.inner,z=home.z+court.wingZ+1.384;
       steam.rise(viewer,time,x,home.wing+.988,z-.431,1,.887,.419);
       steam.rise(viewer,time,x+.182,home.wing+1.054,z+.501,2,.456,.482);
       steam.rise(viewer,time,home.x+3.826,home.floor+.869,home.z+3.224,3,.317,.619);
       if(state.player?.leisure?.spot?.id==='supper')
-        steam.rise(viewer,time,home.x+10.147,home.wing+.832,home.z+3.669,4,.312,.572);
+        steam.rise(viewer,time,home.x+court.dining-.219,home.wing+.832,home.z+3.669,4,.312,.572);
     }
     steam.commit();
     if(dt>0){

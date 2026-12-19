@@ -1,9 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
-import {Group,Matrix4,MeshStandardMaterial,Vector3} from 'three/webgpu';
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
+import {loadOutfits} from './helpers/touring-rigs.js';
+import {Group,Matrix4,Vector3} from 'three/webgpu';
 import {residentMotion} from '../src/companion-motion.js';
 import {supportAt} from '../src/hero-flight.js';
 import {flightWrist,sharedGlance,sharedBladeZ,setPassenger} from '../src/shared-flight.js';
@@ -16,17 +14,8 @@ test('两人的回眸有先后，加速时都把视线转回前路',()=>{
   assert.ok(sharedGlance({...beat,speed:58})<.13);
 });
 
-const files=['tinglan','tinglan-garden','tinglan-voyage'].map(id=>new URL('../src/local-residents/'+id+'.glb',import.meta.url));
-async function load(url){
-  const data=readFileSync(url);
-  const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).register(()=>({
-    name:'no-textures',loadMaterial:async()=>new MeshStandardMaterial(),
-  }));
-  return (await loader.parseAsync(data.buffer.slice(data.byteOffset,data.byteOffset+data.length),'')).scene;
-}
-
 test('安妙依三套装束能共用骨架，换上青竹后独立和随剑挂载时都不拖脚或松手',async()=>{
-  const [shape,garden,outfit]=await Promise.all(files.map(load));
+  const [shape,garden,outfit]=await loadOutfits();
   const passenger=new Group(),actor=new Group(),world=new Group();
   world.add(actor);
   passenger.add(shape);

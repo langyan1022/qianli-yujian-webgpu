@@ -10,6 +10,29 @@ function keys(frame){
   return {find,click,show,hide};
 }
 
+// Preview another season through the same clock a player sees. A shortcut
+// pressed while choosing a date must not reach the game behind the page.
+export async function checkAlmanac(frame){
+  const {find,click,show,hide}=keys(frame);
+  const save=()=>frame.evaluate(()=>localStorage.getItem('qianli-world-time-v1'));
+  const initial=await save();
+  const book='#scroll-almanac';
+  await click('[data-almanac]');
+  await show(book);
+  assert.equal(await find(book+' .alm-go').isDisabled(),true);
+  await click(book+' .alm-seasons [data-season="2"]');
+  await click(book+' [data-month="8"]');
+  assert.equal(await find(book+' .alm-grid [data-date]').count(),30);
+  await click(book+' [data-date="225"]');
+  assert.match(await find(book+' .alm-when').textContent(),/八月十五.*中秋.*满月/);
+  assert.equal(await find(book+' .alm-go').isEnabled(),true);
+  await find(book+' .alm-go').press('KeyN');
+  await find(book+' .alm-go').press('Escape');
+  await hide(book);
+  assert.equal(await frame.evaluate(()=>document.activeElement.hasAttribute('data-almanac')),false);
+  assert.equal(await save(),initial);
+}
+
 export async function checkScrollMenu(page,checkpoint){
   const {find,click,show,hide}=keys(page);
   const key=k=>page.keyboard.press(k);

@@ -1,3 +1,5 @@
+import {CrowdSlots} from './world/crowd-slots.js';
+import {streamCast} from './world/street-cast.js';
 import { sampleFootsteps } from './world/walker-pace.js';
 import * as THREE from 'three/webgpu';
 import { uploadInstances } from './instance-upload.js';
@@ -517,7 +519,11 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
     return actor;
   });
   const scheduled=[...housekeepers,...neighbours,...hosts,...grooms,...mills.millers,...travellers,...gateWalkers,...fieldWorkers];
-  const conversation=createVillageTalk(villagers);
+  // Until a body can be drawn its route may advance, but the empty space
+  // must never answer a greeting or stop the player in the middle of a lane.
+  const pending=new Set(villagers),present=typeof window==='undefined'?villagers:new Set();
+  const sitting=new Set();
+  const conversation=createVillageTalk(present);
   if(typeof window!=='undefined')teaStalls(parent,workers,villageLighting);
   const brooms=typeof window!=='undefined' && housekeepers.length ? reedBrooms(housekeepers.length) : null;
   if(brooms){brooms.count=0;brooms.visible=false;root.add(brooms);}
@@ -539,73 +545,67 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
     {id:'song-girl',role:'child',ts:0.84},
     {id:'song-kid-straw',role:'child',ts:0.82},
   ];
-  let sculptedVillagerBuckets=null;
+  const sculptedVillagerBuckets=[];
   const vDummy=new THREE.Object3D(),vColor=new THREE.Color();
   let vMorphTick=0;
   if(typeof window!=='undefined'&&villagers.length>0){
-    loadRealSongHumanPack().then(async humanPack=>{
-      if(!humanPack)return;
-      const avail=VILLAGE_ARCHETYPES.filter(s=>humanPack[s.id]?.geometry&&humanPack[s.id]?.sourceScene);
-      if(!avail.length)return;
-      const grouped=new Map(avail.map(s=>[s.id,{spec:s,items:[]}]));
-      for(let i=0;i<villagers.length;i++){
-        const actor=villagers[i],data=actor.userData;
-        let pickSpec;
-        if(data.carrying){
-          // The porter GLB already includes the yoke and both baskets.
-          pickSpec=avail.find(s=>s.id==='song-porter') || avail.find(s=>s.id==='song-laborer') || avail[0];
-        }else if(data.seat){
-          pickSpec=avail.find(s=>s.id===(data.seat.guest>0?'song-commoner':'song-laborer'))||avail[0];
-        }else if(data.field||data.chore==='mill-grain'){
-          pickSpec=avail.find(s=>s.id===(i%2?'song-peasant-woman':'song-laborer')) || avail[0];
-        }else if(data.chore==='feed-horses'){
-          pickSpec=avail.find(s=>s.id==='song-laborer') || avail[0];
-        }else if(data.working){
-          const wPool=avail.filter(s=>s.id==='song-woman'||s.id==='song-woman-tan'||s.id==='song-peasant-woman'||s.id==='song-elder-woman'||s.id==='song-elder-matron'||s.id==='song-commoner');
-          pickSpec=(wPool.length?wPool:avail)[i%(wPool.length||avail.length)];
-        }else{
-          pickSpec=avail[i%avail.length];
-        }
-        const dna=computeCitizenParametricDNA(i+701,pickSpec.role,pickSpec.id);
-        if(data.working||data.carrying)dna.propType='none';
-        data._dna=dna;
-        data._archId=pickSpec.id;
-        grouped.get(pickSpec.id).items.push({actor,data,dna});
+    // Decide each job and costume before the first network response.
+    const work=VILLAGE_ARCHETYPES.filter(s=>s.role==='townsfolk');
+    const grouped=new Map(VILLAGE_ARCHETYPES.map(spec=>[spec.id,{
+      spec,choices:VILLAGE_ARCHETYPES.filter(s=>s.role===spec.role),list:[],
+    }]));
+    for(let i=0;i<villagers.length;i++){
+      const actor=villagers[i],data=actor.userData;
+      let id;
+      if(data.carrying)id='song-porter';
+      else if(data.seat)id=data.seat.guest>0?'song-commoner':'song-laborer';
+      else if(data.field||data.chore==='mill-grain')id=i%2?'song-peasant-woman':'song-laborer';
+      else if(data.chore==='feed-horses')id='song-laborer';
+      else if(data.working)id=work[i%work.length].id;
+      else id=VILLAGE_ARCHETYPES[i%VILLAGE_ARCHETYPES.length].id;
+      grouped.get(id).list.push({actor,data,index:i});
+    }
+    const groups=[...grouped.values()].filter(g=>g.list.length);
+    const accept=streamCast(groups,async ({list:items},spec,hEntry)=>{
+      for(const item of items){
+        const dna=computeCitizenParametricDNA(item.index+701,spec.role,spec.id);
+        if(item.data.working||item.data.carrying)dna.propType='none';
+        item.dna=dna;
       }
-      const buckets=[];
-      for(const {spec,items} of grouped.values()){
-        if(!items.length)continue;
-        const hEntry=humanPack[spec.id];
-        const mat=createSongHumanPBRMaterial(hEntry.srcMaterial,{
-          isInstancedMorph:true,
-          tintStrength:spec.ts,
-          archetypeKey:spec.id,
-        });
-        const inst=walkingCrowd(hEntry.geometry,mat,items.length);
-        inst.name=`village-blender-human-${spec.id}`;
-        inst.frustumCulled=false;
-        inst.receiveShadow=true;
-        inst.instanceMatrix.setUsage(THREE.StreamDrawUsage);
-        for(let j=0;j<items.length;j++){
-          vColor.setHex(items[j].dna.primaryTint);
-          inst.setColorAt(j,vColor);
-        }
-        if(inst.instanceColor){
-          inst.instanceColor.setUsage(THREE.StreamDrawUsage);
-          inst.instanceColor.needsUpdate=true;
-        }
-        const driver=createInstancedMorphDriver(inst);
-        inst.count=0;
-        inst.visible=false;
-        await precompileObjectAsync(inst);
-        root.add(inst);
-        actorMeshes.push(inst);
-        // 近景真骨骼池改为首次进入 <=38m 近景时按需懒创建，零启动期 SkeletonUtils.clone 卡顿！
-        buckets.push({id:spec.id,ts:spec.ts,hEntry,items,inst,driver,nearPool:null,nearCands:[],occupied:new Set()});
-        await yieldMacro();
+      const mat=createSongHumanPBRMaterial(hEntry.srcMaterial,{
+        isInstancedMorph:true,
+        tintStrength:spec.ts,
+        archetypeKey:spec.id,
+      });
+      const inst=walkingCrowd(hEntry.geometry,mat,items.length);
+      inst.name=`village-blender-human-${spec.id}`;
+      inst.frustumCulled=false;
+      inst.receiveShadow=true;
+      inst.instanceMatrix.setUsage(THREE.StreamDrawUsage);
+      for(let j=0;j<items.length;j++){
+        vColor.setHex(items[j].dna.primaryTint);
+        inst.setColorAt(j,vColor);
       }
-      if(buckets.length)sculptedVillagerBuckets=buckets;
+      if(inst.instanceColor){
+        inst.instanceColor.setUsage(THREE.StreamDrawUsage);
+        inst.instanceColor.needsUpdate=true;
+      }
+      const driver=createInstancedMorphDriver(inst);
+      inst.count=0;
+      inst.visible=false;
+      await precompileObjectAsync(inst);
+      root.add(inst);
+      actorMeshes.push(inst);
+      for(const {actor,data,dna} of items){
+        data._dna=dna;data._archId=spec.id;
+        pending.delete(actor);
+        if(!data.seat)present.add(actor);
+      }
+      sculptedVillagerBuckets.push({id:spec.id,ts:spec.ts,hEntry,items,inst,driver,nearPool:null,nearCands:[],occupied:new Set()});
+      await yieldMacro();
+      return {mesh:inst};
     });
+    loadRealSongHumanPack({onBatch:accept}).then(pack=>{if(pack)return accept(pack,true);});
   }
 
   const chimneys=[],smokeSources=[];
@@ -649,7 +649,9 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
     if(hasViewer){lastVillageVx=vx;lastVillageVz=vz;}
     let villageLazyPoolsThisFrame=0;
     const VILLAGER_R2=180*180,SMOKE_R2=520*520;
-    if(sculptedVillagerBuckets){
+    if(sculptedVillagerBuckets.length){
+      for(const actor of sitting)present.delete(actor);
+      sitting.clear();
       vMorphTick++;
       let broomCount=0;
       const NEAR_R2=38*38;
@@ -657,7 +659,8 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
         const bk=sculptedVillagerBuckets[bi];
         bk.nearCands.length=0;
         const colArr=bk.inst.instanceColor?.array;
-        let act=0;
+        const slots=bk.slots??=new CrowdSlots();
+        let staged=0;
         for(let j=0;j<bk.items.length;j++){
           const {actor,data,dna}=bk.items[j];
           if(data.indoors)continue;
@@ -665,10 +668,7 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
           const dx=px-vx,dz=pz-vz,d2=dx*dx+dz*dz;
           if(hasViewer&&d2>VILLAGER_R2 && (data.working ||
             d2>(180+data.path.length)**2))continue;
-          let walking=0;
-          if(data.path&&!conversation.isTalking(actor)){
-            walking=followPath(actor,dt);
-          }
+          if(data.path&&!conversation.isTalking(actor))followPath(actor,dt);
           actor.rotation.y=data.heading;
           const ax=actor.position.x,ay=actor.position.y,az=actor.position.z;
           const nd2=(ax-vx)*(ax-vx)+(az-vz)*(az-vz);
@@ -701,26 +701,7 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
             });
           }
           // A standing walk-cycle impostor would put the visitor through the rail.
-          if(data.seat || !isFastVillageFlight&&bk.occupied.has(actor))continue;
-          vDummy.position.set(ax,ay,az);
-          vDummy.rotation.set(0,data.heading,0);
-          vDummy.scale.set(.98*dna.shoulderScale,.98*dna.heightScale,.98*(strideMetres?dna.heightScale:dna.torsoDepth));
-          vDummy.updateMatrix();
-          bk.inst.setMatrixAt(act,vDummy.matrix);
-          if(colArr){
-            vColor.setHex(dna.primaryTint);
-            colArr[act*3]=vColor.r;colArr[act*3+1]=vColor.g;colArr[act*3+2]=vColor.b;
-          }
-          if(bk.driver){
-            bk.driver.setPhase(act,steps.gait,steps.effort);
-          }
-          act++;
-        }
-        bk.inst.count=act;
-        bk.inst.visible=act>0;
-        if(act>0){
-          uploadInstances(bk.inst);
-          if(bk.driver&&(bk.inst.walkCycle||view?.changed||(bi%3)===(vMorphTick%3)||vMorphTick<4))bk.driver.commit();
+          if(!data.seat)slots.stage(staged++,actor,ax,ay,az,data.heading,1,steps.metresPerSecond>0,j);
         }
         if(hasViewer&&!isFastVillageFlight&&bk.nearCands.length>0&&!bk.nearPool&&villageLazyPoolsThisFrame<1&&bk.hEntry?.sourceScene){
           villageLazyPoolsThisFrame++;
@@ -740,14 +721,42 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
           });
         }
         if(bk.nearPool)bk.occupied=bk.nearPool.update(dt,isFastVillageFlight?[]:bk.nearCands,parent.userData.walkingShadows);
+        for(const c of bk.nearCands)if(c.seat&&bk.occupied.has(c.ref)){
+          sitting.add(c.ref);present.add(c.ref);
+        }
+        const visible=slots.arrange(staged,bk.occupied);
+        const act=visible.length,strideMetres=bk.hEntry.strideMeters;
+        for(let i=0;i<act;i++){
+          const {x:ax,y:ay,z:az,yaw,sourceIndex:j}=visible[i];
+          const {dna,data}=bk.items[j],steps=data.footsteps;
+          vDummy.position.set(ax,ay,az);
+          vDummy.rotation.set(0,yaw,0);
+          vDummy.scale.set(.98*dna.shoulderScale,.98*dna.heightScale,.98*(strideMetres?dna.heightScale:dna.torsoDepth));
+          vDummy.updateMatrix();
+          bk.inst.setMatrixAt(i,vDummy.matrix);
+          if(colArr){
+            vColor.setHex(dna.primaryTint);
+            colArr[i*3]=vColor.r;colArr[i*3+1]=vColor.g;colArr[i*3+2]=vColor.b;
+          }
+          if(bk.driver){
+            bk.driver.setPhase(i,steps.gait,steps.effort);
+          }
+        }
+        bk.inst.count=act;
+        bk.inst.visible=act>0;
+        if(act>0){
+          uploadInstances(bk.inst);
+          if(bk.driver&&(bk.inst.walkCycle||view?.changed||(bi%3)===(vMorphTick%3)||vMorphTick<4))bk.driver.commit();
+        }
       }
       if(brooms){
         brooms.count=broomCount;
         brooms.visible=broomCount>0;
         if(broomCount)uploadInstances(brooms);
       }
-    }else{
-      for(const actor of villagers){
+    }
+    if(pending.size){
+      for(const actor of pending){
         const data=actor.userData;
         if(data.indoors || (data.seat&&hasViewer))continue;
         if(hasViewer&&(actor.position.x-vx)**2+(actor.position.z-vz)**2>VILLAGER_R2)continue;
@@ -806,8 +815,7 @@ export function createVillageLife(parent,{groundAt,surfaceYAt=null,buildings,roa
     elapsed+=dt;windTime.value=elapsed;render(dt,viewerPos);
   }
   function collectActors(query) {
-    if(typeof window!=='undefined' && !sculptedVillagerBuckets)return;
-    for(const actor of villagers){
+    for(const actor of present){
       const p=actor.position;
       if (Math.abs(p.x-query.x)>4 || Math.abs(p.z-query.z)>4 || actor.userData.indoors) continue;
       query.add(p.x,p.y,p.z,.32);

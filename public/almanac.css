@@ -1,0 +1,157 @@
+/* The almanac is opened from the existing date, including inside a portal. */
+[data-almanac][role="button"] {
+  cursor: pointer;
+  pointer-events: auto;
+  font-variant-numeric: tabular-nums;
+  text-underline-offset: .3em;
+  width: fit-content;
+  max-width: 100%;
+}
+[data-almanac]:is(:hover,:focus-visible) { text-decoration: underline; text-decoration-thickness: 1px; }
+#scroll-almanac {
+  --ink:#183f37;
+  --paper:#faf6e9;
+  --rule:#c6bda4;
+  --verm:#993f2e;
+  --leaf:#32674d;
+  --wash:#e0e9d7;
+  position:fixed;
+  inset:0;
+  margin:auto;
+  padding:6px;
+  width:min(618px,94vw);
+  max-width:none;
+  height:fit-content;
+  min-height:0;
+  outline:0;
+  max-height:min(94vh,94dvh);
+  border:1px solid #bcaa81;
+  border-radius:2px;
+  box-sizing:border-box;
+  overflow:auto;
+  overscroll-behavior:contain;
+  background:linear-gradient(119deg,#faf7ed,#f6f0df);
+  color:var(--ink);
+  box-shadow:0 14px 82px #071c1a54,0 1px 8px #041e2536;
+  font:16px/1.55 STKaiti,KaiTi,"Songti SC",SimSun,serif;
+  letter-spacing:.035em;
+  text-align:left;
+  text-shadow:none;
+  scrollbar-width:thin;
+  pointer-events:auto;
+  user-select:none;
+}
+#scroll-almanac:not([open]) { display:none }
+#scroll-almanac[data-season="1"] { --leaf:#12645b; --wash:#d4e7df; }
+#scroll-almanac[data-season="2"] { --leaf:#94492b; --wash:#f0dfc7; }
+#scroll-almanac[data-season="3"] { --leaf:#345b72; --wash:#dce6ed; }
+#scroll-almanac::backdrop { background:#051f22a1; }
+#scroll-almanac .alm-leaf { border:1px solid var(--rule); padding:24px 30px 18px; }
+#scroll-almanac :is(button,h2,h3,p) {
+  text-shadow:none;
+  margin:0;
+  padding:0;
+  color:inherit;
+  font:inherit;
+  letter-spacing:inherit;
+  line-height:inherit;
+  text-align:inherit;
+  box-sizing:border-box;
+}
+#scroll-almanac button {
+  display:flex;
+  justify-content:center;
+  align-items:center;
+  cursor:pointer;
+  background:none;
+  border:1px solid transparent;
+  border-radius:1px;
+  min-height:38px;
+  box-shadow:none;
+  touch-action:manipulation;
+}
+#scroll-almanac button:hover:not(:disabled) { color:var(--leaf); background:var(--wash); }
+#scroll-almanac button:focus-visible { outline:2px solid var(--verm); outline-offset:1px; }
+#scroll-almanac .alm-head { display:flex; align-items:center; gap:18px; }
+#scroll-almanac .alm-seal {
+  font-size:19px;
+  padding:5px 1px;
+  writing-mode:vertical-rl;
+  color:#fff6dd;
+  background:var(--verm);
+  outline:1px solid var(--verm);
+  outline-offset:2px;
+  letter-spacing:.12em;
+  border-radius:3px 1px;
+  transform:rotate(-3deg);
+}
+#scroll-almanac h2 { font:normal 32px/1.25 Brush,BianBrush,STKaiti,KaiTi,SimSun,serif; letter-spacing:.065em; }
+#scroll-almanac .alm-now { display:flex; flex-wrap:wrap; gap:0 1em; color:#755032; margin-top:3px; font-size:16px; font-variant-numeric:tabular-nums; }
+#scroll-almanac .alm-close { margin-left:auto; align-self:start; width:38px; flex-shrink:0; border:1px solid var(--rule); }
+#scroll-almanac .alm-seasons { display:grid; grid-template-columns:repeat(4,1fr); margin:22px 0 5px; border-block:1px solid var(--rule); }
+#scroll-almanac .alm-seasons button { font:normal 25px/1.2 Brush,BianBrush,STKaiti,KaiTi,serif; min-height:52px; }
+#scroll-almanac .alm-seasons button[aria-pressed=true] {
+  color:var(--leaf); box-shadow:inset 0 -3px var(--leaf); background:linear-gradient(transparent,var(--wash));
+}
+#scroll-almanac .alm-month {
+  display:grid;
+  grid-template-columns:var(--month-width,72px);
+  grid-auto-flow:column;
+  grid-auto-columns:minmax(0,1fr);
+  align-items:center;
+  gap:6px;
+  padding:9px 0;
+  border-bottom:1px solid #bbb49a88;
+}
+#scroll-almanac :is(.alm-month-head h3, [data-month]) { font-size:21px; letter-spacing:.07em; color:var(--leaf); }
+#scroll-almanac [data-month] { min-height:46px; text-decoration:underline; text-decoration-thickness:1px; text-underline-offset:6px; }
+#scroll-almanac .alm-month-head { display:flex; align-items:center; justify-content:space-between; padding:1px 4px 5px; }
+#scroll-almanac .alm-back { font-size:15px; color:var(--leaf); padding:0 6px; }
+#scroll-almanac .alm-grid { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:4px; }
+#scroll-almanac .alm-grid small { display:flex; align-items:center; height:17px; color:var(--leaf); }
+#scroll-almanac .alm-grid [data-date] { min-height:48px; line-height:1.18; font-size:17px; gap:2px; }
+#scroll-almanac [data-date] {
+  position:relative; min-height:58px; border:1px solid #a2997a4a; font-size:19px;
+  flex-direction:column; white-space:nowrap; line-height:1.4; background:#fffdf459;
+}
+#scroll-almanac [data-date][aria-current]::before {
+  content:"今"; position:absolute; bottom:5px; left:5px; padding:0 1px;
+  border-radius:1px; color:#fff8ec; background:var(--verm); font-size:11px;
+}
+#scroll-almanac [data-date][aria-pressed=true] { border-color:var(--leaf); background:var(--wash); color:var(--leaf); }
+#scroll-almanac :is(.alm-month,.alm-grid) small { color:#736955; font-size:14px; letter-spacing:.05em; }
+#scroll-almanac .alm-turn { display:flex; align-items:center; gap:10px; margin:20px 0 17px; }
+#scroll-almanac .alm-when { text-wrap:balance; font-size:19px; color:var(--leaf); }
+#scroll-almanac .alm-day { color:#6c6049; font-size:15px; margin-top:3px; }
+#scroll-almanac .alm-go { font-size:18px; min-height:46px; flex-shrink:0; margin-left:auto; padding:0 19px; background:var(--leaf); color:#fffcf0; }
+#scroll-almanac .alm-go:hover:not(:disabled) { background:var(--ink); color:white; }
+#scroll-almanac .alm-go:disabled { color:#706957; background:#e9e4d4; cursor:default; }
+#scroll-almanac .alm-foot { border-top:1px solid var(--rule); display:flex; flex-wrap:wrap; justify-content:space-between; padding-top:11px; font-size:14px; color:#6b604c; }
+@media(max-width:540px),(max-height:575px) {
+  #scroll-almanac .alm-leaf { padding:14px; }
+  #scroll-almanac .alm-head { gap:13px; }
+  #scroll-almanac .alm-seal { font-size:16px; }
+  #scroll-almanac h2 { font-size:24px; letter-spacing:0; }
+  #scroll-almanac .alm-now { font-size:13px; letter-spacing:0; line-height:1.4; }
+  #scroll-almanac .alm-seasons { margin:11px 0 3px; }
+  #scroll-almanac .alm-seasons button { font-size:20px; min-height:40px; }
+  #scroll-almanac .alm-month { --month-width:45px; gap:3px; padding:6px 0; }
+  #scroll-almanac :is(.alm-month-head h3, [data-month]) { font-size:17px; }
+  #scroll-almanac .alm-month [data-date][aria-label*="元日"] span { font-size:clamp(11px,3.42vw,16px); }
+  #scroll-almanac [data-date] { min-height:49px; letter-spacing:0; font-size:16px; }
+  #scroll-almanac [data-date] span { white-space:normal; }
+  #scroll-almanac [data-date][aria-current]::before { content:""; left:2px; bottom:2px; width:5px; height:6px; padding:0; }
+  #scroll-almanac :is(.alm-month,.alm-grid) small { font-size:13px; }
+  #scroll-almanac .alm-grid [data-date] { min-height:42px; font-size:14px; }
+  #scroll-almanac .alm-turn { margin:10px 0; }
+  #scroll-almanac .alm-when { font-size:16px; }
+  #scroll-almanac .alm-day { font-size:13px; }
+  #scroll-almanac .alm-go { font-size:16px; padding:0 9px; }
+  #scroll-almanac .alm-foot { font-size:12px; padding-top:8px; }
+}
+@media (min-width: 2000px) and (min-height: 1080px) {
+  #scroll-almanac { zoom:1.25; }
+}
+@media (min-width: 3000px) and (min-height: 1650px) {
+  #scroll-almanac { zoom:1.6; }
+}

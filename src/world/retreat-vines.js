@@ -1,3 +1,6 @@
+import {attribute,mix,positionLocal,select} from 'three/tsl';
+import {rose as roseScale,raceme,shed} from '../tsl/seasonal-foliage.js';
+import {SongStandardNodeMaterial} from '../tsl/material-base.js';
 import * as T from 'three/webgpu';
 import { home } from './retreat-plan.js';
 
@@ -7,13 +10,16 @@ const V=(x,y,z)=>new T.Vector3(x,y,z);
 // Merge the canes, leaflets and individual petals into a single opaque
 // batch. The underside is visible while walking under the arch and pergola.
 export function climbers(parent){
-  const pos=[],rgb=[],indices=[];
+  const pos=[],rgb=[],indices=[],anchors=[];
+  let pivot,kind=0;
   let seed=219744;
   const rnd=()=>((seed=Math.imul(seed,1664525)+1013904223|0)>>>0)/4294967296;
   const tone=new T.Color();
   function vertex(p,color,k=1){
     const n=pos.length/3;
     pos.push(p.x,p.y,p.z);
+    if(kind)anchors.push(pivot.x,pivot.y,pivot.z,kind);
+    else anchors.push(p.x,p.y,p.z,0);
     tone.setHex(color).multiplyScalar(k);
     rgb.push(tone.r,tone.g,tone.b);
     return n;
@@ -33,6 +39,7 @@ export function climbers(parent){
     }
   }
   function leaf(p,a,f,dy,color){
+    pivot=p;kind=1;
     const d=V(cos(a),dy,sin(a)).normalize().multiplyScalar(f);
     const w=V(-sin(a),rnd()*.36-.18,cos(a)).multiplyScalar(.262*f);
     const q=p.clone().addScaledVector(d,.479);
@@ -43,6 +50,7 @@ export function climbers(parent){
     vertex(p.clone().add(d),color,1.147);
     vertex(q.clone().sub(w),color,.796);
     indices.push(n,n+2,n+1,n+1,n+2,n+3,n+3,n+4,n+1,n+1,n+4,n);
+    kind=0;
   }
   function spray(p,a,k){
     const q=p.clone().add(V(.269*k*cos(a),(.367*rnd()-.279)*k,.269*k*sin(a)));
@@ -54,6 +62,7 @@ export function climbers(parent){
     }
   }
   function rose(p,angle,size){
+    pivot=p;kind=2;
     const w=V(cos(angle),0,sin(angle));
     const normal=V(-sin(angle),rnd()*.876-.128,cos(angle)).normalize();
     const v=normal.clone().cross(w);
@@ -77,8 +86,10 @@ export function climbers(parent){
       vertex(radial(i*PI/3,.143,.623),0xd7882c);
       indices.push(n,n+1+i,n+1+(i+1)%6);
     }
+    kind=0;
   }
   function wisteria(p,length){
+    pivot=p;kind=3;
     const color=[0xc3a9ec,0xb39add,0x977acf,0xbba8ee][Math.floor(rnd()*4)];
     const drift=V(rnd()*.172-.086,0,rnd()*.223-.11);
     const stem=t=>p.clone().addScaledVector(drift,t*t).add(V(0,-length*t,0));
@@ -100,6 +111,7 @@ export function climbers(parent){
       vertex(o.clone().addScaledVector(d,.8),0x775bbb);
       indices.push(n,n+2,n+1,n,n+3,n+2,n+1,n+2,n+5,n+2,n+3,n+5,n+3,n+4,n+5,n+5,n+4,n+1,n+4,n,n+1,n,n+4,n+3);
     }
+    kind=0;
   }
   // The rose runners climb opposite jambs at different speeds. Keep the
   // underside of the central span above a standing figure and ponytail.
@@ -146,7 +158,15 @@ export function climbers(parent){
   g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
   g.setAttribute('color',new T.Float32BufferAttribute(rgb,3));
   g.setIndex(indices);g.computeVertexNormals();g.computeBoundingSphere();
-  const vines=new T.Mesh(g,new T.MeshStandardMaterial({side:T.DoubleSide,vertexColors:true,roughness:.799}));
+  // Scale each flower or leaf about its attachment; retain the woody canes
+  // all year, even when the hanging wisteria has receded into the trellis.
+  g.setAttribute('budAnchor',new T.Float32BufferAttribute(anchors,4));
+  const pin=attribute('budAnchor','vec4');
+  const open=select(pin.w.lessThan(1.5),shed.mul(.94).oneMinus(),
+    select(pin.w.lessThan(2.5),roseScale,raceme));
+  const mat=new SongStandardNodeMaterial({side:T.DoubleSide,vertexColors:true,roughness:.799,snowProfile:'leaves'});
+  mat.positionNode=mix(pin.xyz,positionLocal,open);
+  const vines=new T.Mesh(g,mat);
   vines.castShadow=vines.receiveShadow=true;
   vines.position.set(home.x,home.y,home.z);
   vines.name='tinglan-wisteria-and-roses';

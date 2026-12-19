@@ -379,3 +379,25 @@ body:not(.touch-mode) #interface[data-tour="walk"]:has(.neighbour-actions:not([h
 @media (prefers-reduced-motion: reduce) {
   #interface :is(.top-controls,.neighbour-actions) button { transition: none; }
 }
+
+.hud-header .world-clock {
+  font-variant-numeric: tabular-nums;
+  padding-left: .72em;
+  border-left: 1px solid #f6e4b978;
+  color: #fff2ce;
+}
+@media (max-width: 660px) {
+  .hud-header .scroll-section, .hud-header .scroll-percent { display: none; }
+  .hud-header .world-clock { border: 0; padding: 0; }
+}
+@media (max-width: 520px) {
+  .hud-header .scroll-position:has(.world-clock) {
+    position: absolute;
+    left: 0;
+    top: max(50px,calc(100% + 6px));
+    width: max-content;
+    max-width: calc(100vw - 24px);
+  }
+  .hud-header .game-wordmark { grid-row: 1; }
+  #interface:not([data-tour="walk"]) .toast { top: max(92px,calc(var(--hud-bottom,70px) + 20px)); }
+}

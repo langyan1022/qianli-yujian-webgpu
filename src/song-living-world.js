@@ -1,3 +1,7 @@
+import {CrowdSlots} from './world/crowd-slots.js';
+import {streetCast} from './world/street-cast.js';
+import {renderedWorld} from './world/character-runtime.js';
+import { coachCrew } from './world/coachman.js';
 import { sampleFootsteps } from './world/walker-pace.js';
 import { isInsideUrbanCityZone } from './world/urban-zones.js';
 import { carriageDetail } from './world/carriage-detail.js';
@@ -16,7 +20,6 @@ import * as THREE from 'three/webgpu';
 import { uniform } from 'three/tsl';
 import { createInstancedParticleSprite } from './tsl/material-base.js';
 import {
-  getSongCreatureMaterial,
   createWildernessAndLivestockGeometries,
   createUrbanCrowdGeometries,
   createUrbanDynamicAssetGeometries,
@@ -204,7 +207,7 @@ export function createSongLivingWorld({
   // ============================================================================
   // 一、三座大城、八座市镇与奇观观景台熙攘市井人潮（1,800+ 宋装士庶商贾、撑花伞仕女、挑幌货郎，仅 8 Draw Calls！）
   // ============================================================================
-  const useBrowserMorph = typeof window !== 'undefined';
+  const useBrowserMorph = renderedWorld;
   const crowdPBR = useBrowserMorph ? createSongCrowdPBRTextures() : null;
   // Offline world queries use the original geometry. In the game, keep the
   // route data only until a rig is ready, including on a slow first visit.
@@ -631,10 +634,7 @@ export function createSongLivingWorld({
     const list = crowdBuckets[key];
     if (!list.length) continue;
     totalCrowdCount += list.length;
-    if (useBrowserMorph) {
-      crowdMeshes[key] = { list };
-      continue;
-    }
+    if (useBrowserMorph) continue;
     const geo = crowdGeos[key].clone();
     const animArr = new Float32Array(list.length * 4);
     for (let i = 0; i < list.length; i++) {
@@ -1828,150 +1828,100 @@ export function createSongLivingWorld({
   const mwHumanOccupied = new Set();
 
   if (useBrowserMorph) {
-    loadRealSongHumanPack().then(async humanPack => {
-      if (!humanPack) return;
-      // First visible batches already need the fitted stride. The near
-      // skeleton pool may still wait for the rest of the street to warm up.
-      mwHumanPackRef = humanPack;
+    const humanPack = mwHumanPackRef = {};
+    mwHumanPools = {};
+    const sharedMats = new Map();
+    const getMat = (archId, tintStrength, srcMat) => {
+      const matKey = `${archId}_${tintStrength.toFixed(2)}`;
+      let hMat = sharedMats.get(matKey);
+      if (!hMat) {
+        hMat = createSongHumanPBRMaterial(srcMat, {
+          isInstancedMorph: true,
+          tintStrength,
+          archetypeKey: archId,
+        });
+        sharedMats.set(matKey, hMat);
+      }
+      return hMat;
+    };
+
+    // Split the route lists once. Neither arrival order nor an unavailable
+    // outfit can move someone to another path or change a neighbour's tint.
+    const groups=crowdKeys.map(role=>({role,list:crowdBuckets[role],cap:crowdBuckets[role].length}));
+    const addCast=streetCast(groups,MW_ROLE_TO_ARCHETYPE,async (group,spec,hEntry)=>{
+      const {role:key,list:subList}=group;
+      const si=group.choices.indexOf(group.spec),sm=spec.scaleMul;
+      const hMat=getMat(spec.id,spec.tintStrength,hEntry.srcMaterial);
+      const n = subList.length;
+      const subMat = new Float32Array(n * 16);
+      const subCol = new Float32Array(n * 3);
+      const hInst = walkingCrowd(hEntry.geometry, hMat, n);
+      hInst.name = `song-living-blender-human-${key}-${spec.id}-${si}`;
+      hInst.frustumCulled = false;
+      hInst.receiveShadow = true;
+      hInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+      for (let j = 0; j < n; j++) {
+        const origI = j * group.choices.length + si;
+        const item = subList[j];
+        const dna = computeCitizenParametricDNA(origI + 1 + si * 313 + key.length * 97, spec.dnaRole || key, spec.id);
+        item._dna = dna;
+        item.tint = dna.primaryTint;
+
+        tmpColor.setHex(dna.primaryTint);
+        subCol[j * 3] = tmpColor.r;
+        subCol[j * 3 + 1] = tmpColor.g;
+        subCol[j * 3 + 2] = tmpColor.b;
+        hInst.setColorAt(j, tmpColor);
+
+        if (item.moving) continue;
+        const scale = sm * (item.scale ?? 1);
+        dummy.position.set(item.x, item.y, item.z);
+        dummy.rotation.set(0, item.yaw, 0);
+        dummy.scale.set(scale * dna.shoulderScale, scale * dna.heightScale, scale * dna.torsoDepth);
+        dummy.updateMatrix();
+        dummy.matrix.toArray(subMat, j * 16);
+      }
+      if (hInst.instanceColor) {
+        hInst.instanceColor.setUsage(THREE.DynamicDrawUsage);
+        hInst.instanceColor.needsUpdate = true;
+      }
+      hInst.instanceMatrix.array.set(subMat);
+      hInst.instanceMatrix.needsUpdate = true;
+
+      const driver = createInstancedMorphDriver(hInst);
+      hInst.count = 0;
+      hInst.visible = false;
+      await precompileObjectAsync(hInst);
+      root.add(hInst);
+      await yieldMacro();
+      return {mesh:hInst,baseMat:subMat,baseCol:subCol,morphDriver:driver,compacted:false};
+    });
+    for (const group of groups) {
+      const {role,spec,choices}=group;
+      const index=choices.indexOf(spec);
+      const key=index===0?role:role+'_'+spec.id+'_'+index;
+      if(index)crowdKeys.push(key);
+      crowdMeshes[key]=group;
+    }
+    function onBatch(snapshot){
+      Object.assign(humanPack,snapshot);
+      addCast(humanPack);
+    }
+    loadRealSongHumanPack({onBatch}).then(async complete => {
+      if (!complete) return;
+      Object.assign(humanPack,complete);
+      const ready=addCast(humanPack,true);
       if (carriageList.length) {
-        const id = humanPack['song-laborer'] ? 'song-laborer' : 'song-commoner';
-        const driver = humanPack[id];
-        const geo = buildSeatedRiderGeometryFromHuman(driver, { coach: true, saddleY: .185, saddleZ: .016, scale: .86 });
-        if (geo) {
-          const cloth = createSongHumanPBRMaterial(driver.srcMaterial, {
-            isStaticInstanced: true, tintStrength: .75, archetypeKey: id,
-          });
-          carriageCoachmanMesh = new THREE.InstancedMesh(geo, cloth, carriageList.length);
-          carriageCoachmanMesh.name = 'song-urban-carriage-coachmen';
-          carriageCoachmanMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-          for (let i = 0; i < carriageList.length; i++) {
-            carriageCoachmanMesh.setColorAt(i, tmpColor.setHex(0x547378));
-          }
-          coachReins = new THREE.InstancedMesh(dynAssets.coachReins, getSongCreatureMaterial(), carriageList.length);
-          coachReins.name = 'song-urban-carriage-reins';
-          coachReins.instanceMatrix = carriageCoachmanMesh.instanceMatrix;
-          for (const mesh of [carriageCoachmanMesh, coachReins]) {
-            mesh.frustumCulled = false;
-            mesh.receiveShadow = true;
-            mesh.count = 0;
-            mesh.visible = false;
-            await precompileObjectAsync(mesh);
-            root.add(mesh);
-          }
+        const crew = await coachCrew(root, humanPack, dynAssets.coachReins, carriageList.length, 'song-urban');
+        if (crew) {
+          carriageCoachmanMesh = crew.driver;
+          coachReins = crew.lines;
           activateMwCarriagesIfReady();
         }
       }
-      const sharedMats = new Map();
-      const getMat = (archId, tintStrength, srcMat) => {
-        const matKey = `${archId}_${tintStrength.toFixed(2)}`;
-        let hMat = sharedMats.get(matKey);
-        if (!hMat) {
-          hMat = createSongHumanPBRMaterial(srcMat, {
-            isInstancedMorph: true,
-            tintStrength,
-            archetypeKey: archId,
-          });
-          sharedMats.set(matKey, hMat);
-        }
-        return hMat;
-      };
-
-      const origKeys = [...crowdKeys];
-      for (const key of origKeys) {
-        const entry = crowdMeshes[key];
-        const cfg = MW_ROLE_TO_ARCHETYPE[key];
-        if (!entry || !cfg) continue;
-        const splits = (cfg.split ? cfg.split : [cfg]).filter(s => humanPack[s.id]?.geometry);
-        if (!splits.length) continue;
-
-        const origList = entry.list;
-        const subIdxBuckets = splits.map(() => []);
-        for (let i = 0; i < origList.length; i++) {
-          subIdxBuckets[i % splits.length].push(i);
-        }
-
-        for (let si = 0; si < splits.length; si++) {
-          const spec = splits[si];
-          const idxs = subIdxBuckets[si];
-          if (!idxs.length) continue;
-          const hEntry = humanPack[spec.id];
-          const hMat = getMat(spec.id, spec.tintStrength, hEntry.srcMaterial);
-          const n = idxs.length;
-          const subList = new Array(n);
-          const subMat = new Float32Array(n * 16);
-          const subCol = new Float32Array(n * 3);
-          const hInst = walkingCrowd(hEntry.geometry, hMat, n);
-          hInst.name = `song-living-blender-human-${key}-${spec.id}-${si}`;
-          hInst.frustumCulled = false;
-          hInst.receiveShadow = true;
-          hInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-
-          const sm = spec.scaleMul;
-          for (let j = 0; j < n; j++) {
-            const origI = idxs[j];
-            const item = origList[origI];
-            const dna = computeCitizenParametricDNA(origI + 1 + si * 313 + key.length * 97, spec.dnaRole || key, spec.id);
-            item._dna = dna;
-            item.tint = dna.primaryTint;
-            subList[j] = item;
-
-            tmpColor.setHex(dna.primaryTint);
-            subCol[j * 3] = tmpColor.r;
-            subCol[j * 3 + 1] = tmpColor.g;
-            subCol[j * 3 + 2] = tmpColor.b;
-            hInst.setColorAt(j, tmpColor);
-
-            if (item.moving) continue;
-            const scale = sm * (item.scale ?? 1);
-            dummy.position.set(item.x, item.y, item.z);
-            dummy.rotation.set(0, item.yaw, 0);
-            dummy.scale.set(scale * dna.shoulderScale, scale * dna.heightScale, scale * dna.torsoDepth);
-            dummy.updateMatrix();
-            dummy.matrix.toArray(subMat, j * 16);
-          }
-          if (hInst.instanceColor) {
-            hInst.instanceColor.setUsage(THREE.DynamicDrawUsage);
-            hInst.instanceColor.needsUpdate = true;
-          }
-          hInst.instanceMatrix.array.set(subMat);
-          hInst.instanceMatrix.needsUpdate = true;
-
-          const driver = createInstancedMorphDriver(hInst);
-          hInst.count = 0;
-          hInst.visible = false;
-          await precompileObjectAsync(hInst);
-          root.add(hInst);
-          await yieldMacro();
-          if (si === 0) {
-            entry.mesh = hInst;
-            entry.list = subList;
-            entry.baseMat = subMat;
-            entry.baseCol = subCol;
-            entry.animAttr = null;
-            entry.morphDriver = driver;
-            entry.scaleMul = sm;
-            entry.archetypeId = spec.id;
-            entry.tintStrength = spec.tintStrength;
-          } else {
-            const subKey = `${key}_${spec.id}_${si}`;
-            crowdMeshes[subKey] = {
-              mesh: hInst,
-              list: subList,
-              baseMat: subMat,
-              baseCol: subCol,
-              baseAnim: null,
-              animAttr: null,
-              morphDriver: driver,
-              scaleMul: sm,
-              archetypeId: spec.id,
-              tintStrength: spec.tintStrength,
-              compacted: false,
-            };
-            crowdKeys.push(subKey);
-          }
-        }
-      }
-      // 将主世界所有骑马骑士从旧程序化木偶（riderTop）无缝升级为 5 类 Blender 精雕骨骼跨鞍北宋骑士！
+      await ready;
+      // Seat the same five rigged character types on the road horses.
       if (riderMesh && riderList.length > 0) {
         const MW_RIDER_ARCHS = [
           { id: 'song-guard',    tintStrength: 0.72 },
@@ -2023,13 +1973,11 @@ export function createSongLivingWorld({
         }
       }
 
-      // 近景真骨骼池按需懒创建（仅当该原型人物首次进入 <=24m 时克隆，启动阶段 0 次 SkeletonUtils.clone！）
       for(const line of [countyTown?.deliveries,countyTown?.landings,countyTown?.shops,countyTown?.fair,countyTown?.lanes]){
         if(!line)continue;
         line.dress(humanPack);
         await yieldMacro();
       }
-      mwHumanPools = {};
       needsFullMorphSync = true;
     });
   }
@@ -2151,7 +2099,7 @@ export function createSongLivingWorld({
     const forceSyncAll = needsFullMorphSync;
     if (needsFullMorphSync) needsFullMorphSync = false;
 
-    // 1. 更新市井移动人流矩阵与骨骼烘焙 GPU Morph（近景 <= 36m 无缝切换为真骨骼 SkinnedMesh！）
+    // Gather visible poses once, then split the nearest 24 m between rigs and batches.
     if (mwHumanPools) {
       for (const k in mwHumanCands) mwHumanCands[k].length = 0;
     }
@@ -2164,12 +2112,9 @@ export function createSongLivingWorld({
       const archId = entry.archetypeId || null;
       const stride = mwHumanPackRef?.[archId]?.strideMeters;
       const nearList = (mwHumanPools && hasViewer && archId) ? mwHumanCands[archId] : null;
-      const shouldCommitCrowdMorph = inst.walkCycle || view?.changed || (ki % 3) === (morphCommitTick % 3) || morphCommitTick < 4;
       if (hasViewer) {
-        const dstMat = inst.instanceMatrix.array;
-        const dstCol = baseCol && inst.instanceColor ? inst.instanceColor.array : null;
-        const dstAnim = animAttr ? animAttr.array : null;
-        let active = 0;
+        const slots=entry.slots??=new CrowdSlots();
+        let active=0;
         for (let i = 0; i < list.length; i++) {
           const item = list[i];
           if (item.indoors) continue;
@@ -2193,7 +2138,7 @@ export function createSongLivingWorld({
           if (view && !view.sees(px,py+.95,pz)) continue;
           const effHumanSc = (item.scale ?? 1.0) * scMul;
           if (humanShade && d2 < 42*42) {
-            const stance = (item.scale ?? 1) * (item._dna?.heightScale ?? 1) * (key === 'child' ? .73 : 1);
+            const stance = (item.scale ?? 1) * (item._dna?.heightScale ?? 1) * ((entry.role ?? key) === 'child' ? .73 : 1);
             humanShade.person(px,py,pz,stance,item.heightFn ?? walkHeightAt);
           }
           const stepMetres = stride ? stride * effHumanSc * (item._dna?.heightScale ?? 1) : 1.24 * effHumanSc;
@@ -2216,50 +2161,9 @@ export function createSongLivingWorld({
               d2,
             });
           }
-          if (mwHumanOccupied.size > 0 && mwHumanOccupied.has(item)) continue;
-
-          if (item.moving) {
-            dummy.position.set(px, py, pz);
-            dummy.rotation.set(0, pyaw, 0);
-            const bsc = effHumanSc;
-            const dna = item._dna;
-            if (dna) {
-              dummy.scale.set(bsc * dna.shoulderScale, bsc * dna.heightScale, bsc * (stride ? dna.heightScale : dna.torsoDepth));
-            } else {
-              dummy.scale.setScalar(bsc);
-            }
-            dummy.updateMatrix();
-            inst.setMatrixAt(active, dummy.matrix);
-          } else {
-            const srcOff = i * 16;
-            dstMat.set(baseMat.subarray(srcOff, srcOff + 16), active * 16);
-          }
-          if (dstCol) {
-            const cSrc = i * 3, cDst = active * 3;
-            dstCol[cDst] = baseCol[cSrc];
-            dstCol[cDst + 1] = baseCol[cSrc + 1];
-            dstCol[cDst + 2] = baseCol[cSrc + 2];
-          }
-          if (dstAnim) {
-            const aSrc = i * 4, aDst = active * 4;
-            dstAnim[aDst] = baseAnim[aSrc];
-            dstAnim[aDst + 1] = baseAnim[aSrc + 1];
-            dstAnim[aDst + 2] = baseAnim[aSrc + 2];
-            dstAnim[aDst + 3] = baseAnim[aSrc + 3];
-          }
-          if (morphDriver) morphDriver.setPhase(active, steps?.gait ?? 0, steps?.effort ?? 0);
-          active++;
+          slots.stage(active++,item,px,py,pz,pyaw,effHumanSc,item.moving,i);
         }
-        const allowShow = active > 0 && canActivateGpuMesh(inst, Boolean(morphDriver));
-        inst.count = allowShow ? active : 0;
-        inst.visible = allowShow;
-        entry.compacted = true;
-        if (allowShow) {
-          markBufRange(inst.instanceMatrix, active, 16);
-          if (dstCol && inst.instanceColor) markBufRange(inst.instanceColor, active, 3);
-          if (animAttr) markBufRange(animAttr, active, 4);
-          if (morphDriver && shouldCommitCrowdMorph) morphDriver.commit();
-        }
+        entry.staged=active;
       } else {
         if (entry.compacted) {
           entry.compacted = false;
@@ -2300,7 +2204,7 @@ export function createSongLivingWorld({
         if (morphDriver) morphDriver.commit();
       }
     }
-    if (mwHumanPools && hasViewer) {
+    if (mwHumanPools) {
       mwHumanOccupied.clear();
       // 全局硬上限 <= 12 名近景真骨骼人物（按距相机由近到远严格遴选），且每帧最多懒建 1 个新原型骨骼池，永不暴涨骨骼矩阵！
       mwGlobalHumanCands.length = 0;
@@ -2347,6 +2251,66 @@ export function createSongLivingWorld({
           const occ = pool.update(dt, cands, worldRoot.userData.walkingShadows);
           for (const ref of occ) mwHumanOccupied.add(ref);
         }
+      }
+    }
+
+    // The skeleton pool's actual selections belong to this same frame.
+    // Keep source indices with the poses so tints and gait survive compaction.
+    if (hasViewer) for (let ki=0;ki<crowdKeys.length;ki++) {
+      const entry=crowdMeshes[crowdKeys[ki]];
+      if (entry?.staged===undefined) continue;
+      const {mesh:inst,baseMat,baseCol,baseAnim,animAttr,morphDriver}=entry;
+      const stride=mwHumanPackRef?.[entry.archetypeId]?.strideMeters;
+      const rows=entry.slots.arrange(entry.staged,mwHumanOccupied);
+      entry.staged=undefined;
+      const shouldCommitCrowdMorph = inst.walkCycle || view?.changed || (ki % 3) === (morphCommitTick % 3) || morphCommitTick < 4;
+      const dstMat = inst.instanceMatrix.array;
+      const dstCol = baseCol && inst.instanceColor ? inst.instanceColor.array : null;
+      const dstAnim = animAttr ? animAttr.array : null;
+      const active=rows.length;
+      for (let slot=0;slot<active;slot++) {
+        const {person:item,x:px,y:py,z:pz,yaw:pyaw,scale:effHumanSc,sourceIndex:i}=rows[slot];
+        const steps=item.moving?item.footsteps:null;
+        if (item.moving) {
+          dummy.position.set(px, py, pz);
+          dummy.rotation.set(0, pyaw, 0);
+          const bsc = effHumanSc;
+          const dna = item._dna;
+          if (dna) {
+            dummy.scale.set(bsc * dna.shoulderScale, bsc * dna.heightScale, bsc * (stride ? dna.heightScale : dna.torsoDepth));
+          } else {
+            dummy.scale.setScalar(bsc);
+          }
+          dummy.updateMatrix();
+          inst.setMatrixAt(slot, dummy.matrix);
+        } else {
+          const srcOff = i * 16;
+          dstMat.set(baseMat.subarray(srcOff, srcOff + 16), slot * 16);
+        }
+        if (dstCol) {
+          const cSrc = i * 3, cDst = slot * 3;
+          dstCol[cDst] = baseCol[cSrc];
+          dstCol[cDst + 1] = baseCol[cSrc + 1];
+          dstCol[cDst + 2] = baseCol[cSrc + 2];
+        }
+        if (dstAnim) {
+          const aSrc = i * 4, aDst = slot * 4;
+          dstAnim[aDst] = baseAnim[aSrc];
+          dstAnim[aDst + 1] = baseAnim[aSrc + 1];
+          dstAnim[aDst + 2] = baseAnim[aSrc + 2];
+          dstAnim[aDst + 3] = baseAnim[aSrc + 3];
+        }
+        if (morphDriver) morphDriver.setPhase(slot, steps?.gait ?? 0, steps?.effort ?? 0);
+      }
+      const allowShow = active > 0 && canActivateGpuMesh(inst, Boolean(morphDriver));
+      inst.count = allowShow ? active : 0;
+      inst.visible = allowShow;
+      entry.compacted = true;
+      if (allowShow) {
+        markBufRange(inst.instanceMatrix, active, 16);
+        if (dstCol && inst.instanceColor) markBufRange(inst.instanceColor, active, 3);
+        if (animAttr) markBufRange(animAttr, active, 4);
+        if (morphDriver && shouldCommitCrowdMorph) morphDriver.commit();
       }
     }
 
@@ -2997,6 +2961,7 @@ export function createSongLivingWorld({
       for (let i = 0; i < list.length; i++) {
         const item = list[i];
         if (item.indoors) continue;
+        if (useBrowserMorph && !entry.mesh.visible && !mwHumanOccupied.has(item)) continue;
         if (item.moving) {
           const dx0 = item._cx - cx, dz0 = item._cz - cz;
           const lim = (item._r || 0) + 4;

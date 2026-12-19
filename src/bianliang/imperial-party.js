@@ -1,5 +1,4 @@
 import * as T from 'three/webgpu';
-import { buildParametricSongWalker,buildSongFigure } from '../song-creatures.js';
 import { createGroundShade } from '../ground-shade.js';
 import { courtRobes } from '../song-court-colours.js';
 import { courtCast } from './court-cast.js';
@@ -14,21 +13,22 @@ export function imperialParty(group,props){
   const jade=new T.MeshStandardMaterial({color:0x145347,roughness:.421});
   const velvet=new T.MeshStandardMaterial({color:0x65222a,roughness:.771});
 
-  function unit(obj,x,z,walker,role,side,bar=null){
+  // Headless geometry surveys have no asset streaming phase.
+  const streaming=typeof window!=='undefined';
+  function unit(obj,x,z,role,side,bar=null){
+    obj.visible=!streaming;
     group.add(obj);
-    units.push({obj,x,z,walker,role,side,bar,phase:bar?bar.phase:x*1.3+z*.7});
+    units.push({obj,x,z,role,side,bar,phase:bar?bar.phase:x*1.3+z*.7});
     return obj;
   }
 
   function marcher(x,z,job,colour,model='guard',bar=null){
     const side=Math.sign(x);
-    const role=model==='guard'?'imperialGuard':model==='patrol'?'soldier':model==='lady-cloak'?'lady':'bailiff';
-    const walker=buildParametricSongWalker({role,carrying:false,hat:false,color:colour,withWeapon:false,
-      scale:model==='guard'?.973:1,seed:Math.round(901+x*41+z*13)});
-    const pivot=unit(new T.Group(),x,z,walker,job,side,bar);
+    const anchor=new T.Group();
+    const pivot=unit(new T.Group(),x,z,job,side,bar);
     pivot.name='bianliang-bearer-'+job;
-    pivot.add(walker.group);
-    cast.add(pivot,walker.group,'song-'+model,colour,job,side);
+    pivot.add(anchor);
+    cast.add(pivot,anchor,'song-'+model,colour,job,side);
     return pivot;
   }
 
@@ -40,7 +40,7 @@ export function imperialParty(group,props){
     const base=queen?jade:lacquer;
     litter.name=queen?'empress-phoenix-palanquin':'emperor-jade-palanquin';
     const bar={litter,z,h,phase:queen?2.71:.73};
-    unit(litter,0,z,null,'litter',0,bar);
+    unit(litter,0,z,'litter',0,bar);
     for(const s of [-1,1]){
       addBox(litter,[.128,.118,half*2],[s*pole,h,0],wood);
     }
@@ -60,8 +60,9 @@ export function imperialParty(group,props){
     batch(litter);
     regalia.litter(litter,queen);
     const colour=queen?courtRobes.empress:courtRobes.emperor;
-    const ruler=buildSongFigure({role:queen?'empress':'emperor',robeColor:colour,scale:1.024,portraitOnly:!queen,
-      seed:queen?1002:1001,skipPooled:true});
+    const ruler=new T.Group();
+    ruler.name=queen?'song-empress':'song-emperor';
+    ruler.userData.humanParams={robeColor:colour};
     const hat=queen?null:regalia.futou(litter);
     if(!queen)bar.robe=regalia.seatedRobe(litter);
     if(queen)ruler.position.set(0,1.713,-.261);
@@ -122,7 +123,7 @@ export function imperialParty(group,props){
     const {dir}=state,yaw=dir>0?0:Math.PI;
     regalia.advance(t,moving);
     for(const u of units){
-      const {obj,walker,bar,role,phase}=u;
+      const {obj,bar,role,phase}=u;
       const x=u.x*dir,z=state.z+u.z*dir;
       obj.position.set(x,0,z);
       obj.rotation.set(0,yaw,0,'YXZ');
@@ -148,16 +149,15 @@ export function imperialParty(group,props){
         obj.position.y=surface(x,z)+Math.abs(stride)*.019;
         obj.rotation.z=stride*.009;
       }
-      if(range<81)contacts?.person(obj.position.x,obj.position.y,obj.position.z,1,surface);
-      if(walker.group.visible){
-        walker.leftLeg.rotation.x=stride*.547;
-        walker.rightLeg.rotation.x=-stride*.547;
-        walker.leftArm.rotation.x=role==='carry'&&u.side>0?-stride*.392:-.641;
-        walker.rightArm.rotation.x=role==='lance'&&u.side>0?stride*.392:-.591;
-      }
+    }
+    cast.update(t,state.z,range);
+    // The litter, standards and instruments arrive with their bearers.
+    const assembled=!streaming||cast.ready;
+    for(const {obj,role} of units){
+      obj.visible=assembled;
+      if(assembled&&range<81&&role!=='litter')contacts?.person(obj.position.x,obj.position.y,obj.position.z,1,surface);
     }
     contacts?.commit();
-    cast.update(t,state.z,range);
   }
-  return {place,escorts,prepare:cast.prepare,shade:sun=>contacts?.setSun(sun),animatedWalkerCount:units.filter(u=>u.walker).length};
+  return {place,escorts,prepare:cast.prepare,shade:sun=>contacts?.setSun(sun),animatedWalkerCount:units.filter(u=>u.role!=='litter').length};
 }

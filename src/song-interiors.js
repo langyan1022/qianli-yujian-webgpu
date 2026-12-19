@@ -1,3 +1,4 @@
+import {renderedWorld} from './world/character-runtime.js';
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { getSongArchKitMaterials, getSongArchTextures } from './song-architecture-kit.js';
@@ -31,7 +32,7 @@ function makeInteriorColliderHelper(colliders, transform) {
 let sharedInteriorMats = null;
 
 function mountInteriorFigure(parent, pos, rotY, parametricOpts, skinnedOpts) {
-  if (typeof window !== 'undefined') {
+  if (renderedWorld) {
     const host = new THREE.Group();
     host.position.set(pos[0], pos[1], pos[2]);
     if (rotY) host.rotation.y = rotY;

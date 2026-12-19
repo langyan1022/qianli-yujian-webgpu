@@ -2,9 +2,10 @@ import * as THREE from 'three/webgpu';
 import { createSlopeFooting } from './hero-footing.js';
 import { createHemContact } from './hero-cloth.js';
 import { updateGreeting } from './hero-gesture.js';
-import { repairHeroBelt } from './hero-skinning.js';
+import { fitKneePanels, repairHeroBelt } from './hero-skinning.js';
 import { repairHeroHead } from './hero-head.js';
-import { joinHands,poseLeisure,wrapArms } from './hero-leisure.js';
+import {heroPosture,meetLips} from './affection-pose.js';
+import { embraceArms,joinHands,poseLeisure,wrapArms } from './hero-leisure.js';
 import { attachEyelids } from './hero-eyelids.js';
 import { sharedGlance } from './shared-flight.js';
 
@@ -62,6 +63,7 @@ function sampleSole(mesh, joint) {
 export function createHeroMotion(mesh,idle,eyeMaterials) {
   if (!mesh?.skeleton) return null;
   repairHeroBelt(mesh);
+  const foldPanels=fitKneePanels(mesh);
   repairHeroHead(mesh);
   const eyes=attachEyelids(mesh,eyeMaterials);
   const joints = {};
@@ -134,7 +136,7 @@ export function createHeroMotion(mesh,idle,eyeMaterials) {
     j.bone.quaternion.multiply(delta);
   }
 
-  function settleFeet(player, run, dt) {
+  function settleFeet(player, run, dt, squat=0) {
     if (soles.length !== 2) return;
     player.updateWorldMatrix(true, false);
     toPlayer.copy(player.matrixWorld).invert();
@@ -147,7 +149,7 @@ export function createHeroMotion(mesh,idle,eyeMaterials) {
     if (!Number.isFinite(low)) return;
     // 走路保留一只脚接地，跑步允许腾空。限制校正量以免起落瞬间身体被拉扯。
     const correction = low > 0 ? -low * (1 - run) : -low;
-    player.userData.hero.glbHolder.position.y = clamp(correction, -0.055, 0.08);
+    player.userData.hero.glbHolder.position.y = clamp(correction, -0.055-.224*squat, 0.08);
     const stairs=alignSlope?.(player, player.userData.hero,dt);
     gatherHem?.(player,stairs,dt);
   }
@@ -156,7 +158,10 @@ export function createHeroMotion(mesh,idle,eyeMaterials) {
   let pivotPhase = 0;
   function restore() {
     // Mixer 可能跳过相同的关键帧。先撤销上一帧的增量，防止暂停或静止时逐帧累加。
-    for (const j of all) j.bone.quaternion.copy(j.sampled);
+    for (const j of all){
+      j.bone.quaternion.copy(j.sampled);
+      if(j.shifted){j.bone.position.copy(j.unshifted);j.shifted=false;}
+    }
     if(hem)hem.position.copy(untucked);
   }
   function pose(player, dt, p, mode, airborne, onWater) {
@@ -165,7 +170,10 @@ export function createHeroMotion(mesh,idle,eyeMaterials) {
     const speed = Math.abs(p.speed || 0);
     const yaw = p.yaw || 0;
     const walk = mode === 'walk';
-    updateGreeting(player.userData.hero, dt, walk && !airborne && !onWater && speed < .12 && !p.leisure);
+    const companion=player.userData.hero.companion;
+    const pair=walk&&!airborne&&!onWater&&companion?.affection;
+    foldPanels?.(pair?.bend);
+    updateGreeting(player.userData.hero, dt, !pair && walk && !airborne && !onWater && speed < .12 && !p.leisure);
     if (mode !== lastMode) {
       lastMode = mode;
       lastYaw = yaw;
@@ -187,8 +195,7 @@ export function createHeroMotion(mesh,idle,eyeMaterials) {
       wasAirborne = airborne;
     }
 
-    eyes?.update(dt,turn);
-    const companion=player.userData.hero.companion;
+    eyes?.update(dt,turn,walk?pair?.lids??p.leisure?.lids:0);
     if((walk && p.leisure)||(mode==='boat'&&companion?.riding)){
       poseLeisure(player,joints,rotate,walk?p.leisure:companion.boat);
       return;
@@ -202,6 +209,14 @@ export function createHeroMotion(mesh,idle,eyeMaterials) {
       rotate(side + 'Leg', .63 * step);
       rotate(side + 'Foot', -.29 * step);
       rotate('Hips', 0, .075 * turn * step, -.035 * lift);
+    }
+    if(pair){
+      heroPosture(pair,rotate);
+      settleFeet(player,player.userData.hero.glbClipWeights.Run,dt,pair.bend);
+      meetLips(player,joints,pair);
+      if(companion.hand?.weight)joinHands(player,joints,companion.hand);
+      embraceArms(player,joints,pair);
+      return;
     }
     if (mode === 'carriage') {
       // 膝弯与座高配合，双臂向前搭在膝上。肩、颈继续播放待机动作。

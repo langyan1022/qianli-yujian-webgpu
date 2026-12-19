@@ -29,6 +29,8 @@ kbd { font:500 .79em/1.32 system-ui,sans-serif; display:inline-block; border:1px
 footer { left:max(33px,env(safe-area-inset-left)); right:max(33px,env(safe-area-inset-right)); bottom:max(25px,env(safe-area-inset-bottom)); justify-content:space-between; gap:16px }
 #status { font:22px Brush,serif; letter-spacing:.06em; color:#fff0ce }
 .help,#tips { font-size:14px }
+#hud .partner-actions:not([hidden]) { display:flex; position:absolute; bottom:17%; left:50%; transform:translateX(-50%); pointer-events:auto; white-space:nowrap; background:#102a26ba; border-block:1px solid #fcdf9c57 }
+#hud .partner-actions button { padding:10px clamp(6px,1.3vw,17px); font-size:clamp(14px,2vw,17px) }
 #listen,#toast { position:absolute; bottom:18%; left:50%; transform:translateX(-50%); margin:0; text-align:center }
 #listen { font-size:18px; padding-inline:28px }
 #toast { bottom:10.8%; font-size:18px; line-height:1.5; max-width:min(85vw,630px); width:max-content; text-wrap:balance; transition:opacity .25s; color:#fff1c8 }
@@ -75,4 +77,8 @@ aside { display:none }
   #visits button { font-size:20px; padding:9px 2px; gap:6px }
   #options button { font-size:15px; padding:7px 4px }
   #tips { font-size:12px; margin-top:3px }
+}
+@media (max-width:740px) {
+  header small i { display:none; }
+  header #time { position:absolute; top:calc(100% + 8px); left:0; max-width:none; white-space:nowrap; }
 }

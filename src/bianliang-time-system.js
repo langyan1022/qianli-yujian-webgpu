@@ -1,3 +1,5 @@
+import {calendarDay, lunarAngle, solarHour} from './world-calendar.js';
+import { clockText, rateText, SECONDS_PER_HOUR } from './world-time.js';
 import * as THREE from 'three/webgpu';
 
 // ============================================================================
@@ -99,9 +101,7 @@ export function getShichenMeta(hour) {
   const sc = SHICHEN_TABLE[idx] ?? SHICHEN_TABLE[0];
   const offsetInShichen = ((h + 1) % 2) / 2; // 0..1 within 2-hour block
   const sub = offsetInShichen < 0.34 ? '初' : (offsetInShichen < 0.68 ? '正' : '末');
-  const hh = Math.floor(h);
-  const mm = Math.floor((h - hh) * 60);
-  const clockStr = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+  const clockStr = clockText(h);
   return {
     shichenIndex: idx,
     shichenName: sc.name,
@@ -190,6 +190,7 @@ export function getClassScheduleForPhase(socialClass, phase) {
 
 export class BianliangTimeSystem {
   constructor({
+    timeline = null,
     startDay = 1,
     startHour = 8.5, // 默认辰巳早朝盛市（08:30）
     realSecondsPerGameHour = 40, // 正常流转：40 秒 = 1 游戏小时（16 分钟 1 昼夜，可清晰观察太阳/阴影/人潮节律流转！）
@@ -202,9 +203,30 @@ export class BianliangTimeSystem {
     this.presetCyclePos = 0;
     this._sunPosOut = [860, 1180, 740];
     this._atmoCache = {};
+    this.timeline = timeline;
+    if (timeline) {
+      this.realSecondsPerGameHour = SECONDS_PER_HOUR;
+      this.syncClock(timeline.sample());
+    }
+  }
+
+  syncClock(snapshot) {
+    this.day = snapshot.day;
+    this.hour = snapshot.hour;
+    this._timeScale = snapshot.timeScale;
+  }
+
+  get timeScale() { return this._timeScale; }
+  set timeScale(value) {
+    if (this.timeline) this.syncClock(this.timeline.setRate(value));
+    else this._timeScale = value;
   }
 
   update(dt) {
+    if (this.timeline) {
+      if (dt > 0) this.syncClock(this.timeline.sample());
+      return this.getSnapshot();
+    }
     const safeDt = Math.min(Math.max(dt, 0), 0.15);
     if (this.timeScale <= 0 || safeDt <= 0) return this.getSnapshot();
     const prevHour = this.hour;
@@ -219,6 +241,10 @@ export class BianliangTimeSystem {
   }
 
   setHour(targetHour, { advanceDayIfEarlier = false } = {}) {
+    if (this.timeline) {
+      this.syncClock(this.timeline.setHour(targetHour));
+      return this.getSnapshot();
+    }
     const h = ((targetHour % 24) + 24) % 24;
     if (advanceDayIfEarlier && h < this.hour - 0.5) {
       this.day += 1;
@@ -237,6 +263,11 @@ export class BianliangTimeSystem {
   }
 
   cycleNextPreset() {
+    if (this.timeline) {
+      this.syncClock(this.timeline.sample());
+      const i = BIANLIANG_TIME_KEYFRAMES.findIndex(k => k.hour > this.hour + .01);
+      return this.jumpToKeyframe(i < 0 ? 0 : i);
+    }
     this.presetCyclePos = (this.presetCyclePos + 1) % BIANLIANG_PRESET_CYCLE.length;
     return this.jumpToKeyframe(BIANLIANG_PRESET_CYCLE[this.presetCyclePos]);
   }
@@ -249,14 +280,13 @@ export class BianliangTimeSystem {
   }
 
   getTimeScaleLabel() {
-    if (this.timeScale <= 0.01) return '定格';
-    if (this.timeScale >= 3.0) return '疾流 4×';
-    return '流转';
+    return rateText(this.timeScale);
   }
 
   // 根据 24 小时连续平滑插值天光、太阳位置、雾色与夜色系数 (nightFactor ∈ [0..1])
   sampleAtmosphere() {
-    const h = this.hour;
+    const date = calendarDay(this.day);
+    const h = solarHour(this.hour, date);
     const kfs = BIANLIANG_TIME_KEYFRAMES;
     let i0 = kfs.length - 1;
     let i1 = 0;
@@ -274,10 +304,11 @@ export class BianliangTimeSystem {
     const t = rawT * rawT * (3 - 2 * rawT);
 
     this._sunPosOut[0] = THREE.MathUtils.lerp(a.sunPos[0], b.sunPos[0], t);
-    this._sunPosOut[1] = THREE.MathUtils.lerp(a.sunPos[1], b.sunPos[1], t);
+    this._sunPosOut[1] = THREE.MathUtils.lerp(a.sunPos[1], b.sunPos[1], t) * (1 + .15 * date.daylight);
     this._sunPosOut[2] = THREE.MathUtils.lerp(a.sunPos[2], b.sunPos[2], t);
 
     const out = this._atmoCache;
+    out.moonAngle = lunarAngle(date, this.hour);
     out.sky = lerpHex(a.sky, b.sky, t);
     out.skyTop = lerpHex(a.skyTop, b.skyTop, t);
     out.skyHorizon = lerpHex(a.skyHorizon, b.skyHorizon, t);
@@ -301,6 +332,7 @@ export class BianliangTimeSystem {
     const atmo = this.sampleAtmosphere();
     return {
       day: this.day,
+      calendar: calendarDay(this.day),
       hour: this.hour,
       nightFactor: atmo.night,
       shichenName: meta.shichenName,

@@ -1,3 +1,6 @@
+export { createAlmanac } from './src/almanac.js';
+export { worldTime, clockLabel, rateText } from './src/world-time.js';
+export { valleyLight } from './src/valley/daylight.js';
 // One package for both renderers. The film keeps its custom WebGL2 render passes.
 import * as THREE from 'three';
 import { threeBuild } from './src/engine-build.js';

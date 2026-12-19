@@ -2,6 +2,8 @@ import * as T from 'three/webgpu';
 import {cupGrip,turnWrist} from './tea-gesture.js';
 import {SONG_METRICS} from './song-metrics.js';
 import {flightWrist,steadyHand,passengerLeg,kneeDrop,flightFingers,sharedGlance} from './shared-flight.js';
+import {fitRecliningHem} from './companion-drape.js';
+import {residentPosture,residentReach,residentPalm,drapeLocks,mouthTarget} from './affection-pose.js';
 import {fittedSilk} from './companion-silk.js';
 
 const {cos,sin,PI,abs,max,min}=Math;
@@ -29,17 +31,18 @@ function aim(bone,child,dir){
 
 // Work in the clavicle frame. The hand endpoint, the cup and the other
 // actor's palm are all authored in the resident's metre-scale local space.
-function arm(actor,bones,side,target,handDirection,close){
+function arm(actor,bones,side,target,handDirection,close,recline,pair){
   const suffix=side>0?'_r':'_l';
   const arm=bones['upperarm'+suffix],elbow=bones['lowerarm'+suffix],hand=bones['hand'+suffix];
   arm.parent.updateWorldMatrix(true,false);
   inverse.copy(arm.parent.matrixWorld).invert().multiply(actor.matrixWorld);
   const a=elbow.position.length(),b=hand.position.length();
+  if(close)pole.set(side*.91,side>0?-1.523:-1.671,side>0?-.375:-.527);
+  else pole.set(side*(.51+.258*recline),-.848+.791*recline,.661-.963*recline);
+  if(pair)residentReach(pair,side,target,handDirection,pole);
   direction.copy(target).applyMatrix4(inverse).sub(arm.position);
   const length=clamp(direction.length(),abs(a-b)+.0001,a+b-.0001);
   direction.normalize();
-  if(close)pole.set(side*.91,side>0?-1.523:-1.671,side>0?-.375:-.527);
-  else pole.set(side*.51,-.848,.661);
   pole.transformDirection(inverse);
   pole.addScaledVector(direction,-pole.dot(direction)).normalize();
   const along=(length*length+a*a-b*b)/(2*length);
@@ -74,8 +77,12 @@ function liningRanges(geometry){
   for(let face=0;face<bands.length;face++){
     const j=indices[3*face];
     const height=position.getY(j);
-    const hidden=height<.962&&Math.abs(position.getX(j))<.206;
-    const band=hidden&&height>.847?2:hidden&&height>.579?1:0;
+    const lateral=Math.abs(position.getX(j));
+    const hidden=height<.962&&lateral<.206;
+    // The fitted green bodice covers the torso right up to the armhole.
+    // Its side seam used to reveal the skin below the raised sleeve.
+    const bodice=height>1.214&&height<1.421&&lateral<.178;
+    const band=hidden&&height>.847?2:bodice||hidden&&height>.579?1:0;
     bands[face]=band;
     length[band]+=3;
   }
@@ -94,8 +101,10 @@ export function residentMotion(root,finish=fittedSilk){
   const scale=SONG_METRICS.COMPANION_HEIGHT_M/shape.userData.height;
   shape.scale.setScalar(scale);
   const bones={},meshes={};
-  const looks=new Map();
+  const looks=new Map(),hems=new Map();
   function configure(o){
+    const adjust=fitRecliningHem(o);
+    if(adjust)hems.set(o,adjust);
     finish(o);
     o.receiveShadow=true;
     // The glTF loader's default is to reskin every vertex for bounds.
@@ -162,6 +171,7 @@ export function residentMotion(root,finish=fittedSilk){
   const fingers=closure.flatMap(([name,axis,...angles])=>angles.map((angle,i)=>({
     joint:bones[name+'_0'+(i+1)+'_l'],axis,angle,
   })));
+  const hairPins=[bones.hair_0_0.position.clone(),bones.hair_1_0.position.clone()];
   const samples=shape.userData.gait;
   const legL=bones.thigh_l,legR=bones.thigh_r,base=bones.pelvis.position.clone();
   const head=bones.head;
@@ -171,9 +181,10 @@ export function residentMotion(root,finish=fittedSilk){
   const {Countenance,Lids}=meshes;
   function pose(s,dt){
     const t=s.time,walk=s.walk||0,seat=s.seat||0,wind=s.wind||0,hold=s.hold||0;
+    const rest=s.repose,lie=rest?.recline??0,legs=rest?.legs??0;
     const tea=s.tea||0;
     const wave=s.wave||0;
-    const flight=s.flight||0,embrace=s.embrace;
+    const flight=s.flight||0,embrace=s.embrace,pair=s.affection;
     const f=((s.phase||0)%1+1)%1*143;
     const lo=Math.floor(f)%143,hi=(lo+1)%143;
     const read=i=>lerp(samples[lo*31+i],samples[hi*31+i],f-lo);
@@ -189,6 +200,14 @@ export function residentMotion(root,finish=fittedSilk){
     bones.spine_02.rotation.set(lean-.064*seat+(s.bend??0)*-.275,0,.012*sin(.816*t));
     bones.spine_04.rotation.set(.022+breath*.011-.035*tea,0,.008*cos(t*1.771));
     bones.spine_05.position.y=.1163+.0016*breath;
+    if(rest){
+      // The +Z bind direction is the back. Roll the pelvis onto the
+      // mattress, supporting the shoulders and neck above a compressed pillow.
+      bones.pelvis.position.y+=(.029*lie+.047*sin(PI*seat)+.044*sin(PI*legs))/scale;
+      bones.pelvis.rotation.x=1.582*lie;
+      bones.spine_02.rotation.x=lerp(bones.spine_02.rotation.x,-.193,lie);
+      bones.spine_04.rotation.x=lerp(bones.spine_04.rotation.x,-.094+.006*breath,lie);
+    }
     if(embrace){
       // Keep the hips over the two planted feet. Sway and breath belong
       // above the waist on a moving blade, never in the idle root.
@@ -197,6 +216,8 @@ export function residentMotion(root,finish=fittedSilk){
       bones.spine_02.rotation.set(.039,0,-.057);
       bones.spine_04.rotation.set(.038+.009*breath,.029,-.061);
     }
+    const hipBend=rest?1.596*seat+.124*legs+.116*sin(PI*legs)-bones.pelvis.rotation.x:0;
+    const lowerBend=rest?-1.445*seat+1.249*legs:0;
     let lift=0;
     for(const sign of [-1,1]){
       const side=sign>0?'r':'l';
@@ -208,7 +229,22 @@ export function residentMotion(root,finish=fittedSilk){
       const front=sign<0?.159:-.143;
       thigh.rotation.set(lerp(swing+flight*front,1.596,seat),0,sign*(-.022*flight+.023*seat+.14*walk*degToRad(read(a+2))));
       calf.rotation.x=lerp(-bend-.064*flight,-1.445,seat);
-      ankle.rotation.set((bend-swing+degToRad(read(a+3)))*walk-.089*seat-(front-.064)*flight,0,0);
+      if(pair?.seat){
+        thigh.rotation.x=pair.thigh;
+        calf.rotation.x=pair.shin-pair.thigh+sign*.084*pair.seat;
+        thigh.rotation.z-=sign*.037*pair.seat;
+      }
+      if(rest){
+        // Keep the legs aligned with the bed as the torso reclines.
+        thigh.rotation.x=hipBend;
+        calf.rotation.x=lowerBend;
+        thigh.rotation.z+=sign*.014*legs;
+      }
+      ankle.rotation.set((bend-swing+degToRad(read(a+3)))*walk-.089*seat-(front-.064)*flight-.144*legs,0,.083*legs*sign);
+      if(pair?.seat){
+        ankle.rotation.x-=pair.seat*(.633+.085*sign);
+        ankle.rotation.z+=sign*.115*seat;
+      }
     }
     root.updateWorldMatrix(true,false);
     if(walk>0&&seat<.01){
@@ -236,7 +272,12 @@ export function residentMotion(root,finish=fittedSilk){
       const amplitude=(.16+wind*.618+flight*.201)*(1-seat*.824);
       morph(skirt,'crest',sin(waveTime)*amplitude);
       morph(skirt,'trough',cos(waveTime)*amplitude);
-      morph(skirt,'seated',seat);
+      const adjust=hems.get(skirt);
+      if(adjust){
+        if(pair?.seat)adjust(seat,pair.thigh,pair.shin,seat*seat);
+        else adjust(rest?seat:0,hipBend,hipBend+lowerBend);
+      }
+      morph(skirt,'seated',(rest||pair?.seat)&&adjust?0:seat*(1-legs));
     }
 
     // Constrain the look to the neck rather than twisting the entire body.
@@ -260,6 +301,10 @@ export function residentMotion(root,finish=fittedSilk){
       yaw=.214+.095*sin(.883*t)+.414*glance;
       pitch=-.035+.024*cos(1.324*t)+.139*glance;
     }
+    if(rest){
+      yaw=lerp(yaw,.166+.012*sin(t*.579),lie);
+      pitch=lerp(pitch,.181+.009*breath,lie);
+    }
     const speed=1-Math.exp(-dt*6.9);
     angleY+=angle(yaw,angleY)*speed;
     angleX=lerp(angleX,pitch,speed);
@@ -267,17 +312,18 @@ export function residentMotion(root,finish=fittedSilk){
     head.rotation.set(angleX*.674+.064*tea-.072*(s.listen||0),angleY*.682,
       .022*sin(t*.817)+wave*.043+.052*(s.listen||0),'YXZ');
     if(embrace)head.rotation.z+=.114+.063*glance;
+    if(pair)residentPosture(pair,bones);
     const clock=(t+.179*sin(t*.784))%4.267;
     const blink=smoothstep(clock,.16,.247)*(1-smoothstep(clock,.262,.382));
-    const lid=.136+blink*.852;
+    const lid=lerp(.136+blink*.852,1,pair?.lids??rest?.lids??0);
     morph(Countenance,'blink',lid);morph(Lids,'blink',lid);
-    morph(Countenance,'smile',.16+.19*wave+.158*hold+(s.speaking?.286:0)+(embrace?.158+.183*glance:0));
+    morph(Countenance,'smile',.16+(pair?.weight??0)*.237+.19*wave+.158*hold+(s.speaking?.286:0)+(embrace?.158+.183*glance:0));
     morph(Countenance,'jawOpen',s.speaking?.062+.085*abs(sin(t*15.7)):0);
 
     for(const sign of [-1,1]){
       const clavicle=bones[sign>0?'clavicle_r':'clavicle_l'];
       if(embrace)clavicle.rotation.set(0,sign*.265,-sign*.076);
-      else clavicle.rotation.set(0,0,0);
+      else if(!pair)clavicle.rotation.set(0,0,0);
       const i=sign>0?22:13;
       const u=read(i),l=read(i+3);
       const approach=walk*(.214*u+.217*l);
@@ -304,9 +350,14 @@ export function residentMotion(root,finish=fittedSilk){
         wrist.lerp(palm.set(sign*.154,.844,-.483),s.bend);
         finger.lerp(lookAxis.set(-sign*.148,-.686,-.711),s.bend);
       }
+      if(rest){
+        wrist.lerp(palm.set(.121*sign,.922+.016*sign+.004*breath,.115+.059*sign),lie);
+        finger.lerp(lookAxis.set(-sign*.678,-.132,-.631),lie);
+      }
       if(embrace)flightWrist(wrist,sign,embrace,true);
-      arm(root,bones,sign,wrist,finger,embrace);
-      if(embrace)steadyHand(root,bones[sign>0?'hand_r':'hand_l'],sign,true);
+      arm(root,bones,sign,wrist,finger,embrace,lie,pair);
+      if(pair?.reach)residentPalm(root,bones[sign>0?'hand_r':'hand_l'],sign,pair,finger);
+      else if(embrace)steadyHand(root,bones[sign>0?'hand_r':'hand_l'],sign,true);
       else if(s.drink)turnWrist(root,bones[sign>0?'hand_r':'hand_l'],wristTurn);
       else if(sign<0&&hold){
         wristTurn.setFromAxisAngle(up,s.handYaw??0).multiply(joinedWrist);
@@ -317,14 +368,21 @@ export function residentMotion(root,finish=fittedSilk){
     const grip=hold*smoothstep(hold,.23,.96);
     for(const {joint,turn} of brace){
       if(embrace)joint.quaternion.copy(turn);
+      else if(pair?.reach)joint.quaternion.identity().slerp(turn,pair.reach*.791);
       else joint.quaternion.identity();
     }
     if(grip)for(const {joint,axis,angle} of fingers)joint.quaternion.setFromAxisAngle(axis,angle*grip);
     for(let i=0;i<4;i++)for(let j=0;j<4;j++){
       const knot=bones['hair_'+i+'_'+j];
+      if(i<2&&j===0)knot.position.copy(hairPins[i]);
       const drift=.019*sin(t*2.381-j*.548+i*.486)+.012*walk*sin(f*.044-i);
       knot.rotation.set((i<2?1:-1)*.022+drift-wind*.063-flight*.068,
         j===0?-angleY*.449:0,(i%2?1:-1)*(.016+seat*.023)+drift*.66);
+      if(rest){
+        knot.rotation.x+=lie*(i<2?.014:j===0?.283:-.051);
+        knot.rotation.z+=lie*(i%2?1:-1)*(j===0?.347:-.05);
+      }
+      if(pair)drapeLocks(pair,bones,i,j,knot);
       if(embrace){
         knot.rotation.x=drift+(i<2?.016:j===0?.28:-.098);
         knot.rotation.z+=i<2?.016:j===0?.698:-.132;
@@ -335,6 +393,7 @@ export function residentMotion(root,finish=fittedSilk){
       }
     }
     root.updateMatrixWorld(true);
+    if(pair)mouthTarget(pair,head);
   }
   return {pose,bones,meshes,fit,wear,scale,get look(){return look;}};
 }

@@ -202,11 +202,11 @@ export function attachEyelids(skin,materials){
       gaze.mesh.visible=lashes.mesh.visible=near;
       lids.visible=near&&current>.005;
     },
-    update(dt,turn=0){
+    update(dt,turn=0,rest=0){
       if(!(dt>0))return;
       clock=(clock+dt)%cycle;
       if(!detailed)return;
-      setClosure(eyelidClosure(clock));
+      setClosure(Math.max(rest,eyelidClosure(clock)));
       const glance=(start,end)=>smoothstep(clock,start,start+.096)*(1-smoothstep(clock,end,end+.087));
       const x=.89*glance(1.782,2.856)-.417*glance(4.686,5.318)-1.231*glance(6.54,8.807)
         +.734*glance(11.23,12.659)-.698*glance(14.534,15.716)+.985*glance(19.834,21.612);

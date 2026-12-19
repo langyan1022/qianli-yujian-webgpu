@@ -89,6 +89,7 @@ export const folio=`
           <div class="folio-spread">
             <div>
               <h3>天时与视野</h3>
+              <button class="menu-choice" data-action="almanac" aria-haspopup="dialog">画历 <span class="rest-date"></span><kbd>,</kbd></button>
               <button class="menu-choice daynight-button" data-action="dayNight">时辰 <span class="rest-time">辰巳晴翠</span><kbd>N</kbd></button>
               <label class="weather-setting weather-button">天象 <span class="rest-weather"></span>
                 <select class="weather-select" aria-label="固定天象或自动流转">

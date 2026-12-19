@@ -120,7 +120,7 @@ export function createImperialLotusDrifts({parent,...terrain}){
   parent.add(group);
   const beds=lotusBeds(terrain);
   const dummy=new THREE.Object3D();
-  const padMat=createLotusBobTSLMaterial({color:0xffffff,roughness:.55});
+  const padMat=createLotusBobTSLMaterial({color:0xffffff,roughness:.55,pad:true});
   const flowerMat=createLotusBobTSLMaterial({color:0xffffff,roughness:.64});
   const color=new THREE.Color();
   for(const [type,items] of Object.entries(beds)){

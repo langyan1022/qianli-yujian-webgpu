@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { eastward, hearStream, checkGait } from './check-east.mjs';
 import { runPosterns } from './check-crossings.mjs';
-import { checkScrollMenu, checkCapitalMenu, checkValleyMenu, checkWalkingControls } from './check-menus.mjs';
+import { checkAlmanac, checkScrollMenu, checkCapitalMenu, checkValleyMenu, checkWalkingControls } from './check-menus.mjs';
 import { launchDedicated, checkWebGPU, checkValley } from './dedicated-gpu.mjs';
 
 const require = createRequire(import.meta.url);
@@ -623,6 +623,7 @@ try {
   await page.waitForTimeout(6500);
   await measure(page,'settled');
   await page.keyboard.press('KeyU');
+  await checkAlmanac(page);
   if(detail)await checkScrollMenu(page,checkpoint);
   await page.keyboard.press('KeyG');
   await page.keyboard.down('KeyW');
@@ -699,6 +700,7 @@ try {
   await measure(capital,'eastMarket');
   assert.equal(await page.evaluate(()=>window.__game.renderer.info.frame),suspended);
   await checkpoint('03-east-market');
+  await checkAlmanac(capital);
   if(detail) {
     await checkCapitalMenu(capital,checkpoint);
     await capital.locator('body').press('KeyU');

@@ -192,13 +192,14 @@ export function createBianliangSkySystem(scene) {
     dome: skyDome,
     material: skyMat,
     cloudGroup,
-    applyPreset({ skyTop, skyHorizon, sunColor, sunPos, night, cloudTint, cloudOpacity }) {
+    applyPreset({ skyTop, skyHorizon, sunColor, sunPos, night, cloudTint, cloudOpacity, moonAngle = Math.PI }) {
       skyUniforms.uTopColor.value.setHex(skyTop);
       skyUniforms.uHorizonColor.value.setHex(skyHorizon);
       skyUniforms.uGroundColor.value.setHex(skyHorizon).multiplyScalar(0.75);
       skyUniforms.uSunColor.value.setHex(sunColor);
       skyUniforms.uSunDir.value.set(...sunPos).normalize();
       skyUniforms.uNightFactor.value = night;
+      skyUniforms.uMoon.value.set(Math.sin(moonAngle),-Math.cos(moonAngle));
       cloudMat.color.setHex(cloudTint ?? 0xfbf8f2);
       cloudMat.opacity = cloudOpacity ?? 0.50;
     },

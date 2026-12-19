@@ -1,3 +1,4 @@
+import {moonShade} from './moon-node.js';
 import * as THREE from 'three/webgpu';
 import { sky } from 'three/addons/objects/SkyMesh.js';
 import { overcast } from './weather-field.js';
@@ -157,6 +158,7 @@ export function createBianliangSkyDome({ radius = 420 } = {}) {
   const uSunDir = uniform(new THREE.Vector3(0.55, 0.72, 0.42).normalize());
   const uSunColor = uniform(new THREE.Color(0xfff2cc));
   const uNightFactor = uniform(0.0);
+  const uMoon = uniform(new THREE.Vector2(0,1));
   const uTime = uniform(0.0);
 
   const skyNode = Fn(() => {
@@ -171,7 +173,16 @@ export function createBianliangSkyDome({ radius = 420 } = {}) {
     const sunDot = max(dot(d, normalize(uSunDir)), 0.0);
     const halo = pow(sunDot, 10.0).mul(0.36).add(pow(sunDot, 64.0).mul(0.58));
     const disc = smoothstep(0.9985, 0.9994, sunDot).mul(1.65);
-    col.addAssign(uSunColor.mul(halo.add(disc)));
+    // The same bright spot serves the sun and the moon. Only the latter
+    // gets a terminator; preserve the sun throughout the day.
+    const right = normalize(vec2(uSunDir.z.negate(),uSunDir.x));
+    const x = dot(d.xz,right).div(.052);
+    const r2 = sunDot.mul(sunDot).oneMinus().div(.052 * .052);
+    const phase = moonShade(x,r2,uMoon);
+    const night = smoothstep(.18,.87,uNightFactor);
+    const discLight = disc.mul(mix(1,phase,night));
+    const glow = halo.mul(mix(1,uMoon.y.add(1).mul(.5),night));
+    col.addAssign(uSunColor.mul(glow.add(discLight)));
 
     // Crisp circular pinpoint night starfield (equal-angle cube-face 2D projection, zero blocky voxel squares!)
     const starVis = smoothstep(0.05, 0.30, h).mul(smoothstep(0.22, 0.85, uNightFactor));
@@ -270,6 +281,7 @@ export function createBianliangSkyDome({ radius = 420 } = {}) {
       uSunDir,
       uSunColor,
       uNightFactor,
+      uMoon,
       uTime,
     },
   };

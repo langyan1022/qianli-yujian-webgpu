@@ -1,3 +1,5 @@
+import {createAlmanac} from './almanac.js';
+import { worldTime, rateText } from './world-time.js';
 import * as THREE from 'three/webgpu';
 import {prepareSurfaceMaps} from './tsl/surface-maps.js';
 import {prepareOutdoor} from './tsl/outdoor-blocks.js';
@@ -186,12 +188,8 @@ if(new URLSearchParams(location.search).has('heroPreview')){
   }
   updateHero(heroPlayer,0,0.4,{player:{speed:8,bank:0,pitch:0}});
   heroPlayer.updateMatrixWorld(true);
-  const headCenter=heroPlayer.userData.hero?.glbLoaded
-    ? new THREE.Vector3(0,heroPlayer.userData.hero.glbHeadWorldY||1.62,0)
-    : new THREE.Vector3(0,0.16,-0.02);
-  if(!heroPlayer.userData.hero?.glbLoaded){
-    heroPlayer.userData.hero.neckJoint.localToWorld(headCenter);
-  }
+  if(!heroPlayer.userData.hero?.glbLoaded)throw Error('未能载入主角模型，请检查游戏文件。');
+  const headCenter=new THREE.Vector3(0,heroPlayer.userData.hero.glbHeadWorldY||1.62,0);
   const bodyCenter=new THREE.Vector3(0,0.96,0);
   const cam=new THREE.PerspectiveCamera(35,1,0.05,50);
   renderer.setScissorTest(true);
@@ -393,12 +391,14 @@ function cycleCameraMode(){
   return applyCameraMode(next);
 }
 const weather=createWeatherSystem({scene,sim,surfaceYAt:world.surfaceYAt,groundAt:world.landscape.groundAt,rendering,waterfalls:world.waterfalls??[],onWeatherChange:wState=>{ui?.setWeatherState?.(wState);}});
-const dayNight=createDayNightSystem({scene,camera,renderer,rendering,world,weather,onPhaseChange:dnState=>{ui?.setDayNightState?.(dnState);}});
+const timeline=worldTime();
+const dayNight=createDayNightSystem({timeline,scene,camera,renderer,rendering,world,weather,onPhaseChange:dnState=>{ui?.setDayNightState?.(dnState);}});
 updateBootProgress({percent:83.8,label:'绘制舆图',detail:'正在标注城郭、古刹与渡口'});
 await nextPaintFrame();
 
 ui=new UI({
   start:()=>begin(),skip:()=>begin(),pause:()=>pause(),resume:()=>resume(),
+  almanac:()=>almanac.show(),
   dayNight:()=>{const next=dayNight.cyclePhase();ui.setDayNightState(next);ui.toast(`时辰流转 · ${next.label}（${next.shichen}）`,2.6);},
   weather:()=>{const next=weather.cycleWeather();ui.setWeatherState(next);ui.toast(`天象流转 · ${next.label}`,2.5);},
   chooseWeather:id=>{
@@ -445,7 +445,7 @@ ui=new UI({
     if(!walk){ui.toast('这一处暂时无法落脚');return;}
     if(id==='retreat')companion.load();
     if(id==='retreat')return visitLocation(id,'听澜草堂',walk.position,walk.yaw,
-      '廊下有茶，院里有花。穿过花门，沿栈桥去钓鱼。',4.6);
+      '廊下有茶，屏风后可安寝。穿过花门，沿栈桥去钓鱼。',4.6);
     return visitLocation(id,walk.name,walk.position,walk.yaw);
   },
   visitTea:()=>{
@@ -454,6 +454,7 @@ ui=new UI({
     return visitLocation('tea','竹村茶户',visit.position,visit.yaw,'竹村茶户　站定按 Y 招手，走近按 X 搭话',4);
   },
   talk:talkToVillager,
+  hug:hugPartner,
   wave:waveToVillager,
   enterableHalls:()=>{if(mode==='intro')begin();if(mode==='paused')resume();endOrbitDrag();endDragLook();keys.clear();pointer.x=pointer.y=0;interiorGuide?.togglePanel(sim.state.player.position);},
   rendererToggle:()=>{ui.toast(`当前渲染管线 · ${backendLabel}`,2.4);},
@@ -550,9 +551,16 @@ function enterHuaguoRealm(options){enterLinkedRealm('huaguo',options);}
 // Remember the original level so a return doesn't put the hero above the deck.
 function leaveForFormation(){
   leisure.leave();
-  if(touring.mode==='flight'||touring.setMode('flight',{silent:true}))return false;
-  touring.setMode('flight',{silent:true,relocate:true});
-  return true;
+  const {position,yaw,pitch}=sim.state.player;
+  const departure={position:[...position],yaw,pitch,returnOnFoot:false};
+  if(touring.mode!=='flight'){
+    departure.returnOnFoot=touring.mode==='walk';
+    if(!touring.setMode('flight',{silent:true})){
+      departure.returnOnFoot=true;
+      touring.setMode('flight',{silent:true,relocate:true});
+    }
+  }
+  return departure;
 }
 
 function enterLinkedRealm(id,{returnState=null}={}){
@@ -568,9 +576,8 @@ function enterLinkedRealm(id,{returnState=null}={}){
   inSecretRealm=true;
   activeSecretRealm=id;
   realmFlight.cancel();
-  const curP=sim.state.player.position;
-  const returnOnFoot=leaveForFormation();
-  preRealmReturnState=returnState??{position:[...curP],yaw:sim.state.player.yaw,pitch:sim.state.player.pitch,returnOnFoot};
+  const departure=leaveForFormation();
+  preRealmReturnState=returnState??departure;
   teleportRitual=null;
   teleportFormations?.cancelRitual?.();
   ui.updateTeleportRitual?.(null);
@@ -617,12 +624,12 @@ function enterCrimsonLoongRealm({initialTime=8.2,returnState=null}={}){
   inSecretRealm=true;
   activeSecretRealm='crimsonLoong';
   realmFlight.cancel();
-  const curP=sim.state.player.position;
-  const returnOnFoot=leaveForFormation();
+  const departure=leaveForFormation();
+  const curP=departure.position;
   if(returnState){
     preRealmReturnState=returnState;
   }else if(Math.hypot(curP[0]-5376,curP[2]-(-1518))>180){
-    preRealmReturnState={position:[...curP],yaw:sim.state.player.yaw,pitch:sim.state.player.pitch,returnOnFoot};
+    preRealmReturnState=departure;
   }else if(!preRealmReturnState){
     preRealmReturnState={position:[-182,58,148],yaw:0,pitch:-0.05};
   }
@@ -937,7 +944,7 @@ function teleportToFormation(id,{immediate=false,fromSecretRealm=false,sourceRea
   if(mode==='intro')begin();
   if(mode==='paused')resume();
   if(photoMode)exitPhoto();
-  const returnOnFoot=leaveForFormation();
+  const departure=leaveForFormation();
   if(ui.teleportPickerVisible)ui.hideTeleportPicker(false);
   if(!freeFlight){
     freeFlight=true;
@@ -958,11 +965,11 @@ function teleportToFormation(id,{immediate=false,fromSecretRealm=false,sourceRea
 
   // 保存进入独立皇都/秘境前的返回位姿，以便从界内传送法阵「原路返回」时精准回到出发地
   if(realmCards.has(id)&&!fromSecretRealm){
-    const cp=sim.state.player.position;
+    const cp=departure.position;
     if(id==='crimsonLoong'&&Math.hypot(cp[0]-5376,cp[2]-(-1518))<=180){
       preRealmReturnState={position:[-182,58,148],yaw:0,pitch:-0.05};
     }else{
-      preRealmReturnState={position:[...cp],yaw:sim.state.player.yaw,pitch:sim.state.player.pitch,returnOnFoot};
+      preRealmReturnState=departure;
     }
   }
 
@@ -1375,7 +1382,8 @@ const bridgeMeeting=createBridgeMeeting({
 world.lizhuBridge.meeting=bridgeMeeting;
 const journal=openJournal(safeStorage);
 const leisure=createLeisure({
-  journal,
+  journal,timeline,
+  shade:level=>ui.root.style.setProperty('--rest-shade',String(level)),
   sim,hero:world.player,retreat:world.retreat,storage:safeStorage,
   photos:()=>galleryEntries,notify:(msg,sec)=>ui.toast(msg,sec),audio,
   clear(){
@@ -1423,21 +1431,28 @@ function updateNeighbourActions(now){
     ui.showNeighbours(null);
     nextGreeting=0;
   }else if(now>=nextGreeting){
-    const local=leisure.prompt(weather.getState(),dayNight.getState().hour);
-    let prompt=local;
-    if(!prompt&&!leisure.active){
+    const partner=companion.prompt();
+    let prompt=companion.embracing?partner:leisure.prompt(weather.getState(),dayNight.getState().hour);
+    if(!prompt&&!leisure.active&&!companion.embracing){
       const neighbour=conversation(sim.state.player,true);
-      const partner=companion.prompt();
       prompt=neighbour&&partner?{
         action:neighbour==='listen'?'听剑':neighbour.action??'搭话',second:partner.second,
       }:neighbour??partner;
     }
+    if(partner?.hug&&prompt&&!prompt.hug)prompt={...prompt,hug:partner.hug};
     ui.showNeighbours(prompt);
     nextGreeting=now+160;
   }
 }
 
+function hugPartner(){
+  if(!canInteract()||bridgeMeeting.active||leisure.active)return;
+  companion.hug();
+  nextGreeting=0;
+}
+
 async function waveToVillager(){
+  if(canInteract()&&companion.embracing){companion.interact(true);nextGreeting=0;return;}
   if(canInteract()&&!bridgeMeeting.active&&leisure.interact(true)){nextGreeting=0;return;}
   if(canInteract()&&!bridgeMeeting.active&&companion.interact(true)){nextGreeting=0;return;}
   if(mode!=='playing'||photoMode||ui.teleportPickerVisible||interiorGuide.isPanelOpen||teleportRitual?.active||inSecretRealm)return;
@@ -1450,7 +1465,9 @@ async function waveToVillager(){
 }
 
 function talkToVillager(){
-  if(!canInteract()||bridgeMeeting.interact())return;
+  if(!canInteract())return;
+  if(companion.embracing){companion.interact(false);nextGreeting=0;return;}
+  if(bridgeMeeting.interact())return;
   if(leisure.interact()){nextGreeting=0;return;}
   const reply=conversation(sim.state.player);
   if(!reply&&companion.interact(false)){nextGreeting=0;return;}
@@ -1683,9 +1700,25 @@ ui.setRoutes(routes.map(item=>({...item,gatesCount:item.course.length})),records
 }
 
 function begin(){audio.unlock();mode='playing';transition=1.8;world.setGrowth(1);keys.clear();pointer.x=pointer.y=0;ui.setMode('playing');touch.setVisible(true);if(touch.enabled&&!touch.introduced){touch.introduced=true;ui.toast('左摇杆控制方向，点「前飞」启程，按住「疾飞」加速。',5);}setTimeout(()=>{if(mode==='playing'&&!freeFlight)ui.toast(`今日路线：「${dailyRoute().name}」，完成另有修为`,3.6);},1600);}
+const almanac=createAlmanac({
+  timeline,signal:events.signal,trigger:ui.elements['world-clock'],
+  allowed:()=>assetsReady&&(mode==='playing'||mode==='paused')&&!inSecretRealm&&!visits.busy&&
+    !photoMode&&!teleportRitual?.active&&!bridgeMeeting.active&&!leisure.state?.dream&&
+    !ui.teleportPickerVisible&&!ui.routePickerVisible&&!interiorGuide.isPanelOpen,
+  onOpen(){
+    keys.clear();pointer.x=pointer.y=0;endOrbitDrag();endDragLook();touch.reset();
+  },
+  onChange(stamp){
+    dayNight.syncTime(stamp);
+    if(mode==='paused')resume();
+    const c=stamp.calendar;
+    ui.toast(c.dateLabel+' · '+(c.festival||c.term),3);
+  },
+});
 function pause(){if(mode==='playing'){bridgeMeeting.skip();mode='paused';keys.clear();pointer.x=pointer.y=0;endOrbitDrag();endDragLook();ui.setMode('paused');ui.setCameraDistance(orbit.distance);touch.setVisible(false);touch.reset();}}
 function resume(){if(mode==='paused'){mode='playing';keys.clear();pointer.x=pointer.y=0;ui.setMode('playing');touch.setVisible(true);}}
 function snapCamera(){
+  if(companion.embracing){followCamera(0,true);transition=0;return;}
   if(leisure.camera(camera,cameraMode,0,true))return;
   const p=sim.state.player;
   const effPitch=clampSafePitch(p.pitch);
@@ -1770,6 +1803,7 @@ addEventListener('keydown',event=>{
     try{
       realmIframeEl?.contentWindow?.postMessage({
         type:'realm-key-event',
+        shiftKey:event.shiftKey,
         down:true,
         code:event.code||'',
         key:event.key||'',
@@ -1808,6 +1842,7 @@ addEventListener('keydown',event=>{
   if(event.code==='KeyR'){freeFlight?exitFreeFlight():enterFreeFlight();return;}
   if(event.code==='KeyU'){document.body.classList.toggle('is-ui-hidden');return;}
   if(event.code==='KeyV'&&(mode==='playing'||mode==='paused')){ui.callbacks.cameraMode();return;}
+  if(event.code==='KeyZ'&&!event.ctrlKey&&!event.altKey&&!event.metaKey){hugPartner();return;}
   if(event.code==='KeyX'){talkToVillager();return;}
   if(event.code==='KeyY'){waveToVillager();return;}
   if(event.code==='KeyB'&&mode==='playing'){
@@ -1820,6 +1855,12 @@ addEventListener('keydown',event=>{
   }
   if(event.code==='Space'&&mode==='playing'&&(touring.isBoating||touring.isCarriage)){touring.toggleAutoCruise();return;}
   if(event.code==='KeyM'){ui.callbacks.mute();return;}
+  if(event.code==='KeyN'&&event.shiftKey){
+    const next=dayNight.cycleRate();
+    ui.setDayNightState(next);
+    ui.toast('四境时辰 · '+rateText(next.timeScale),2.4);
+    return;
+  }
   if(event.code==='KeyN'){const next=dayNight.cyclePhase();ui.setDayNightState(next);ui.toast(`时辰流转 · ${next.label}（${next.shichen}）`,2.6);return;}
   if(event.code==='KeyT'){const next=weather.cycleWeather();ui.setWeatherState(next);ui.toast(`天象流转 · ${next.label}`,2.5);return;}
   if(event.code==='KeyH'){
@@ -1839,6 +1880,7 @@ addEventListener('keyup',event=>{
     try{
       realmIframeEl?.contentWindow?.postMessage({
         type:'realm-key-event',
+        shiftKey:event.shiftKey,
         down:false,
         code:event.code||'',
         key:event.key||'',
@@ -1970,13 +2012,14 @@ syncViewportSize();
 const _camSample=new THREE.Vector3();
 const carryCamera=trackSharedSword();
 function followCamera(dt,settled=false){
-  if(!orbit.active&&leisure.camera(camera,cameraMode,dt,settled))return;
+  const viewMode=companion.viewMode(cameraMode);
+  if(!orbit.active&&leisure.camera(camera,viewMode,dt,settled))return;
   const p=sim.state.player,position=new THREE.Vector3(...p.position);
-  const tCam=touring.getCameraParams(cameraMode);
+  const tCam=touring.getCameraParams(viewMode);
   const paired=companion.joined&&companion.ready;
   const sharedSword=paired&&(touring.mode==='flight'||touring.isWaterWalking);
-  carryCamera(sharedSword&&!settled&&(orbit.active||cameraMode!=='first'),p.position,camera.position);
-  if(cameraMode==='first'&&!orbit.active){
+  carryCamera(sharedSword&&!settled&&(orbit.active||viewMode!=='first'),p.position,camera.position);
+  if(viewMode==='first'&&!orbit.active){
     const fx=Math.sin(p.yaw),fz=-Math.cos(p.yaw);
     const rx=Math.cos(p.yaw),rz=Math.sin(p.yaw);
     const walkBob=touring.isWalking&&!touring.isWaterWalking&&p.speed>.6
@@ -2010,31 +2053,31 @@ function followCamera(dt,settled=false){
   const height=Number.isFinite(tCam?.height)?tCam.height:THREE.MathUtils.lerp(1.65,4.4,THREE.MathUtils.smoothstep(p.position[1],4,18));
   const pivot=position.clone().add(new THREE.Vector3(0,tCam?.lookUp??1.15,0));
   const distance=Number.isFinite(tCam?.dist)?tCam.dist:THREE.MathUtils.lerp(8,13,THREE.MathUtils.smoothstep(p.position[1],4,18));
-  const dualFlight=sharedSword&&!orbit.active&&(cameraMode==='follow'||cameraMode==='side');
+  const dualFlight=sharedSword&&!orbit.active&&(viewMode==='follow'||viewMode==='side');
   const orbitDistance=orbit.distance,angle=p.yaw+orbit.yaw;
   const target=orbit.active?pivot.clone().add(new THREE.Vector3(-Math.sin(angle)*orbitDistance*Math.cos(orbit.pitch),Math.sin(orbit.pitch)*orbitDistance,Math.cos(angle)*orbitDistance*Math.cos(orbit.pitch))):(()=>{
     if(dualFlight){
       const eye=new THREE.Vector3();
-      frameSharedSword(eye,lookAt,p.position,p.yaw,effPitch,p.speed,1,cameraMode==='side');
+      frameSharedSword(eye,lookAt,p.position,p.yaw,effPitch,p.speed,1,viewMode==='side');
       return eye;
     }
     const pitchScale=tCam?0.55:0.45;
-    const horizDist=cameraMode==='follow'?distance*Math.cos(effPitch*0.55):distance;
-    const camY=cameraMode==='follow'?Math.max(tCam?0.72:1.05,height-Math.sin(effPitch)*distance*pitchScale):height;
+    const horizDist=viewMode==='follow'?distance*Math.cos(effPitch*0.55):distance;
+    const camY=viewMode==='follow'?Math.max(tCam?0.72:1.05,height-Math.sin(effPitch)*distance*pitchScale):height;
     const base=position.clone().add(new THREE.Vector3(-Math.sin(p.yaw)*horizDist,camY,Math.cos(p.yaw)*horizDist));
-    if(paired&&cameraMode==='follow'&&touring.isWalking){
+    if(paired&&viewMode==='follow'&&touring.isWalking){
       base.addScaledVector(new THREE.Vector3(Math.cos(p.yaw),0,Math.sin(p.yaw)),.368);
     }else if(tCam?.sideOff){
       const side=new THREE.Vector3(Math.cos(p.yaw),0,Math.sin(p.yaw));
       base.add(side.multiplyScalar(tCam.sideOff));
       base.y=Math.max(position.y+0.8,base.y-Math.sin(effPitch)*distance*0.35);
-    }else if(tCam&&cameraMode!=='follow'){
+    }else if(tCam&&viewMode!=='follow'){
       base.y=Math.max(position.y+0.8,base.y-Math.sin(effPitch)*distance*0.35);
-    }else if(!tCam&&cameraMode==='side'){
+    }else if(!tCam&&viewMode==='side'){
       const side=new THREE.Vector3(Math.cos(p.yaw),0,Math.sin(p.yaw));
       base.add(side.multiplyScalar(distance*.95));
       base.y=Math.max(position.y+0.9,position.y+height*.55-Math.sin(effPitch)*distance*0.35);
-    }else if(!tCam&&cameraMode==='aerial'){
+    }else if(!tCam&&viewMode==='aerial'){
       base.y=Math.max(position.y+2.5,position.y+distance*.95-Math.sin(effPitch)*distance*0.42);
       base.x+=-Math.sin(p.yaw)*distance*.6;
       base.z+=Math.cos(p.yaw)*distance*.6;
@@ -2047,6 +2090,15 @@ function followCamera(dt,settled=false){
     target.y+=distance*.32;
   }else if(photoMode&&!orbit.active&&photoCompose==='low'){
     target.y=position.y+1.5;
+  }
+  const pairShot=!orbit.active&&!photoMode&&touring.isWalking&&viewMode==='follow'&&companion.embracing;
+  if(viewMode==='follow'&&!orbit.active&&!dualFlight){
+    const lookDist=tCam?.lookDist??(tCam?24:32);
+    const horiz=Math.cos(effPitch)*lookDist;
+    lookAt.set(position.x+Math.sin(p.yaw)*horiz,
+      position.y+(tCam?.lookUp??Math.min(2,height))+Math.sin(effPitch)*lookDist,
+      position.z-Math.cos(p.yaw)*horiz);
+    if(pairShot)companion.framePair(target,lookAt);
   }
   if(touring.isWalking)clipBoom(sim,pivot.x,pivot.y,pivot.z,target);
   const desired=target.clone();
@@ -2072,7 +2124,8 @@ function followCamera(dt,settled=false){
   }
   const vehicle=!orbit.active&&(touring.isBoating||touring.isCarriage);
   if(vehicle)clearRideView(sim,p,target,desired,q=>sceneryBlocked(q)||world.longxu.blocksView(q));
-  camera.position.lerp(target,settled?1:1-Math.exp(-dt*(transition>0?2.5:(dragLook.active?16:6))));
+  const leavingEyes=viewMode!==cameraMode&&insideRider(camera.position,p.position);
+  camera.position.lerp(target,settled||leavingEyes?1:1-Math.exp(-dt*(transition>0?2.5:(dragLook.active?16:6))));
   if(touring.isWalking)clipBoom(sim,pivot.x,pivot.y,pivot.z,camera.position);
   for(let i=1;i<=16;i++){
     _camSample.lerpVectors(pivot,camera.position,i/16);
@@ -2080,13 +2133,9 @@ function followCamera(dt,settled=false){
   }
   if(vehicle)stayOutsideCabin(p,camera.position,target);
   if(orbit.active)lookAt.copy(pivot);
-  else if(!dualFlight&&cameraMode!=='follow'){
+  else if(!dualFlight&&viewMode!=='follow'){
     lookAt.copy(pivot);
     lookAt.y+=Math.sin(effPitch)*6;
-  }else if(!dualFlight){
-    const lookDist=tCam?.lookDist??(tCam?24:32);
-    const cosP=Math.cos(effPitch);
-    lookAt.copy(position).add(new THREE.Vector3(Math.sin(p.yaw)*cosP*lookDist,(tCam?.lookUp??Math.min(2,height))+Math.sin(effPitch)*lookDist,-Math.cos(p.yaw)*cosP*lookDist));
   }
   camera.lookAt(lookAt);
   camera.fov=THREE.MathUtils.lerp(camera.fov,(tCam?.fov??62)+Math.min(12,Math.max(0,p.speed-24)*.33),settled?1:1-Math.exp(-dt*3));camera.updateProjectionMatrix();
@@ -2105,7 +2154,7 @@ let streamAfter=Infinity;
 function frame(now){
   pauseCrowdStreaming(inSecretRealm || !!teleportRitual?.active || !!companion.preparing);
   cloudFlight.update(now);
-  if(visits.busy)lastTime=null;
+  if(visits.busy||almanac.open)lastTime=null;
   else if(inSecretRealm){
     lastTime=now;
     const capital=activeSecretRealm==='bianliang';
@@ -2254,7 +2303,7 @@ function drawScrollFrame(now,prepareOnly=false){
   }
   companion.update(mode==='paused'||photoMode?0:dt,inSecretRealm||bridgeMeeting.active||teleportRitual?.active);
   if(touring.mode!=='flight')touring.applyHeroPose();
-  const firstPersonActive=mode==='playing'&&cameraMode==='first'&&!orbit.active&&!bridgeMeeting.active
+  const firstPersonActive=mode==='playing'&&companion.viewMode(cameraMode)==='first'&&!orbit.active&&!bridgeMeeting.active
     && (!teleportRitual?.active || closeToRider(camera,state.player.position));
   const rider=world.player?.userData?.hero?.rider;
   if (rider) {
@@ -2266,9 +2315,8 @@ function drawScrollFrame(now,prepareOnly=false){
   }
   if(!firstPersonActive&&camera.up.y<0.999){camera.up.set(0,1,0);}
   // Keep the light continuous across the shot and reverse shot at dusk.
-  dayNight.update(mode==='paused'||photoMode||bridgeMeeting.active?0:dt,state.player.position,{photoMode});
-  weather.update(mode==='paused'||photoMode?0:dt,state.player.position,{photoMode});
-  const liveDayNight=dayNight.getState();
+  const liveDayNight=dayNight.update(mode==='paused'||photoMode||bridgeMeeting.active?0:dt,state.player.position,{photoMode});
+  weather.update(mode==='paused'||photoMode?0:dt,state.player.position,{photoMode,stamp:liveDayNight});
   const liveWeather=weather.getState();
   state.dayNight=liveDayNight;
   state.weather=liveWeather;

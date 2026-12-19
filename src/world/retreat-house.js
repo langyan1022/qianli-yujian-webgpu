@@ -4,13 +4,16 @@ import { PLANK } from './architectural-mesh.js';
 import { table, kettle, cakes } from './relay-cabinetry.js';
 import { verandaZheng } from './retreat-zheng.js';
 import { arbor,blind,cane,hurdle,lantern,rafters,wicket } from './retreat-timber.js';
-import { beds } from './retreat-plan.js';
+import { beds,court } from './retreat-plan.js';
+import { galleries } from './retreat-passages.js';
+import { reception } from './retreat-hall.js';
+import { rearWall } from './retreat-cabinetry.js';
+import { bedchamber } from './retreat-bed.js';
 
 const pin=new T.CylinderGeometry(1,1,1,12);
 const pot=new T.LatheGeometry([[.046,0],[.053,.016],[.094,.104],[.09,.127],[.06,.168],
   [.049,.191],[.046,.243],[.056,.256],[.043,.257],[.039,.244],[.035,.2]].map(v=>new T.Vector2(...v)),21);
 const lime=0xc6ab7d,beam=0x67432a,glaze=0x81a298;
-const linen=0xb5af83;
 
 // The screen and its outer paper skins are separate from the open aisle.
 // Hold a row of rails across the head rather than covering the doorway.
@@ -49,25 +52,12 @@ function shutters(m,x,z,w,h,turn=0) {
 }
 
 function furnishings(m) {
-  // Woven mats, a rolled quilt and a headrest behind the sleeping screen.
-  m.frame(-3.39,0,7.97);
-  table(m,0,0,2.833,1.19,.427,'divan');
-  m.box(linen,0,.464,0,2.743,.073,1.093,STRAW);
-  m.part(pin,0x678374,-.951,.609,0,.157,.907,.158,half,.034,0,CLOTH);
-  m.part(pin,0x668588,.877,.652,0,.214,1.097,.193,half,0,0,CLOTH);
-  if(m.near)for(const s of signs){
-    cane(m,-1.338,1.277,s*.518,1.922,.043);
-    cane(m,1.338,1.277,s*.518,1.922,.043);
-    cane(m,0,2.161,s*.518,2.829,.039,'x');
-    m.box(0xdcd4bc,-1.259,1.387,s*.511,.129,1.481,.064,CLOTH);
-  }
-  m.reset();
-  m.frame(3.45,0,8.87);
-  m.solid(0,0,0,2.87,2.48,.482,'case');
-  for(const x of [-1.405,0,1.405])m.box(gum,x,1.214,0,.07,2.427,.452);
+  m.frame(court.wallX-1.527,0,court.rear-.54);
+  m.solid(0,0,0,2.572,2.48,.482,'case');
+  for(const x of [-1.25,0,1.25])m.box(gum,x,1.214,0,.07,2.427,.452);
   for(let j=0;j<=5;j++){
     const y=.121+j*.464;
-    m.box(cedar,0,y,0,2.879,.064,.469);
+    m.box(cedar,0,y,0,2.57,.064,.469);
     if(!m.near||j===5)continue;
     for(const s of signs){
       if((j+s+2)%3===1){
@@ -75,7 +65,7 @@ function furnishings(m) {
         continue;
       }
       for(let i=0;i<3;i++)for(let k=0;k<2+((i+j)%4);k++){
-        const u=s*(.276+i*.422),v=y+.072+k*.078;
+        const u=s*(.224+i*.399),v=y+.072+k*.078;
         m.box((i+j)%2?0x45473c:0x46585d,u,v,0,.368,.078,.343,CLOTH);
         m.box(0xe3d0aa,u,v,-.167,.349,.057,.019,LIME);
         m.box(ink,u+.131,v,-.181,.022,.079,.024);
@@ -83,6 +73,7 @@ function furnishings(m) {
     }
   }
   m.reset();
+  m.frame(court.bay,0,court.rear-9.41);
   m.box(0x736045,0,1.877,9.149,2.485,1.586,.051);
   m.box(0xe0d0af,0,1.877,9.119,2.396,1.51,.029,CLOTH);
   for(const s of signs)m.part(pin,ink,0,1.877+.79*s,9.108,.036,2.747,.036,0,0,half);
@@ -94,48 +85,58 @@ function furnishings(m) {
     for(const s of signs)m.part(pin,oak,-.137+s*.635,.843,8.427,.032,.531,.032,half);
     m.part(pin,cedar,.19,.84,8.405,.011,.489,.011,half,-.61);
   }
+  m.reset();
 }
 
 export function retreatHouse(near){
   const m=joinery(near);
-  const h=3.374,z=5.76,w=10.53;
-  m.dais(0,0,z,11.445,7.876);
-  m.solid(0,-1.02,z,11.412,1.011,7.817,'base');
-  for(const x of [-5.265,-1.755,1.755,5.265])m.post(x,2.204,0,h-.129,.132,beam);
+  const {front,hall,rear,bay,partition,wallX,porchEdge}=court;
+  const h=3.374,z=(front+rear+.288)/2,w=2*wallX,d=rear+.288-front;
+  const posts=[-wallX,-1.755,1.755,wallX];
+  m.dais(0,0,z,2*court.porchEdge,d);
+  m.solid(0,-1.02,z,2*porchEdge-.033,1.011,d-.059,'base');
+  galleries(m);
+  for(const x of posts)m.post(x,2.204,0,h-.129,.132,beam);
   m.box(beam,0,h-.184,2.204,w+.618,.237,.243);
   m.solid(0,h-.296,2.204,w+.618,.27,.243,'lintel');
-  for(const s of signs)blind(m,3.51*s,h-.291,2.197,3.159,s<0?.963:.672,true);
+  for(const s of signs)blind(m,(wallX+1.755)*s/2,h-.291,2.197,wallX-2.106,s<0?.963:.672,true);
   for(const s of signs){
-    m.wall({x:s*w*.5,z:7.18,turn:s*half,w:4.46,h,bays:2,beams:beam,tone:lime,trim:0x756841});
-    m.solid(s*(w/2-.081),0,7.18,.24,h,4.47);
-    m.frame(s*w*.5,0,3.573,half);
-    m.rail(0,0,0,2.654,beam,.804);
+    m.frame(s*w*.5,0,3.327,half);
+    m.rail(0,0,0,2.246,beam,.804);
     m.reset();
-    m.box(beam,s*w*.5,h-.159,3.579,.214,.258,2.91);
-    lantern(m,s*4.74,h-.684,2.053,.176);
-    lantern(m,s*1.53,h-.756,7.64,.152);
+    m.post(s*w*.5,4.409,0,h-.183,.095,beam);
+    m.box(beam,s*w*.5,h-.159,4.491,.214,.258,hall-2.084);
+    lantern(m,s*(wallX-.527),h-.684,2.053,.176);
   }
-  m.wall({x:0,z:9.41,w,h,bays:3,beams:beam,tone:lime,trim:0x756841,blank:true});
-  m.solid(0,0,9.321,w,h,.217);
-  shutters(m,0,4.96,6.439,h);
-  for(const s of signs){
-    m.wall({x:s*4.239,z:4.959,w:2.069,h,turn:PI,bays:1,tone:lime,trim:0x756841});
-    m.solid(s*4.239,0,5.022,2.07,h,.206);
+  rearWall(m,h);
+  reception(m,h);
+  const opening=5.037;
+  shutters(m,bay,hall,opening,h);
+  for(const [a,b] of [[-w/2,bay-opening/2],[bay+opening/2,w/2]]){
+    m.wall({x:(a+b)/2,z:hall,w:b-a,h,turn:PI,bays:a<0?2:1,tone:lime,trim:0x756841});
+    m.solid((a+b)/2,0,hall+.086,b-a,h,.228);
   }
-  for(const x of [-5.265,-1.755,1.755,5.265]){
-    m.box(beam,x,h-.111,5.802,.203,.268,7.331);
-    m.post(x,9.177,0,h-.091,.117);
+  const span=rear-2.111,mid=rear-span/2;
+  for(const x of posts){
+    m.box(beam,x,h-.111,mid,.203,.268,span);
+    // Keep the scroll bay and the bed's headboard free of posts.
+    if(Math.abs(x)>5)m.post(x,rear-.214,0,h-.091,.117);
     if(near)m.strut([x,h-.709,2.265],[x,h-.168,2.852],.095,.106,oak);
   }
-  m.box(0x563523,0,h+.036,5.823,10.648,.113,7.325);
-  if(near)for(let i=0;i<36;i++)m.box(0x744630,(i-17.5)*.29,h-.046,5.823,.045,.064,7.32);
+  for(const u of [hall,mid+2.61,rear-.211])
+    m.box(gum,0,h-.219,u,w+.165,.175,.192);
+  m.box(0x563523,0,h+.036,mid,w+.118,.113,span);
+  const ribs=Math.round(w/.29);
+  if(near)for(let i=0;i<ribs;i++)m.box(0x744630,(i-(ribs-1)/2)*.29,h-.046,mid,.045,.064,span);
+  for(const x of [partition+.614,wallX-1.127])lantern(m,x,h-.759,10.617,.157);
   m.box(0x795338,0,h-.688,2.075,2.324,.556,.118);
   for(const s of signs)m.box(ink,s*.78,h-.341,2.081,.021,.295,.021);
   m.solid(0,h-.969,2.075,2.324,.556,.118,'plaque');
   if(near){
 
-    for(let i=0;i<32;i++){
-      m.box(i%3?0x956949:0x875e41,0,.002,1.853+(i+.5)*.244,11.254,.02,.241,PLANK);
+    const boards=Math.round(d/.244),pitch=(d-.062)/boards;
+    for(let i=0;i<boards;i++){
+      m.box(i%3?0x956949:0x875e41,0,.002,front+.031+(i+.5)*pitch,2*porchEdge-.191,.02,pitch-.004,PLANK);
     }
   }
   // The edge of the zither is within the seated performer's elbow arc.
@@ -161,17 +162,9 @@ export function retreatHouse(near){
   m.box(0x978f68,0,.416,0,.51,.036,.357,STRAW);
   m.reset();
   furnishings(m);
-  // A sleeping room beyond the woven partition, with an open side entry.
-  m.frame(-1.725,0,7.087,half);
-  for(const u of [-2.046,.697,2.046])m.post(u,0,0,h-.115,.072,beam);
-  m.solid(-.664,0,0,2.719,h,.106,'screen');
-  m.box(0xbda271,-.664,1.614,0,2.723,3.184,.079,STRAW);
-  for(let j=-4;j<=4;j++)cane(m,-.661+j*.294,1.617,0,3.177,.028,'y',0x866537,false);
-  for(let j=0;j<4;j++)cane(m,-.657,.274+j*.862,0,2.837,.037,'x');
-  blind(m,1.371,3.265,0,1.261,.857,true);
-  m.reset();
-  rafters(m,0,z,h,12.897,9.101,2.431);
-  m.roof(0,h,z,12.897,9.101,2.431,{straw:true,end:.852});
+  bedchamber(m,h);
+  rafters(m,0,z,h,w+2.367,d+1.225,2.964);
+  m.roof(0,h,z,w+2.367,d+1.225,2.964,{straw:true,end:.852});
   return {geometry:m.finish(),...m.site};
 }
 
@@ -192,7 +185,6 @@ export function yard(near){
   for(const s of signs){
     hurdle(m,s*5.086,-6.68,7.106,0,.812);
     hurdle(m,s*8.64,-3.395,6.544,half,.974);
-    hurdle(m,s*6.902,9.213,3.451,0,1.195);
     const x=s*2.022;
     cane(m,x,.682,-6.257,1.487,.049);
     m.solid(x,0,-6.257,.122,1.401,.118,'lamp');

@@ -1,9 +1,11 @@
+import {blossom, shed} from './seasonal-foliage.js';
+import {SongStandardNodeMaterial} from './material-base.js';
 import * as THREE from 'three/webgpu';
 import {plantAtlas} from './outdoor-blocks.js';
 import {visibleShoot} from './canopy-sight.js';
 import {
   Fn, abs, clamp, diffuseColor, dot, float, fract, length, mix, normalMap, normalViewGeometry,
-  positionLocal, positionView, sin, smoothstep, uv, vec2, vec3,
+  positionLocal, positionView, sin, smoothstep, texture, uv, vec2, vec3,
 } from 'three/tsl';
 import { GLOBAL_WIND_UNIFORMS } from '../wind-field.js';
 import { scan } from './surface-maps.js';
@@ -26,14 +28,23 @@ export function orchardMaterials() {
   map.name = 'spring-shoots';
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 4;
-  const crown = new THREE.MeshStandardNodeMaterial({
+  const crown = new SongStandardNodeMaterial({
+    snowProfile:'orchard',
     side: THREE.DoubleSide, map, alphaTest: .31, roughness: .86, vertexColors: true,
   });
   crown.name = 'orchard-shoots';
+  // Peach shoots occupy the first atlas row. The corresponding tile in the
+  // second row carries summer leaves. Blend both alphas with the textures.
+  const shoot = uv();
+  const summer = vec2(shoot.x,fract(shoot.y.mul(2)).mul(.5).add(.5));
+  crown.colorNode = mix(texture(map,summer),texture(map,shoot),blossom);
   crown.maskNode=visibleShoot;
   crown.normalNode = normalViewGeometry;
   // Fine twigs cover less than a pixel in the canopy's coarsest mips.
-  crown.alphaTestNode = mix(float(.34), float(.115), smoothstep(12, 110, length(positionView)));
+  const cutout = mix(float(.34), float(.115), smoothstep(12, 110, length(positionView)));
+  // Shed the crown in stages, without cutting into the separate woody trunk.
+  const thinning = mix(float(1),float(.67),smoothstep(.49,.51,shoot.y));
+  crown.alphaTestNode = cutout.add(shed.mul(thinning).mul(shoot.x.mul(.403).add(.809)));
   crown.emissiveNode = diffuseColor.rgb.mul(vec3(.064,.06,.048));
   crown.positionNode = twigWind();
   kit = { bark, crown };

@@ -1,10 +1,13 @@
 import * as T from 'three/webgpu';
 import { joinery, oak, cedar, gum, ink, half, PI, signs, STONE, LIGHT, LIME, STRAW, METAL, CLOTH, PAINT } from './landmark-joinery.js';
+import { rearRooms } from './retreat-rear-rooms.js';
+import { court } from './retreat-plan.js';
 import { PLANK } from './architectural-mesh.js';
 import { table,kettle,cakes } from './relay-cabinetry.js';
 import { blind,cane,lantern,rafters } from './retreat-timber.js';
 
 const {sin,cos}=Math;
+const extra=court.outer-court.inner;
 const timber=0x61422b,cream=0xc6b188,tea=0x6e9683,redClay=0x914e32;
 const rod=new T.CylinderGeometry(1,1,1,12);
 const pebble=new T.SphereGeometry(1,12,7);
@@ -61,12 +64,16 @@ function range(m,x,z){
 }
 
 function kitchen(m){
-  range(m,1.589,1.384);
+  range(m,1.589+extra,1.384);
+  m.frame(extra,0,0);
   firewood(m,1.647,2.859);
   table(m,1.695,-1.39,.886,2.88,.917,'counter');
-  table(m,-1.004,-.36,1.381,.849,.738,'table');
-  for(const z of [.392,-1.112])table(m,-1.004,z,.635,.434,.442,'stool');
+  m.reset();
+  const centre=court.dining-court.wingX;
+  table(m,centre,-.36,1.381,.849,.738,'table');
+  for(const z of [.392,-1.112])table(m,centre,z,.635,.434,.442,'stool');
   if(!m.near)return;
+  m.frame(extra,0,0);
   m.box(0xc3945e,1.573,.954,-1.223,.449,.074,.723,PLANK,0,.087);
   m.box(0xa6a4a1,1.5,1.054,-1.136,.012,.119,.229,METAL,0,-.167);
   m.part(rod,gum,1.473,1.091,-.917,.021,.25,.021,half,-.167);
@@ -91,17 +98,18 @@ function kitchen(m){
         .039,.142+.052*cos(k),.024,.41*sin(a),a,.389*cos(a),CLOTH);
     }
   }
+  m.reset();
   for(const s of signs){
-    m.part(iron,0xb6c4ac,-1.229,.741,-.36+.244*s,.284,.31,.284,0,0,0,PAINT);
-    m.part(rod,0xf6dda0,-1.229,.802,-.36+.244*s,.079,.008,.079,0,0,0,PAINT);
+    m.part(iron,0xb6c4ac,centre-.225,.741,-.36+.244*s,.284,.31,.284,0,0,0,PAINT);
+    m.part(rod,0xf6dda0,centre-.225,.802,-.36+.244*s,.079,.008,.079,0,0,0,PAINT);
     for(let j=0;j<7;j++){
       const a=j*2.411,r=.034+.031*sin(3.2*a);
-      m.part(pebble,j%4?0x6b7233:0xbe6228,-1.229+r*cos(a),.807,-.36+.244*s+r*sin(a),
+      m.part(pebble,j%4?0x6b7233:0xbe6228,centre-.225+r*cos(a),.807,-.36+.244*s+r*sin(a),
         .008,.007,.016,0,a);
     }
-    for(let i=0;i<2;i++)m.part(rod,ink,-1.064+i*.024,.75,-.36+.236*s,.006,.242,.006,half,.127);
+    for(let i=0;i<2;i++)m.part(rod,ink,centre-.06+i*.024,.75,-.36+.236*s,.006,.242,.006,half,.127);
   }
-  cakes(m,-.76,.74,-.357);
+  cakes(m,centre+.244,.74,-.357);
   storageJar(m,.727,0,2.891,1.434,0x724d34);
   storageJar(m,.104,0,2.979,1.726,0x5c6351);
   for(let j=0;j<3;j++){
@@ -116,13 +124,17 @@ function kitchen(m){
 }
 function library(m){
   // Eight shallow herb drawers, wrapped manuscripts and two inkstones.
+  m.frame(-extra,0,0);
   m.solid(-1.836,0,.577,.691,2.341,3.887,'library');
   for(let i=-2;i<=2;i++)m.box(timber,-1.836,1.171,.577+i*.956,.672,2.343,.061);
   for(let j=0;j<=5;j++)m.box(cedar,-1.836,.089+j*.443,.577,.683,.069,3.895);
+  table(m,-1.804,-2.437,.712,1.262,.716,'sideboard');
+  m.frame(-.713,0,-.477);
   table(m,.426,-1.729,2.223,1.016,.771,'desk');
   table(m,.454,-.879,1.049,.439,.439,'stool');
-  table(m,-1.804,-2.437,.712,1.262,.716,'sideboard');
+  m.reset();
   if(!m.near)return;
+  m.frame(-extra,0,0);
   for(let k=0;k<4;k++){
     const z=.577+(k-1.5)*.956;
     for(let j=0;j<5;j++){
@@ -139,12 +151,14 @@ function library(m){
       }
     }
   }
+  kettle(m,-1.751,.717,-2.485,tea);
+  m.frame(-.713,0,-.477);
   m.box(0xe2cda1,.426,.777,-1.776,1.317,.009,.661,CLOTH);
   for(const s of signs)m.part(rod,0xb69863,.426+s*.678,.807,-1.776,.048,.838,.048,half);
   m.part(rod,0x393c38,1.327,.799,-1.622,.103,.042,.131,0,0,0,STONE);
   m.part(rod,0x8f582f,1.146,.79,-1.546,.01,.332,.01,half,-.487);
   for(let i=0;i<9;i++)cane(m,-.478,.818+.069*Math.floor(i/3),-1.677+(i%3)*.13,.438,.039,'x',cream,false);
-  kettle(m,-1.751,.717,-2.485,tea);
+  m.reset();
   for(const x of [-1.467,-.865,.12,.628,1.441]){
     const d=2+.819*sin(11*x);
     m.part(rod,0xc8b078,x,1.912,3.186,.072,1.214,.072,0,0,half);
@@ -155,45 +169,62 @@ function library(m){
 function wing(near,side){
   const m=joinery(near);
   const h=side>0?3.093:3.165;
-  m.dais(0,0,0,4.873,7.469);
-  m.solid(0,-.951,0,4.853,.942,7.448,'base');
-  m.wall({x:0,z:3.47,w:4.424,h,bays:2,beams:timber,tone:cream,blank:true});
-  m.solid(0,0,3.47,4.412,h,.213);
-  m.wall({x:2.212*side,z:1.735,w:3.47,h,turn:half,bays:2,beams:timber,tone:cream,blank:true});
-  m.solid(2.212*side,0,1.735,.218,h,3.47);
-  m.frame(2.212*side,0,-1.735,half);
-  m.rail(0,0,0,3.471,timber,.955);
-  blind(m,0,h-.229,0,3.197,.717,true);
+  const {wingFront:front,wingBack:back,inner,outer,wingZ}=court;
+  const rear=court.rear-wingZ,width=inner+outer,x=side*(outer-inner)/2;
+  const length=rear-front,mid=(front+rear)*.5;
+  m.dais(x,0,mid,width+.449,length+.522);
+  m.solid(x,-.951,mid,width+.425,.942,length+.492,'base');
+  m.wall({x,z:back,w:width,h,bays:3,beams:timber,tone:cream,blank:true});
+  m.solid(x,0,back,width,h,.213);
+  const wall=outer*side,courtyard=-inner*side;
+  m.wall({x:wall,z:back/2,w:back,h,turn:half*side,bays:2,beams:timber,tone:cream,blank:true});
+  m.solid(wall,0,back/2,.218,h,back);
+  m.frame(wall,0,front/2,half);
+  m.rail(0,0,0,-front,timber,.955);
+  blind(m,0,h-.229,0,-front-.23,.717,true);
   m.reset();
-  for(const s of signs){
-    const x=2.212*s;
-    for(const z of [-3.47,0,3.47]){
-      m.post(x,z,0,h-.193,.113,timber);
+  for(const u of [wall,courtyard]){
+    for(const z of [front,0,back,rear]){
+      m.post(u,z,0,h-.193,.113,timber);
       if(near)for(const dir of signs){
-        if(z*dir>0)continue;
-        m.strut([x,h-.718,z],[x,h-.18,z+.518*dir],.091,.079,oak);
+        if(z===front&&dir<0||z===rear&&dir>0)continue;
+        m.strut([u,h-.718,z],[u,h-.18,z+.518*dir],.091,.079,oak);
       }
     }
-    m.box(timber,x,h-.17,0,.188,.219,7.248);
-    m.box(timber,0,h-.176,3.47*s,4.657,.203,.181);
+    m.box(timber,u,h-.17,mid,.188,.219,length+.302);
   }
+  for(const z of [front,back,rear])m.box(timber,x,h-.176,z,width+.233,.203,.181);
   if(side<0){
-    m.wall({x:0,z:-3.47,w:4.424,h,bays:2,beams:timber,tone:cream});
-    m.solid(0,0,-3.47,4.42,h,.203);
-    m.frame(2.212,0,1.735,half);
-    m.rail(0,0,0,3.471,timber,.869);
-    blind(m,0,h-.271,0,3.148,1.288,true);
+    m.wall({x,z:front,w:width,h,bays:3,beams:timber,tone:cream});
+    m.solid(x,0,front,width,h,.203);
+    m.frame(x,0,front-.213,PI);
+    for(const u of [-width/2,0,width/2])m.box(timber,u,h*.5,0,.159,h,.167);
+    m.box(timber,0,.337,0,width,.679,.101);
+    m.box(cedar,0,.735,0,width+.086,.114,.164);
+    for(const u of [-width/4,width/4]){
+      m.screen(u,1.733,.012,2.179,1.458,0x947852);
+      m.box(timber,u,2.573,.108,2.368,.13,.374);
+    }
     m.reset();
-  }else blind(m,0,h-.287,-3.47,3.908,.558,true);
+    m.frame(inner,0,front/2,half);
+    m.rail(0,0,0,-front,timber,.869);
+    blind(m,0,h-.271,0,-front-.313,1.048,true);
+    m.reset();
+    m.frame(inner,0,2.893,half);
+    m.rail(0,0,0,1.154,timber,.869);
+    m.reset();
+  }else blind(m,x,h-.287,front,width-.497,.558,true);
   if(near){
-    for(let i=0;i<29;i++)m.box(i%4===1?0x876345:0x977053,0,.002,(i-14)*.249,4.681,.021,.244,PLANK);
-    lantern(m,-2.193*side,h-.746,-2.992,.163);
-    lantern(m,-2.193*side,h-.746,2.917,.163);
+    const n=Math.round((length+.45)/.243),step=(length+.45)/n;
+    for(let i=0;i<n;i++)m.box(i%4===1?0x876345:0x977053,x,.002,
+      front-.225+(i+.5)*step,width+.257,.021,step-.005,PLANK);
+    for(const z of [front+.362,back-.553,rear-.624])lantern(m,courtyard,h-.746,z,.163);
   }
   if(side>0)kitchen(m);else library(m);
-  const width=8.714,depth=5.97,rise=side>0?1.732:1.941;
-  rafters(m,0,0,h,width,depth,rise,half);
-  m.roof(0,h,0,width,depth,rise,{straw:true,turn:half,end:.827});
+  rearRooms(m,h,side);
+  const rise=side>0?1.913:2.138;
+  rafters(m,x,mid,h,length+1.742,width+1.546,rise,half);
+  m.roof(x,h,mid,length+1.742,width+1.546,rise,{straw:true,turn:half,end:.827});
   return {geometry:m.finish(),...m.site};
 }
 export const openKitchen=near=>wing(near,1);

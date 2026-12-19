@@ -154,8 +154,7 @@ export function courtCast(pack={}){
       if(person.pose)person.pose(t,distance/1.628+(person.side<0?.5:0));
     }
   }
-  // Fit only skins already streamed during scene preparation. A missing
-  // model keeps its stand-in and joins the usual per-frame queue later.
+  // Streamed skins that arrive after warm-up join the same per-frame queue.
   async function prepare(paint,aborted){
     let since=performance.now();
     for(const person of cast){
@@ -170,5 +169,5 @@ export function courtCast(pack={}){
       }
     }
   }
-  return {add,update,prepare};
+  return {add,update,prepare,get ready(){return cast.every(person=>person.pose);}};
 }

@@ -1,6 +1,7 @@
 import { MathUtils,Vector3 } from 'three/webgpu';
 import { openJournal } from './retreat-journal.js';
 import { flowers } from './world/retreat-bloom.js';
+import { bedPrompt,restAction,restStep,bedsideView } from './bed-rest.js';
 import { home } from './world/retreat-plan.js';
 import { clipBoom } from './world/hero-clearance.js';
 import { resetGreeting } from './hero-gesture.js';
@@ -22,6 +23,7 @@ export function nearbySeat(sim,spots){
     const d=hypot(dx,dz);
     if(d>r)continue;
     const front=dx*sin(yaw)-dz*cos(yaw);
+    if(p.kind==='sleep'&&(dz<.58||abs(dx)>1.584))continue;
     if(p.public&&front<d*.56)continue;
     const score=d-front*.27;
     if(score>=best)continue;
@@ -60,8 +62,9 @@ export function fishingStep(s,dt,sound){
 }
 
 export function createLeisure({sim,hero,retreat,spots=retreat.seats,storage,photos,notify,
-  audio,clear,journal=openJournal(storage),random=Math.random}){
+  audio,clear,timeline,shade=()=>{},journal=openJournal(storage),random=Math.random}){
   const {book}=retreat;
+  const together=()=>hero.userData.hero.companion?.available===true;
   const player=()=>sim.state.player;
   let current=null,played=0;
   const selectedPhoto='qianli-tinglan-picture';
@@ -78,7 +81,7 @@ export function createLeisure({sim,hero,retreat,spots=retreat.seats,storage,phot
       notify('按 O 取景，存入取景册的风景可以挂在这里。');return;
     }
     wall=entry?.id??'';
-    if(wall)journal.record('scroll',sim.state.dayNight?.hour);
+    if(wall)journal.record('scroll',sim.state.dayNight?.hour,sim.state.dayNight?.day);
     storage?.setItem(selectedPhoto,wall);
     refreshPicture();
     notify(entry?'已挂上「'+entry.title+'」':'挂回《千里江山图》');
@@ -87,6 +90,7 @@ export function createLeisure({sim,hero,retreat,spots=retreat.seats,storage,phot
     const s=current;
     if(s){
       if(s.kind==='garden')return null;
+      if(s.kind==='sleep')return bedPrompt(s,hour);
       let action;
       if(s.kind==='tea')action=s.spot.id==='supper'?'再尝一口':'再饮一口';
       if(s.kind==='read')action='翻页';
@@ -102,8 +106,9 @@ export function createLeisure({sim,hero,retreat,spots=retreat.seats,storage,phot
     if(!p)return;
     const rain=weather.rain>.14,snow=weather.snow>.1;
     switch(p.kind){
-      case 'tea':return {action:p.id==='supper'?'坐下用膳':rain?'听雨品茶':snow?'品茶赏雪':'坐下喝茶'};
-      case 'read':return {action:'临窗读书'};
+      case 'tea':return {action:p.id==='teahouse'?'临窗品茗':p.id==='supper'?'坐下用膳':rain?'听雨品茶':snow?'品茶赏雪':'坐下喝茶'};
+      case 'read':return {action:p.id==='reception'?'坐读游记':'临窗读书'};
+      case 'sleep':return p.id==='daybed'?{action:'卧榻小憩'}:together()?{action:'与妙依歇下',second:'独自休息'}:{action:'躺下休息'};
       case 'rest':return {action:rain?'坐听雨声':snow?'坐看落雪':hour>=18||hour<6?'坐赏月色':'坐晒太阳'};
       case 'garden':return {action:'浇水 · '+flowers[book.rows[p.bed].type].name,second:'换种'};
       case 'fish':return {action:'坐下垂钓'};
@@ -150,6 +155,11 @@ export function createLeisure({sim,hero,retreat,spots=retreat.seats,storage,phot
   function interact(second=false){
     const s=current;
     if(s){
+      if(s.kind==='sleep'){
+        restAction(s,second,timeline.sample());
+        if(second)shade(0);
+        return true;
+      }
       if(second){leave();return true;}
       if(s.elapsed<.544)return true;
       if(s.kind==='rest')s.lie=!s.lie;
@@ -171,7 +181,7 @@ export function createLeisure({sim,hero,retreat,spots=retreat.seats,storage,phot
       notify('换种了'+flowers[book.rows[bed].type].name+'，浇水或等一场雨就会开花。',2.7);
       return true;
     }
-    if(second)return false;
+    if(second&&(spot.id!=='bed'||!together()))return false;
     if(!hero.userData.hero.motion){notify('正在准备人物动作，请稍候。');return true;}
     resetGreeting(hero);
     clear();
@@ -180,12 +190,16 @@ export function createLeisure({sim,hero,retreat,spots=retreat.seats,storage,phot
     const state=current={spot,kind,elapsed:0,weight:0,seatHeight:spot.height??.442,
       sip:0,tilt:0,pour:0,recline:0,lie:kind==='rest',pluck:0,pull:0,pluckedAt:-9,lastTea:.694,
       turn:0,look:0,page:0,origin:[...pos],yaw:p.yaw,pitch:p.pitch};
+    if(kind==='sleep'){
+      state.shared=!second&&spot.id==='bed'&&together();
+      state.progress=state.cover=state.legs=state.lids=0;
+    }
     if(kind==='fish')startCast(state,random);
     if(kind==='read')state.pages=journal.entries();
     if(garden){
       p.yaw=Math.atan2(x-pos[0],pos[2]-z);
       state.reach=hypot(x-pos[0],z-pos[2]);
-    }else{
+    }else if(kind!=='sleep'){
       p.position=[x,y,z];
       p.yaw=yaw;
     }
@@ -203,19 +217,26 @@ export function createLeisure({sim,hero,retreat,spots=retreat.seats,storage,phot
       p.pitch=current.pitch;p.yaw=current.yaw;
       p.speed=0;p.velocity=[0,0,0];
     }
+    if(current.kind==='sleep')shade(0);
     delete p.leisure;current=null;
   }
   function advance(dt,input){
     if(!current)return false;
     const s=current;
     if(player().leisure!==s){leave(false);return false;}
-    if(Math.abs(input.forward)>.12||input.jump){leave();return false;}
+    if(Math.abs(input.forward)>.12||input.jump){
+      if(s.kind!=='sleep'){leave();return false;}
+      if(!s.rising){restAction(s,true);shade(0);}
+    }
     s.elapsed+=dt;
     s.turn+=dt*(input.turn||0)*1.48;
     s.look=clamp(s.look+(input.pitch||0)*dt,-.59,.764);
     const t=s.elapsed;
     s.weight=smoothstep(t,0,.592);
     switch(s.kind){
+      case 'sleep':
+        if(!restStep(s,player(),dt,timeline,shade,notify))leave();
+        break;
       case 'garden':
         s.weight*=1-smoothstep(t,1.883,2.421);
         s.pour=dip(t,.49,.897,1.563,1.96);
@@ -253,7 +274,7 @@ export function createLeisure({sim,hero,retreat,spots=retreat.seats,storage,phot
         fishingStep(s,dt,event=>{
           audio.triggerOarSplash();
           if(event==='bite')audio.floatBell?.(s.spot,player());
-          if(s.cast==='release')journal.record('release',sim.state.dayNight?.hour);
+          if(s.cast==='release')journal.record('release',sim.state.dayNight?.hour,sim.state.dayNight?.day);
         });
         break;
     }
@@ -268,6 +289,7 @@ export function createLeisure({sim,hero,retreat,spots=retreat.seats,storage,phot
     const s=current;if(!s)return false;
     const {kind}=s,p=player(),fish=kind==='fish',garden=kind==='garden',rest=kind==='rest';
     const first=mode==='first',meal=s.spot.id==='supper';
+    if(kind==='sleep')return bedsideView(s,cam,mode,p,dt,settled,sim);
     if(kind==='read'&&mode==='follow'){
       // A close overhead view of the open spread. Keep the camera in
       // front of the reader's hair and use the same drag as other seats.
@@ -290,6 +312,7 @@ export function createLeisure({sim,hero,retreat,spots=retreat.seats,storage,phot
     pivot.y+=first?eye:rest?.941:garden?.642:fish?.974:1.07;
     if(!first&&meal)pivot.z-=.742;
     if(!first&&s.spot.id==='window')pivot.x+=.317;
+    if(!first&&s.spot.id==='teahouse')pivot.z-=.568;
     if(first){
       lens.copy(pivot);
       const a=(rest?s.recline*.779:fish?-.26:garden?-.56:kind==='read'?-.609:kind==='qin'?-.632:-.109)-s.look;

@@ -1,3 +1,4 @@
+import { worldTime } from './world-time.js';
 import * as T from 'three/webgpu';
 import {createCompanion} from './companion.js';
 import {displayOptions,fitDisplay,watchScreen} from './display-mode.js';
@@ -110,8 +111,7 @@ async function boot(){
   scene.fog=new T.Fog(0xc4dbd6,74,643);
   scene.userData.fogBounds={near:28,far:493};
   rendering=createRendering(renderer,scene,camera,{webgpu:engine.isWebGPU,quality:'high'});
-  const day=createDayNightSystem({scene,renderer,camera,rendering,cycleDurationSeconds:1760});
-  day.setHour(9.14);
+  const day=createDayNightSystem({scene,renderer,camera,rendering,timeline:worldTime()});
   day.nightWorldGroup.visible=false;
   const skyColour=new T.Color(0x9cc8d1);
   const root=new T.Group();

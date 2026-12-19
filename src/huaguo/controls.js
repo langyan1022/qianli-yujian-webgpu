@@ -1,3 +1,6 @@
+import {createAlmanac} from '../almanac.js';
+import {companionActions} from '../companion-actions.js';
+import { worldTime,clockLabel,rateText } from '../world-time.js';
 import {realmCards,returnCard} from '../realm-links.js';
 import {greetHero} from '../hero-gesture.js';
 import {terraces} from './footing.js';
@@ -69,7 +72,16 @@ export function islandInterface({rider,follow,hero,day,read,dispose,signal,audio
     if(embedded)post('open-realm-teleport-picker',{realmId:'huaguo'});
     else chart(true);
   }
-  function key(code,down=true,repeat=false){
+  const almanac=createAlmanac({
+    timeline:worldTime(),trigger:node('time'),signal,
+    allowed:()=>!portal?.active&&!picker&&!atlas.open&&!hud.hidden,
+    onOpen:reset,
+    onChange(stamp){
+      day.syncTime(stamp);
+      note(clockLabel(stamp)+' · '+(stamp.calendar.festival||stamp.calendar.term));
+    },
+  });
+  function key(code,down=true,repeat=false,shift=false){
     if(!down){keys.delete(code);return;}
     if(portal?.active)return;
     if(code==='Escape'){
@@ -79,7 +91,12 @@ export function islandInterface({rider,follow,hero,day,read,dispose,signal,audio
     }
     if(picker||repeat)return;
     if(code==='KeyG'||code==='KeyJ')return openPicker();
-    if(code==='KeyT'){
+    if(code==='KeyN'&&(shift||keys.has('ShiftLeft')||keys.has('ShiftRight'))){
+      const state=day.cycleRate();
+      note('四境时辰 · '+rateText(state.timeScale));
+      return;
+    }
+    if(code==='KeyT'||code==='KeyN'){
       const state=day.cyclePhase();
       resume();note(state.label+' · '+state.shichen);
       return;
@@ -88,11 +105,13 @@ export function islandInterface({rider,follow,hero,day,read,dispose,signal,audio
     switch(code){
       case 'KeyF':rider.toggle();break;
       case 'KeyV':follow.change();break;
+      case 'KeyZ':rider.companion.hug();break;
       case 'KeyL':rider.companion.toggle();break;
       case 'KeyY':if(!rider.companion.interact(true))greetHero(hero,note);break;
       case 'KeyM':note(audio.toggle()?'已静音':'山间声响已开启');break;
       case 'KeyH':hidden=!hidden;hud.hidden=hidden;break;
       case 'KeyX':{
+        if(rider.companion.embracing){rider.companion.interact(false);break;}
         const text=read();
         if(text)note(text);
         break;
@@ -105,7 +124,7 @@ export function islandInterface({rider,follow,hero,day,read,dispose,signal,audio
     if(e.target instanceof HTMLButtonElement&&['Space','Enter'].includes(e.code))return;
     if(['Space','Escape','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();
     if(e.type==='keydown'&&!e.repeat)unlock();
-    key(e.code,e.type==='keydown',e.repeat);
+    key(e.code,e.type==='keydown',e.repeat,e.shiftKey);
   }
   on(window,'keydown',keyEvent);
   on(window,'keyup',keyEvent);
@@ -116,7 +135,9 @@ export function islandInterface({rider,follow,hero,day,read,dispose,signal,audio
     const d=e.data;
     switch(d?.type){
       case 'dispose-huaguo-realm':dispose({deferRenderer:true});break;
-      case 'realm-key-event':key(d.code,!!d.down,d.repeat);break;
+      case 'realm-key-event':
+        if(!d.down||!almanac.key(d.code,d.repeat))key(d.code,!!d.down,d.repeat,d.shiftKey);
+        break;
       case 'cancel-realm-teleport-picker':resume();break;
       case 'start-realm-teleport-ritual':depart(d.targetId);break;
     }
@@ -151,6 +172,7 @@ export function islandInterface({rider,follow,hero,day,read,dispose,signal,audio
     });
     on(button,'lostpointercapture',()=>key(button.dataset.hold,false));
   }
+  const updatePartnerActions=companionActions(hud,rider.companion,signal,key);
   function paint(dt,snap,action){
     if(hud.hidden)return;
     touch-=dt;
@@ -159,7 +181,7 @@ export function islandInterface({rider,follow,hero,day,read,dispose,signal,audio
     const {p,tour}=rider;
     const walk=tour.isWalking;
     node('location').textContent=rider.locationName();
-    node('time').textContent=snap.shichen;
+    node('time').textContent=clockLabel(snap)+' · '+snap.shichen;
     node('status').textContent=(walk?tour.isWaterWalking?'踏水':'漫步':'御剑')+'　'+Math.round(p.position[1])+' 米';
     node('rise').textContent=walk?'跃':'升';
     node('sink').hidden=walk;
@@ -168,12 +190,18 @@ export function islandInterface({rider,follow,hero,day,read,dispose,signal,audio
       node('toggle').innerHTML=(walk?'御剑':'落地')+' <kbd>F</kbd>';
       node('lift').innerHTML=walk?'轻跃 <kbd>空格</kbd>':'升降 <kbd>E Q</kbd>';
     }
-    listen.hidden=!action;
+    const pair=rider.companion.pose.affection;
+    node('walk-help').hidden=!!pair;
+    node('pair-help').hidden=!pair?.moving;
+    node('rise').hidden=!!pair;
+    if(pair)action=null;
+    const pairedBar=updatePartnerActions(portal.active||atlas.open||picker,action);
+    listen.hidden=!action||pairedBar;
     if(action&&listen.dataset.action!==action){
       listen.dataset.action=action;
       const k=document.createElement('kbd');k.textContent='X';
       listen.replaceChildren(action,' ',k);
     }
   }
-  return {keys,note,paint,openPicker,complete,bind(gate){portal=gate;},get paused(){return picker||atlas.open;}};
+  return {keys,note,paint,openPicker,complete,bind(gate){portal=gate;},get paused(){return picker||atlas.open||almanac.open;}};
 }

@@ -1,3 +1,4 @@
+import {renderedWorld} from './world/character-runtime.js';
 import { seatOnSword } from './shared-flight.js';
 import { SONG_METRICS, heroTrim } from './song-metrics.js';
 import * as THREE from 'three/webgpu';
@@ -658,16 +659,9 @@ function createLeatherBrocadeBumpTexture() {
   return tex;
 }
 
-const LI_XIAOYAO_FACE_TEX = createLiXiaoyaoFaceTexture();
-const SKIN_ATLAS_TEX = createUniformSkinTexture();
-const EYEBALL_TEX = createEyeballTexture();
 const SILK_DAMASK = createSilkDamaskTextures();
 const SILK_DAMASK_TEX = SILK_DAMASK.map;
 const SILK_DAMASK_BUMP = SILK_DAMASK.bump;
-const HAIR_STRAND_TEX = createHairStrandTexture();
-const BAMBOO_WEAVE = createWovenBambooTextures();
-const BAMBOO_WEAVE_TEX = BAMBOO_WEAVE.map;
-const BAMBOO_BUMP_TEX = BAMBOO_WEAVE.bump;
 const GOLD_FILIGREE_BUMP = createGoldFiligreeBumpTexture();
 const DAMASCUS_STEEL = createDamascusSteelTextures();
 const LEATHER_BROCADE_BUMP = createLeatherBrocadeBumpTexture();
@@ -1903,15 +1897,18 @@ function buildImmortalLegs(pelvisJoint, pelvisPos, pelvisYaw, materials) {
 // ============================================================================
 // 7. 3D 仙侠御剑谪仙总装与流风衣袂动力学（月白苍青水墨渐变仙袍 + 镂空云肩 + 飞仙流云披帛）
 // ============================================================================
-export function createHero(quality = 'high', renderer, { portrait = false } = {}) {
-  const player = new THREE.Group();
-  player.name = 'sword-rider';
-
-  const rider = new THREE.Group();
-  rider.name = 'immortal-jade-swordsman';
-  player.add(rider);
-
-  const materials = {
+// Node geometry audits exercise the historical robe, hat and joint
+// builders. Their meshes, face atlas and motion never enter a game chunk.
+function buildRigFixture(rider,materials,dynamicRibbons){
+  const dynamicShells=[],dynamicSleeves=[];
+  const LI_XIAOYAO_FACE_TEX = createLiXiaoyaoFaceTexture();
+  const SKIN_ATLAS_TEX = createUniformSkinTexture();
+  const EYEBALL_TEX = createEyeballTexture();
+  const HAIR_STRAND_TEX = createHairStrandTexture();
+  const BAMBOO_WEAVE = createWovenBambooTextures();
+  const BAMBOO_WEAVE_TEX = BAMBOO_WEAVE.map;
+  const BAMBOO_BUMP_TEX = BAMBOO_WEAVE.bump;
+  Object.assign(materials,{
     skin: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: SKIN_ATLAS_TEX,
@@ -2018,16 +2015,6 @@ export function createHero(quality = 'high', renderer, { portrait = false } = {}
       metalness: 0.08,
     }),
     // 512×512 宋制斜纹织金暗花云纹绫罗（独立漫反射 + 提花凹凸贴图）
-    ombreSilk: new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      map: SILK_DAMASK_TEX,
-      bumpMap: SILK_DAMASK_BUMP,
-      bumpScale: 0.007,
-      roughness: 0.50,
-      metalness: 0.06,
-    }),
-    // 飞仙流云轻纱披帛（半透微光天青蝉翼纱）
     immortalPibo: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       emissive: 0x1e3e40,
@@ -2055,43 +2042,12 @@ export function createHero(quality = 'high', renderer, { portrait = false } = {}
       roughness: 0.38,
       metalness: 0.14,
     }),
-    deepIndigo: new THREE.MeshStandardMaterial({
-      color: 0x173142,
-      map: SILK_DAMASK_TEX,
-      bumpMap: LEATHER_BROCADE_BUMP,
-      bumpScale: 0.007,
-      roughness: 0.40,
-      metalness: 0.14,
-    }),
     bootsIndigo: new THREE.MeshStandardMaterial({
       color: 0x192e3e,
       bumpMap: LEATHER_BROCADE_BUMP,
       bumpScale: 0.008,
       roughness: 0.38,
       metalness: 0.14,
-    }),
-    whiteJade: new THREE.MeshStandardMaterial({
-      color: 0xf4f8f3,
-      emissive: 0x182c2a,
-      emissiveIntensity: 0.12,
-      bumpMap: GOLD_FILIGREE_BUMP,
-      bumpScale: 0.003,
-      roughness: 0.14,
-      metalness: 0.08,
-    }),
-    jade: new THREE.MeshStandardMaterial({
-      color: 0x62ceb6,
-      emissive: 0x14443a,
-      emissiveIntensity: 0.26,
-      roughness: 0.12,
-      metalness: 0.10,
-    }),
-    paleGold: new THREE.MeshStandardMaterial({
-      color: 0xe5c882,
-      bumpMap: GOLD_FILIGREE_BUMP,
-      bumpScale: 0.007,
-      roughness: 0.24,
-      metalness: 0.86,
     }),
     goldBrocade: new THREE.MeshStandardMaterial({
       color: 0xdcb96a,
@@ -2116,50 +2072,7 @@ export function createHero(quality = 'high', renderer, { portrait = false } = {}
       metalness: 0.04,
     }),
     // 境界剑光染色契约必需材质: silver, silverShade, edge（融入龙泉百炼折叠花纹钢肌理）
-    silver: new THREE.MeshStandardMaterial({
-      color: 0xeaf4f8,
-      map: DAMASCUS_STEEL.map,
-      bumpMap: DAMASCUS_STEEL.bump,
-      bumpScale: 0.004,
-      emissive: 0x2a5a66,
-      emissiveIntensity: 0.18,
-      roughness: 0.15,
-      metalness: 0.90,
-    }),
-    silverShade: new THREE.MeshStandardMaterial({
-      color: 0xa4bac4,
-      map: DAMASCUS_STEEL.map,
-      bumpMap: DAMASCUS_STEEL.bump,
-      bumpScale: 0.005,
-      emissive: 0x2a5a66,
-      emissiveIntensity: 0.14,
-      roughness: 0.24,
-      metalness: 0.86,
-    }),
-    edge: new THREE.MeshStandardMaterial({
-      color: 0xf6fdff,
-      emissive: 0x2a5a66,
-      emissiveIntensity: 0.30,
-      roughness: 0.08,
-      metalness: 0.95,
-    }),
-    swordAura: new THREE.MeshBasicMaterial({
-      color: 0x7ef5e2,
-      transparent: true,
-      opacity: 0.08,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-    }),
-  };
-
-  const dynamicShells = [];
-  const dynamicRibbons = [];
-  const dynamicSleeves = [];
-
-  // 7.1 脚下青霜太阿仙剑
-  const { sword, auraMesh } = createImmortalSword(materials, dynamicRibbons);
-  player.add(sword);
+  });
 
   // 7.2 九头身挺拔御剑仙姿：盆骨微侧 (+20.6°) -> 劲瘦高腰封 -> 胸腔回旋 -> 昂首凝视前路
   const pelvisPos = [0, 1.065, 0.012];
@@ -2598,6 +2511,105 @@ export function createHero(quality = 'high', renderer, { portrait = false } = {}
 
   const { ponytailJoint, hatGroup } = buildHeadAndImmortalHair(neckJoint, chestJoint, materials, dynamicShells, dynamicRibbons);
 
+  return {pelvisJoint,chestJoint,neckJoint,ponytailJoint,hatGroup,gourdJoint,sachetJoint,
+    legJoints:legsGroup.userData.legJoints||[],armR,armL,dynamicShells,dynamicSleeves,primarySkirtMesh};
+}
+
+export function createHero(quality = 'high', renderer, { portrait = false } = {}) {
+  const player = new THREE.Group();
+  player.name = 'sword-rider';
+
+  const rider = new THREE.Group();
+  rider.name = 'immortal-jade-swordsman';
+  player.add(rider);
+
+  const materials = {
+    ombreSilk: new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      map: SILK_DAMASK_TEX,
+      bumpMap: SILK_DAMASK_BUMP,
+      bumpScale: 0.007,
+      roughness: 0.50,
+      metalness: 0.06,
+    }),
+    // 飞仙流云轻纱披帛（半透微光天青蝉翼纱）
+    deepIndigo: new THREE.MeshStandardMaterial({
+      color: 0x173142,
+      map: SILK_DAMASK_TEX,
+      bumpMap: LEATHER_BROCADE_BUMP,
+      bumpScale: 0.007,
+      roughness: 0.40,
+      metalness: 0.14,
+    }),
+    whiteJade: new THREE.MeshStandardMaterial({
+      color: 0xf4f8f3,
+      emissive: 0x182c2a,
+      emissiveIntensity: 0.12,
+      bumpMap: GOLD_FILIGREE_BUMP,
+      bumpScale: 0.003,
+      roughness: 0.14,
+      metalness: 0.08,
+    }),
+    jade: new THREE.MeshStandardMaterial({
+      color: 0x62ceb6,
+      emissive: 0x14443a,
+      emissiveIntensity: 0.26,
+      roughness: 0.12,
+      metalness: 0.10,
+    }),
+    paleGold: new THREE.MeshStandardMaterial({
+      color: 0xe5c882,
+      bumpMap: GOLD_FILIGREE_BUMP,
+      bumpScale: 0.007,
+      roughness: 0.24,
+      metalness: 0.86,
+    }),
+    silver: new THREE.MeshStandardMaterial({
+      color: 0xeaf4f8,
+      map: DAMASCUS_STEEL.map,
+      bumpMap: DAMASCUS_STEEL.bump,
+      bumpScale: 0.004,
+      emissive: 0x2a5a66,
+      emissiveIntensity: 0.18,
+      roughness: 0.15,
+      metalness: 0.90,
+    }),
+    silverShade: new THREE.MeshStandardMaterial({
+      color: 0xa4bac4,
+      map: DAMASCUS_STEEL.map,
+      bumpMap: DAMASCUS_STEEL.bump,
+      bumpScale: 0.005,
+      emissive: 0x2a5a66,
+      emissiveIntensity: 0.14,
+      roughness: 0.24,
+      metalness: 0.86,
+    }),
+    edge: new THREE.MeshStandardMaterial({
+      color: 0xf6fdff,
+      emissive: 0x2a5a66,
+      emissiveIntensity: 0.30,
+      roughness: 0.08,
+      metalness: 0.95,
+    }),
+    swordAura: new THREE.MeshBasicMaterial({
+      color: 0x7ef5e2,
+      transparent: true,
+      opacity: 0.08,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    }),
+  };
+
+  const dynamicRibbons = [];
+
+  // 7.1 脚下青霜太阿仙剑
+  const { sword, auraMesh } = createImmortalSword(materials, dynamicRibbons);
+  player.add(sword);
+
+  const study=renderedWorld?null:buildRigFixture(rider,materials,dynamicRibbons);
+
   const boots=wadingBoots();
   const glbAnimUniforms = {
     uWalkPhase: uniform(0.0),
@@ -2611,20 +2623,9 @@ export function createHero(quality = 'high', renderer, { portrait = false } = {}
   player.userData.hero = {
     rider,
     sword,
-    pelvisJoint,
-    chestJoint,
-    neckJoint,
-    ponytailJoint,
-    hatGroup,
-    gourdJoint,
-    sachetJoint,
-    legJoints: legsGroup.userData.legJoints || [],
+    ...study,
     swordAura: auraMesh ?? null,
-    armR,
-    armL,
-    dynamicShells,
     dynamicRibbons,
-    dynamicSleeves,
     materials,
     wind: 0,
     bank: 0,
@@ -2649,15 +2650,16 @@ export function createHero(quality = 'high', renderer, { portrait = false } = {}
     glbReadyPromise: Promise.resolve(false),
   };
   player.userData.rider = rider;
-  player.userData.skirt = primarySkirtMesh;
+  if(study)player.userData.skirt=study.primarySkirtMesh;
   Object.defineProperty(player.userData, 'toJSON', { value: () => ({}), enumerable: false });
 
-  // 浏览器环境下自动异步加载 3A 高精 PBR 角色模型（支持 public/assets/hero-lixiaoyao.glb 与 URL 预览覆盖，Node 测试与 404 时无缝回退！）
+  // The shipping game goes from the loading screen to a skinned GLB.
+  // A failed high-detail request may retry the smaller *rigged* model.
   if (typeof window !== 'undefined' && typeof fetch === 'function') {
-    const params = new URLSearchParams(window.location?.search || '');
-    const glbOverride = params.get('heroGlb');
-    const disableGlb = glbOverride === '0' || glbOverride === 'procedural';
-    if (!disableGlb) {
+    player.userData.hero.glbReadyPromise = new Promise(resolve => {
+      const params = new URLSearchParams(window.location?.search || '');
+      const file = params.get('heroGlb');
+      const glbOverride = file==='0'||file==='procedural'?null:file;
       const glbUrl = glbOverride && glbOverride !== '1'
         ? (glbOverride.endsWith('.glb') ? `./assets/${glbOverride}` : `./assets/hero-lixiaoyao-${glbOverride}.glb`)
         : HD_HERO;
@@ -2665,13 +2667,13 @@ export function createHero(quality = 'high', renderer, { portrait = false } = {}
       const glbBaseYaw = Number.isFinite(yawOverrideDeg) ? THREE.MathUtils.degToRad(yawOverrideDeg) : Math.PI;
       const loader = createSongGLTFLoader();
       if(glbUrl===HD_HERO && quality==='high' && supportsModelBlocks(renderer))modelBlocks(loader,'hero');
-      player.userData.hero.glbReadyPromise = new Promise(resolve => {
-        const loadModel = url => loader.load(
+      const loadModel = url => loader.load(
           url,
           gltf => {
             const rootModel = gltf.scene || gltf.scenes?.[0];
             if (!rootModel) {
-              resolve(false);
+              if(url!==LEGACY_HERO)loadModel(LEGACY_HERO);
+              else resolve(false);
               return;
             }
             const glbHolder = new THREE.Group();
@@ -2976,7 +2978,7 @@ export function createHero(quality = 'high', renderer, { portrait = false } = {}
               }
 
               rider.add(glbHolder);
-              pelvisJoint.visible = false;
+              if(study)study.pelvisJoint.visible=false;
               // 适配 3A 御剑仙姿：略微拓宽青霜仙剑剑身宽度，令双靴稳踏剑脊零悬空！
               sword.scale.set(1.38, 1.05, 1.0);
               player.userData.hero.glbHolder = glbHolder;
@@ -2990,17 +2992,20 @@ export function createHero(quality = 'high', renderer, { portrait = false } = {}
               player.userData.hero.glbLoaded = true;
               player.userData.hero.glbHeadWorldY = 0.044 + targetHeight * 0.885;
               resolve(true);
-            })().catch(() => resolve(false));
+            })().catch(error => {
+              console.warn('主角骨架载入失败',error);
+              if(url!==LEGACY_HERO)loadModel(LEGACY_HERO);
+              else resolve(false);
+            });
           },
           undefined,
           () => {
-            if (url === HD_HERO) loadModel(LEGACY_HERO);
+            if (url !== LEGACY_HERO) loadModel(LEGACY_HERO);
             else resolve(false);
           },
         );
-        loadModel(glbUrl);
-      });
-    }
+      loadModel(glbUrl);
+    });
   }
 
   updateHero(player, 0, 0, { player: { speed: 0, bank: 0, pitch: 0 } });
@@ -3238,7 +3243,8 @@ export function updateHero(player, dt, time, state = {}, walkingShadows = false)
     return;
   }
 
-  // 程序化回退主角同样具备真实双腿迈步与屈肘双臂协调摆动！
+  // Only the offline garment tests have the old construction rig.
+  if(renderedWorld)return;
   const procWalkYaw = THREE.MathUtils.lerp(0.36 - w * 0.045 + hero.bank * 0.08, walkSin * (0.08 + runB * 0.06) * hero.walkAmp, hero.walkModeBlend);
   hero.pelvisJoint.rotation.y = procWalkYaw;
   if (hero.legJoints && hero.legJoints.length >= 2) {

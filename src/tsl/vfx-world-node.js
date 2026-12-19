@@ -1,3 +1,4 @@
+import {blossom} from './seasonal-foliage.js';
 import * as THREE from 'three/webgpu';
 import {
   Fn,
@@ -707,7 +708,7 @@ export function createPeachPetalSprite(positions) {
     name: 'drifting-peach-blossom-petals',
     buildNodes: ({ attrs }) => ({
       positionNode: attrs.position,
-      sizeNode: float(0.28),
+      sizeNode: blossom.mul(.28),
       colorNode: vec3(0.95, 0.68, 0.75),
       opacityNode: Fn(() => {
         const p = uv().sub(0.5);

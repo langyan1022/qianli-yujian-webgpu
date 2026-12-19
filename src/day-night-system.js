@@ -1,3 +1,7 @@
+import {updateFoliage} from './tsl/seasonal-foliage.js';
+import {createMoonDisc} from './tsl/moon-node.js';
+import {calendarDay, lunarAngle, solarHour} from './world-calendar.js';
+import { clockText } from './world-time.js';
 import * as THREE from 'three/webgpu';
 import { skyField } from './tsl/weather-field.js';
 import { SONG_MOUNTAIN_LIGHT_UNIFORMS } from './song-shaders.js';
@@ -341,6 +345,7 @@ export function createDayNightSystem({
   world = null,
   weather = null,
   initialPhase = 'morning',
+  timeline = null,
   cycleDurationSeconds = 360, // 6 分钟完整流转一昼夜十二时辰
   autoCycle = true,
   onPhaseChange = null,
@@ -350,6 +355,14 @@ export function createDayNightSystem({
   let targetHour = null;
   let autoFlow = Boolean(autoCycle);
   let elapsed = 0;
+  let day = 1, timeScale = autoFlow ? 1 : 0;
+  function adopt(stamp) {
+    day = stamp.day;
+    currentHour = stamp.hour;
+    timeScale = stamp.timeScale;
+    autoFlow = timeScale > 0;
+  }
+  if (timeline) adopt(timeline.sample());
 
   const celestialGroup = new THREE.Group();
   celestialGroup.name = 'song-celestial-dome';
@@ -443,7 +456,7 @@ export function createDayNightSystem({
   moonHalo.renderOrder = -975;
   moonGroup.add(moonHalo);
 
-  const moonDiscMat = new THREE.SpriteMaterial({
+  const {material:moonDiscMat,phase:moonPhase} = createMoonDisc({
     map: moonTex,
     color: 0xfff8e6,
     transparent: true,
@@ -722,7 +735,8 @@ export function createDayNightSystem({
   let lastLanternApplied = -1;
 
   function evaluateAtHour(hour) {
-    const h = ((hour % 24) + 24) % 24;
+    const date = calendarDay(day);
+    const h = solarHour(((hour % 24) + 24) % 24, date);
     let k0 = KEYFRAMES[0];
     let k1 = KEYFRAMES[1];
     for (let i = 0; i < KEYFRAMES.length - 1; i++) {
@@ -743,7 +757,7 @@ export function createDayNightSystem({
     // 太阳轨迹：6:00 东升 -> 12:30 南天高悬 -> 18:15 西沉；夜间月轮自东北升起高悬南天
     const dayArc = ((h - 6.0) / 12.2) * Math.PI;
     const sunX = -Math.cos(dayArc) * 0.86;
-    const sunY = Math.sin(dayArc) * 0.84;
+    const sunY = Math.sin(dayArc) * (0.84 + 0.21 * date.daylight);
     const sunZ = 0.48;
     tmpSunDir.set(sunX, Math.max(-0.35, sunY), sunZ).normalize();
 
@@ -807,22 +821,20 @@ export function createDayNightSystem({
 
   function getState() {
     const norm = ((currentHour % 24) + 24) % 24;
-    const phase = nearestPhaseForHour(norm);
     const sample = evaluateAtHour(norm);
-    const hh = String(Math.floor(norm)).padStart(2, '0');
-    const mm = String(Math.floor((norm % 1) * 60)).padStart(2, '0');
+    const phase = nearestPhaseForHour(sample.hour);
     return {
       phase: phase.id,
       phaseId: phase.id,
       label: phase.label,
       shortLabel: phase.shortLabel,
       shichen: shichenForHour(norm),
-      clockText: `${hh}:${mm}`,
-      hour: Number(norm.toFixed(2)),
+      clockText: clockText(norm), day, calendar: calendarDay(day), timeScale,
+      hour: norm,
       nightFactor: Number(sample.moonAlpha.toFixed(3)),
       autoFlow,
-      isNight: norm >= 18.8 || norm <= 5.3,
-      isDuskOrDawn: (norm >= 16.8 && norm < 18.8) || (norm > 5.3 && norm <= 6.8),
+      isNight: sample.hour >= 18.8 || sample.hour <= 5.3,
+      isDuskOrDawn: (sample.hour >= 16.8 && sample.hour < 18.8) || (sample.hour > 5.3 && sample.hour <= 6.8),
     };
   }
 
@@ -930,7 +942,9 @@ export function createDayNightSystem({
     if (moonGroup.visible) {
       moonGroup.position.copy(sample.moonDir).multiplyScalar(3800);
       moonDiscMat.opacity = clamp(moonLight * 1.05, 0, 1);
-      moonHaloMat.opacity = clamp(moonLight * 0.48, 0, 0.55);
+      const angle = lunarAngle(calendarDay(day),currentHour);
+      moonPhase.value.set(Math.sin(angle),-Math.cos(angle));
+      moonHaloMat.opacity = clamp(moonLight * .24 * (1 + moonPhase.value.y), 0, .55);
     }
 
     const lowSunGlow = clamp(1 - Math.abs(sample.sunDir.y - 0.16) / 0.24, 0, 1) * (1 - sample.moonAlpha) * clearSky;
@@ -995,32 +1009,31 @@ export function createDayNightSystem({
   function setPhase(phaseId, { immediate = true } = {}) {
     const found = DAY_NIGHT_PHASES.find(p => p.id === phaseId);
     if (!found) return getState();
-    if (immediate) {
-      currentHour = found.hour;
-      targetHour = null;
-      applyVisualState(evaluateAtHour(currentHour), [0, 28, 0]);
-    } else {
-      targetHour = found.hour;
-    }
+    if (immediate) return setHour(found.hour);
+    targetHour = found.hour;
+    if (timeline) timeline.setHour(targetHour);
     const st = getState();
     onPhaseChange?.(st);
     return st;
   }
 
   function cyclePhase() {
+    if (timeline) {
+      const {hour} = timeline.sample();
+      const next = DAY_NIGHT_PHASES.reduce((best, p) =>
+        p.hour > hour + .01 && p.hour < best ? p.hour : best, Infinity);
+      return setHour(Number.isFinite(next) ? next : Math.min(...DAY_NIGHT_PHASES.map(p => p.hour)));
+    }
     const cur = nearestPhaseForHour(currentHour);
     const idx = DAY_NIGHT_PHASES.findIndex(p => p.id === cur.id);
     const next = DAY_NIGHT_PHASES[(idx + 1) % DAY_NIGHT_PHASES.length];
-    currentHour = next.hour;
-    targetHour = null;
-    applyVisualState(evaluateAtHour(currentHour), [0, 28, 0]);
-    const st = getState();
-    onPhaseChange?.(st);
-    return st;
+    return setHour(next.hour);
   }
 
   function setHour(h) {
-    currentHour = ((Number(h) % 24) + 24) % 24;
+    if (!Number.isFinite(Number(h))) return getState();
+    if (timeline) adopt(timeline.setHour(Number(h)));
+    else currentHour = ((Number(h) % 24) + 24) % 24;
     targetHour = null;
     applyVisualState(evaluateAtHour(currentHour), [0, 28, 0]);
     const st = getState();
@@ -1029,8 +1042,20 @@ export function createDayNightSystem({
   }
 
   function setAutoFlow(enabled) {
-    autoFlow = Boolean(enabled);
+    if (timeline) adopt(timeline.setRate(enabled ? 1 : 0));
+    else {
+      autoFlow = Boolean(enabled);
+      timeScale = autoFlow ? 1 : 0;
+    }
     return getState();
+  }
+
+  function syncTime(stamp) {
+    targetHour = null;
+    adopt(stamp);
+    const state = getState();
+    onPhaseChange?.(state);
+    return state;
   }
 
   function update(dt, focusPosition = [0, 28, 0], { photoMode = false } = {}) {
@@ -1047,15 +1072,21 @@ export function createDayNightSystem({
       } else {
         currentHour = (currentHour + diff * Math.min(1, step * 3.2) + 24) % 24;
       }
+    } else if (timeline && step > 0) {
+      adopt(timeline.sample());
     } else if (autoFlow && step > 0 && cycleDurationSeconds > 0) {
-      currentHour = (currentHour + (step * 24) / cycleDurationSeconds) % 24;
+      const nextHour = currentHour + (step * 24) / cycleDurationSeconds;
+      day += Math.floor(nextHour / 24);
+      currentHour = nextHour % 24;
     }
 
     const sample = evaluateAtHour(currentHour);
+    updateFoliage(calendarDay(day),step);
     applyVisualState(sample, focusPosition, { photoMode });
     return getState();
   }
 
+  updateFoliage(calendarDay(day),0);
   // 初始化默认辰巳晴翠天光
   applyVisualState(evaluateAtHour(currentHour), [0, 28, 0]);
 
@@ -1073,7 +1104,13 @@ export function createDayNightSystem({
     setPhase,
     cyclePhase,
     setHour,
+    syncTime,
     setAutoFlow,
+    cycleRate(){
+      if (timeline) adopt(timeline.cycleRate());
+      else setAutoFlow(!autoFlow);
+      return getState();
+    },
     evaluateAtHour,
     update,
   };

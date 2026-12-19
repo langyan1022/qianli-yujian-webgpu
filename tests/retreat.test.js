@@ -220,6 +220,27 @@ test('游记只取实际到访的时辰，跨地图读取且不堆叠相同的�
   assert.equal(second.entries()[0].light,'夜深');
 });
 
+test('游记给同游日期落款，过年后重访同一时辰能更新，旧记录不会被编造日期',()=>{
+  const storage=memory(),desk=openJournal(storage),trip=openJournal(storage);
+  desk.record('flight',9.5);
+  trip.record('huaguo',9.5,225);
+  desk.remember({id:'teahouse'},{dayNight:{hour:9.5,day:361}});
+  const [atHome,away,old]=trip.entries();
+  assert.equal(atHome.inscription,'二年春正月初一');
+  assert.equal(away.inscription,'元年秋八月十五');
+  assert.equal(away.season,'autumn');
+  assert.equal(old.inscription,'');
+  desk.record('teahouse',9.5,721);
+  assert.equal(trip.entries()[0].inscription,'三年春正月初一');
+  assert.equal(old.date,null);
+  desk.record('night',21,225);
+  assert.equal(trip.entries()[0].title,'中秋');
+  assert.equal(trip.entries()[0].date.moon,'满月');
+  desk.record('night',21,361);
+  assert.equal(trip.entries()[0].title,'星夜');
+  assert.equal(trip.entries()[0].date.moon,'朔月');
+});
+
 test('右侧被石墙或高差挡住会松手，过窄门后自动并肩',()=>{
   const p={position:[0,0,0],yaw:0};
   const sim=new Simulation([{type:'box',min:[.48,0,-1],max:[.66,2,1]}]);

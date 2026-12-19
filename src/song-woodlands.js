@@ -1,3 +1,4 @@
+import {petalDensity} from './tsl/seasonal-foliage.js';
 import * as THREE from 'three/webgpu';
 import { riverBamboo } from './world/river-bamboo.js';
 import { orchardTree } from './world/orchard-tree.js';
@@ -1048,8 +1049,8 @@ export function createSongWoodlands({
   const shrubGeo = createShrubGeometries();
 
   const { bark: barkMat, crown: shootMat } = orchardMaterials();
-  const canopyMat = createWindFoliageMaterial(windTime, { swayAmp: 0.075, roughness: 0.90 });
-  const bambooMat = createWindFoliageMaterial(windTime, { swayAmp: 0.115, roughness: 0.86 });
+  const canopyMat = createWindFoliageMaterial(windTime, { evergreen: true, swayAmp: 0.075, roughness: 0.90 });
+  const bambooMat = createWindFoliageMaterial(windTime, { evergreen: true, swayAmp: 0.115, roughness: 0.86 });
   const fruitMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .63 });
   const shrubMat = createWindFoliageMaterial(windTime, { swayAmp: 0.065, roughness: 0.91 });
   const staticPropMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.92 });
@@ -1095,6 +1096,7 @@ export function createSongWoodlands({
       inst.frustumCulled = true;
       group.add(inst);
     }
+    return group;
   }
 
   buildSectorInstanced('broadleaf-trunks', broadleafGeo.trunk, barkMat, broadleafList, false, true);
@@ -1106,7 +1108,7 @@ export function createSongWoodlands({
 
   buildSectorInstanced('peach-grove-trunks', peachGeo.trunk, barkMat, peachList, false, true);
   buildSectorInstanced('peach-grove-blossoms', peachGeo.crown, shootMat, peachList, true, true);
-  buildSectorInstanced('peach-fallen-petals', peachGeo.petals, staticPropMat, peachPetalGroundList, true, false);
+  const peachLitter = buildSectorInstanced('peach-fallen-petals', peachGeo.petals, staticPropMat, peachPetalGroundList, true, false);
 
   buildSectorInstanced('orchard-trunks', orchardGeo.trunk, barkMat, orchardList, false, true);
   buildSectorInstanced('orchard-crowns', orchardGeo.crown, shootMat, orchardList, false, true);
@@ -1153,7 +1155,10 @@ export function createSongWoodlands({
     if (dt === 0) return;
     windTime.value += dt;
     petalTime += dt;
-    syncPetals();
+    const flowering = petalDensity() > .15;
+    if (peachLitter) peachLitter.visible = flowering;
+    if (petalPoints) petalPoints.visible = flowering;
+    if (flowering) syncPetals();
   }
 
   return {

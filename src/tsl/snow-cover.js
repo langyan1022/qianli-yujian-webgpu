@@ -1,3 +1,4 @@
+import {leafColour} from './seasonal-foliage.js';
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RedFormat, RepeatWrapping } from 'three/webgpu';
 import {
   Fn, If, abs, clamp, diffuseColor, dot, float, mix, normalWorldGeometry, positionWorld,
@@ -28,13 +29,14 @@ const grain = makeGrain();
 // Keep tile ridges, the pores of stone and the colours of thinly dusted grass.
 // A branch can catch a little powder even when its leaf cards face sideways.
 export function snowColour(profile) {
-  const plants = profile === 'leaves';
+  const seasonal = profile === 'leaves' || profile === 'riverbank' || profile === 'orchard';
+  const plants = seasonal || profile === 'needles';
   const road = profile === 'road';
   const path = profile === 'street' || road;
   const rocky = profile === 'rock';
   const roof = profile === 'roof';
   return Fn(()=>{
-    const result = diffuseColor.rgb.toVar();
+    const result = (seasonal ? leafColour(diffuseColor.rgb,1,profile) : diffuseColor.rgb).toVar();
     If(skyField.cover.greaterThan(.001),()=>{
       const p = positionWorld;
       const n = normalWorldGeometry;

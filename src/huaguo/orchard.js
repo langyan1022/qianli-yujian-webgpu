@@ -1,3 +1,4 @@
+import {petalDensity} from '../tsl/seasonal-foliage.js';
 import * as T from 'three/webgpu';
 import {attribute, positionLocal, vec3, fract, sin, cos} from 'three/tsl';
 import {orchardTree} from '../world/orchard-tree.js';
@@ -68,6 +69,7 @@ function fallingPetals(root,rnd){
   o.name='huaguo-windborne-petals';
   g.boundingSphere=new T.Sphere(new T.Vector3(5,17,37),39);
   root.add(o);
+  return o;
 }
 
 // Keep real trunks over the trail and use silhouettes only on distant
@@ -169,8 +171,9 @@ export function peachGroves(root,land,trail,rock,colliders){
     const a=rnd()*1.48;
     pollen.push(pose(4.5+(i%2?1:-1)*(1.47-rnd()*.716),0,20+rnd()*27,rnd()*TAU,.32+a*.247));
   }
-  groves.add(petalDrifts(pollen,(x,z)=>land.surface(x,z,isle.floor)));
-  fallingPetals(groves,rnd);
+  const litter=petalDrifts(pollen,(x,z)=>land.surface(x,z,isle.floor));
+  groves.add(litter);
+  const petals=fallingPetals(groves,rnd);
 
   const grass=[],low=[],bamboo=[];
   const tuft=(x,z,s)=>{
@@ -239,6 +242,13 @@ export function peachGroves(root,land,trail,rock,colliders){
   }
   banks.finish();
   colliders.push(trunks);
-  const {update,stats}=islandView(root,ranges,horizon);
+  const {update:select,stats}=islandView(root,ranges,horizon);
+  function update(camera,sun){
+    select(camera,sun);
+    const flowers=petalDensity();
+    litter.visible=petals.visible=flowers>.04;
+    petals.geometry.setDrawRange(0,Math.floor(petals.geometry.index.count/9*flowers)*9);
+    litter.count=Math.round(litter.instanceMatrix.count*flowers);
+  }
   return {groves,update,stats,fruits:sugars.length,blossomCount:blossom.flat().length};
 }

@@ -93,7 +93,7 @@ export function islandAction(p,monkeys,peak,tablet){
 
 export function followRider(camera,land,{sim,tour,p,companion}){
   const pivot=new Vector3(),want=new Vector3(),eye=new Vector3(),focus=new Vector3(),probe=[0,0,0];
-  let zoom=1,first=false,obscured=false;
+  let zoom=1,first=false,firstFrame=false,obscured=false;
   function frame(){
     const walk=tour.isWalking;
     const [x,y,z]=p.position;
@@ -104,12 +104,14 @@ export function followRider(camera,land,{sim,tour,p,companion}){
     const angle=p.pitch-(walk?.101:.182);
     const length=radius*cos(angle);
     pivot.set(x,y+(walk?1.346:1.172),z);
-    const fov=first?67:walk?57:62;
+    const close=walk&&companion?.embracing;
+    firstFrame=first&&!close;
+    const fov=firstFrame?67:walk?57:62;
     if(camera.fov!==fov){
       camera.fov=fov;
       camera.updateProjectionMatrix();
     }
-    if(first){
+    if(firstFrame){
       const forward=shared?1.136:.082;
       camera.position.set(x+dx*forward,y+(walk?SONG_METRICS.HERO_EYE_HEIGHT_M:shared?1.64:1.474),z+dz*forward);
       camera.lookAt(camera.position.x+dx*cos(p.pitch),camera.position.y+sin(p.pitch),camera.position.z+dz*cos(p.pitch));
@@ -120,6 +122,10 @@ export function followRider(camera,land,{sim,tour,p,companion}){
     const shoulder=walk?MathUtils.smoothstep(p.pitch,.215,.69)*length*.318+(pair?.363:0):0;
     if(shared)frameSharedSword(want,focus,p.position,p.yaw,p.pitch,p.speed,zoom);
     else want.set(x-dx*length-dz*shoulder,pivot.y-sin(angle)*radius+.666,z-dz*length+dx*shoulder);
+    if(close){
+      focus.set(x+dx*.27-dz*shoulder,pivot.y+.067,z+dz*.27+dx*shoulder);
+      companion.framePair(want,focus,zoom);
+    }
     clipBoom(sim,pivot.x,pivot.y,pivot.z,want,.163);
     // Clip the whole boom, including against a concave ceiling and trees.
     const steps=Math.ceil(pivot.distanceTo(want)/.205);
@@ -132,14 +138,14 @@ export function followRider(camera,land,{sim,tour,p,companion}){
     }
     camera.position.copy(want);
     obscured=insideRider(want,p.position,obscured);
-    if(shared){camera.lookAt(focus);return;}
+    if(shared||close){camera.lookAt(focus);return;}
     const offset=shoulder&&walk?dx*(want.z-z)-dz*(want.x-x):0;
     camera.lookAt(pivot.x+dx*.27-dz*offset,pivot.y+.067,pivot.z+dz*.27+dx*offset);
   }
   return {
     frame,
     get first(){return first;},
-    get hideRider(){return first||obscured;},
+    get hideRider(){return firstFrame||obscured;},
     change(){first=!first;},
     zoom(d){zoom=clamp(zoom*Math.exp(d*.0012),.497,1.769);},
   };

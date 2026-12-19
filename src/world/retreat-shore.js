@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu';
 import { coastGeometry, coastHeight } from './world-terrain-merge.js';
-import { home } from './retreat-plan.js';
+import { court,home } from './retreat-plan.js';
 
 const { sin,cos,abs,hypot,exp } = Math;
 const { smoothstep,lerp } = T.MathUtils;
@@ -13,7 +13,7 @@ function slope(x,z) {
   const r = hypot((x+1.5)/29,(z-3)/24) + .047*sin(.34*x+.157*z)
     + .024*sin(.518*z-.59*x) + .041*cos(.312*z-.15*x)
     + .144*rise(x/5,(z+17)/7) - .123*rise((x+16)/5,(z+14)/9);
-  const edge = smoothstep(Math.max(abs(x)-14.86,abs(z-1.93)-10.21),0,6);
+  const edge = smoothstep(Math.max(abs(x)-(court.wingX+court.outer+.566),-z-8.28,z-court.rear-.96),0,6);
   const fold = 3.95*rise((x+12)/6,(z-13)/5) + 2.59*rise((x-14)/7,(z-12)/8)
     + 1.76*rise((x-18)/4,(z+1)/5) + 1.38*rise((x+17)/5,(z+5)/7);
   const h = home.y + edge*(fold+.18*sin(x*.67+z*.41)+.075*cos(z*.91));
